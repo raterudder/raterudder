@@ -11,10 +11,10 @@ describe('CurrentStatus', () => {
         description: '',
         systemStatus: {
             batterySOC: 45.5,
-            batteryPower: 0,
-            solarPower: 0,
-            gridPower: 0,
-            loadPower: 0
+            batteryKW: 0,
+            solarKW: 0,
+            gridKW: 0,
+            homeKW: 0
         }
     };
 
@@ -234,10 +234,10 @@ describe('CurrentStatus', () => {
         const action: Action = {
             ...defaultAction,
             systemStatus: {
-                batteryPower: 0,
-                solarPower: 0,
-                gridPower: 0,
-                loadPower: 0
+                batteryKW: 0,
+                solarKW: 0,
+                gridKW: 0,
+                homeKW: 0
             }
         };
         render(<CurrentStatus action={action} />);

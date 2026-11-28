@@ -1,6 +1,14 @@
-import type { ESSProviderInfo, UtilityProviderInfo } from "../api";
+import type {
+    AuthStatus,
+    ESSProviderInfo,
+    ForecastResponse,
+    HistoryEnergyResponse,
+    SavingsStats,
+    Settings,
+    UtilityProviderInfo,
+} from "../api";
 
-export const defaultAuthStatus = {
+export const defaultAuthStatus: AuthStatus = {
     loggedIn: true,
     authRequired: true,
     clientIDs: { google: 'test-client-id' },
@@ -10,7 +18,8 @@ export const defaultAuthStatus = {
     termsAccepted: true,
 };
 
-export const defaultSavings = {
+export const defaultSavings: SavingsStats = {
+    timestamp: '2026-01-01T00:00:00Z',
     batterySavings: 0,
     solarSavings: 0,
     cost: 0,
@@ -24,7 +33,7 @@ export const defaultSavings = {
     batteryUsed: 0
 };
 
-export const defaultSettings = {
+export const defaultSettings: Settings = {
     dryRun: false,
     pause: false,
     release: 'production',
@@ -35,6 +44,7 @@ export const defaultSettings = {
     gridChargeBatteries: true,
     solarTrendRatioMax: 3.0,
     solarBellCurveMultiplier: 1.0,
+    solarNetMeteringCreditsValue: 'lowest',
     minArbitrageDifferenceDollarsPerKWH: 0,
     minBatteryExportDifferenceDollarsPerKWH: 0,
     countryCode: 'US',
@@ -47,12 +57,24 @@ export const defaultSettings = {
         franklin: true
     },
     features: {},
+    updateGroup: 1,
     homeLoadPredictionStrategy: 'default',
     optimizationProfile: 'balanced',
     notifications: {},
 };
 
-export const defaultUtilities = [
+export const defaultForecast: ForecastResponse = {
+    energyHistory: [],
+    priceHistory: [],
+    updated: '2026-01-01T00:00:00Z',
+};
+
+export const defaultHistoryEnergy: HistoryEnergyResponse = {
+    energy: [],
+    weather: [],
+};
+
+export const defaultUtilities: UtilityProviderInfo[] = [
     {
         id: 'comed',
         name: 'Commonwealth Edison (ComEd)',
@@ -123,9 +145,9 @@ export const defaultUtilities = [
             },
         ],
     },
-] as UtilityProviderInfo[];
+];
 
-export const defaultESSProviders = [
+export const defaultESSProviders: ESSProviderInfo[] = [
     {
         id: 'franklin',
         name: 'FranklinWH',
@@ -181,7 +203,7 @@ export const defaultESSProviders = [
             { field: 'energySiteID', name: 'Energy Site ID (Optional)', type: 'string', required: false }
         ]
     }
-] as ESSProviderInfo[];
+];
 
 export const setupDefaultApiMocks = (api: any) => {
     if (typeof api.fetchActions?.mockResolvedValue === 'function') api.fetchActions.mockResolvedValue([]);
@@ -200,7 +222,8 @@ export const setupDefaultApiMocks = (api: any) => {
     if (typeof api.login?.mockResolvedValue === 'function') api.login.mockResolvedValue(undefined);
     if (typeof api.logout?.mockResolvedValue === 'function') api.logout.mockResolvedValue(undefined);
     if (typeof api.acceptTerms?.mockResolvedValue === 'function') api.acceptTerms.mockResolvedValue(undefined);
-    if (typeof api.fetchModeling?.mockResolvedValue === 'function') api.fetchModeling.mockResolvedValue([]);
+    if (typeof api.fetchModeling?.mockResolvedValue === 'function') api.fetchModeling.mockResolvedValue(defaultForecast);
+    if (typeof api.fetchHistoryEnergy?.mockResolvedValue === 'function') api.fetchHistoryEnergy.mockResolvedValue(defaultHistoryEnergy);
     if (typeof api.fetchUtilityPeriods?.mockResolvedValue === 'function') api.fetchUtilityPeriods.mockResolvedValue([]);
     if (typeof api.updateNotificationSettings?.mockResolvedValue === 'function') api.updateNotificationSettings.mockResolvedValue(undefined);
     if (typeof api.fetchNotificationSubscriptions?.mockResolvedValue === 'function') {

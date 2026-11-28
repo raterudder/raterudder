@@ -229,7 +229,9 @@ const UtilityForm = ({
                             newSettings.utilityRate = rate.id;
                             const newOpts: Record<string, string | number | boolean> = {};
                             (rate.options || []).forEach((opt: UtilityRateOption) => {
-                                newOpts[opt.field] = opt.default;
+                                if (opt.default !== undefined) {
+                                    newOpts[opt.field] = opt.default;
+                                }
                             });
                             newSettings.utilityRateOptions = newOpts;
                         }
@@ -289,7 +291,9 @@ const UtilityForm = ({
                             if (rate) {
                                 const newOpts: Record<string, string | number | boolean> = {};
                                 (rate.options || []).forEach((opt: UtilityRateOption) => {
-                                    newOpts[opt.field] = opt.default;
+                                    if (opt.default !== undefined) {
+                                        newOpts[opt.field] = opt.default;
+                                    }
                                 });
                                 onChange('utilityRateOptions', newOpts);
                                 if (onUtilityChange) onUtilityChange(settings.utilityProvider, rateID, newOpts);
@@ -394,7 +398,7 @@ const UtilityForm = ({
                                         <div className="switch-row">
                                             <Switch.Root
                                                 id={`opt-${opt.field}`}
-                                                checked={settings.utilityRateOptions?.[opt.field] ?? !!opt.default}
+                                                checked={Boolean(settings.utilityRateOptions?.[opt.field] ?? opt.default)}
                                                 onCheckedChange={(checked) => {
                                                     const newOpts = {
                                                         ...settings.utilityRateOptions,
@@ -758,7 +762,7 @@ const ESSForm = ({
                                             <Field.Root className="form-group" style={{ marginBottom: '1rem' }}>
                                                 <Field.Label htmlFor={isWizard ? "wizard-oauth-key" : "oauth-key"}>{provider.oAuthKey.name}</Field.Label>
                                                 <Select.Root
-                                                    value={essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || ""}
+                                                    value={essCredentials[provider.oAuthKey.field] || (provider.oAuthKey.default !== undefined ? String(provider.oAuthKey.default) : "")}
                                                     onValueChange={(value) => {
                                                         setEssCredentials({ ...essCredentials, [provider.oAuthKey!.field]: value as string });
                                                         setIsESSDirty(true);
@@ -811,7 +815,7 @@ const ESSForm = ({
                                                     style={{ width: '100%' }}
                                                     disabled={oauthStatus === 'popup_open'}
                                                     onClick={() => {
-                                                        const keyVal = provider.oAuthKey ? (essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || Object.keys(provider.oAuthURLs!)[0]) : Object.keys(provider.oAuthURLs!)[0];
+                                                        const keyVal = String(provider.oAuthKey ? (essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || Object.keys(provider.oAuthURLs!)[0]) : Object.keys(provider.oAuthURLs!)[0]);
                                                         const url = provider.oAuthURLs![keyVal];
                                                         if (url) {
                                                             handleOAuthLogin(url, "authCode");
@@ -851,7 +855,7 @@ const ESSForm = ({
                                         <Field.Label htmlFor={`ess-${cred.field}`}>{cred.name}</Field.Label>
                                         {cred.type === 'select' ? (
                                             <Select.Root
-                                                value={essCredentials[cred.field] || cred.default || ""}
+                                                value={essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "")}
                                                 disabled={isSaving || isStaging}
                                                 onValueChange={(value) => {
                                                     if (isStage0LoginField && (currentStage > 0 || hasSavedCredentialsForRetry)) {
@@ -886,7 +890,7 @@ const ESSForm = ({
                                         ) : (
                                             <Input
                                                 id={`ess-${cred.field}`}
-                                                value={essCredentials[cred.field] || cred.default || ""}
+                                                value={essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "")}
                                                 type={cred.type === 'password' ? 'password' : 'text'}
                                                 disabled={isSaving || isStaging}
                                                 onChange={(e) => {
@@ -2096,7 +2100,7 @@ const Settings = ({
             const payload: Record<string, string> = {};
             const stageFields = (provider.credentials || []).filter(cred => (cred.stage ?? 0) <= currentStage);
             for (const cred of stageFields) {
-                const val = essCredentials[cred.field] || cred.default || "";
+                const val = essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "");
                 if (cred.required && !val) {
                     throw new Error(`The ${cred.name} field is required.`);
                 }
@@ -2135,7 +2139,7 @@ const Settings = ({
             const payload: Record<string, string> = {};
             const stage0Fields = (provider.credentials || []).filter(cred => (cred.stage ?? 0) === 0);
             for (const cred of stage0Fields) {
-                const val = essCredentials[cred.field] || cred.default || "";
+                const val = essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "");
                 if (cred.required && !val) {
                     throw new Error(`The ${cred.name} field is required.`);
                 }
@@ -2189,7 +2193,7 @@ const Settings = ({
         }
         const credentialsPayload: CredentialsPayload = { [essProvider.id]: {} };
         const processCred = (cred: ESSCredentialField) => {
-            let val = essCredentials[cred.field];
+            let val: string | number | boolean | undefined = essCredentials[cred.field];
             if (val === undefined || val === null || val === "") {
                 val = cred.default;
             }

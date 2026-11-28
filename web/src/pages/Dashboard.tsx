@@ -571,10 +571,10 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                             </p>
                         </div>
                     )}
-                    {settings && settings.essAuthStatus && settings.essAuthStatus.consecutiveFailures >= 3 && (
+                    {settings && settings.essAuthStatus && (settings.essAuthStatus.consecutiveFailures ?? 0) >= 3 && (
                         <div className="banner warning-banner">
                             <p>
-                                {settings.essAuthStatus.consecutiveFailures >= 40 ? (
+                                {(settings.essAuthStatus.consecutiveFailures ?? 0) >= 40 ? (
                                     <span><strong>Warning:</strong> Energy Storage System authentication is paused.{' '}
                                     <Link href="/settings?ess=1">Update your credentials in Settings</Link> to resume automation.</span>
                                 ) : (
