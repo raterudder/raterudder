@@ -152,6 +152,12 @@ const (
 	// that materially depleted the homeowner's backup reserve.
 	abnormalRecentUsageThresholdKWH = 1.0
 
+	// maxAbnormalRecentExcessKW (1.5 kW) caps the hourly excess load floor applied across timeline[1..2]
+	// when causal recent usage is abnormal during a non-EV surge and live HomeKW temporarily dips
+	// (e.g. between thermostat or heating-element cycles), protecting reserves without over-precharging
+	// when a discretionary appliance finishes.
+	maxAbnormalRecentExcessKW = 1.5
+
 	// defaultRoundTripEfficiency (0.90, or 90%) is the fallback AC-to-DC-to-AC round-trip conversion
 	// efficiency used when OptimizationParams.RoundTripEfficiency is unpopulated or out of range.
 	defaultRoundTripEfficiency = 0.90
@@ -161,6 +167,18 @@ const (
 	// feed the battery DC bus via MPPT and discharge through a high-efficiency SiC inverter.
 	defaultDCCoupledRoundTripEfficiency = 0.96
 )
+
+// liveHomeLoadBlendWeights defines the sub-hour decay weights across timeline[0..2] used to blend
+// positive non-EV live household load (currentStatus.HomeKW) with the historical hourly forecast.
+var liveHomeLoadBlendWeights = [3]float64{1.0, 0.67, 0.33}
+
+// recentUsageMetrics holds the precomputed causal 75th-percentile (Q3) comparison
+// for recent 1–2 hour household energy consumption.
+type recentUsageMetrics struct {
+	recentKWH  float64
+	q3KWH      float64
+	isAbnormal bool
+}
 
 // resolveBatteryPowerKW returns the given battery charge/discharge rate in kW, falling back
 // to a nominal default if unpopulated or invalid.
@@ -502,7 +520,7 @@ func (c *Controller) Plan(
 	vppEvents := extractVPPAnchors(now, currentStatus, settings)
 
 	// 3. Build the discrete timeline across the horizon (including price synthesis for midnight cutoffs) and post-horizon valuation
-	timeline, simParams, model, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, settings, currentStatus, vppEvents)
+	timeline, simParams, model, recentUsage, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, settings, currentStatus, vppEvents)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to build planning timeline", slog.Any("error", err))
 		return Decision{}, types.Plan{}, fmt.Errorf("buildPlanningTimeline: %w", err)
@@ -547,7 +565,7 @@ func (c *Controller) Plan(
 	winningPath := c.searchOptimalPlanBlocks(ctx, timeline, initialState, vppEvents, postHorizon, settings, currentStatus, lastAction, completedHistory)
 
 	// 6. Finalize output: extract immediate Decision for hardware dispatch and full Plan for UI
-	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, currentPrice, now, settings, history, model)
+	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, currentPrice, now, settings, recentUsage)
 	decision.SimulationParams = simParams
 	decision.Action.SimulationParams = simParams
 
@@ -714,7 +732,7 @@ func (c *Controller) buildPlanningTimeline(
 	settings types.Settings,
 	currentStatus types.SystemStatus,
 	vppEvents []vppAnchor,
-) ([]planInterval, types.SimulationParams, []TimeProfile, error) {
+) ([]planInterval, types.SimulationParams, []TimeProfile, recentUsageMetrics, error) {
 	// 1. Collate pricing records
 	var allPrices []types.Price
 	if nowPrice.TSEnd.After(now) {
@@ -772,7 +790,7 @@ func (c *Controller) buildPlanningTimeline(
 			slog.Int("minPlanningHorizonHours", minPlanningHorizonHours),
 			slog.Time("latestPriceTime", latestPriceTime),
 		)
-		return nil, types.SimulationParams{}, nil, fmt.Errorf("insufficient pricing horizon: %.2f hours available, minimum required is %d hours", availableHours, minPlanningHorizonHours)
+		return nil, types.SimulationParams{}, nil, recentUsageMetrics{}, fmt.Errorf("insufficient pricing horizon: %.2f hours available, minimum required is %d hours", availableHours, minPlanningHorizonHours)
 	}
 
 	// Build energy model for hourly load and solar forecasts using completed hourly intervals.
@@ -784,6 +802,51 @@ func (c *Controller) buildPlanningTimeline(
 		modelHistory = history
 	}
 	model, simParams, siteEVMinThresholdKW, siteEVMinStepKW := c.BuildHourlyEnergyModel(ctx, now, modelHistory, weather, settings)
+
+	// Evaluate nighttime EV charging ahead of interval load construction so EV standby sessions
+	// preserve historical non-EV load forecasts and ActionReasonEVChargingStandby.
+	evalStepZeroEV := func(ts time.Time) (hasEval, active bool) {
+		if !IsEVStandbyEligible(settings, ts) {
+			return false, false
+		}
+		isEV, _ := detectEVChargingWithThresholds(ctx, currentStatus.HomeKW, completedHistory, settings, siteEVMinThresholdKW, siteEVMinStepKW)
+		return true, isEV
+	}
+	hasStepZeroEVEval, stepZeroEVActive := evalStepZeroEV(now)
+
+	// Evaluate causal same-day Q3 recent usage before optimization and compute a bounded near-term
+	// excess floor for timeline[1..2] when non-EV recent usage is abnormal and live HomeKW dips.
+	evalLoc := now.Location()
+	if evalLoc == nil {
+		evalLoc = time.UTC
+	}
+	t2, t1, currentHour, s2, s1, sCurr := findRecentHourlyUsageStats(now, history, evalLoc)
+	var recentTargetHours []time.Time
+	if s2.HomeKWH > 0 {
+		recentTargetHours = append(recentTargetHours, t2)
+	}
+	if s1.HomeKWH > 0 {
+		recentTargetHours = append(recentTargetHours, t1)
+	}
+	q3Profiles := c.buildCausalTimeProfilesForHours(ctx, recentTargetHours, completedHistory, weather, settings, model)
+	recentKWH, q3KWH, isAbnormal := calculateRecentUsageVsQ3(now, history, q3Profiles, evalLoc)
+	recentUsage := recentUsageMetrics{
+		recentKWH:  recentKWH,
+		q3KWH:      q3KWH,
+		isAbnormal: isAbnormal,
+	}
+	abnormalExcessFloorKW := computeNonEVAbnormalExcessFloorKW(
+		ctx,
+		recentUsage,
+		stepZeroEVActive,
+		t2, t1, currentHour,
+		s2, s1, sCurr,
+		q3Profiles,
+		completedHistory,
+		settings,
+		siteEVMinThresholdKW,
+		siteEVMinStepKW,
+	)
 
 	// Build solar trend adjustment
 	todaySolarTrend := 1.0
@@ -1032,14 +1095,33 @@ func (c *Controller) buildPlanningTimeline(
 			}
 		}
 
+		if idx == 0 && !currentTime.Equal(now) {
+			if !IsEVStandbyEligible(settings, currentTime) {
+				hasStepZeroEVEval = false
+				stepZeroEVActive = false
+			} else if !hasStepZeroEVEval {
+				hasStepZeroEVEval, stepZeroEVActive = evalStepZeroEV(currentTime)
+			}
+		}
+
 		// Projected home load energy for this interval (kWh), interpolating from near-term
 		// calibrated AvgHomeLoadKWH toward unbiased ExpectedHomeLoadKWH across multi-hour horizons
 		// to avoid multi-hour quantile summation bias.
 		hoursAhead := currentTime.Sub(now).Hours()
 		hourlyLoadKWH := interpolateHorizonLoadKWH(profile, hoursAhead)
 		loadKWH := hourlyLoadKWH * durationHrs
-		if (len(history) == 0 || loadKWH <= 0) && currentStatus.HomeKW > 0 {
-			loadKWH = currentStatus.HomeKW * durationHrs
+		if !stepZeroEVActive && !math.IsNaN(currentStatus.HomeKW) && !math.IsInf(currentStatus.HomeKW, 0) && currentStatus.HomeKW > 0 {
+			liveLoadKWH := currentStatus.HomeKW * durationHrs
+			if len(history) == 0 || loadKWH <= 0 {
+				loadKWH = liveLoadKWH
+			} else if idx < len(liveHomeLoadBlendWeights) && liveLoadKWH > loadKWH {
+				w := liveHomeLoadBlendWeights[idx]
+				loadKWH = w*liveLoadKWH + (1.0-w)*loadKWH
+			}
+		}
+		if (idx == 1 || idx == 2) && !stepZeroEVActive && abnormalExcessFloorKW > 0 {
+			floorLoadKWH := (hourlyLoadKWH + liveHomeLoadBlendWeights[idx]*abnormalExcessFloorKW) * durationHrs
+			loadKWH = max(loadKWH, floorLoadKWH)
 		}
 
 		importRate := currentPrice.ImportRateDollars()
@@ -1070,17 +1152,13 @@ func (c *Controller) buildPlanningTimeline(
 			minSOC:            minSOC,
 			tempC:             tempC,
 			hasTemp:           hasTemp,
+			hasStepZeroEVEval: idx == 0 && hasStepZeroEVEval,
+			stepZeroEVActive:  idx == 0 && stepZeroEVActive,
 		}
 
 		timeline = append(timeline, interval)
 		currentTime = stepEnd
 		idx++
-	}
-
-	if len(timeline) > 0 && IsEVStandbyEligible(settings, timeline[0].startTime) {
-		isEV, _ := detectEVChargingWithThresholds(ctx, currentStatus.HomeKW, completedHistory, settings, siteEVMinThresholdKW, siteEVMinStepKW)
-		timeline[0].hasStepZeroEVEval = true
-		timeline[0].stepZeroEVActive = isEV
 	}
 
 	totalHorizonDuration := time.Duration(0)
@@ -1094,7 +1172,7 @@ func (c *Controller) buildPlanningTimeline(
 		slog.Float64("capacityKWH", currentStatus.BatteryCapacityKWH),
 	)
 
-	return timeline, simParams, model, nil
+	return timeline, simParams, model, recentUsage, nil
 }
 
 // horizonMeanInterpStartHours and horizonMeanInterpEndHours define the lookahead window
@@ -2072,8 +2150,7 @@ func finalizeDecisionAndPlan(
 	currentPrice types.Price,
 	now time.Time,
 	settings types.Settings,
-	history []types.EnergyStats,
-	model []TimeProfile,
+	recentUsage recentUsageMetrics,
 ) (Decision, types.Plan) {
 	if len(winningPath.actions) == 0 || len(timeline) == 0 {
 		return Decision{}, types.Plan{TSCreated: now.UTC()}
@@ -2098,12 +2175,10 @@ func finalizeDecisionAndPlan(
 	}
 	immediateAction := resolvedActions[0]
 
-	// Evaluate recent home usage and Q3 baseline for action telemetry and reserve description
-	loc := now.Location()
-	if loc == nil {
-		loc = time.UTC
-	}
-	recentKWH, q3KWH, isAbnormal := calculateRecentUsageVsQ3(now, history, model, loc)
+	// Reuse precomputed causal Q3 recent usage metrics for action telemetry and reserve description
+	recentKWH := recentUsage.recentKWH
+	q3KWH := recentUsage.q3KWH
+	isAbnormal := recentUsage.isAbnormal
 	if isAbnormal {
 		log.Ctx(ctx).DebugContext(ctx, "abnormal recent home usage detected",
 			slog.Float64("recentHomeUsageKWH", recentKWH),
@@ -2300,34 +2375,36 @@ func solarModeString(m types.SolarMode) string {
 	}
 }
 
-// calculateRecentUsageVsQ3 evaluates recent home usage (last 1–2 hours) against the 75th percentile (Q3)
-// baseline from the energy model. If actual recent usage exceeded Q3 by at least abnormalRecentUsageThresholdKWH (1.0 kWh), isAbnormal is true.
-func calculateRecentUsageVsQ3(
+func truncateLocalHour(t time.Time, loc *time.Location) time.Time {
+	tLoc := t.In(loc)
+	if tLoc.Minute() == 0 && tLoc.Second() == 0 && tLoc.Nanosecond() == 0 {
+		return tLoc
+	}
+	return tLoc.Add(
+		-time.Duration(tLoc.Minute())*time.Minute -
+			time.Duration(tLoc.Second())*time.Second -
+			time.Duration(tLoc.Nanosecond())*time.Nanosecond,
+	)
+}
+
+func findRecentHourlyUsageStats(
 	now time.Time,
 	history []types.EnergyStats,
-	model []TimeProfile,
 	loc *time.Location,
-) (recentKWH float64, q3KWH float64, isAbnormal bool) {
-	if len(history) == 0 || loc == nil || len(model) == 0 {
-		return 0, 0, false
+) (t2, t1, currentHour time.Time, s2, s1, sCurr types.EnergyStats) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	currentHour = truncateLocalHour(now, loc)
+	t1 = currentHour.Add(-1 * time.Hour)
+	t2 = currentHour.Add(-2 * time.Hour)
+	if len(history) == 0 {
+		return t2, t1, currentHour, s2, s1, sCurr
 	}
 
-	localHour := func(t time.Time) time.Time {
-		tLoc := t.In(loc)
-		if tLoc.Minute() == 0 && tLoc.Second() == 0 && tLoc.Nanosecond() == 0 {
-			return tLoc
-		}
-		return time.Date(tLoc.Year(), tLoc.Month(), tLoc.Day(), tLoc.Hour(), 0, 0, 0, loc)
-	}
-
-	currentHour := localHour(now)
-	t1 := currentHour.Add(-1 * time.Hour)
-	t2 := currentHour.Add(-2 * time.Hour)
-
-	var s1, s2, sCurr types.EnergyStats
-	// History is chronologically ordered, so search backwards from the end
+	// History is chronologically ordered, so search backwards from the end.
 	for i := len(history) - 1; i >= 0; i-- {
-		th := localHour(history[i].TSHourStart)
+		th := truncateLocalHour(history[i].TSHourStart, loc)
 		if th.Equal(t1) && s1.HomeKWH == 0 {
 			s1 = history[i]
 		} else if th.Equal(t2) && s2.HomeKWH == 0 {
@@ -2338,34 +2415,87 @@ func calculateRecentUsageVsQ3(
 		if s1.HomeKWH != 0 && s2.HomeKWH != 0 && sCurr.HomeKWH != 0 {
 			break
 		}
-		// If we've traversed into older days, stop searching
 		if th.Before(t2.Add(-24 * time.Hour)) {
 			break
 		}
 	}
+	return t2, t1, currentHour, s2, s1, sCurr
+}
 
-	hoursCounted := 0
-	if s1.HomeKWH > 0 {
-		recentKWH += s1.HomeKWH
-		q3KWH += findTimeProfile(model, t1).P75HomeLoadKWH
-		hoursCounted++
-	}
-	if s2.HomeKWH > 0 {
-		recentKWH += s2.HomeKWH
-		q3KWH += findTimeProfile(model, t2).P75HomeLoadKWH
-		hoursCounted++
-	}
-
-	// Also check in-progress current hour if it has already exceeded Q3
-	if sCurr.HomeKWH > 0 {
-		currQ3 := findTimeProfile(model, currentHour).P75HomeLoadKWH
-		if sCurr.HomeKWH >= currQ3 && currQ3 > 0 {
-			recentKWH += sCurr.HomeKWH
-			q3KWH += currQ3
-			hoursCounted++
+func accumulateRecentUsageVsQ3(
+	t2, t1, currentHour time.Time,
+	s2, s1, sCurr types.EnergyStats,
+	profiles []TimeProfile,
+	skipHour func(th time.Time, homeKWH float64) bool,
+) (recentKWH, q3KWH float64, hoursCounted int) {
+	addHour := func(th time.Time, homeKWH float64, requireAtOrAboveQ3 bool) {
+		if homeKWH <= 0 || (skipHour != nil && skipHour(th, homeKWH)) {
+			return
 		}
+		prof, ok := findSameDayTimeProfile(profiles, th)
+		if !ok || prof.P75HomeLoadKWH <= 0 {
+			return
+		}
+		if requireAtOrAboveQ3 && homeKWH < prof.P75HomeLoadKWH {
+			return
+		}
+		recentKWH += homeKWH
+		q3KWH += prof.P75HomeLoadKWH
+		hoursCounted++
+	}
+	addHour(t1, s1.HomeKWH, false)
+	addHour(t2, s2.HomeKWH, false)
+	addHour(currentHour, sCurr.HomeKWH, true)
+	return recentKWH, q3KWH, hoursCounted
+}
+
+func computeNonEVAbnormalExcessFloorKW(
+	ctx context.Context,
+	recentUsage recentUsageMetrics,
+	stepZeroEVActive bool,
+	t2, t1, currentHour time.Time,
+	s2, s1, sCurr types.EnergyStats,
+	q3Profiles []TimeProfile,
+	completedHistory []types.EnergyStats,
+	settings types.Settings,
+	siteEVMinThresholdKW float64,
+	siteEVMinStepKW float64,
+) float64 {
+	if !recentUsage.isAbnormal || stepZeroEVActive {
+		return 0
 	}
 
+	isEVHour := func(th time.Time, homeKWH float64) bool {
+		if homeKWH <= 0 || (!IsEVStandbyEligible(settings, th) && homeKWH <= sustainedDaytimeHVACMaxKW) {
+			return false
+		}
+		isEV, _ := detectEVChargingWithThresholds(ctx, homeKWH, FilterCompletedHourlyStats(completedHistory, th), settings, siteEVMinThresholdKW, siteEVMinStepKW)
+		return isEV
+	}
+
+	nonEVRecentKWH, nonEVQ3KWH, nonEVHours := accumulateRecentUsageVsQ3(t2, t1, currentHour, s2, s1, sCurr, q3Profiles, isEVHour)
+	excessKWH := nonEVRecentKWH - nonEVQ3KWH
+	if nonEVHours <= 0 || nonEVQ3KWH <= 0 || excessKWH < abnormalRecentUsageThresholdKWH {
+		return 0
+	}
+	return min(maxAbnormalRecentExcessKW, excessKWH/float64(nonEVHours))
+}
+
+// calculateRecentUsageVsQ3 evaluates recent home usage (last 1–2 hours) against causal same-day
+// 75th percentile (Q3) baselines from the energy model. If actual recent usage exceeded Q3 by at least
+// abnormalRecentUsageThresholdKWH (1.0 kWh), isAbnormal is true.
+func calculateRecentUsageVsQ3(
+	now time.Time,
+	history []types.EnergyStats,
+	model []TimeProfile,
+	loc *time.Location,
+) (recentKWH float64, q3KWH float64, isAbnormal bool) {
+	if len(history) == 0 || loc == nil || len(model) == 0 {
+		return 0, 0, false
+	}
+
+	t2, t1, currentHour, s2, s1, sCurr := findRecentHourlyUsageStats(now, history, loc)
+	recentKWH, q3KWH, hoursCounted := accumulateRecentUsageVsQ3(t2, t1, currentHour, s2, s1, sCurr, model, nil)
 	if hoursCounted > 0 && q3KWH > 0 && (recentKWH-q3KWH) >= abnormalRecentUsageThresholdKWH {
 		isAbnormal = true
 	}

@@ -61,7 +61,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			MinBatterySOC: 20,
 		}
 
-		timeline, simParams, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, nil, nil, settings, status, nil)
+		timeline, simParams, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, nil, nil, settings, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 		assert.Equal(t, "none", simParams.DetectedShift)
@@ -113,7 +113,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			},
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, startHour, halfHourPrice1, future30MinPrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, startHour, halfHourPrice1, future30MinPrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
 		require.NoError(t, err)
 		require.True(t, len(timeline) >= 2)
 
@@ -150,7 +150,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			},
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, startHour, rate45Price, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, startHour, rate45Price, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
 		require.NoError(t, err)
 		require.True(t, len(timeline) >= 3)
 
@@ -179,7 +179,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			DollarsPerKWH: 0.10,
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, nil, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, nil, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -213,7 +213,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 
 		vppSettings := types.Settings{MinBatterySOC: 20}
 		vppEvents := extractVPPAnchors(runTime, status, vppSettings)
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, nil, nil, nil, vppSettings, status, vppEvents)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, nil, nil, nil, vppSettings, status, vppEvents)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -241,7 +241,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			},
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -270,7 +270,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			},
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runTime, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, types.SystemStatus{BatteryCapacityKWH: 13.5}, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -312,7 +312,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			MinBatterySOC: 20,
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, nil, nil, settings, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, nil, nil, settings, status, nil)
 		require.NoError(t, err)
 
 		// Timeline should plan over available hours up to midnight without synthesizing fake future prices
@@ -348,7 +348,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			},
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, now, shortPrice, shortFuture, nil, nil, settings, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, now, shortPrice, shortFuture, nil, nil, settings, status, nil)
 		assert.Error(t, err)
 		assert.Nil(t, timeline)
 		assert.ErrorContains(t, err, "insufficient pricing horizon")
@@ -368,7 +368,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		}
 
 		// Empty prices
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, now, types.Price{}, nil, nil, nil, settings, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, now, types.Price{}, nil, nil, nil, settings, status, nil)
 		assert.Error(t, err)
 		assert.Nil(t, timeline)
 		assert.ErrorContains(t, err, "insufficient pricing horizon")
@@ -429,7 +429,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 
 		vppSettings := types.Settings{MinBatterySOC: 20}
 		vppEvents := extractVPPAnchors(status.Timestamp, status, vppSettings)
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, status.Timestamp, currentPrice, futurePrices, nil, nil, vppSettings, status, vppEvents)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, status.Timestamp, currentPrice, futurePrices, nil, nil, vppSettings, status, vppEvents)
 		require.NoError(t, err)
 
 		// Verify that an interval boundary cleanly matches VPP prep deadline (14:30) and VPP start (16:30)
@@ -475,7 +475,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			TimeLocation:       "America/Chicago",
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, now, zeroPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, now, zeroPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 		assert.Equal(t, 0.0, timeline[0].importRate, "Zero price (e.g. Texas Free Nights) must be preserved as 0.0 without artificial fallback")
@@ -577,7 +577,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			TimeLocation:       "America/Chicago",
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -623,7 +623,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			TimeLocation:       "America/Chicago",
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, nil, nil, types.Settings{MinBatterySOC: 20}, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, timeline)
 
@@ -689,19 +689,19 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		}
 
 		// Aggressive (0 min buffer)
-		timelineAgg, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
+		timelineAgg, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
 			OptimizationProfile: "aggressive",
 		}, status, nil)
 		require.NoError(t, err)
 
 		// Balanced (15 min buffer)
-		timelineBal, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
+		timelineBal, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
 			OptimizationProfile: "balanced",
 		}, status, nil)
 		require.NoError(t, err)
 
 		// Conservative (30 min buffer)
-		timelineCons, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
+		timelineCons, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
 			OptimizationProfile: "conservative",
 		}, status, nil)
 		require.NoError(t, err)
@@ -801,7 +801,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			TimeLocation:       "America/Chicago",
 		}
 
-		timeline, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
+		timeline, _, _, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, types.Settings{
 			OptimizationProfile: "aggressive",
 		}, status, nil)
 		require.NoError(t, err)
@@ -838,7 +838,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			SolarKW:            0.60,
 			TimeLocation:       "America/Chicago",
 		}
-		morningTimeline, _, _, err := c.buildPlanningTimeline(ctx, morningNow, morningPrice, morningFuturePrices, history, nil, types.Settings{
+		morningTimeline, _, _, _, err := c.buildPlanningTimeline(ctx, morningNow, morningPrice, morningFuturePrices, history, nil, types.Settings{
 			OptimizationProfile: "aggressive",
 		}, morningStatus, nil)
 		require.NoError(t, err)
@@ -881,7 +881,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			BatterySOC:         50,
 			TimeLocation:       "America/Chicago",
 		}
-		tl1600, _, model1600, err := c.buildPlanningTimeline(ctx, t1600, priceForHour(t1600), future1600, nil, nil, types.Settings{MinBatterySOC: 20}, status1600, nil)
+		tl1600, _, model1600, _, err := c.buildPlanningTimeline(ctx, t1600, priceForHour(t1600), future1600, nil, nil, types.Settings{MinBatterySOC: 20}, status1600, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tl1600)
 		expectedEnd1600 := time.Date(2026, 6, 16, 20, 0, 0, 0, chicagoLoc)
@@ -904,7 +904,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			BatterySOC:         50,
 			TimeLocation:       "America/Chicago",
 		}
-		tl1100, _, _, err := c.buildPlanningTimeline(ctx, t1100, priceForHour(t1100), future1100, nil, nil, types.Settings{MinBatterySOC: 20}, status1100, nil)
+		tl1100, _, _, _, err := c.buildPlanningTimeline(ctx, t1100, priceForHour(t1100), future1100, nil, nil, types.Settings{MinBatterySOC: 20}, status1100, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tl1100)
 		assert.Equal(t, expectedEnd1600, tl1100[len(tl1100)-1].endTime,
@@ -923,7 +923,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			BatterySOC:         50,
 			TimeLocation:       "America/Chicago",
 		}
-		tl2100, _, _, err := c.buildPlanningTimeline(ctx, t2100, priceForHour(t2100), future2100, nil, nil, types.Settings{MinBatterySOC: 20}, status2100, nil)
+		tl2100, _, _, _, err := c.buildPlanningTimeline(ctx, t2100, priceForHour(t2100), future2100, nil, nil, types.Settings{MinBatterySOC: 20}, status2100, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tl2100)
 		assert.Equal(t, t2100.Add(24*time.Hour), tl2100[len(tl2100)-1].endTime,
@@ -974,7 +974,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		status := types.SystemStatus{Timestamp: now, BatteryCapacityKWH: 13.5, BatterySOC: 75, HomeKW: 5.6, TimeLocation: "America/Chicago"}
 
 		// Full 7-day history adapts to 6.8 kW -> 5.6 kW sets cached stepZeroEVActive = false.
-		tlAdaptive, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, nil, settings, status, nil)
+		tlAdaptive, _, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, nil, settings, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tlAdaptive)
 		assert.True(t, tlAdaptive[0].hasStepZeroEVEval)
@@ -982,7 +982,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 
 		// Same history truncated to < 72h keeps default 4.8 kW -> 5.6 kW sets cached stepZeroEVActive = true.
 		shortHist := history[len(history)-48:]
-		tlShort, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, shortHist, nil, settings, status, nil)
+		tlShort, _, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, shortHist, nil, settings, status, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tlShort)
 		assert.True(t, tlShort[0].hasStepZeroEVEval)
@@ -1008,7 +1008,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		forwardStatus := status
 		forwardStatus.Timestamp = hourStart
 		forwardStatus.HomeKW = 4.9
-		tlForward, _, forwardProfiles, err := c.buildPlanningTimeline(ctx, hourStart, currentPrice, futurePrices, forwardHistory, nil, settings, forwardStatus, nil)
+		tlForward, _, forwardProfiles, _, err := c.buildPlanningTimeline(ctx, hourStart, currentPrice, futurePrices, forwardHistory, nil, settings, forwardStatus, nil)
 		require.NoError(t, err)
 		require.NotEmpty(t, tlForward)
 		assert.InDelta(t, 4.2, findTimeProfileByHour(forwardProfiles, 12).AvgHomeLoadKWH, 0.01,
@@ -1028,6 +1028,242 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		assert.True(t, tlForward[0].hasStepZeroEVEval)
 		assert.True(t, tlForward[0].stepZeroEVActive,
 			"live EV baseline must evaluate against empty completedHistory (1.0 kW default), not future 4.2 kWh hours")
+	})
+
+	t.Run("NonEVLiveHomeKWBlendsWithWeightsAcrossFirstThreeIntervals", func(t *testing.T) {
+		t.Parallel()
+
+		runNow := time.Date(2026, 6, 15, 13, 0, 0, 0, chicagoLoc)
+		currentPrice := types.Price{TSStart: runNow, TSEnd: runNow.Add(time.Hour), DollarsPerKWH: 0.12}
+		var futurePrices []types.Price
+		for h := 1; h <= 8; h++ {
+			ts := runNow.Add(time.Duration(h) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.12})
+		}
+
+		var history []types.EnergyStats
+		for d := 4; d >= 1; d-- {
+			dayStart := runNow.AddDate(0, 0, -d).Truncate(24 * time.Hour)
+			for h := 0; h < 24; h++ {
+				solarKWH := 0.0
+				if h >= 9 && h <= 16 {
+					solarKWH = 4.2
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), h, 0, 0, 0, chicagoLoc),
+					TimeLocation: "America/Chicago",
+					HomeKWH:      1.2,
+					SolarKWH:     solarKWH,
+				})
+			}
+		}
+
+		status := types.SystemStatus{
+			Timestamp:          runNow,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         60.0,
+			HomeKW:             5.4,
+			SolarKW:            3.0,
+		}
+		settings := types.Settings{
+			MinBatterySOC: 20,
+			Location:      &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		timeline, _, model, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(timeline), 5)
+
+		baseHourlyKWH := findTimeProfile(model, runNow).AvgHomeLoadKWH
+		require.InDelta(t, 1.2, baseHourlyKWH, 0.05)
+
+		assert.InDelta(t, 5.4*timeline[0].durationHours, timeline[0].loadKWH, 1e-4)
+		assert.InDelta(t, (0.67*5.4+0.33*baseHourlyKWH)*timeline[1].durationHours, timeline[1].loadKWH, 1e-4)
+		assert.InDelta(t, (0.33*5.4+0.67*baseHourlyKWH)*timeline[2].durationHours, timeline[2].loadKWH, 1e-4)
+		assert.InDelta(t, interpolateHorizonLoadKWH(findTimeProfile(model, timeline[3].startTime), timeline[3].startTime.Sub(runNow).Hours())*timeline[3].durationHours, timeline[3].loadKWH, 1e-4)
+		assert.Greater(t, timeline[0].loadKWH, timeline[0].solarKWH, "must eliminate phantom solar surplus when live HomeKW > SolarKW")
+	})
+
+	t.Run("LiveHomeKWDipNeverScalesNearTermLoadDownward", func(t *testing.T) {
+		t.Parallel()
+
+		runNow := time.Date(2026, 6, 15, 13, 0, 0, 0, chicagoLoc)
+		currentPrice := types.Price{TSStart: runNow, TSEnd: runNow.Add(time.Hour), DollarsPerKWH: 0.12}
+		var futurePrices []types.Price
+		for h := 1; h <= 8; h++ {
+			ts := runNow.Add(time.Duration(h) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.12})
+		}
+
+		var history []types.EnergyStats
+		for d := 4; d >= 1; d-- {
+			dayStart := runNow.AddDate(0, 0, -d).Truncate(24 * time.Hour)
+			for h := 0; h < 24; h++ {
+				history = append(history, types.EnergyStats{
+					TSHourStart:  time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), h, 0, 0, 0, chicagoLoc),
+					TimeLocation: "America/Chicago",
+					HomeKWH:      2.4,
+				})
+			}
+		}
+
+		status := types.SystemStatus{
+			Timestamp:          runNow,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         60.0,
+			HomeKW:             0.25,
+		}
+		settings := types.Settings{
+			MinBatterySOC: 20,
+			Location:      &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		timeline, _, model, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(timeline), 3)
+
+		baseHourlyKWH := findTimeProfile(model, runNow).AvgHomeLoadKWH
+		require.InDelta(t, 2.4, baseHourlyKWH, 0.05)
+		for i := 0; i < 3; i++ {
+			assert.InDelta(t, baseHourlyKWH*timeline[i].durationHours, timeline[i].loadKWH, 1e-4, "interval %d must not scale load downward when HomeKW dips", i)
+		}
+	})
+
+	t.Run("NighttimeEVStandbyPreservesHistoricalLoadForecast", func(t *testing.T) {
+		t.Parallel()
+
+		runNow := time.Date(2026, 6, 15, 1, 0, 0, 0, chicagoLoc)
+		currentPrice := types.Price{TSStart: runNow, TSEnd: runNow.Add(time.Hour), DollarsPerKWH: 0.08}
+		var futurePrices []types.Price
+		for h := 1; h <= 8; h++ {
+			ts := runNow.Add(time.Duration(h) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.08})
+		}
+
+		var history []types.EnergyStats
+		for d := 4; d >= 1; d-- {
+			dayStart := runNow.AddDate(0, 0, -d).Truncate(24 * time.Hour)
+			for h := 0; h < 24; h++ {
+				history = append(history, types.EnergyStats{
+					TSHourStart:  time.Date(dayStart.Year(), dayStart.Month(), dayStart.Day(), h, 0, 0, 0, chicagoLoc),
+					TimeLocation: "America/Chicago",
+					HomeKWH:      1.0,
+				})
+			}
+		}
+
+		status := types.SystemStatus{
+			Timestamp:          runNow,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         65.0,
+			HomeKW:             8.4,
+		}
+		settings := types.Settings{
+			MinBatterySOC:     20,
+			EVChargingStandby: true,
+			Location:          &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		timeline, _, model, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(timeline), 3)
+
+		assert.True(t, timeline[0].hasStepZeroEVEval)
+		assert.True(t, timeline[0].stepZeroEVActive)
+		baseHourlyKWH := findTimeProfile(model, runNow).AvgHomeLoadKWH
+		require.InDelta(t, 1.0, baseHourlyKWH, 0.05)
+		for i := 0; i < 3; i++ {
+			assert.InDelta(t, baseHourlyKWH*timeline[i].durationHours, timeline[i].loadKWH, 1e-4, "EV standby must keep historical forecast at step %d", i)
+		}
+	})
+
+	t.Run("CausalAbnormalRecentUsageAppliesBoundedExcessFloorWhenHomeKWDips", func(t *testing.T) {
+		t.Parallel()
+
+		// Friday 15:00 local: normal load is 1.0 kWh/hr, recent hours 13:00 and 14:00 surged to 3.8 kWh/hr (non-EV),
+		// while live HomeKW briefly dipped to 0.4 kW between thermostat cycles.
+		runNow := time.Date(2026, 6, 12, 15, 0, 0, 0, chicagoLoc)
+		currentPrice := types.Price{TSStart: runNow, TSEnd: runNow.Add(time.Hour), DollarsPerKWH: 0.12}
+		var futurePrices []types.Price
+		for h := 1; h <= 8; h++ {
+			ts := runNow.Add(time.Duration(h) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.12})
+		}
+
+		var history []types.EnergyStats
+		for d := 14; d >= 0; d-- {
+			dayStart := time.Date(2026, 6, 12, 0, 0, 0, 0, chicagoLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := dayStart.Add(time.Duration(h) * time.Hour)
+				if !ts.Before(runNow) {
+					continue
+				}
+				loadKWH := 1.0
+				if d == 0 && (h == 13 || h == 14) {
+					loadKWH = 3.8
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: "America/Chicago",
+					HomeKWH:      loadKWH,
+				})
+			}
+		}
+
+		status := types.SystemStatus{
+			Timestamp:          runNow,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         60.0,
+			HomeKW:             0.4,
+		}
+		settings := types.Settings{
+			MinBatterySOC: 20,
+			Location:      &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		timeline, _, model, recentUsage, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, history, nil, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(timeline), 4)
+		assert.True(t, recentUsage.isAbnormal)
+		assert.InDelta(t, 7.6, recentUsage.recentKWH, 1e-4)
+		assert.InDelta(t, 2.0, recentUsage.q3KWH, 0.15)
+
+		baseHourlyKWH := findTimeProfile(model, runNow).AvgHomeLoadKWH
+		// Per-hour excess (2.8 kW) is capped at maxAbnormalRecentExcessKW (1.5 kW).
+		assert.InDelta(t, baseHourlyKWH*timeline[0].durationHours, timeline[0].loadKWH, 1e-4, "step 0 must remain at historical forecast when HomeKW dips")
+		assert.InDelta(t, (baseHourlyKWH+0.67*maxAbnormalRecentExcessKW)*timeline[1].durationHours, timeline[1].loadKWH, 1e-4)
+		assert.InDelta(t, (baseHourlyKWH+0.33*maxAbnormalRecentExcessKW)*timeline[2].durationHours, timeline[2].loadKWH, 1e-4)
+		assert.InDelta(t, interpolateHorizonLoadKWH(findTimeProfile(model, timeline[3].startTime), timeline[3].startTime.Sub(runNow).Hours())*timeline[3].durationHours, timeline[3].loadKWH, 1e-4)
+
+		// A 5.5 kWh daytime dryer/HVAC surge (above 4.8 kW default EV threshold, <= 7.5 kW daytime HVAC cap)
+		// must still apply the non-EV abnormal excess floor.
+		dryerHistory := append([]types.EnergyStats(nil), history[:len(history)-2]...)
+		dryerHistory = append(dryerHistory,
+			types.EnergyStats{TSHourStart: runNow.Add(-2 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 5.5},
+			types.EnergyStats{TSHourStart: runNow.Add(-1 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 5.5},
+		)
+		tlDryer, _, modelDryer, _, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, dryerHistory, nil, settings, status, nil)
+		require.NoError(t, err)
+		baseDryer := findTimeProfile(modelDryer, runNow).AvgHomeLoadKWH
+		assert.InDelta(t, (baseDryer+0.67*maxAbnormalRecentExcessKW)*tlDryer[1].durationHours, tlDryer[1].loadKWH, 1e-4)
+
+		// If the recent spike was a completed 9.6 kW EV charge session rather than a non-EV appliance surge,
+		// timeline[1..2] must not apply the non-EV abnormal floor after the EV unplugs.
+		evHistory := append([]types.EnergyStats(nil), history[:len(history)-2]...)
+		evHistory = append(evHistory,
+			types.EnergyStats{TSHourStart: runNow.Add(-2 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 1.0},
+			types.EnergyStats{TSHourStart: runNow.Add(-1 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 9.6},
+		)
+		tlAfterEV, _, modelAfterEV, recentAfterEV, err := c.buildPlanningTimeline(ctx, runNow, currentPrice, futurePrices, evHistory, nil, settings, status, nil)
+		require.NoError(t, err)
+		assert.True(t, recentAfterEV.isAbnormal, "raw Q3 telemetry still records abnormal energy draw")
+		baseAfterEV := findTimeProfile(modelAfterEV, runNow).AvgHomeLoadKWH
+		assert.InDelta(t, baseAfterEV*tlAfterEV[1].durationHours, tlAfterEV[1].loadKWH, 1e-4, "completed EV session must not inflate non-EV excess floor")
+		assert.InDelta(t, baseAfterEV*tlAfterEV[2].durationHours, tlAfterEV[2].loadKWH, 1e-4)
 	})
 }
 
@@ -2651,7 +2887,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("ConstructsImmediateDecision", func(t *testing.T) {
 		t.Parallel()
 
-		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.SolarModeAny, decision.Action.SolarMode)
@@ -2667,7 +2903,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("PopulatesPlanPeriodSchedule", func(t *testing.T) {
 		t.Parallel()
 
-		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 		require.NotNil(t, plan)
 		require.Len(t, plan.Periods, 2)
 
@@ -2710,7 +2946,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], fractionalStatus, currentPrice, now, types.Settings{}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], fractionalStatus, currentPrice, now, types.Settings{}, recentUsageMetrics{})
 		assert.Equal(t, 0, decision.Action.ChargeToSOC, "Standby mode must not set ChargeToSOC; target SOC is implied")
 	})
 
@@ -2730,7 +2966,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			metrics: winningPath.metrics[:1],
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], status, currentPrice, now, types.Settings{MinBatterySOC: 20}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], status, currentPrice, now, types.Settings{MinBatterySOC: 20}, recentUsageMetrics{})
 		assert.Equal(t, 5, decision.Action.ChargeToSOC, "Active VPP event with targetSOC=5 must preserve contracted reserve rather than overwriting with minSOC")
 	})
 
@@ -2766,7 +3002,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			totalCost: 0.42,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, 65, decision.Action.ChargeToSOC, "Fractional targetSOC (64.2%) must be rounded up via math.Ceil to 65%")
@@ -2808,7 +3044,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, currentPrice, now, types.Settings{}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, currentPrice, now, types.Settings{}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDischargeAtPeak, decision.Action.Reason, "Step 0 at peak rate ($0.45) must be labeled DischargeAtPeak")
 		assert.Contains(t, decision.Action.Description, "peak rate")
@@ -2852,7 +3088,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeStandby, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonWaitingToCharge, decision.Action.Reason, "Standby before scheduled cheaper charge must be labeled WaitingToCharge")
 		assert.Contains(t, decision.Action.Description, "Waiting to charge at")
@@ -2911,7 +3147,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 		decIntervening, _ := finalizeDecisionAndPlan(ctx, solarExportThenChargePath, solarExportThenChargeTimeline, status, currentPrice, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.ActionReasonArbitrageHoldExport, decIntervening.Action.Reason,
 			"Standby -> DirectSolarExport -> ChargeAny must be labeled ArbitrageHoldExport rather than WaitingToCharge")
 	})
@@ -2952,7 +3188,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonSufficientBatteryTillCharge, decision.Action.Reason, "Discharging when battery easily reaches scheduled charge must be labeled SufficientBatteryTillCharge")
 		assert.Contains(t, decision.Action.Description, "Sufficient battery to reach scheduled charge")
@@ -3002,7 +3238,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 				{gridImportKWH: 7.5},
 			},
 		}
-		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, recentUsageMetrics{})
 		assert.Equal(t, types.ActionReasonSufficientBattery, decStepUp.Action.Reason, "Must not assign SufficientBatteryTillCharge when battery drops below an intermediate interval's higher minSOC")
 	})
 
@@ -3049,7 +3285,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 		decision, plan := finalizeDecisionAndPlan(ctx, exportPath, exportTimeline, status, currentPrice, now, types.Settings{
 			GridExportBatteries: true,
 			ManageTOUSchedules:  true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeStandby, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonArbitrageHoldExport, decision.Action.Reason, "Standby ahead of lucrative grid export window must be labeled ArbitrageHoldExport")
 		assert.Contains(t, decision.Action.Description, "upcoming export window")
@@ -3096,7 +3332,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 
 		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, types.Price{DollarsPerKWH: 0.55}, now, types.Settings{
 			GridChargeBatteries: true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDischargeAtPeak, decision.Action.Reason, "During a genuine TOU peak, reason must be DischargeAtPeak rather than SufficientBatteryTillCharge")
 		assert.Contains(t, decision.Action.Description, "Discharging battery to power home during peak rate")
@@ -3148,7 +3384,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 		decision, plan := finalizeDecisionAndPlan(ctx, arbPath, arbTimeline, status, types.Price{DollarsPerKWH: 0.10}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDeficitChargeNow, decision.Action.Reason, "Must label as DeficitChargeNow when no actual solar export occurs in the plan")
 		assert.Contains(t, decision.Action.Description, "Pre-charging for upcoming peak rates")
@@ -3214,7 +3450,12 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			BatterySOC:         20.0,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, reserveStatus, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, history, model)
+		recentKWH, q3KWH, isAbnormal := calculateRecentUsageVsQ3(nowChicago, history, model, chicagoLoc)
+		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, reserveStatus, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, recentUsageMetrics{
+			recentKWH:  recentKWH,
+			q3KWH:      q3KWH,
+			isAbnormal: isAbnormal,
+		})
 
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonBatteryAtReserve, decision.Action.Reason)
@@ -3286,7 +3527,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 		decision, _ := finalizeDecisionAndPlan(ctx, chronoPath, chronoTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDeficitChargeNow, decision.Action.Reason, "Must label as DeficitChargeNow when morning peak discharge occurs before afternoon solar export")
 		assert.Equal(t, "Pre-charging for upcoming peak rates.", decision.Action.Description)
@@ -3336,10 +3577,58 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 		decision, _ := finalizeDecisionAndPlan(ctx, reserveChargePath, reserveChargeTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
-		}, nil, nil)
+		}, recentUsageMetrics{})
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDeficitChargeNow, decision.Action.Reason)
 		assert.Equal(t, "Charging battery to target reserve.", decision.Action.Description)
+	})
+
+	t.Run("ReusesPrecomputedRecentUsageMetricsWithoutRecomputing", func(t *testing.T) {
+		t.Parallel()
+
+		reserveTimeline := []planInterval{
+			{
+				startTime:     now,
+				endTime:       now.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.35,
+				minSOC:        20.0,
+				loadKWH:       0.6,
+			},
+		}
+		reservePath := &planPath{
+			actions: []actionCandidate{
+				{
+					batteryMode: types.BatteryModeLoad,
+					solarMode:   types.SolarModeAny,
+					reason:      types.ActionReasonBatteryAtReserve,
+					description: "Battery is at reserve.",
+				},
+			},
+			states: []planState{
+				{time: now, soc: 20.0, energyKWH: 2.7},
+				{time: now.Add(20 * time.Minute), soc: 20.0, energyKWH: 2.7},
+			},
+			metrics: []intervalMetrics{{gridImportKWH: 0.6}},
+		}
+		atReserveStatus := status
+		atReserveStatus.BatterySOC = 20.0
+
+		precomputed := recentUsageMetrics{
+			recentKWH:  6.4,
+			q3KWH:      2.3,
+			isAbnormal: true,
+		}
+		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, atReserveStatus, types.Price{DollarsPerKWH: 0.35}, now, types.Settings{
+			MinBatterySOC:   20,
+			GridExportSolar: true,
+		}, precomputed)
+
+		assert.Equal(t, types.ActionReasonBatteryAtReserve, decision.Action.Reason)
+		assert.InDelta(t, 6.4, decision.Action.RecentHomeUsageKWH, 1e-6)
+		assert.InDelta(t, 2.3, decision.Action.Q3HomeUsageKWH, 1e-6)
+		assert.True(t, decision.Action.RecentHomeUsageAbnormal)
+		assert.Equal(t, "Battery is at reserve. Recent usage was well above normal. Home powered from solar/grid.", decision.Action.Description)
 	})
 }
 
@@ -6163,6 +6452,222 @@ func TestPlanScenarios(t *testing.T) {
 		assert.InDelta(t, 2.0, dec.SimulationParams.BatteryHeaterTriggerTempC, 0.5)
 		require.NotEmpty(t, plan.Periods)
 	})
+
+	t.Run("MiddayNonEVSurgeAboveSolarHoldsOrPrechargesAndUpdatesHitDeficitAt", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewController()
+		ctx := context.Background()
+		now := time.Date(2026, 7, 15, 13, 0, 0, 0, chicagoLoc)
+
+		priceForHour := func(ts time.Time) types.Price {
+			rate := 0.12
+			if ts.Hour() >= 16 && ts.Hour() < 21 {
+				rate = 0.45
+			}
+			return types.Price{
+				TSStart:       ts,
+				TSEnd:         ts.Add(time.Hour),
+				DollarsPerKWH: rate,
+			}
+		}
+		currentPrice := priceForHour(now)
+		var futurePrices []types.Price
+		for h := 1; h <= 24; h++ {
+			futurePrices = append(futurePrices, priceForHour(now.Add(time.Duration(h)*time.Hour)))
+		}
+
+		var history []types.EnergyStats
+		for d := 7; d >= 0; d-- {
+			dayStart := time.Date(2026, 7, 15, 0, 0, 0, 0, chicagoLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := dayStart.Add(time.Duration(h) * time.Hour)
+				if !ts.Before(now) {
+					continue
+				}
+				solarKWH := 0.0
+				if h >= 10 && h < 16 {
+					solarKWH = 2.0
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: "America/Chicago",
+					HomeKWH:      1.5,
+					SolarKWH:     solarKWH,
+				})
+			}
+		}
+
+		settings := types.Settings{
+			MinBatterySOC:       20,
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			Location:            &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+		calmStatus := types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         65.0,
+			HomeKW:             1.5,
+			SolarKW:            2.5,
+		}
+		surgeStatus := calmStatus
+		surgeStatus.HomeKW = 7.5
+
+		decCalm, planCalm, err := c.Plan(ctx, calmStatus, currentPrice, futurePrices, history, nil, settings, nil)
+		require.NoError(t, err)
+		decSurge, planSurge, err := c.Plan(ctx, surgeStatus, currentPrice, futurePrices, history, nil, settings, nil)
+		require.NoError(t, err)
+
+		require.GreaterOrEqual(t, len(planSurge.Periods), 3)
+		assert.Greater(t, planSurge.Periods[0].LoadKWH, planSurge.Periods[0].SolarKWH, "surge plan must reflect net load in step 0 instead of phantom solar charging")
+		assert.Greater(t, planSurge.Periods[1].LoadKWH, planCalm.Periods[1].LoadKWH)
+		assert.Greater(t, planSurge.Periods[2].LoadKWH, planCalm.Periods[2].LoadKWH)
+		assert.Contains(t, []types.BatteryMode{types.BatteryModeStandby, types.BatteryModeChargeAny}, decSurge.Action.BatteryMode,
+			"midday non-EV surge ahead of expensive evening peak must hold Standby or pre-charge rather than draining reserves")
+		if !decCalm.Action.HitDeficitAt.IsZero() && !decSurge.Action.HitDeficitAt.IsZero() {
+			assert.False(t, decSurge.Action.HitDeficitAt.After(decCalm.Action.HitDeficitAt), "surge must not push HitDeficitAt later than calm load")
+		} else {
+			assert.False(t, decSurge.Action.HitDeficitAt.IsZero(), "surge depleting peak margin must populate HitDeficitAt")
+		}
+	})
+
+	t.Run("MultiHourElevatedUsageThermostatPauseProtectsPeakAndPreservesCausalQ3", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewController()
+		ctx := context.Background()
+		// Friday 15:00 local, 1 hour before a 16:00-20:00 peak ($0.48/kWh vs $0.11/kWh off-peak).
+		// Historical Saturdays have a 6.5 kWh afternoon surge, while historical Fridays are calm (1.1 kWh).
+		now := time.Date(2026, 6, 12, 15, 0, 0, 0, chicagoLoc) // Friday
+		priceForHour := func(ts time.Time) types.Price {
+			rate := 0.11
+			if ts.Hour() >= 16 && ts.Hour() < 20 {
+				rate = 0.48
+			}
+			return types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: rate}
+		}
+		currentPrice := priceForHour(now)
+		var futurePrices []types.Price
+		for h := 1; h <= 24; h++ {
+			futurePrices = append(futurePrices, priceForHour(now.Add(time.Duration(h)*time.Hour)))
+		}
+
+		startDay := time.Date(2026, 5, 8, 0, 0, 0, 0, chicagoLoc)
+		var baseHistory []types.EnergyStats
+		for d := 0; d < 35; d++ {
+			dayTime := startDay.AddDate(0, 0, d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, chicagoLoc)
+				if !ts.Before(now.Add(-2 * time.Hour)) {
+					continue
+				}
+				loadKWH := 1.1
+				if (dayTime.Weekday() == time.Saturday || dayTime.Weekday() == time.Sunday) && h >= 12 && h <= 21 {
+					loadKWH = 4.2
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: "America/Chicago",
+					HomeKWH:      loadKWH,
+				})
+			}
+		}
+
+		elevatedHistory := append([]types.EnergyStats(nil), baseHistory...)
+		elevatedHistory = append(elevatedHistory,
+			types.EnergyStats{TSHourStart: now.Add(-2 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 3.6},
+			types.EnergyStats{TSHourStart: now.Add(-1 * time.Hour), TimeLocation: "America/Chicago", HomeKWH: 3.8},
+		)
+
+		// Live HomeKW briefly pauses at 0.5 kW between thermostat cycles.
+		status := types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         54.0,
+			HomeKW:             0.5,
+		}
+		settings := types.Settings{
+			MinBatterySOC:       20,
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			Location:            &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		decElevated, planElevated, err := c.Plan(ctx, status, currentPrice, futurePrices, elevatedHistory, nil, settings, nil)
+		require.NoError(t, err)
+
+		// Had Q3 aliased onto tomorrow (Saturday: 4.2 + 4.2 = 8.4 kWh), 7.4 kWh recent usage would look normal!
+		// With causal Friday Q3 (~2.2 kWh), RecentHomeUsageAbnormal must be true and Periods[1..2] must carry the excess floor.
+		assert.True(t, decElevated.Action.RecentHomeUsageAbnormal)
+		assert.InDelta(t, 7.4, decElevated.Action.RecentHomeUsageKWH, 1e-4)
+		assert.Less(t, decElevated.Action.Q3HomeUsageKWH, 3.0, "Q3 must reflect causal Friday baseline rather than Saturday tomorrow")
+		require.GreaterOrEqual(t, len(planElevated.Periods), 3)
+		assert.Greater(t, planElevated.Periods[1].LoadKWH, planElevated.Periods[0].LoadKWH,
+			"thermostat pause with abnormal recent usage must apply bounded excess floor on step 1 while keeping step 0 at forecast")
+	})
+
+	t.Run("NighttimeEVChargingStandbyLocksStandbyWithoutInflatingNearTermLoad", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewController()
+		ctx := context.Background()
+		now := time.Date(2026, 6, 15, 1, 0, 0, 0, chicagoLoc)
+		priceForHour := func(ts time.Time) types.Price {
+			rate := 0.10
+			if ts.Hour() >= 16 && ts.Hour() < 20 {
+				rate = 0.38
+			}
+			return types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: rate}
+		}
+		currentPrice := priceForHour(now)
+		var futurePrices []types.Price
+		for h := 1; h <= 24; h++ {
+			futurePrices = append(futurePrices, priceForHour(now.Add(time.Duration(h)*time.Hour)))
+		}
+
+		var history []types.EnergyStats
+		for d := 5; d >= 0; d-- {
+			dayStart := time.Date(2026, 6, 15, 0, 0, 0, 0, chicagoLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := dayStart.Add(time.Duration(h) * time.Hour)
+				if !ts.Before(now) {
+					continue
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: "America/Chicago",
+					HomeKWH:      0.9,
+				})
+			}
+		}
+
+		status := types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "America/Chicago",
+			BatteryCapacityKWH: 13.5,
+			BatterySOC:         80.0,
+			HomeKW:             9.6,
+		}
+		settings := types.Settings{
+			MinBatterySOC:       20,
+			GridChargeBatteries: true,
+			EVChargingStandby:   true,
+			Location:            &types.SiteLocation{TimeZone: "America/Chicago"},
+		}
+
+		dec, plan, err := c.Plan(ctx, status, currentPrice, futurePrices, history, nil, settings, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, dec.Action.BatteryMode)
+		assert.Equal(t, types.ActionReasonEVChargingStandby, dec.Action.Reason)
+		require.GreaterOrEqual(t, len(plan.Periods), 3)
+		for i := 0; i < 3; i++ {
+			assert.InDelta(t, 0.9*plan.Periods[i].DurationHours, plan.Periods[i].LoadKWH, 0.05,
+				"EV standby must preserve non-EV historical load forecast at period %d", i)
+		}
+	})
 }
 
 func BenchmarkPlan(b *testing.B) {
@@ -6500,5 +7005,59 @@ func TestInterpolateHorizonLoadKWH(t *testing.T) {
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: -1.0}, 10.0), 1e-9)
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.NaN()}, 10.0), 1e-9)
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.Inf(1)}, 10.0), 1e-9)
+	})
+}
+
+func TestCalculateRecentUsageVsQ3(t *testing.T) {
+	t.Parallel()
+
+	loc, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+	now := time.Date(2026, 6, 12, 20, 25, 0, 0, loc)
+	t2 := time.Date(2026, 6, 12, 18, 0, 0, 0, loc)
+	t1 := time.Date(2026, 6, 12, 19, 0, 0, 0, loc)
+	currHr := time.Date(2026, 6, 12, 20, 0, 0, 0, loc)
+
+	t.Run("UsesSameDayCausalP75WithoutAliasingTomorrow", func(t *testing.T) {
+		t.Parallel()
+
+		history := []types.EnergyStats{
+			{TSHourStart: t2, HomeKWH: 2.2},
+			{TSHourStart: t1, HomeKWH: 2.5},
+			{TSHourStart: currHr, HomeKWH: 0.8}, // below currHr Q3 (1.6), so excluded
+		}
+
+		// Model with tomorrow-only profiles for hours 18 and 19 must not alias onto t2/t1.
+		tomorrowOnlyModel := []TimeProfile{
+			{TSHourStart: currHr, Hour: 20, P75HomeLoadKWH: 1.6},
+			{TSHourStart: t2.Add(24 * time.Hour), Hour: 18, P75HomeLoadKWH: 6.0},
+			{TSHourStart: t1.Add(24 * time.Hour), Hour: 19, P75HomeLoadKWH: 6.0},
+		}
+		recentAliased, q3Aliased, abnAliased := calculateRecentUsageVsQ3(now, history, tomorrowOnlyModel, loc)
+		assert.InDelta(t, 0.0, recentAliased, 1e-6)
+		assert.InDelta(t, 0.0, q3Aliased, 1e-6)
+		assert.False(t, abnAliased)
+
+		// Adding causal same-day profiles for t2 (1.5 kWh) and t1 (1.6 kWh) evaluates 4.7 vs 3.1 (+1.6 >= 1.0 -> abnormal).
+		causalModel := append([]TimeProfile(nil), tomorrowOnlyModel...)
+		causalModel = append(causalModel,
+			TimeProfile{TSHourStart: t2, Hour: 18, P75HomeLoadKWH: 1.5},
+			TimeProfile{TSHourStart: t1, Hour: 19, P75HomeLoadKWH: 1.6},
+		)
+		recentKWH, q3KWH, isAbnormal := calculateRecentUsageVsQ3(now, history, causalModel, loc)
+		assert.InDelta(t, 4.7, recentKWH, 1e-6)
+		assert.InDelta(t, 3.1, q3KWH, 1e-6)
+		assert.True(t, isAbnormal)
+
+		// When in-progress currentHour has already met/exceeded its Q3 (2.1 >= 1.6), include it too.
+		historyWithCurr := []types.EnergyStats{
+			{TSHourStart: t2, HomeKWH: 2.2},
+			{TSHourStart: t1, HomeKWH: 2.5},
+			{TSHourStart: currHr, HomeKWH: 2.1},
+		}
+		recentWithCurr, q3WithCurr, abnWithCurr := calculateRecentUsageVsQ3(now, historyWithCurr, causalModel, loc)
+		assert.InDelta(t, 6.8, recentWithCurr, 1e-6)
+		assert.InDelta(t, 4.7, q3WithCurr, 1e-6)
+		assert.True(t, abnWithCurr)
 	})
 }

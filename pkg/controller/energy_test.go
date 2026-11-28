@@ -5263,3 +5263,166 @@ func TestCalculateSolarTrend(t *testing.T) {
 		assert.Equal(t, 2.0, ratio)
 	})
 }
+
+func TestFindSameDayTimeProfile(t *testing.T) {
+	t.Parallel()
+
+	loc, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+
+	today18 := time.Date(2026, 6, 12, 18, 0, 0, 0, loc)
+	tomorrow18 := today18.Add(24 * time.Hour)
+
+	t.Run("MatchesExactTSHourStartAndRejectsTomorrowAliasing", func(t *testing.T) {
+		t.Parallel()
+
+		model := []TimeProfile{
+			{
+				TSHourStart:    tomorrow18,
+				Hour:           18,
+				AvgHomeLoadKWH: 4.5,
+				P75HomeLoadKWH: 6.2,
+			},
+		}
+
+		_, okToday := findSameDayTimeProfile(model, today18.Add(20*time.Minute))
+		assert.False(t, okToday, "must not alias today's hour 18 onto tomorrow's TimeProfile")
+
+		profTomorrow, okTomorrow := findSameDayTimeProfile(model, tomorrow18.Add(20*time.Minute))
+		require.True(t, okTomorrow)
+		assert.InDelta(t, 6.2, profTomorrow.P75HomeLoadKWH, 1e-6)
+	})
+
+	t.Run("FallsBackToHourWhenAllProfilesLackTimestamps", func(t *testing.T) {
+		t.Parallel()
+
+		syntheticModel := []TimeProfile{
+			{Hour: 18, AvgHomeLoadKWH: 1.5, P75HomeLoadKWH: 2.1},
+		}
+
+		prof, ok := findSameDayTimeProfile(syntheticModel, today18.Add(15*time.Minute))
+		require.True(t, ok)
+		assert.InDelta(t, 2.1, prof.P75HomeLoadKWH, 1e-6)
+
+		_, okMissing := findSameDayTimeProfile(syntheticModel, today18.Add(time.Hour))
+		assert.False(t, okMissing)
+	})
+}
+
+func TestBuildCausalTimeProfilesForHours(t *testing.T) {
+	t.Parallel()
+
+	c := NewController()
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+
+	t.Run("ResolvesTodayP75InsteadOfTomorrowWeekendOutlierWithoutSelfContamination", func(t *testing.T) {
+		t.Parallel()
+
+		// Friday 20:20 local: hours 18 and 19 in currentModel are stamped for Saturday (tomorrow).
+		// Historical Fridays have calm 1.2 kWh evening load while historical Saturdays have a recurring 6.0 kWh surge.
+		now := time.Date(2026, 6, 12, 20, 20, 0, 0, loc) // Friday
+		startDay := time.Date(2026, 5, 8, 0, 0, 0, 0, loc)
+		var history []types.EnergyStats
+		for d := 0; d < 35; d++ {
+			dayTime := startDay.AddDate(0, 0, d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, loc)
+				if !ts.Before(now.Truncate(time.Hour)) {
+					continue
+				}
+				loadKWH := 1.2
+				if (dayTime.Weekday() == time.Saturday || dayTime.Weekday() == time.Sunday) && h >= 12 && h <= 21 {
+					loadKWH = 4.2
+				}
+				// Inject a one-off non-EV surge on today (Friday) at hours 18 and 19.
+				if dayTime.Format("2006-01-02") == "2026-06-12" && (h == 18 || h == 19) {
+					loadKWH = 4.8
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: loc.String(),
+					HomeKWH:      loadKWH,
+				})
+			}
+		}
+
+		settings := types.Settings{
+			Location: &types.SiteLocation{TimeZone: loc.String()},
+		}
+		completedHistory := FilterCompletedHourlyStats(history, now)
+		currentModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, completedHistory, nil, settings)
+
+		t2 := time.Date(2026, 6, 12, 18, 0, 0, 0, loc)
+		t1 := time.Date(2026, 6, 12, 19, 0, 0, 0, loc)
+
+		// Verify currentModel stamps hours 18 and 19 onto Saturday (tomorrow) with high weekend P75.
+		aliased18 := findTimeProfile(currentModel, t2)
+		assert.Equal(t, time.Saturday, aliased18.TSHourStart.In(loc).Weekday())
+		assert.Greater(t, aliased18.P75HomeLoadKWH, 3.5)
+
+		// Causal lookup must resolve Friday (today) with calm ~1.2 kWh P75 and exclude today's 4.8 kWh surge.
+		causalProfiles := c.buildCausalTimeProfilesForHours(ctx, []time.Time{t2, t1}, completedHistory, nil, settings, currentModel)
+		prof18, ok18 := findSameDayTimeProfile(causalProfiles, t2)
+		prof19, ok19 := findSameDayTimeProfile(causalProfiles, t1)
+		require.True(t, ok18)
+		require.True(t, ok19)
+		assert.True(t, prof18.TSHourStart.Equal(t2))
+		assert.True(t, prof19.TSHourStart.Equal(t1))
+		assert.InDelta(t, 1.2, prof18.P75HomeLoadKWH, 0.1)
+		assert.InDelta(t, 1.2, prof19.P75HomeLoadKWH, 0.1)
+	})
+
+	t.Run("EvaluatesCrossMidnightHoursCausallyWithoutSelfContamination", func(t *testing.T) {
+		t.Parallel()
+
+		// Saturday 01:20 local: t2 is Friday 23:00 (yesterday) and t1 is Saturday 00:00 (today).
+		// Prior days have 1.0 kWh overnight load, while Friday 23:00 and Saturday 00:00 surged to 4.6 kWh.
+		now := time.Date(2026, 6, 13, 1, 20, 0, 0, loc) // Saturday
+		startDay := time.Date(2026, 6, 5, 0, 0, 0, 0, loc)
+		var history []types.EnergyStats
+		for d := 0; d < 9; d++ {
+			dayTime := startDay.AddDate(0, 0, d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, loc)
+				if !ts.Before(now.Truncate(time.Hour)) {
+					continue
+				}
+				loadKWH := 1.0
+				if ts.Equal(time.Date(2026, 6, 12, 23, 0, 0, 0, loc)) || ts.Equal(time.Date(2026, 6, 13, 0, 0, 0, 0, loc)) {
+					loadKWH = 4.6
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart:  ts,
+					TimeLocation: loc.String(),
+					HomeKWH:      loadKWH,
+				})
+			}
+		}
+
+		settings := types.Settings{Location: &types.SiteLocation{TimeZone: loc.String()}}
+		completedHistory := FilterCompletedHourlyStats(history, now)
+		currentModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, completedHistory, nil, settings)
+		t2 := time.Date(2026, 6, 12, 23, 0, 0, 0, loc)
+		t1 := time.Date(2026, 6, 13, 0, 0, 0, 0, loc)
+
+		causalProfiles := c.buildCausalTimeProfilesForHours(ctx, []time.Time{t2, t1}, completedHistory, nil, settings, currentModel)
+		prof23, ok23 := findSameDayTimeProfile(causalProfiles, t2)
+		prof00, ok00 := findSameDayTimeProfile(causalProfiles, t1)
+		require.True(t, ok23)
+		require.True(t, ok00)
+		assert.True(t, prof23.TSHourStart.Equal(t2))
+		assert.True(t, prof00.TSHourStart.Equal(t1))
+		assert.InDelta(t, 1.0, prof23.P75HomeLoadKWH, 0.15)
+		assert.InDelta(t, 1.0, prof00.P75HomeLoadKWH, 0.15)
+
+		// First recorded hour ever (no completed history prior to firstHour) must not self-contaminate.
+		firstHour := time.Date(2026, 6, 5, 0, 0, 0, 0, loc)
+		singleHist := []types.EnergyStats{{TSHourStart: firstHour, TimeLocation: loc.String(), HomeKWH: 5.5}}
+		coldModel := []TimeProfile{{TSHourStart: firstHour.Add(time.Hour), Hour: 1, P75HomeLoadKWH: 5.5}}
+		coldProfiles := c.buildCausalTimeProfilesForHours(ctx, []time.Time{firstHour}, singleHist, nil, settings, coldModel)
+		_, okFirst := findSameDayTimeProfile(coldProfiles, firstHour)
+		assert.False(t, okFirst, "must not fabricate a self-contaminated Q3 baseline when no prior history exists before target hour")
+	})
+}

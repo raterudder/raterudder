@@ -3007,6 +3007,66 @@ func findTimeProfileByHour(model []TimeProfile, hour int) TimeProfile {
 	return TimeProfile{Hour: hour}
 }
 
+// findSameDayTimeProfile returns the TimeProfile in model whose TSHourStart matches t truncated
+// to the hour without aliasing onto another calendar day's profile. When all profiles in model
+// have zero TSHourStart (such as synthetic unit-test fixtures keyed only by Hour), it falls back
+// to matching Hour.
+func findSameDayTimeProfile(model []TimeProfile, t time.Time) (TimeProfile, bool) {
+	truncT := t.Truncate(time.Hour)
+	hasTimestamped := false
+	for _, p := range model {
+		if !p.TSHourStart.IsZero() {
+			hasTimestamped = true
+			if p.TSHourStart.Equal(truncT) {
+				return p, true
+			}
+		}
+	}
+	if !hasTimestamped {
+		for _, p := range model {
+			if p.Hour == t.Hour() {
+				return p, true
+			}
+		}
+	}
+	return TimeProfile{}, false
+}
+
+// buildCausalTimeProfilesForHours returns TimeProfiles covering targetHours (such as [t2, t1])
+// using only completed hourly stats strictly prior to each missing target hour so recent load
+// surges neither alias onto tomorrow's profile nor contaminate their own Q3 baselines.
+func (c *Controller) buildCausalTimeProfilesForHours(
+	ctx context.Context,
+	targetHours []time.Time,
+	history []types.EnergyStats,
+	weather []types.Weather,
+	settings types.Settings,
+	currentModel []TimeProfile,
+) []TimeProfile {
+	var missing []time.Time
+	for _, th := range targetHours {
+		if _, ok := findSameDayTimeProfile(currentModel, th); !ok {
+			missing = append(missing, th)
+		}
+	}
+	if len(missing) == 0 {
+		return currentModel
+	}
+	combined := make([]TimeProfile, 0, len(currentModel)+len(missing))
+	combined = append(combined, currentModel...)
+	for _, th := range missing {
+		prior := FilterCompletedHourlyStats(history, th)
+		if len(prior) == 0 {
+			continue
+		}
+		causalModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, th, prior, weather, settings)
+		if prof, ok := findSameDayTimeProfile(causalModel, th); ok {
+			combined = append(combined, prof)
+		}
+	}
+	return combined
+}
+
 func (c *Controller) calculateSolarTrend(ctx context.Context, now time.Time, history []types.EnergyStats, model []TimeProfile, settings types.Settings) float64 {
 	if len(history) < 2 {
 		return 1.0
