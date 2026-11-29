@@ -62,7 +62,7 @@
 - **Controller Historical Replays**: Run recorded plan and energy model replay datasets separately without `-race`:
   `go test ./pkg/controller -run '^Test(Plan|Energy)History$'`
 - **Live External API Tests (Opt-In)**: Live weather and utility provider subtests are skipped by default and under `-short`. Opt in explicitly when verifying upstream APIs:
-  `RATERUDDER_LIVE_API_TESTS=1 go test ./pkg/weather ./pkg/utility -run '^Test(OpenMeteoService|OctopusUtility|ComEd|Ameren)$/^Integration_Real'`
+  `RATERUDDER_LIVE_API_TESTS=1 go test -race -count=1 ./pkg/weather ./pkg/utility -run '^Test(OpenMeteoService|OctopusUtility|ComEd|Ameren|BaseEversourceVPP)$/^Integration_Real'`
 - **Run Single Tests**: Run a single test at a time using regex:
   `go test ./pkg/server -run "^TestFunctionName$"`
   (Do not pass `-name`; `go test` uses `-run`).
@@ -100,11 +100,12 @@
 - **Install Pre-Commit Hook**: Configure Git to run the versioned pre-commit secret and PII check (`gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --no-banner --log-level warn --verbose`):
   `./scripts/setup-hooks.sh`
 - **Local Gitleaks Scans**:
-  - Scan full git commit history of current HEAD (matches CI `secret-scan` job):
-    `gitleaks git --log-opts="HEAD" --config .gitleaks.toml --redact`
-  - Scan working tree files (including untracked files not ignored by `.gitignore`):
+  - Scan branch commits ahead of `origin/main` or the latest commit (matches CI `secret-scan` job):
+    `gitleaks git --log-opts="--no-merges origin/main..HEAD" --config .gitleaks.toml --redact`
+    `gitleaks git --log-opts="-1 HEAD" --config .gitleaks.toml --redact`
+  - Scan working tree files (including untracked files not ignored by `.gitignore`; also run unconditionally by CI):
     `gitleaks dir --config .gitleaks.toml --redact`
-  - Scan staged changes manually before committing:
+  - Scan staged changes manually before committing (matches `.githooks/pre-commit`):
     `gitleaks git --pre-commit --staged --config .gitleaks.toml --redact`
 
 ### Frontend Tests

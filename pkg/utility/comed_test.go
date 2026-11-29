@@ -697,7 +697,7 @@ func TestComEd(t *testing.T) {
 		futureEpt := now.Add(24 * time.Hour).Format("2006-01-02T15:04:05")
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte(fmt.Sprintf(`[{"datetime_beginning_ept":"%s","total_lmp_da":10.0}]`, futureEpt)))
+			_, _ = fmt.Fprintf(w, `[{"datetime_beginning_ept":"%s","total_lmp_da":10.0}]`, futureEpt)
 		}))
 		defer ts.Close()
 

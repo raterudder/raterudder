@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -2094,7 +2095,7 @@ describe('Dashboard', () => {
         expect(screen.getByRole('heading', { name: 'Self-Powered' })).toBeInTheDocument();
     });
 
-    it('queries day boundaries using the site timezone from settings.location.timeZone', async () => {
+    it('queries day boundaries using the site timezone from settings.essTimeZone', async () => {
         window.history.replaceState({}, '', '/?date=2026-11-09');
         mockActionsAndSavings([]);
 
@@ -2104,12 +2105,12 @@ describe('Dashboard', () => {
                 settings={{
                     minBatterySOC: 10,
                     ess: 'franklinwh',
+                    essTimeZone: 'America/Los_Angeles',
                     hasCredentials: { franklinwh: true },
                     utilityProvider: 'pge',
                     location: {
                         postalCode: '94103',
                         countryCode: 'US',
-                        timeZone: 'America/Los_Angeles',
                     },
                 } as any}
             />

@@ -10,17 +10,17 @@ description: >-
 Use this runbook when the user asks to investigate a specific site issue (e.g., "battery didn't charge overnight", "why did battery export", "check site <siteID>").
 
 ## Quick Diagnostic Tool
-Run the inspection tool to dump current settings and recent action history in the site's local timezone:
+Run the inspection tool to dump current settings (migrated in-memory to the latest schema), evaluated feature flags, latest learned `SimulationParams`, and recent action history in the site's local timezone:
 ```bash
 go run ./cmd/inspectsite --site=<siteID> --days=3
 ```
-You can also specify explicit date bounds:
+You can also specify explicit date bounds or inspect the latest stored plan:
 ```bash
-go run ./cmd/inspectsite --site=<siteID> --start=2026-10-04 --end=2026-10-07
+go run ./cmd/inspectsite --site=<siteID> --start=2026-10-04 --end=2026-10-07 --show-plan
 ```
 
 ## Replaying & Simulating `controller.Plan`
-Use `cmd/replayplan` to inspect the full 24-hour `Plan` horizon recorded at a specific poll, verify how code changes in `pkg/controller/plan.go` affect historical decisions, or test "what-if" setting overrides:
+Use `cmd/replayplan` to inspect the full 24-hour `Plan` horizon recorded at a specific poll, verify how code changes in `pkg/controller/plan.go` affect historical decisions, or test "what-if" setting/feature-flag overrides:
 
 ```bash
 # Replay all polls on a specific local date and print full horizon schedules at selected times
@@ -38,10 +38,11 @@ go run ./cmd/replayplan --site=<siteID> --date=2026-10-19 \
 ```
 
 Useful flags:
-* `--detail-at=HH:MM,HH:MM` (or `all`): Dump the step-by-step `plan.Periods` table for matching local poll times.
+* `--detail-at=HH:MM,HH:MM` (or `all`): Dump `SimulationParams` and the step-by-step `plan.Periods` table for matching local poll times.
 * `--show-recorded-plan`: Print the `action.Plan` stored in Firestore alongside the newly simulated plan.
 * `--chain-actions=false`: Feed the historically recorded previous action as `lastAction` instead of chaining the simulated action across polls.
-* Setting override flags: `--min-soc`, `--period-min-soc`, `--export-margin`, `--arbitrage-diff`, `--grid-charge`, `--grid-export-batteries`, `--grid-export-solar`.
+* `--features-env=<env>` / `--feat="flagA=true,flagB=false"`: Load feature flags from a specific `features/{env}` doc or override individual flags in memory.
+* Setting override flags: `--min-soc`, `--period-min-soc`, `--export-margin`, `--arbitrage-diff`, `--grid-charge`, `--grid-export-batteries`, `--grid-export-solar`, `--optimization-profile`, `--ev-standby`, `--manage-tou`, `--home-load-strategy`.
 
 ## Key Investigation Steps
 

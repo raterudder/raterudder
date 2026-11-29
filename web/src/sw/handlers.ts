@@ -23,7 +23,7 @@ export function parsePushPayload(data: PushMessageData | null | undefined): {
   let payload: PushPayload = {};
   if (data) {
     try {
-      payload = data.json();
+      payload = data.json() as PushPayload;
     } catch {
       payload = { title: 'RateRudder Notification', body: data.text() };
     }

@@ -3,7 +3,6 @@ package weather
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -113,63 +112,6 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 		}
 	})
 
-	t.Run("TimezoneTransportErrorRedactsAPIKey", func(t *testing.T) {
-		geoTS := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			resp := googleGeocodingResponse{
-				Results: []googleGeocodingResult{
-					{
-						Location: googleGeocodingLocation{Latitude: 41.8818, Longitude: -87.6231},
-					},
-				},
-			}
-			_ = json.NewEncoder(rw).Encode(resp)
-		}))
-		defer geoTS.Close()
-
-		closedTZ := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {}))
-		closedTZURL := closedTZ.URL
-		closedTZ.Close()
-
-		geoURL, err := url.Parse(geoTS.URL + "/geocode")
-		require.NoError(t, err)
-		tzURL, err := url.Parse(closedTZURL + "/timezone")
-		require.NoError(t, err)
-
-		const apiKey = "FAKE_GMAPS_KEY_MARKER_9911"
-		w := &GoogleGeocodingWrapper{
-			APIKey:       apiKey,
-			GeocodingURL: geoURL,
-			TimezoneURL:  tzURL,
-			HTTPClient:   geoTS.Client(),
-		}
-
-		_, err = w.Location(context.Background(), "US", "60601")
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), apiKey)
-		assert.NotContains(t, fmt.Sprintf("%v", llog.ErrKV(err)), apiKey)
-		assert.Contains(t, err.Error(), "key=REDACTED")
-
-		var netErr net.Error
-		assert.ErrorAs(t, err, &netErr)
-
-		// Also verify deadline exceeded unwrapping on timezone timeout
-		slowTZ := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
-		}))
-		defer slowTZ.Close()
-
-		slowTZURL, err := url.Parse(slowTZ.URL + "/timezone")
-		require.NoError(t, err)
-		w.TimezoneURL = slowTZURL
-
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-		defer cancel()
-		_, err = w.Location(ctx, "US", "60601")
-		require.Error(t, err)
-		assert.NotContains(t, err.Error(), apiKey)
-		assert.True(t, errors.Is(err, context.DeadlineExceeded))
-	})
-
 	t.Run("GeocodingAPIError", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusInternalServerError)
@@ -194,7 +136,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 			resp := googleGeocodingResponse{
 				Results: nil,
 			}
-			json.NewEncoder(rw).Encode(resp)
+			_ = json.NewEncoder(rw).Encode(resp)
 		}))
 		defer ts.Close()
 
@@ -214,7 +156,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 	t.Run("GeocodingStatusNotOK", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusBadRequest)
-			rw.Write([]byte(`{
+			_, _ = rw.Write([]byte(`{
 				"error": {
 					"code": 400,
 					"message": "API key not valid. Please pass a valid API key.",
@@ -235,88 +177,6 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 
 		_, err = w.Location(context.Background(), "US", "90210")
 		assert.ErrorContains(t, err, "google geocoding api returned error: API key not valid. Please pass a valid API key. (INVALID_ARGUMENT)")
-	})
-
-	t.Run("TimezoneAPIError", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/geocode" {
-				// return v4 response
-				resp := googleGeocodingResponse{
-					Results: []googleGeocodingResult{
-						{
-							Location: struct {
-								Latitude  float64 `json:"latitude"`
-								Longitude float64 `json:"longitude"`
-							}{Latitude: 34.0736, Longitude: -118.4004},
-						},
-					},
-				}
-				json.NewEncoder(rw).Encode(resp)
-				return
-			}
-			if r.URL.Path == "/timezone" {
-				rw.WriteHeader(http.StatusInternalServerError)
-				return
-			}
-		}))
-		defer ts.Close()
-
-		geoURL, err := url.Parse(ts.URL + "/geocode")
-		require.NoError(t, err)
-		tzURL, err := url.Parse(ts.URL + "/timezone")
-		require.NoError(t, err)
-
-		w := &GoogleGeocodingWrapper{
-			APIKey:       "dummy",
-			GeocodingURL: geoURL,
-			TimezoneURL:  tzURL,
-			HTTPClient:   ts.Client(),
-		}
-
-		_, err = w.Location(context.Background(), "US", "90210")
-		assert.ErrorContains(t, err, "timezone api returned status 500")
-	})
-
-	t.Run("TimezoneStatusNotOK", func(t *testing.T) {
-		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/geocode" {
-				resp := googleGeocodingResponse{
-					Results: []googleGeocodingResult{
-						{
-							Location: struct {
-								Latitude  float64 `json:"latitude"`
-								Longitude float64 `json:"longitude"`
-							}{Latitude: 34.0736, Longitude: -118.4004},
-						},
-					},
-				}
-				json.NewEncoder(rw).Encode(resp)
-				return
-			}
-			if r.URL.Path == "/timezone" {
-				resp := googleTimezoneResponse{
-					Status: "OVER_QUERY_LIMIT",
-				}
-				json.NewEncoder(rw).Encode(resp)
-				return
-			}
-		}))
-		defer ts.Close()
-
-		geoURL, err := url.Parse(ts.URL + "/geocode")
-		require.NoError(t, err)
-		tzURL, err := url.Parse(ts.URL + "/timezone")
-		require.NoError(t, err)
-
-		w := &GoogleGeocodingWrapper{
-			APIKey:       "dummy",
-			GeocodingURL: geoURL,
-			TimezoneURL:  tzURL,
-			HTTPClient:   ts.Client(),
-		}
-
-		_, err = w.Location(context.Background(), "US", "90210")
-		assert.ErrorContains(t, err, "google timezone api returned status OVER_QUERY_LIMIT")
 	})
 
 	t.Run("Success", func(t *testing.T) {
@@ -341,20 +201,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 						},
 					},
 				}
-				json.NewEncoder(rw).Encode(resp)
-				return
-			}
-			if r.URL.Path == "/timezone" {
-				// Assert query params
-				assert.Equal(t, "34.073600,-118.400400", r.URL.Query().Get("location"))
-				assert.Equal(t, "dummy_key", r.URL.Query().Get("key"))
-				assert.NotEmpty(t, r.URL.Query().Get("timestamp"))
-
-				resp := googleTimezoneResponse{
-					Status:     "OK",
-					TimeZoneID: "America/Los_Angeles",
-				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 		}))
@@ -362,13 +209,10 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 
 		geoURL, err := url.Parse(ts.URL + "/geocode")
 		require.NoError(t, err)
-		tzURL, err := url.Parse(ts.URL + "/timezone")
-		require.NoError(t, err)
 
 		w := &GoogleGeocodingWrapper{
 			APIKey:       "dummy_key",
 			GeocodingURL: geoURL,
-			TimezoneURL:  tzURL,
 			HTTPClient:   ts.Client(),
 		}
 
@@ -380,7 +224,6 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 		assert.Equal(t, 34.0736, loc.Latitude)
 		assert.Equal(t, -118.4004, loc.Longitude)
 		assert.Equal(t, "Beverly Hills", loc.City)
-		assert.Equal(t, "America/Los_Angeles", loc.TimeZone)
 		assert.Equal(t, float64(0), loc.Elevation)
 	})
 
@@ -399,25 +242,15 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 				})
 				return
 			}
-			if r.URL.Path == "/timezone" {
-				_ = json.NewEncoder(rw).Encode(googleTimezoneResponse{
-					Status:     "OK",
-					TimeZoneID: "Europe/London",
-				})
-				return
-			}
 		}))
 		defer ts.Close()
 
 		geoURL, err := url.Parse(ts.URL + "/geocode")
 		require.NoError(t, err)
-		tzURL, err := url.Parse(ts.URL + "/timezone")
-		require.NoError(t, err)
 
 		w := &GoogleGeocodingWrapper{
 			APIKey:       "FAKE_GMAPS_KEY",
 			GeocodingURL: geoURL,
-			TimezoneURL:  tzURL,
 			HTTPClient:   ts.Client(),
 		}
 
@@ -425,7 +258,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "SW1A 1AA", loc.PostalCode)
 		assert.Equal(t, "GB", loc.CountryCode)
-		assert.Equal(t, "Europe/London", loc.TimeZone)
+		assert.Equal(t, "London", loc.City)
 	})
 
 	t.Run("ForecastForwarding", func(t *testing.T) {

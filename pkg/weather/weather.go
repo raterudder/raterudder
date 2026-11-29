@@ -240,8 +240,7 @@ func Configured() Service {
 	forecastBaseURL := lflag.String("open-meteo-forecast-url", "https://api.open-meteo.com/v1/forecast", "Open-Meteo forecast API URL")
 	openMeteoAPIKey := lflag.String("open-meteo-api-key", "", "Open-Meteo API key")
 	googleGeocodingV4BaseURL := lflag.String("google-geocoding-url", "https://geocode.googleapis.com/v4/geocode/address", "Google Geocoding v4 API URL")
-	googleTimezoneURL := lflag.String("google-timezone-url", "https://maps.googleapis.com/maps/api/timezone/json", "Google Timezone API URL")
-	googleMapsAPIKey := lflag.String("google-maps-api-key", "", "Google API key for Geocoding and Time Zone APIs")
+	googleMapsAPIKey := lflag.String("google-maps-api-key", "", "Google API key for Geocoding API")
 
 	om := &OpenMeteo{
 		HTTPClient: common.HTTPClient(10 * time.Second),
@@ -279,19 +278,10 @@ func Configured() Service {
 				)
 				os.Exit(1)
 			}
-			tzURL, err := url.Parse(*googleTimezoneURL)
-			if err != nil {
-				log.Ctx(context.Background()).Error("failed to parse google-timezone-url",
-					slog.String("url", *googleTimezoneURL),
-					slog.Any("error", err),
-				)
-				os.Exit(1)
-			}
 			s.Service = &GoogleGeocodingWrapper{
 				OpenMeteo:    om,
 				APIKey:       *googleMapsAPIKey,
 				GeocodingURL: geoURL,
-				TimezoneURL:  tzURL,
 				HTTPClient:   common.HTTPClient(10 * time.Second),
 			}
 		} else {

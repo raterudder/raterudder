@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var openMeteoRetrySleep = time.Sleep
 
 func isTransientOpenMeteoErr(err error) bool {
 	if err == nil {
@@ -35,7 +39,7 @@ func isTransientOpenMeteoErr(err error) bool {
 	return strings.Contains(msg, "returned status 429") || strings.Contains(msg, "returned status 5")
 }
 
-func retryOpenMeteoIntegration[T any](t *testing.T, fn func() (T, error)) (T, error) {
+func retryOpenMeteoIntegration[T any](t testing.TB, fn func() (T, error)) (T, error) {
 	t.Helper()
 	const maxAttempts = 5
 	backoff := time.Second
@@ -53,12 +57,174 @@ func retryOpenMeteoIntegration[T any](t *testing.T, fn func() (T, error)) (T, er
 		}
 		t.Logf("open-meteo integration attempt %d/%d failed with transient error: %v", attempt+1, maxAttempts, err)
 		if attempt < maxAttempts-1 {
-			time.Sleep(backoff)
+			openMeteoRetrySleep(backoff)
 			backoff *= 2
 		}
 	}
-	t.Skipf("open-meteo API transiently unavailable after %d attempts: %v", maxAttempts, lastErr)
+	t.Fatalf("open-meteo API unavailable after %d attempts: %v", maxAttempts, lastErr)
 	return zero, lastErr
+}
+
+type recordingOpenMeteoTB struct {
+	testing.TB
+	logs   []string
+	skips  []string
+	fatals []string
+}
+
+func (r *recordingOpenMeteoTB) Helper() {}
+
+func (r *recordingOpenMeteoTB) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingOpenMeteoTB) Skipf(format string, args ...any) {
+	r.skips = append(r.skips, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingOpenMeteoTB) Fatalf(format string, args ...any) {
+	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func TestRetryOpenMeteoIntegration(t *testing.T) {
+	runExpectingFatal := func(t *testing.T, fn func() (types.SiteLocation, error)) (*recordingOpenMeteoTB, []time.Duration) {
+		t.Helper()
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		rec := &recordingOpenMeteoTB{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = retryOpenMeteoIntegration(rec, fn)
+		}()
+		<-done
+		return rec, sleeps
+	}
+
+	t.Run("HTTP 429 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 429")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 429")
+		}
+	})
+
+	t.Run("HTTP 502 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("geocoding api returned status 502")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 502")
+		}
+	})
+
+	t.Run("HTTP 503 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 503")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 503")
+		}
+	})
+
+	t.Run("Connection error fails after 5 attempts", func(t *testing.T) {
+		closedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedURL := closedTS.URL
+		closedClient := closedTS.Client()
+		closedTS.Close()
+
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			_, err := closedClient.Get(closedURL)
+			return types.SiteLocation{}, err
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+		}
+	})
+
+	t.Run("Transient error recovers before max attempts", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingOpenMeteoTB{}
+		loc, err := retryOpenMeteoIntegration(rec, func() (types.SiteLocation, error) {
+			attempts++
+			if attempts < 3 {
+				return types.SiteLocation{}, fmt.Errorf("weather api returned status 502")
+			}
+			return types.SiteLocation{City: "Beverly Hills"}, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, sleeps)
+		assert.Equal(t, "Beverly Hills", loc.City)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
+
+	t.Run("Non-transient error returns immediately without retry", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingOpenMeteoTB{}
+		_, err := retryOpenMeteoIntegration(rec, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 400")
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "returned status 400")
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, sleeps)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
 }
 
 func TestOpenMeteoService(t *testing.T) {
@@ -112,7 +278,6 @@ func TestOpenMeteoService(t *testing.T) {
 						Latitude    float64 `json:"latitude"`
 						Longitude   float64 `json:"longitude"`
 						CountryCode string  `json:"country_code"`
-						Timezone    string  `json:"timezone"`
 						Elevation   float64 `json:"elevation"`
 						Population  int     `json:"population"`
 					}{
@@ -126,7 +291,6 @@ func TestOpenMeteoService(t *testing.T) {
 							CountryCode: "US",
 							Latitude:    34.0736,
 							Longitude:   -118.4004,
-							Timezone:    "America/Los_Angeles",
 							Elevation:   79,
 							Population:  34000,
 						},
@@ -139,7 +303,6 @@ func TestOpenMeteoService(t *testing.T) {
 					Latitude:    34.0736,
 					Longitude:   -118.4004,
 					City:        "Beverly Hills",
-					TimeZone:    "America/Los_Angeles",
 					Elevation:   79,
 				},
 			},
@@ -156,9 +319,9 @@ func TestOpenMeteoService(t *testing.T) {
 
 						w.WriteHeader(tc.mockStatus)
 						if s, ok := tc.mockBody.(string); ok {
-							w.Write([]byte(s))
+							_, _ = w.Write([]byte(s))
 						} else {
-							json.NewEncoder(w).Encode(tc.mockBody)
+							_ = json.NewEncoder(w).Encode(tc.mockBody)
 						}
 					}))
 					defer ts.Close()
@@ -189,10 +352,10 @@ func TestOpenMeteoService(t *testing.T) {
 		startDay := targetDay.AddDate(0, 0, -1)
 		endDay := targetDay.AddDate(0, 0, 1)
 
-		t.Run("invalid timezone", func(t *testing.T) {
+		t.Run("missing coordinates", func(t *testing.T) {
 			s := &OpenMeteo{}
-			_, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "Invalid/Zone"}, startDay, endDay)
-			assert.Error(t, err)
+			_, err := s.Forecast(context.Background(), types.SiteLocation{}, startDay, endDay)
+			assert.ErrorContains(t, err, "latitude and longitude are required")
 		})
 
 		t.Run("api error", func(t *testing.T) {
@@ -204,7 +367,7 @@ func TestOpenMeteoService(t *testing.T) {
 			forecastURL, parseErr := url.Parse(ts.URL + "/v1/forecast")
 			require.NoError(t, parseErr)
 			s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: ts.Client()}
-			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			assert.Error(t, err)
 		})
 
@@ -250,14 +413,14 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Empty(t, query.Get("azimuth"))
 				assert.Equal(t, "ncep_nbm_conus,ecmwf_ifs025,icon_seamless", query.Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
 			forecastURL, parseErr := url.Parse(ts.URL + "/v1/forecast")
 			require.NoError(t, parseErr)
 			s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: ts.Client()}
-			res, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			res, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 
 			require.NoError(t, err)
 			assert.Len(t, res, 3)
@@ -326,7 +489,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "ncep_nbm_conus,ecmwf_ifs025,icon_seamless", r.URL.Query().Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -337,7 +500,6 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "US",
 				Latitude:    35.26,
 				Longitude:   -81.18,
-				TimeZone:    timezone,
 			}, startDay, targetDay)
 
 			require.NoError(t, err)
@@ -419,7 +581,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "best_match,ecmwf_ifs025,icon_seamless", r.URL.Query().Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -430,7 +592,6 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "AU",
 				Latitude:    -27.47,
 				Longitude:   153.02,
-				TimeZone:    nyTZ,
 			}, oct31, nov1)
 
 			require.NoError(t, err)
@@ -495,7 +656,7 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Equal(t, "2026-06-02", query.Get("end_date"))
 				assert.Equal(t, laTZ, query.Get("timezone"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -505,8 +666,7 @@ func TestOpenMeteoService(t *testing.T) {
 			res, err := s.Forecast(context.Background(), types.SiteLocation{
 				Latitude:  34.0,
 				Longitude: -118.0,
-				TimeZone:  laTZ,
-			}, startUTC, endUTC)
+			}, startUTC.In(laLoc), endUTC)
 
 			require.NoError(t, err)
 			if assert.Len(t, res, 2) {
@@ -565,7 +725,7 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Equal(t, "2026-06-03", query.Get("end_date"))
 				assert.Equal(t, brisTZ, query.Get("timezone"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -576,8 +736,7 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "AU",
 				Latitude:    -27.47,
 				Longitude:   153.02,
-				TimeZone:    brisTZ,
-			}, startUTC, endUTC)
+			}, startUTC.In(brisLoc), endUTC)
 
 			require.NoError(t, err)
 			if assert.Len(t, res, 1) {
@@ -594,13 +753,12 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, apiKey, r.URL.Query().Get("apikey"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(geocodingResponse{
+				_ = json.NewEncoder(w).Encode(geocodingResponse{
 					Results: []struct {
 						Name        string  `json:"name"`
 						Latitude    float64 `json:"latitude"`
 						Longitude   float64 `json:"longitude"`
 						CountryCode string  `json:"country_code"`
-						Timezone    string  `json:"timezone"`
 						Elevation   float64 `json:"elevation"`
 						Population  int     `json:"population"`
 					}{
@@ -609,7 +767,6 @@ func TestOpenMeteoService(t *testing.T) {
 							CountryCode: "US",
 							Latitude:    34.0736,
 							Longitude:   -118.4004,
-							Timezone:    "America/Los_Angeles",
 							Elevation:   79,
 							Population:  34000,
 						},
@@ -635,7 +792,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, apiKey, r.URL.Query().Get("apikey"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(weatherForecastResponse{})
+				_ = json.NewEncoder(w).Encode(weatherForecastResponse{})
 			}))
 			defer ts.Close()
 
@@ -655,7 +812,7 @@ func TestOpenMeteoService(t *testing.T) {
 			startDay := targetDay.AddDate(0, 0, -1)
 			endDay := targetDay.AddDate(0, 0, 1)
 
-			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			require.NoError(t, err)
 		})
 
@@ -712,7 +869,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
 
-			_, err = s.Forecast(ctx, types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(ctx, types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), secretKey)
 			assert.Contains(t, err.Error(), "apikey=REDACTED")
@@ -745,7 +902,6 @@ func TestOpenMeteoService(t *testing.T) {
 		assert.Equal(t, "90210", loc.PostalCode)
 		assert.InDelta(t, 34.07, loc.Latitude, 0.1)
 		assert.InDelta(t, -118.40, loc.Longitude, 0.1)
-		assert.Equal(t, "America/Los_Angeles", loc.TimeZone)
 	})
 
 	t.Run("Integration_RealAPI_FetchWeatherForecast", func(t *testing.T) {
@@ -770,7 +926,7 @@ func TestOpenMeteoService(t *testing.T) {
 		}
 
 		weathers, err := retryOpenMeteoIntegration(t, func() ([]types.Weather, error) {
-			return s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.07, Longitude: -118.40, TimeZone: "America/Los_Angeles"}, startDay, endDay)
+			return s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.07, Longitude: -118.40}, startDay, endDay)
 		})
 
 		require.NoError(t, err)
@@ -780,6 +936,76 @@ func TestOpenMeteoService(t *testing.T) {
 			assert.Len(t, weathers[0].ModelForecasts["ncep_nbm_conus"], len(weathers[0].ForecastHours))
 			assert.Len(t, weathers[0].ModelForecasts["ecmwf_ifs025"], len(weathers[0].ForecastHours))
 			assert.Len(t, weathers[0].ModelForecasts["icon_seamless"], len(weathers[0].ForecastHours))
+		}
+	})
+
+	t.Run("Forecast_CloudLayersMultiModelAndNullBoundary", func(t *testing.T) {
+		var capturedHourly string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			capturedHourly = r.URL.Query().Get("hourly")
+			w.Header().Set("Content-Type", "application/json")
+			// Two models: ncep_nbm_conus has valid low/mid/high at hour 0 and null at hour 1 (boundary fallback test);
+			// ecmwf_ifs025 has valid values at both hours.
+			_, _ = w.Write([]byte(`{
+				"utc_offset_seconds": 0,
+				"daily": {
+					"time": ["2026-08-15"],
+					"sunrise": ["2026-08-15T06:00"],
+					"sunset": ["2026-08-15T20:00"]
+				},
+				"hourly": {
+					"time": ["2026-08-15T12:00", "2026-08-15T13:00"],
+					"shortwave_radiation_ncep_nbm_conus": [500, 600],
+					"diffuse_radiation_ncep_nbm_conus": [200, 220],
+					"direct_normal_irradiance_ncep_nbm_conus": [400, 450],
+					"temperature_2m_ncep_nbm_conus": [24, 26],
+					"snowfall_ncep_nbm_conus": [0, 0],
+					"snow_depth_ncep_nbm_conus": [0, 0],
+					"cloud_cover_ncep_nbm_conus": [80, 60],
+					"cloud_cover_low_ncep_nbm_conus": [80, null],
+					"cloud_cover_mid_ncep_nbm_conus": [20, 40],
+					"cloud_cover_high_ncep_nbm_conus": [10, 30],
+					"shortwave_radiation_ecmwf_ifs025": [480, 580],
+					"diffuse_radiation_ecmwf_ifs025": [180, 200],
+					"direct_normal_irradiance_ecmwf_ifs025": [380, 420],
+					"temperature_2m_ecmwf_ifs025": [22, 24],
+					"snowfall_ecmwf_ifs025": [0, 0],
+					"snow_depth_ecmwf_ifs025": [0, 0],
+					"cloud_cover_ecmwf_ifs025": [60, 40],
+					"cloud_cover_low_ecmwf_ifs025": [40, 20],
+					"cloud_cover_mid_ecmwf_ifs025": [40, 60],
+					"cloud_cover_high_ecmwf_ifs025": [30, 50]
+				}
+			}`))
+		}))
+		defer server.Close()
+
+		forecastURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+		s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: server.Client()}
+
+		start := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
+		weathers, err := s.Forecast(context.Background(), types.SiteLocation{CountryCode: "US", Latitude: 41.88, Longitude: -87.63}, start, start.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		assert.Contains(t, capturedHourly, "cloud_cover_low")
+		assert.Contains(t, capturedHourly, "cloud_cover_mid")
+		assert.Contains(t, capturedHourly, "cloud_cover_high")
+		require.Len(t, weathers, 1)
+		require.Len(t, weathers[0].ForecastHours, 2)
+
+		// Hour 0 (12:00):
+		// ncep_nbm_conus low = 80 (i=80, i+1=null -> falls back to 80 instead of NaN!), ecmwf low = avg(40,20)=30 -> mean = 55
+		// ncep mid = avg(20,40)=30, ecmwf mid = avg(40,60)=50 -> mean = 40
+		// ncep high = avg(10,30)=20, ecmwf high = avg(30,50)=40 -> mean = 30
+		h0 := weathers[0].ForecastHours[0]
+		assert.InDelta(t, 55.0, h0.CloudCoverLowPercent, 1e-6)
+		assert.InDelta(t, 40.0, h0.CloudCoverMidPercent, 1e-6)
+		assert.InDelta(t, 30.0, h0.CloudCoverHighPercent, 1e-6)
+		if assert.Len(t, weathers[0].ModelForecasts["ncep_nbm_conus"], 2) {
+			assert.InDelta(t, 80.0, weathers[0].ModelForecasts["ncep_nbm_conus"][0].CloudCoverLowPercent, 1e-6)
+		}
+		if assert.Len(t, weathers[0].ModelForecasts["ecmwf_ifs025"], 2) {
+			assert.InDelta(t, 30.0, weathers[0].ModelForecasts["ecmwf_ifs025"][0].CloudCoverLowPercent, 1e-6)
 		}
 	})
 }
@@ -814,6 +1040,45 @@ func TestParseModelHourlySeries(t *testing.T) {
 		assert.Len(t, ms.snowfall, 2)
 		assert.Len(t, ms.snowDepth, 2)
 		assert.Len(t, ms.cloudCover, 2)
+	})
+
+	t.Run("valid with cloud layers", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_low"+suffix] = json.RawMessage(`[80.0, 60.0]`)
+		m["cloud_cover_mid"+suffix] = json.RawMessage(`[20.0, 30.0]`)
+		m["cloud_cover_high"+suffix] = json.RawMessage(`[10.0, 90.0]`)
+		ms, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		require.NoError(t, err)
+		if assert.Len(t, ms.cloudCoverLow, 2) {
+			assert.InDelta(t, 80.0, float64(ms.cloudCoverLow[0]), 1e-6)
+		}
+		if assert.Len(t, ms.cloudCoverMid, 2) {
+			assert.InDelta(t, 30.0, float64(ms.cloudCoverMid[1]), 1e-6)
+		}
+		if assert.Len(t, ms.cloudCoverHigh, 2) {
+			assert.InDelta(t, 90.0, float64(ms.cloudCoverHigh[1]), 1e-6)
+		}
+	})
+
+	t.Run("cloud_cover_low length mismatch", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_low"+suffix] = json.RawMessage(`[80.0]`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "hourly data mismatch: 2 times, 1 cloud cover low")
+	})
+
+	t.Run("cloud_cover_mid length mismatch", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_mid"+suffix] = json.RawMessage(`[20.0]`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "hourly data mismatch: 2 times, 1 cloud cover mid")
+	})
+
+	t.Run("cloud_cover_high decode error", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_high"+suffix] = json.RawMessage(`"bad"`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "failed to decode cloud_cover_high"+suffix)
 	})
 
 	t.Run("decode shortwave_radiation error", func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
@@ -159,23 +160,22 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	siteLoc := settings.TimeLocation()
 	latestAction, err := s.storage.GetLatestAction(ctx, siteID)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get latest action", slog.Any("error", err))
 	} else if latestAction != nil {
-		if latestAction.SystemStatus.TimeLocation != "" {
-			if loc, err := time.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
-				latestAction.Timestamp = latestAction.Timestamp.In(loc)
-				latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
-				latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
-			}
+		loc := siteLoc
+		if settings.ESSTimeZone == "" && latestAction.SystemStatus.TimeLocation != "" {
+			loc = common.LoadLocationOr(latestAction.SystemStatus.TimeLocation, siteLoc)
 		}
+		latestAction.Timestamp = latestAction.Timestamp.In(loc)
+		latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
+		latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
+		siteLoc = loc
 	}
 
-	now := s.now()
-	if latestAction != nil && !latestAction.Timestamp.IsZero() && latestAction.Timestamp.Location() != nil {
-		now = now.In(latestAction.Timestamp.Location())
-	}
+	now := s.now().In(siteLoc)
 
 	if latestAction != nil && latestAction.Fault {
 		s.writeFaultedForecast(ctx, w, siteID, settings, now, latestAction, "private, max-age=300")

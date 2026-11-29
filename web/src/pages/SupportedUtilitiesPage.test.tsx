@@ -40,7 +40,7 @@ describe('SupportedUtilitiesPage Component', () => {
                 hidden: true,
                 rates: [],
             },
-        ] as any);
+        ]);
     });
 
     it('renders fetched utilities and filters out hidden/example entries', async () => {

@@ -21,7 +21,8 @@ import (
 	"golang.org/x/crypto/chacha20poly1305"
 )
 
-var ffConnectedApps = feats.Bool("connectedApps", false)
+// Registered for frontend useFeatureFlag('connectedApps').
+var _ = feats.Bool("connectedApps", false)
 
 const (
 	appTokenPrefix      = "rr_"

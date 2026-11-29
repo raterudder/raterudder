@@ -11,10 +11,10 @@ describe('CurrentStatus', () => {
         description: '',
         systemStatus: {
             batterySOC: 45.5,
-            batteryPower: 0,
-            solarPower: 0,
-            gridPower: 0,
-            loadPower: 0
+            batteryKW: 0,
+            solarKW: 0,
+            gridKW: 0,
+            homeKW: 0
         }
     };
 
@@ -234,10 +234,10 @@ describe('CurrentStatus', () => {
         const action: Action = {
             ...defaultAction,
             systemStatus: {
-                batteryPower: 0,
-                solarPower: 0,
-                gridPower: 0,
-                loadPower: 0
+                batteryKW: 0,
+                solarKW: 0,
+                gridKW: 0,
+                homeKW: 0
             }
         };
         render(<CurrentStatus action={action} />);
@@ -495,5 +495,132 @@ describe('CurrentStatus', () => {
         expect(screen.queryByText('Hold Battery')).not.toBeInTheDocument();
         expect(screen.queryByText(/Saving reserve for/)).not.toBeInTheDocument();
         expect(container.querySelector('.current-status-card.standby.ev-charging')).toBeInTheDocument();
+    });
+
+    it('renders relative last-updated timestamp in the top-right corner from systemStatus or action timestamp', () => {
+        const mockNow = new Date('2026-06-15T12:12:00Z');
+        vi.useFakeTimers();
+        vi.setSystemTime(mockNow);
+
+        try {
+            const action: Action = {
+                ...defaultAction,
+                timestamp: '2026-06-15T12:05:00Z',
+                systemStatus: {
+                    ...defaultAction.systemStatus!,
+                    timestamp: '2026-06-15T12:04:00Z',
+                },
+            };
+
+            const { rerender } = render(<CurrentStatus action={action} timeZone="UTC" />);
+            const timeEl = screen.getByText('Updated 8 min ago');
+            expect(timeEl.tagName).toBe('TIME');
+            expect(timeEl).toHaveAttribute('datetime', '2026-06-15T12:04:00Z');
+            expect(timeEl).toHaveAttribute('title', expect.stringContaining('Last updated at'));
+
+            // Falls back to action.timestamp when systemStatus.timestamp is absent
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-15T12:11:40Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated just now')).toBeInTheDocument();
+
+            // Renders singular hour when 60-119 minutes old
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-15T11:00:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated 1 hr ago')).toBeInTheDocument();
+
+            // Renders hours when >= 120 minutes old
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-15T10:00:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated 2 hrs ago')).toBeInTheDocument();
+
+            // Renders multi-day with date included in hover title
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-13T10:00:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            const daysEl = screen.getByText('Updated 2 days ago');
+            expect(daysEl).toHaveAttribute('title', expect.stringContaining('Jun'));
+
+            // Clock skew (future timestamp) renders "Updated just now"
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-15T12:15:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated just now')).toBeInTheDocument();
+
+            // Unparseable systemStatus.timestamp falls back to action.timestamp
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '2026-06-15T12:07:00Z',
+                        systemStatus: {
+                            ...defaultAction.systemStatus!,
+                            timestamp: 'not-a-timestamp',
+                        },
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated 5 min ago')).toBeInTheDocument();
+
+            // Zero / missing timestamps omit the <time> element
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        timestamp: '0001-01-01T00:00:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.queryByText(/Updated/)).not.toBeInTheDocument();
+
+            // Renders in paused state as well
+            rerender(
+                <CurrentStatus
+                    action={{
+                        ...defaultAction,
+                        paused: true,
+                        timestamp: '2026-06-15T12:02:00Z',
+                    }}
+                    timeZone="UTC"
+                />
+            );
+            expect(screen.getByText('Updated 10 min ago')).toBeInTheDocument();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

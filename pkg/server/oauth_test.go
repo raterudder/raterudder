@@ -331,10 +331,10 @@ func TestHandleOAuthClientInfo(t *testing.T) {
 		ID:            "user-1",
 		Email:         "user1@example.com",
 		SessionSecret: "sec-1",
-		Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+		Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 	}, nil)
-	mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-		ID:          "site-1",
+	mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+		ID:          "site1",
 		Permissions: []types.SitePermissions{{UserID: "user-1"}},
 	}, nil)
 
@@ -797,10 +797,10 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 
@@ -810,14 +810,14 @@ func TestHandleOAuthApprove(t *testing.T) {
 		mockS.On("AddUserApp", mock.Anything, "user-1", mock.MatchedBy(func(app types.UserApp) bool {
 			return app.Name == "Claude" &&
 				app.Type == types.AppTypeOAuth &&
-				app.SiteID == "site-1" &&
+				app.SiteID == "site1" &&
 				app.PendingCodeHash != "" &&
 				app.CodeChallenge == codeChallenge &&
 				app.RedirectURI == "https://claude.ai/api/mcp/auth_callback"
 		})).Return(nil).Once()
 
 		approvePayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            clientID,
 			"redirectURI":         "https://claude.ai/api/mcp/auth_callback",
 			"responseType":        "code",
@@ -871,10 +871,10 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Twice()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Twice()
 
@@ -901,14 +901,14 @@ func TestHandleOAuthApprove(t *testing.T) {
 			return app.Name == "claude.ai" &&
 				app.ClientDomain == "claude.ai" &&
 				app.Type == types.AppTypeOAuth &&
-				app.SiteID == "site-1" &&
+				app.SiteID == "site1" &&
 				app.PendingCodeHash != "" &&
 				app.CodeChallenge == codeChallenge &&
 				app.RedirectURI == "https://claude.ai/api/mcp/auth_callback"
 		})).Return(nil).Once()
 
 		approvePayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            cimdURL,
 			"redirectURI":         "https://claude.ai/api/mcp/auth_callback",
 			"responseType":        "code",
@@ -952,10 +952,10 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 
@@ -964,14 +964,14 @@ func TestHandleOAuthApprove(t *testing.T) {
 			return app.Name == "Claude Code" &&
 				app.ClientDomain == "claude.ai" &&
 				app.Type == types.AppTypeOAuth &&
-				app.SiteID == "site-1" &&
+				app.SiteID == "site1" &&
 				app.PendingCodeHash != "" &&
 				app.CodeChallenge == codeChallenge &&
 				app.RedirectURI == "http://localhost:56498/callback"
 		})).Return(nil).Once()
 
 		approvePayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            cimdURL,
 			"redirectURI":         "http://localhost:56498/callback",
 			"responseType":        "code",
@@ -1020,16 +1020,16 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "admin-1",
 			Email:         "admin@example.com",
 			SessionSecret: "sec-admin",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Home"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "customer-site").Return(types.Site{
-			ID:          "customer-site",
+		mockS.On("GetSite", mock.Anything, "fake-customer-site").Return(types.Site{
+			ID:          "fake-customer-site",
 			Permissions: []types.SitePermissions{{UserID: "customer-1"}},
 		}, nil).Once()
 
 		codeChallenge := computePKCES256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-valid-pkce-verifier")
 		approvePayload, err := json.Marshal(map[string]string{
-			"siteID":              "customer-site",
+			"siteID":              "fake-customer-site",
 			"clientID":            clientID,
 			"redirectURI":         "https://claude.ai/api/mcp/auth_callback",
 			"responseType":        "code",
@@ -1065,16 +1065,16 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 
 		codeChallenge := computePKCES256Challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk-valid-pkce-verifier")
 		approvePayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            clientID,
 			"redirectURI":         "https://claude.ai/api/mcp/auth_callback",
 			"responseType":        "code",
@@ -1120,10 +1120,10 @@ func TestHandleOAuthApprove(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Times(4)
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Times(4)
 
@@ -1149,7 +1149,7 @@ func TestHandleOAuthApprove(t *testing.T) {
 		require.Equal(t, http.StatusOK, wInfo.Code)
 
 		approveCrossPayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            cimdURL,
 			"redirectURI":         "https://app.vendor.example.com/oauth/callback",
 			"responseType":        "code",
@@ -1170,7 +1170,7 @@ func TestHandleOAuthApprove(t *testing.T) {
 		var loopbackLogBuf bytes.Buffer
 		loopbackLogger := slog.New(slog.NewJSONHandler(&loopbackLogBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		approveLoopbackPayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            cimdURL,
 			"redirectURI":         "https://localhost:8443/callback",
 			"responseType":        "code",
@@ -1192,7 +1192,7 @@ func TestHandleOAuthApprove(t *testing.T) {
 		var unauthLogBuf bytes.Buffer
 		unauthLogger := slog.New(slog.NewJSONHandler(&unauthLogBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 		approveUnauthPayload, err := json.Marshal(map[string]string{
-			"siteID":              "site-1",
+			"siteID":              "site1",
 			"clientID":            cimdURL,
 			"redirectURI":         "https://evil.example.com/callback",
 			"responseType":        "code",
@@ -1233,7 +1233,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		rawSecret := "secret-12345"
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-oauth-1",
 			Secret:    rawSecret,
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1244,7 +1244,7 @@ func TestHandleOAuthToken(t *testing.T) {
 			ID:               "app-oauth-1",
 			Name:             "Claude",
 			Type:             types.AppTypeOAuth,
-			SiteID:           "site-1",
+			SiteID:           "site1",
 			TSCreated:        now,
 			PendingCodeHash:  computePendingCodeHash(rawSecret, clientID),
 			PendingExpiresAt: now.Add(oauthCodeDuration),
@@ -1255,7 +1255,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		storedUser := types.User{
 			ID:    "user-1",
 			Email: "user1@example.com",
-			Sites: []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites: []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps:  []types.UserApp{pendingApp},
 		}
 
@@ -1265,7 +1265,7 @@ func TestHandleOAuthToken(t *testing.T) {
 			return app.ID == "app-oauth-1" &&
 				app.Name == "Claude" &&
 				app.Type == types.AppTypeOAuth &&
-				app.SiteID == "site-1" &&
+				app.SiteID == "site1" &&
 				app.TokenHash != "" &&
 				app.PendingCodeHash == "" &&
 				app.PendingExpiresAt.IsZero() &&
@@ -1304,7 +1304,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		// Replaying the same authorization code within its validity window fails and revokes the app via RemoveUserApp
 		mockS.On("GetUser", mock.Anything, "user-1").Return(storedUser, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-oauth-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-oauth-1").Return(nil).Once()
 
 		reqReplay := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(tokenForm.Encode()))
 		reqReplay.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1321,7 +1321,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-broken-1",
 			Secret:    "secret-abc",
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1336,13 +1336,13 @@ func TestHandleOAuthToken(t *testing.T) {
 					ID:               "app-broken-1",
 					Name:             "Claude",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					PendingCodeHash:  "pending-hash",
 					PendingExpiresAt: now.Add(oauthCodeDuration),
 				},
 			},
 		}, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-broken-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-broken-1").Return(nil).Once()
 
 		tokenForm := url.Values{
 			"grant_type":    {"authorization_code"},
@@ -1372,7 +1372,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		expiredCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-active-1",
 			Secret:    "old-secret",
 			ExpiresAt: now.Add(-time.Hour).Unix(),
@@ -1398,7 +1398,7 @@ func TestHandleOAuthToken(t *testing.T) {
 					ID:        "app-active-1",
 					Name:      "Claude",
 					Type:      types.AppTypeOAuth,
-					SiteID:    "site-1",
+					SiteID:    "site1",
 					TSCreated: now.Add(-time.Hour),
 				},
 			},
@@ -1440,7 +1440,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		rawSecret := "secret-12345"
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-oauth-1",
 			Secret:    rawSecret,
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1454,7 +1454,7 @@ func TestHandleOAuthToken(t *testing.T) {
 					ID:               "app-oauth-1",
 					Name:             "Claude",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					TSCreated:        now,
 					PendingCodeHash:  computePendingCodeHash(rawSecret, clientID1),
 					PendingExpiresAt: now.Add(oauthCodeDuration),
@@ -1463,7 +1463,7 @@ func TestHandleOAuthToken(t *testing.T) {
 				},
 			},
 		}, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-oauth-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-oauth-1").Return(nil).Once()
 
 		tokenForm := url.Values{
 			"grant_type":    {"authorization_code"},
@@ -1494,7 +1494,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		rawSecret := "secret-cimd-123"
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-cimd-1",
 			Secret:    rawSecret,
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1505,7 +1505,7 @@ func TestHandleOAuthToken(t *testing.T) {
 			ID:               "app-cimd-1",
 			Name:             "Claude",
 			Type:             types.AppTypeOAuth,
-			SiteID:           "site-1",
+			SiteID:           "site1",
 			TSCreated:        now,
 			PendingCodeHash:  computePendingCodeHash(rawSecret, cimdURL),
 			PendingExpiresAt: now.Add(oauthCodeDuration),
@@ -1516,7 +1516,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		storedUser := types.User{
 			ID:    "user-1",
 			Email: "user1@example.com",
-			Sites: []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites: []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps:  []types.UserApp{pendingApp},
 		}
 
@@ -1556,7 +1556,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		// Replay within validity window revokes the redeemed app without making an outbound fetch
 		mockS.On("GetUser", mock.Anything, "user-1").Return(storedUser, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-cimd-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-cimd-1").Return(nil).Once()
 
 		reqReplay := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(tokenForm.Encode()))
 		reqReplay.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1581,7 +1581,7 @@ func TestHandleOAuthToken(t *testing.T) {
 		rawSecret := "secret-loopback-1"
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-loopback-1",
 			Secret:    rawSecret,
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1592,7 +1592,7 @@ func TestHandleOAuthToken(t *testing.T) {
 			ID:               "app-loopback-1",
 			Name:             "CLI App",
 			Type:             types.AppTypeOAuth,
-			SiteID:           "site-1",
+			SiteID:           "site1",
 			TSCreated:        now,
 			PendingCodeHash:  computePendingCodeHash(rawSecret, clientID),
 			PendingExpiresAt: now.Add(oauthCodeDuration),
@@ -1602,13 +1602,13 @@ func TestHandleOAuthToken(t *testing.T) {
 		storedUser := types.User{
 			ID:    "user-1",
 			Email: "user1@example.com",
-			Sites: []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites: []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps:  []types.UserApp{pendingApp},
 		}
 
 		// Token request with wrong loopback port must fail even though DCR allows any loopback port
 		mockS.On("GetUser", mock.Anything, "user-1").Return(storedUser, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-loopback-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-loopback-1").Return(nil).Once()
 
 		mismatchForm := url.Values{
 			"grant_type":    {"authorization_code"},
@@ -1655,7 +1655,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		authCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-active-1",
 			Secret:    "secret-redeemed",
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1670,7 +1670,7 @@ func TestHandleOAuthToken(t *testing.T) {
 					ID:        "app-active-1",
 					Name:      "Claude",
 					Type:      types.AppTypeOAuth,
-					SiteID:    "site-1",
+					SiteID:    "site1",
 					TokenHash: "active-token-hash",
 				},
 			},
@@ -1702,7 +1702,7 @@ func TestHandleOAuthToken(t *testing.T) {
 
 		stolenCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-redeemed-1",
 			Secret:    "secret-stolen",
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
@@ -1716,12 +1716,12 @@ func TestHandleOAuthToken(t *testing.T) {
 					ID:        "app-redeemed-1",
 					Name:      "Claude",
 					Type:      types.AppTypeOAuth,
-					SiteID:    "site-1",
+					SiteID:    "site1",
 					TokenHash: "active-token-hash",
 				},
 			},
 		}, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-redeemed-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-redeemed-1").Return(nil).Once()
 
 		replayForm := url.Values{
 			"grant_type":    {"authorization_code"},

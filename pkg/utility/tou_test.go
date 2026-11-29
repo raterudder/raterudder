@@ -92,7 +92,7 @@ func TestTOUUtility(t *testing.T) {
 					}
 					hasSpecificHours := false
 					for _, h := range p.Hours {
-						if !(h.HourStart == 0 && h.HourEnd == 24 && (len(p.DaysOfTheWeek) == 0 || len(p.DaysOfTheWeek) == 7)) {
+						if h.HourStart != 0 || h.HourEnd != 24 || (len(p.DaysOfTheWeek) != 0 && len(p.DaysOfTheWeek) != 7) {
 							hasSpecificHours = true
 							break
 						}

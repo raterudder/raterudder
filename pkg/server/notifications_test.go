@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,11 +20,13 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
+	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/storage/storagemock"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -1033,6 +1037,181 @@ func TestHandleSubscribe(t *testing.T) {
 
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("OverwritesClientIDTruncatesUserAgentAndValidatesMetadata", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		_, handler, _, _ := createTestEndpointsServer(t, mockS)
+
+		victimEndpoint := "https://fcm.googleapis.com/fcm/send/victim-sub"
+		victimHash := sha256.Sum256([]byte(victimEndpoint))
+		victimPrevID := hex.EncodeToString(victimHash[:])
+
+		attackerEndpoint := "https://fcm.googleapis.com/fcm/send/attacker-sub"
+		attackerHash := sha256.Sum256([]byte(attackerEndpoint))
+		expectedServerID := hex.EncodeToString(attackerHash[:])
+
+		// 510 ASCII bytes + 3-byte '€' split across 512-byte boundary -> truncated cleanly to 510 valid UTF-8 bytes
+		oversizedUA := strings.Repeat("a", 510) + "€" + strings.Repeat("b", 100)
+
+		var storedSub types.PushSubscription
+		mockS.On("AddUserPushSubscription", mock.Anything, "fake", mock.MatchedBy(func(sub types.PushSubscription) bool {
+			storedSub = sub
+			return true
+		})).Return(nil).Once()
+
+		subReq := subscribeRequest{
+			Subscription: types.PushSubscription{
+				ID:        victimPrevID,
+				Endpoint:  attackerEndpoint,
+				Keys:      types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+				UserAgent: oversizedUA,
+				AppType:   types.PushSubscriptionAppTypeBrowser,
+			},
+		}
+		body, err := json.Marshal(subReq)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, expectedServerID, storedSub.ID)
+		assert.NotEqual(t, victimPrevID, storedSub.ID)
+		assert.LessOrEqual(t, len(storedSub.UserAgent), maxPushUserAgentBytes)
+		assert.Equal(t, 510, len(storedSub.UserAgent))
+		assert.True(t, utf8.ValidString(storedSub.UserAgent))
+
+		assertInvalidMeta := func(sub types.PushSubscription) {
+			t.Helper()
+			raw, mErr := json.Marshal(subscribeRequest{Subscription: sub})
+			require.NoError(t, mErr)
+			badReq := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(raw))
+			badRec := httptest.NewRecorder()
+			handler.ServeHTTP(badRec, badReq)
+			assert.Equal(t, http.StatusBadRequest, badRec.Code)
+		}
+
+		assertInvalidMeta(types.PushSubscription{
+			Endpoint: attackerEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+			AppType:  "desktop-electron",
+		})
+		assertInvalidMeta(types.PushSubscription{
+			Endpoint: attackerEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("a", maxPushP256DHLength+1), Auth: "fake-auth"},
+		})
+		assertInvalidMeta(types.PushSubscription{
+			Endpoint: attackerEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "bad key with spaces!", Auth: "fake-auth"},
+		})
+		assertInvalidMeta(types.PushSubscription{
+			Endpoint: attackerEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: strings.Repeat("a", maxPushAuthLength+1)},
+		})
+		assertInvalidMeta(types.PushSubscription{
+			Endpoint: attackerEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "bad\nauth"},
+		})
+
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("EnforcesMaxUserPushSubscriptionsAndAllowsResubscribe", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Maybe()
+
+		privB64, _ := generateTestVAPIDKeys(t)
+		privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
+		require.NoError(t, err)
+
+		now := time.Date(2026, 9, 4, 7, 10, 0, 0, time.UTC)
+		srv := &Server{
+			storage:              mockS,
+			vapidKey:             privKey,
+			vapidPublicKey:       pubKey,
+			vapidSubject:         "mailto:support@raterudder.com",
+			sessionEncryptionKey: "FAKE_SESSION_KEY_0123456789ABCDE",
+			generalRateLimit:     rate.Every(time.Minute / 30),
+			generalBurst:         30,
+			sensitiveRateLimit:   rate.Every(time.Minute / 10),
+			sensitiveBurst:       10,
+			nowFunc:              func() time.Time { return now },
+		}
+		handler := srv.setupHandler()
+
+		sessionToken, err := srv.createSessionToken("user-cap", "usercap@example.com", "fake-sec-cap", time.Hour)
+		require.NoError(t, err)
+
+		maxedSubs := make([]types.PushSubscription, storage.MaxUserPushSubscriptions)
+		for i := range maxedSubs {
+			ep := fmt.Sprintf("https://fcm.googleapis.com/fcm/send/existing-%d", i)
+			h := sha256.Sum256([]byte(ep))
+			maxedSubs[i] = types.PushSubscription{
+				ID:       hex.EncodeToString(h[:]),
+				Endpoint: ep,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+			}
+		}
+
+		mockS.On("GetUser", mock.Anything, "user-cap").Return(types.User{
+			ID:            "user-cap",
+			Email:         "usercap@example.com",
+			SessionSecret: "fake-sec-cap",
+			Subscriptions: maxedSubs,
+		}, nil).Twice()
+
+		// 1. Distinct endpoint past cap -> HTTP 400 without hitting AddUserPushSubscription
+		newSubBody, err := json.Marshal(subscribeRequest{
+			Subscription: types.PushSubscription{
+				Endpoint: "https://fcm.googleapis.com/fcm/send/distinct-overflow",
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+			},
+		})
+		require.NoError(t, err)
+		reqOverflow := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(newSubBody))
+		reqOverflow.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
+		recOverflow := httptest.NewRecorder()
+		handler.ServeHTTP(recOverflow, reqOverflow)
+		assert.Equal(t, http.StatusBadRequest, recOverflow.Code)
+		assert.Contains(t, recOverflow.Body.String(), "maximum number of push subscriptions reached")
+
+		// 2. Re-subscribing an existing endpoint at cap -> HTTP 200
+		mockS.On("AddUserPushSubscription", mock.Anything, "user-cap", mock.MatchedBy(func(sub types.PushSubscription) bool {
+			return sub.Endpoint == maxedSubs[0].Endpoint
+		})).Return(nil).Once()
+
+		resubBody, err := json.Marshal(subscribeRequest{
+			Subscription: types.PushSubscription{
+				Endpoint: maxedSubs[0].Endpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh-updated", Auth: "fake-auth-updated"},
+			},
+		})
+		require.NoError(t, err)
+		reqResub := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(resubBody))
+		reqResub.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
+		recResub := httptest.NewRecorder()
+		handler.ServeHTTP(recResub, reqResub)
+		assert.Equal(t, http.StatusOK, recResub.Code)
+
+		// 3. Concurrent race returning storage.ErrMaxPushSubscriptionsExceeded -> HTTP 400
+		mockS.On("GetUser", mock.Anything, "user-cap").Return(types.User{
+			ID:            "user-cap",
+			Email:         "usercap@example.com",
+			SessionSecret: "fake-sec-cap",
+			Subscriptions: maxedSubs[:storage.MaxUserPushSubscriptions-1],
+		}, nil).Once()
+		mockS.On("AddUserPushSubscription", mock.Anything, "user-cap", mock.Anything).Return(storage.ErrMaxPushSubscriptionsExceeded).Once()
+
+		reqRace := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(newSubBody))
+		reqRace.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
+		recRace := httptest.NewRecorder()
+		handler.ServeHTTP(recRace, reqRace)
+		assert.Equal(t, http.StatusBadRequest, recRace.Code)
+		assert.Contains(t, recRace.Body.String(), "maximum number of push subscriptions reached")
+
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestHandleUnsubscribe(t *testing.T) {
@@ -1324,6 +1503,136 @@ func TestHandleReplaceSubscription(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusOK, rec.Code)
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("OverwritesClientIDTruncatesUserAgentAndValidatesMetadata", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		_, handler, _, _ := createTestEndpointsServer(t, mockS)
+
+		prevEndpoint := "https://updates.push.services.mozilla.com/wpush/v2/old-endpoint"
+		prevAuth := "fake-prev-auth"
+		newEndpoint := "https://updates.push.services.mozilla.com/wpush/v2/new-endpoint"
+		newHash := sha256.Sum256([]byte(newEndpoint))
+		expectedNewID := hex.EncodeToString(newHash[:])
+
+		var captured *types.PushSubscription
+		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, mock.MatchedBy(func(sub *types.PushSubscription) bool {
+			captured = sub
+			return sub != nil
+		})).Return(nil).Once()
+
+		reqBody := replaceSubscriptionRequest{
+			PrevEndpoint: prevEndpoint,
+			PrevAuth:     prevAuth,
+			Subscription: &types.PushSubscription{
+				ID:        "client-supplied-shadow-id",
+				Endpoint:  newEndpoint,
+				Keys:      types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "fake-new-auth"},
+				UserAgent: strings.Repeat("u", 700),
+				AppType:   types.PushSubscriptionAppTypeWebAPK,
+			},
+		}
+		body, err := json.Marshal(reqBody)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		if assert.NotNil(t, captured) {
+			assert.Equal(t, expectedNewID, captured.ID)
+			assert.Len(t, captured.UserAgent, maxPushUserAgentBytes)
+			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, captured.AppType)
+		}
+
+		assertReplaceBadMeta := func(sub *types.PushSubscription) {
+			t.Helper()
+			raw, mErr := json.Marshal(replaceSubscriptionRequest{
+				PrevEndpoint: prevEndpoint,
+				PrevAuth:     prevAuth,
+				Subscription: sub,
+			})
+			require.NoError(t, mErr)
+			badReq := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(raw))
+			badRec := httptest.NewRecorder()
+			handler.ServeHTTP(badRec, badReq)
+			assert.Equal(t, http.StatusBadRequest, badRec.Code)
+		}
+
+		assertReplaceBadMeta(&types.PushSubscription{
+			Endpoint: newEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "fake-new-auth"},
+			AppType:  "invalid-container",
+		})
+		assertReplaceBadMeta(&types.PushSubscription{
+			Endpoint: newEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("p", maxPushP256DHLength+1), Auth: "fake-new-auth"},
+		})
+		assertReplaceBadMeta(&types.PushSubscription{
+			Endpoint: newEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "invalid auth!"},
+		})
+
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("ShadowedSubscriptionIDsReturnsHTTP200", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		_, handler, _, _ := createTestEndpointsServer(t, mockS)
+
+		victimPrevEndpoint := "https://fcm.googleapis.com/fcm/send/victim-prev"
+		victimPrevAuth := "fake-victim-prev-auth"
+		victimHash := sha256.Sum256([]byte(victimPrevEndpoint))
+		victimPrevID := hex.EncodeToString(victimHash[:])
+
+		attackerEndpoint := "https://fcm.googleapis.com/fcm/send/attacker-ep"
+		attackerHash := sha256.Sum256([]byte(attackerEndpoint))
+		expectedAttackerID := hex.EncodeToString(attackerHash[:])
+
+		// 1. Attacker attempts to poison subscriptionIDs by passing victimPrevID as client "id"
+		mockS.On("AddUserPushSubscription", mock.Anything, "fake", mock.MatchedBy(func(sub types.PushSubscription) bool {
+			return sub.ID == expectedAttackerID && sub.ID != victimPrevID
+		})).Return(nil).Once()
+
+		subBody, err := json.Marshal(subscribeRequest{
+			Subscription: types.PushSubscription{
+				ID:       victimPrevID,
+				Endpoint: attackerEndpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-att-p256dh", Auth: "fake-att-auth"},
+			},
+		})
+		require.NoError(t, err)
+		subReq := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(subBody))
+		subRec := httptest.NewRecorder()
+		handler.ServeHTTP(subRec, subReq)
+		require.Equal(t, http.StatusOK, subRec.Code)
+
+		// 2. Victim rotates subscription via POST /api/notifications/replace -> HTTP 200 (not 403)
+		rotatedEndpoint := "https://fcm.googleapis.com/fcm/send/victim-rotated"
+		rotatedHash := sha256.Sum256([]byte(rotatedEndpoint))
+		expectedRotatedID := hex.EncodeToString(rotatedHash[:])
+
+		mockS.On("ReplaceUserPushSubscription", mock.Anything, victimPrevEndpoint, victimPrevAuth, mock.MatchedBy(func(sub *types.PushSubscription) bool {
+			return sub != nil && sub.Endpoint == rotatedEndpoint && sub.ID == expectedRotatedID
+		})).Return(nil).Once()
+
+		repBody, err := json.Marshal(replaceSubscriptionRequest{
+			PrevEndpoint: victimPrevEndpoint,
+			PrevAuth:     victimPrevAuth,
+			Subscription: &types.PushSubscription{
+				ID:       "ignored-client-id",
+				Endpoint: rotatedEndpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-rot-p256dh", Auth: "fake-rot-auth"},
+			},
+		})
+		require.NoError(t, err)
+		repReq := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(repBody))
+		repRec := httptest.NewRecorder()
+		handler.ServeHTTP(repRec, repReq)
+		assert.Equal(t, http.StatusOK, repRec.Code)
+
 		mockS.AssertExpectations(t)
 	})
 }
@@ -1752,14 +2061,14 @@ func TestHandleUpdateNotificationSettings(t *testing.T) {
 			ID:            "admin-user",
 			Email:         "admin@example.com",
 			SessionSecret: "MOCK_ADMIN_SECRET",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Site"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Site"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "victim-site").Return(types.Site{
-			ID:          "victim-site",
+		mockS.On("GetSite", mock.Anything, "fake-victim-site").Return(types.Site{
+			ID:          "fake-victim-site",
 			Permissions: []types.SitePermissions{{UserID: "victim-user"}},
 		}, nil).Once()
 
-		notifBody := []byte(`{"siteID":"victim-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
+		notifBody := []byte(`{"siteID":"fake-victim-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/settings/notifications", bytes.NewReader(notifBody))
 		req.AddCookie(&http.Cookie{Name: "session_token", Value: adminSessionToken})
 		rec := httptest.NewRecorder()
@@ -1786,15 +2095,15 @@ func TestHandleUpdateNotificationSettings(t *testing.T) {
 			ID:            "admin-user",
 			Email:         "admin@example.com",
 			SessionSecret: "MOCK_ADMIN_SECRET",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Site"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Site"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "admin-site").Return(types.Site{
-			ID:          "admin-site",
+		mockS.On("GetSite", mock.Anything, "fake-admin-site").Return(types.Site{
+			ID:          "fake-admin-site",
 			Permissions: []types.SitePermissions{{UserID: "admin-user"}},
 		}, nil).Once()
-		mockS.On("UpdateSiteNotificationSettings", mock.Anything, "admin-site", "admin-user", mock.Anything).Return(nil).Once()
+		mockS.On("UpdateSiteNotificationSettings", mock.Anything, "fake-admin-site", "admin-user", mock.Anything).Return(nil).Once()
 
-		notifBody := []byte(`{"siteID":"admin-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
+		notifBody := []byte(`{"siteID":"fake-admin-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/settings/notifications", bytes.NewReader(notifBody))
 		req.AddCookie(&http.Cookie{Name: "session_token", Value: adminSessionToken})
 		rec := httptest.NewRecorder()
@@ -1948,6 +2257,177 @@ func TestHandleNotificationClick(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusBadRequest, rec.Code)
+	})
+}
+
+func TestDispatchPushToUser(t *testing.T) {
+	t.Run("BoundedConcurrencyAndPerUserDeadline", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 7, 5, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+		srv.pushDispatchTimeout = 150 * time.Millisecond
+
+		clientPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		clientPubB64 := base64.RawURLEncoding.EncodeToString(clientPriv.PublicKey().Bytes())
+		clientAuthB64 := base64.RawURLEncoding.EncodeToString([]byte("1234567812345678"))
+
+		const subCount = 12
+		subs := make([]types.PushSubscription, subCount)
+		for i := range subs {
+			ep := fmt.Sprintf("https://fcm.googleapis.com/fcm/send/slow-sub-%d", i)
+			h := sha256.Sum256([]byte(ep))
+			subs[i] = types.PushSubscription{
+				ID:       hex.EncodeToString(h[:]),
+				Endpoint: ep,
+				Keys:     types.PushSubscriptionKeys{P256DH: clientPubB64, Auth: clientAuthB64},
+			}
+		}
+
+		user := types.User{
+			ID:            "user-slow",
+			Email:         "userslow@example.com",
+			Subscriptions: subs,
+		}
+
+		var inFlight atomic.Int32
+		var maxInFlight atomic.Int32
+		var started atomic.Int32
+
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			cur := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			started.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+
+			select {
+			case <-time.After(5 * time.Second):
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+					Request:    r,
+				}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		})
+
+		startWall := time.Now()
+		srv.dispatchPushToUser(
+			context.Background(),
+			"site-slow",
+			"user-slow",
+			types.NotificationTypeMorningSummary,
+			"home_planner",
+			"Morning Summary",
+			"Body",
+			"/forecast",
+			map[string]string{"currentSOC": "80.0"},
+			mockUserGetter(user),
+		)
+		elapsed := time.Since(startWall)
+
+		assert.Less(t, elapsed, time.Second, "per-user push dispatch must respect pushDispatchTimeout instead of stalling sequentially")
+		assert.LessOrEqual(t, maxInFlight.Load(), int32(maxConcurrentUserPushes))
+		assert.GreaterOrEqual(t, maxInFlight.Load(), int32(2))
+		assert.Equal(t, int32(maxConcurrentUserPushes), started.Load())
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("BatchesSuccessfulSubscriptionLogsAtEnd", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 7, 5, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		clientPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		clientPubB64 := base64.RawURLEncoding.EncodeToString(clientPriv.PublicKey().Bytes())
+		clientAuthB64 := base64.RawURLEncoding.EncodeToString([]byte("1234567812345678"))
+
+		endpoints := []string{
+			"https://fcm.googleapis.com/fcm/send/sub-ok-0",
+			"https://fcm.googleapis.com/fcm/send/sub-gone-1",
+			"https://fcm.googleapis.com/fcm/send/sub-err-2",
+			"https://fcm.googleapis.com/fcm/send/sub-ok-3",
+		}
+		subs := make([]types.PushSubscription, len(endpoints))
+		for i, ep := range endpoints {
+			h := sha256.Sum256([]byte(ep))
+			subs[i] = types.PushSubscription{
+				ID:       hex.EncodeToString(h[:]),
+				Endpoint: ep,
+				Keys:     types.PushSubscriptionKeys{P256DH: clientPubB64, Auth: clientAuthB64},
+			}
+		}
+
+		user := types.User{
+			ID:            "user-multi",
+			Email:         "usermulti@example.com",
+			Subscriptions: subs,
+		}
+
+		var completedPushes atomic.Int32
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			defer completedPushes.Add(1)
+			status := http.StatusCreated
+			switch r.URL.String() {
+			case endpoints[1]:
+				status = http.StatusGone
+			case endpoints[2]:
+				status = http.StatusInternalServerError
+			case endpoints[3]:
+				status = http.StatusOK
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "user-multi", endpoints[1]).Return(nil).Once()
+
+		expectedID0 := generateNotificationLogID("site-multi", "user-multi", endpoints[0], now)
+		expectedID3 := generateNotificationLogID("site-multi", "user-multi", endpoints[3], now)
+		var capturedLogs []types.NotificationLog
+		var pushesDoneAtAppend int32
+		mockS.On("AppendNotificationLogs", mock.Anything, "site-multi", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			pushesDoneAtAppend = completedPushes.Load()
+			capturedLogs = append([]types.NotificationLog(nil), logs...)
+			return len(logs) == 2
+		})).Return(nil).Once()
+
+		srv.dispatchPushToUser(
+			context.Background(),
+			"site-multi",
+			"user-multi",
+			types.NotificationTypeMorningSummary,
+			"home_planner",
+			"Morning Summary",
+			"Body",
+			"/forecast",
+			map[string]string{"currentSOC": "80.0"},
+			mockUserGetter(user),
+		)
+
+		mockS.AssertExpectations(t)
+		assert.Equal(t, int32(len(endpoints)), pushesDoneAtAppend, "AppendNotificationLogs must be called after all subscription pushes finish")
+		if assert.Len(t, capturedLogs, 2) {
+			assert.Equal(t, expectedID0, capturedLogs[0].ID)
+			assert.True(t, capturedLogs[0].Success)
+			assert.Equal(t, http.StatusCreated, capturedLogs[0].StatusCode)
+
+			assert.Equal(t, expectedID3, capturedLogs[1].ID)
+			assert.True(t, capturedLogs[1].Success)
+			assert.Equal(t, http.StatusOK, capturedLogs[1].StatusCode)
+		}
 	})
 }
 
@@ -2107,7 +2587,11 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeMorningSummary && l.Flavor == "metrics_heavy"
 		})).Return(nil).Once()
 
@@ -2144,7 +2628,11 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeMorningSummary &&
 				l.Flavor == "metrics_heavy" &&
 				strings.Contains(l.Body, "Battery projected to peak at ~75% today.")
@@ -2191,7 +2679,11 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeMorningSummary &&
 				l.Flavor == "metrics_heavy" &&
 				strings.Contains(l.Body, "Battery not projected to charge today (currently 47%).")
@@ -2235,7 +2727,11 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeMorningSummary &&
 				l.Flavor == "metrics_heavy" &&
 				strings.Contains(l.Body, "Full charge expected by 1:30 PM")
@@ -2290,7 +2786,7 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleMorningSummaryNotifications(context.Background(), siteID, notifications, shortData, nowMorning, getNotifState, userStore.fetcher())
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		assert.Equal(t, 0, userStore.totalCalls())
 		mockS.AssertExpectations(t)
 	})
@@ -2319,7 +2815,7 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleMorningSummaryNotifications(context.Background(), siteID, notifications, notifData, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -2338,7 +2834,7 @@ func TestHandleMorningSummaryNotifications(t *testing.T) {
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleMorningSummaryNotifications(context.Background(), siteID, notifications, notifData, nowMorning, getNotifState, nil)
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 }
@@ -2379,7 +2875,11 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeEveningSummary && l.Flavor == "executive"
 		})).Return(nil).Once()
 
@@ -2412,7 +2912,11 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeEveningSummary &&
 				l.Flavor == "home_planner" &&
 				strings.Contains(l.Body, "Projected to supply home until ~1:15 AM.")
@@ -2453,7 +2957,7 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowEvening)
 		srv.handleEveningSummaryNotifications(context.Background(), siteID, notifications, notifData, nowEvening, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -2472,7 +2976,7 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowEvening)
 		srv.handleEveningSummaryNotifications(context.Background(), siteID, notifications, notifData, nowEvening, getNotifState, nil)
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -2518,7 +3022,11 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeEveningSummary &&
 				l.Flavor == "metrics_heavy" &&
 				strings.Contains(l.Body, "reserve is low; home will switch to grid power shortly") &&
@@ -2564,7 +3072,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridOutage
 		})).Return(nil).Once()
 
@@ -2611,7 +3123,7 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 		srv.handleGridOutageNotifications(ctxWithWg, siteID, notifications, statusOutage, mockEss, nowMorning, getNotifState, mockUserGetter(user))
 		wg.Wait()
 
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -2642,7 +3154,7 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleGridOutageNotifications(context.Background(), siteID, notifications, statusOutage, mockEss, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -2668,7 +3180,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 				Success:   true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridRestored && !l.Muted
 		})).Return(nil).Once()
 
@@ -2694,7 +3210,7 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleGridOutageNotifications(context.Background(), siteID, notifications, statusRestored, nil, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("OutageMutedDuringQuietPeriod", func(t *testing.T) {
@@ -2715,7 +3231,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 		}
 
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridOutage && l.Muted && !l.Success
 		})).Return(nil).Once()
 
@@ -2768,7 +3288,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 			},
 		}, nil).Once()
 		// Now outside quiet period -> should dispatch delivered push!
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridOutage && !l.Muted && l.Success
 		})).Return(nil).Once()
 
@@ -2818,7 +3342,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 				Muted:     true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridRestored && l.Muted && !l.Success
 		})).Return(nil).Once()
 
@@ -2859,7 +3387,11 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 				Muted:     true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeGridRestored && !l.Muted && l.Success
 		})).Return(nil).Once()
 
@@ -2901,7 +3433,7 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 		userStore := newMockUserStore()
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowWakeup)
 		srv.handleGridOutageNotifications(context.Background(), siteID, notifications, statusRestored, nil, nowWakeup, getNotifState, userStore.fetcher())
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		assert.Equal(t, 0, userStore.totalCalls())
 		mockS.AssertExpectations(t)
 	})
@@ -2930,7 +3462,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 			{TSStart: nowMorning.AddDate(0, 0, -3), DollarsPerKWH: 0.11, GridUseDollarsPerKWH: 0.05},
 		}, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike && l.Flavor == "medium"
 		})).Return(nil).Once()
 
@@ -2981,7 +3517,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -3004,7 +3540,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 			{TSStart: nowMorning.Add(1*time.Hour).AddDate(0, 0, -3), DollarsPerKWH: 0.11, GridUseDollarsPerKWH: 0.05},
 		}, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike && l.UserID == "user-high@test.com" && l.Flavor == "high"
 		})).Return(nil).Once()
 
@@ -3054,7 +3594,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
 		mockS.AssertNotCalled(t, "GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -3095,7 +3635,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -3122,7 +3662,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 				Success:   true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike
 		})).Return(nil).Once()
 
@@ -3159,7 +3703,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3221,7 +3769,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3285,7 +3837,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3349,7 +3905,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3411,7 +3971,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3476,7 +4040,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3543,7 +4111,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3621,7 +4193,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3687,7 +4263,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3757,7 +4337,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -3835,7 +4419,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -3878,7 +4462,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 				},
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike
 		})).Return(nil).Once()
 
@@ -3934,7 +4522,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -3977,7 +4565,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4010,7 +4598,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 				},
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike
 		})).Return(nil).Once()
 
@@ -4076,7 +4668,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4120,7 +4712,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4154,7 +4746,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 
 		mockS.On("GetPriceHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return(hist, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike && l.Flavor == "high"
 		})).Return(nil).Once()
 
@@ -4212,7 +4808,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4239,7 +4835,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 
 		mockS.On("GetPriceHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return(hist, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike
 		})).Return(nil).Once()
 
@@ -4287,7 +4887,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.AssertNotCalled(t, "GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		assert.Equal(t, 0, userStore.totalCalls())
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4321,7 +4921,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		// No delivered alert during quiet period
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 		// Wakeup outside quiet period -> dispatches delivered alert!
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceSpike && !l.Muted && l.Success
 		})).Return(nil).Once()
 
@@ -4358,7 +4962,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var capturedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceDip {
 				capturedLog = l
 				return true
@@ -4414,7 +5022,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var capturedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceDip {
 				capturedLog = l
 				return true
@@ -4488,7 +5100,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var capturedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceDip {
 				capturedLog = l
 				return true
@@ -4545,7 +5161,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowOvernight)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowOvernight, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4579,7 +5195,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 				Metadata:  map[string]string{"price": "-0.0100", "minPrice": "-0.0100"},
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceDip
 		})).Return(nil).Once()
 
@@ -4644,7 +5264,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowEarlyMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowEarlyMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4672,7 +5292,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 			{TSStart: nextHourStart.Add(time.Hour).AddDate(0, 0, -3), DollarsPerKWH: -0.07, GridUseDollarsPerKWH: 0.04},
 		}, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceDip
 		})).Return(nil).Once()
 
@@ -4722,7 +5346,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 			{TSStart: nextHourStart.Add(time.Hour).AddDate(0, 0, -3), DollarsPerKWH: -0.02, GridUseDollarsPerKWH: 0.04},
 		}, nil).Once()
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypePriceDip
 		})).Return(nil).Once()
 
@@ -4786,7 +5414,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowEarlyMorning)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowEarlyMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4865,7 +5493,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowTueEvening)
 		srv.handlePriceSpikeNotifications(context.Background(), siteID, notifications, data, nowTueEvening, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -4888,7 +5516,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -4965,7 +5597,11 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypePriceSpike {
 				recordedLog = l
 				return true
@@ -5076,7 +5712,11 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeSolarUnderproduction && l.Flavor == "medium"
 		})).Return(nil).Once()
 
@@ -5119,7 +5759,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5152,7 +5792,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5175,7 +5815,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5198,7 +5838,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5233,7 +5873,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5275,7 +5915,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5300,7 +5940,11 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeSolarUnderproduction && l.UserID == "user-high@test.com" && l.Flavor == "high"
 		})).Return(nil).Once()
 
@@ -5339,7 +5983,11 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 			},
 		}
 		mockS2.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS2.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS2.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeSolarUnderproduction && l.UserID == "user-low@test.com" && l.Flavor == "low"
 		})).Return(nil).Once()
 		dataSevere := &dataForNotifications{
@@ -5396,7 +6044,7 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMidday)
 		srv.handleSolarUnderproductionNotifications(context.Background(), siteID, notifications, data, nowMidday, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5416,7 +6064,11 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeSolarUnderproduction && l.Muted && !l.Success
 		})).Return(nil).Once()
 
@@ -5470,7 +6122,11 @@ func TestHandleSolarUnderproductionNotifications(t *testing.T) {
 				Muted:     true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeSolarUnderproduction && l.Success && !l.Muted && l.UserID == "user1@test.com"
 		})).Return(nil).Once()
 
@@ -5527,7 +6183,11 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeVPPDispatch
 		})).Return(nil).Once()
 
@@ -5562,7 +6222,7 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleVPPDispatchNotifications(context.Background(), siteID, notifications, statusVPP, vppInfo, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5587,7 +6247,7 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleVPPDispatchNotifications(context.Background(), siteID, notifications, statusScheduled, types.UtilityVPPInfo{}, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5615,7 +6275,7 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowMorning)
 		srv.handleVPPDispatchNotifications(context.Background(), siteID, notifications, statusVPP, vppInfo, nowMorning, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -5636,7 +6296,11 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 			},
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeVPPDispatch && l.Muted && !l.Success
 		})).Return(nil).Once()
 
@@ -5675,7 +6339,11 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 				Muted:     true,
 			},
 		}, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeVPPDispatch && l.Success && !l.Muted && l.UserID == "user1@test.com"
 		})).Return(nil).Once()
 
@@ -5744,7 +6412,11 @@ func TestHandleNotifications(t *testing.T) {
 		}
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 		mockS.On("GetUser", mock.Anything, "user1@test.com").Return(user, nil).Once()
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			return l.Type == types.NotificationTypeMorningSummary && l.Flavor == "metrics_heavy"
 		})).Return(nil).Once()
 
@@ -5800,7 +6472,7 @@ func TestHandleNotifications(t *testing.T) {
 		}
 		srv.handleNotifications(context.Background(), siteID, data)
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("MissingPlanSuppressesForecastNotifications", func(t *testing.T) {
@@ -5823,7 +6495,7 @@ func TestHandleNotifications(t *testing.T) {
 		}
 		srv.handleNotifications(ctx, siteID, data)
 		mockS.AssertNotCalled(t, "GetNotificationLogs", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("NotificationsDisabled", func(t *testing.T) {
@@ -7014,7 +7686,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7063,7 +7739,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7112,7 +7792,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7164,7 +7848,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7217,7 +7905,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7304,7 +7996,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad && l.Muted {
 				recordedLog = l
 				return true
@@ -7400,7 +8096,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		getNotifState2 := srv2.newSiteRecentNotificationsFetcher(context.Background(), siteID, now)
 		srv2.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, dataAtReserve, now, getNotifState2, nil)
 
-		mockS2.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS2.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS2.AssertExpectations(t)
 
 		// Scenario C: Already sent alert 7 hours ago (> 6h cooldown) -> notification allowed!
@@ -7412,7 +8108,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS3.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{oldLog}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS3.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS3.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7465,7 +8165,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, now)
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, now, getNotifState, nil)
 
-		// Neither GetUser nor AppendNotificationLog should be called because low and medium sensitivity
+		// Neither GetUser nor AppendNotificationLogs should be called because low and medium sensitivity
 		// are suppressed during the day's cheapest rate period.
 		mockS.AssertExpectations(t)
 	})
@@ -7501,7 +8201,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, nowNight, getNotifState, nil)
 
 		// Suppressed because EVChargingStandby is enabled during nighttime hours and active EV charging is detected
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -7520,7 +8220,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7607,7 +8311,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 			var recordedLog types.NotificationLog
-			mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+			mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+				if len(logs) != 1 {
+					return false
+				}
+				l := logs[0]
 				if l.Type == types.NotificationTypeHighHomeLoad {
 					recordedLog = l
 					return true
@@ -7661,7 +8369,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 
 			getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowNight)
 			srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, nowNight, getNotifState, nil)
-			mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+			mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 			mockS.AssertExpectations(t)
 		})
 
@@ -7690,7 +8398,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 			var recordedLog types.NotificationLog
-			mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+			mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+				if len(logs) != 1 {
+					return false
+				}
+				l := logs[0]
 				if l.Type == types.NotificationTypeHighHomeLoad {
 					recordedLog = l
 					return true
@@ -7720,11 +8432,10 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		})
 	})
 
-	t.Run("EVChargingStandby_PrefersESSTimezoneOverConflictingSettingsLocation", func(t *testing.T) {
-		// ESS timestamp is 22:15 CDT (within 20:00-06:59 nighttime window), while settings.Location
-		// points to America/Los_Angeles (20:15? use Pacific/Honolulu where 22:15 CDT = 17:15 HST, daytime).
-		// Must trust the ESS Timestamp.Location() even when TimeLocation is empty rather than
-		// overriding it with the zip-code-derived settings timezone.
+	t.Run("EVChargingStandby_PrefersLiveESSTimeLocationOverSavedSettingsESSTimeZone", func(t *testing.T) {
+		// Live ESS status reports America/Chicago (22:15 CDT, within 20:00-06:59 nighttime window),
+		// while saved settings.ESSTimeZone has Pacific/Honolulu (17:15 HST, daytime).
+		// Must trust live status.TimeLocation over stale saved settings.ESSTimeZone.
 		nowNight := time.Date(2026, 9, 19, 22, 15, 0, 0, loc) // 22:15 CDT = 17:15 HST
 		mockS := &storagemock.MockDatabase{}
 		srv := createTestNotificationServer(t, mockS, nowNight)
@@ -7736,6 +8447,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		data := &dataForNotifications{
 			status: types.SystemStatus{
 				Timestamp:          nowNight,
+				TimeLocation:       loc.String(),
 				HomeKW:             9.6,
 				BatterySOC:         39.0,
 				BatteryKW:          9.6,
@@ -7744,13 +8456,13 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			settings: types.Settings{
 				MinBatterySOC:     20.0,
 				EVChargingStandby: true,
-				Location:          &types.SiteLocation{TimeZone: "Pacific/Honolulu"},
+				ESSTimeZone:       "Pacific/Honolulu",
 			},
 			energyHistory: baseHistory,
 		}
 		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), siteID, nowNight)
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, nowNight, getNotifState, nil)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -7769,7 +8481,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7814,7 +8530,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -7927,7 +8647,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -8041,7 +8765,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, now, getNotifState, nil)
 
 		// Suppressed because site is chronically at reserve (reserve ratio 1.0 >= 0.35)
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -8076,7 +8800,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, now, getNotifState, nil)
 
 		// Suppressed because site is chronically at reserve around this time of day even though will_run_out is true
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -8094,7 +8818,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -8156,7 +8884,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		srv.handleHighHomeLoadNotifications(context.Background(), siteID, notifications, data, now, getNotifState, nil)
 
 		// Suppressed because usable energy (0.748 kWh) < 1.5 kWh floor
-		mockS.AssertNotCalled(t, "AppendNotificationLog", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
 	})
 
@@ -8174,7 +8902,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -8259,7 +8991,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
 
 		var recordedLog types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			if len(logs) != 1 {
+				return false
+			}
+			l := logs[0]
 			if l.Type == types.NotificationTypeHighHomeLoad {
 				recordedLog = l
 				return true
@@ -8324,10 +9060,10 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Twice()
 
 		var recordedLogs []types.NotificationLog
-		mockS.On("AppendNotificationLog", mock.Anything, siteID, mock.MatchedBy(func(l types.NotificationLog) bool {
-			return l.Type == types.NotificationTypeHighHomeLoad
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Type == types.NotificationTypeHighHomeLoad
 		})).Run(func(args mock.Arguments) {
-			recordedLogs = append(recordedLogs, args.Get(2).(types.NotificationLog))
+			recordedLogs = append(recordedLogs, args.Get(2).([]types.NotificationLog)...)
 		}).Return(nil).Twice()
 
 		var logBuf bytes.Buffer

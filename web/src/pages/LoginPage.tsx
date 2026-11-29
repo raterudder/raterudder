@@ -53,8 +53,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess, onLoginError, aut
                                             shape="pill"
                                             width="250"
                                             auto_select
-                                            use_fedcm_for_prompt={!((navigator as any).brave)}
-                                            use_fedcm_for_button={!((navigator as any).brave)}
+                                            use_fedcm_for_prompt={!((navigator as Navigator & { brave?: unknown }).brave)}
+                                            use_fedcm_for_button={!((navigator as Navigator & { brave?: unknown }).brave)}
                                         />
                                     </div>
                                 </GoogleOAuthProvider>

@@ -2,10 +2,8 @@ package ess
 
 import (
 	"context"
-	"log/slog"
 	"testing"
 
-	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/storage/storagemock"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -13,10 +11,6 @@ import (
 )
 
 type mockStorage = storagemock.MockDatabase
-
-func init() {
-	log.SetDefaultLogLevel(slog.LevelError)
-}
 
 func TestListSystems(t *testing.T) {
 	m := NewMap()

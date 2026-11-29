@@ -57,7 +57,7 @@ const useLocationWithViewSite = () => {
 
     const customNavigate = React.useCallback((
         to: string | URL,
-        options?: { replace?: boolean; state?: any; preserveViewSite?: boolean }
+        options?: { replace?: boolean; state?: unknown; preserveViewSite?: boolean }
     ) => {
         const queryParams = new URLSearchParams(window.location.search);
         const viewSite = queryParams.get('viewSite');
@@ -149,7 +149,16 @@ function AppContent() {
         }
     }, [location]);
 
-    const effectiveSiteID = viewSiteOverride || selectedSiteID;
+    const effectiveSites = viewSiteOverride && viewSiteOverride !== 'ALL' && !sites.some(site => site.id === viewSiteOverride)
+        ? [...sites, { id: viewSiteOverride, name: "" }]
+        : sites;
+
+    const normalizedSelectedSiteID = selectedSiteID === 'ALL' && effectiveSites.length <= 1
+        ? (sites[0]?.id || "")
+        : selectedSiteID;
+
+    const effectiveSiteID = viewSiteOverride || normalizedSelectedSiteID;
+    const effectiveSettings = effectiveSiteID === 'ALL' ? null : settings;
 
     const loadSettings = React.useCallback(async (siteID: string, force = false) => {
         if (!siteID || siteID === 'ALL') {
@@ -179,12 +188,7 @@ function AppContent() {
     }, [loadSettings, effectiveSiteID]);
 
     useEffect(() => {
-        if (effectiveSiteID === 'ALL') {
-            setSettings(null);
-            setSettingsSiteID("");
-            return;
-        }
-        if (!loggedIn || !effectiveSiteID) {
+        if (!loggedIn || !effectiveSiteID || effectiveSiteID === 'ALL') {
             return;
         }
 
@@ -388,24 +392,8 @@ function AppContent() {
     const settingsLoading = !!(loggedIn && effectiveSiteID && effectiveSiteID !== 'ALL' && settingsSiteID !== effectiveSiteID);
     const showLoading = (loading || (!isHome && !hasAttemptedFetch) || settingsLoading) && !isHome;
 
-    const effectiveSites = viewSiteOverride && viewSiteOverride !== 'ALL' && !sites.some(site => site.id === viewSiteOverride)
-        ? [...sites, { id: viewSiteOverride, name: "" }]
-        : sites;
-
     const isDirectSiteMember = sites.some(site => site.id === effectiveSiteID);
     const canConfigureNotifications = effectiveSiteID === 'ALL' ? sites.length > 0 : isDirectSiteMember;
-
-    useEffect(() => {
-        if (!canConfigureNotifications && isNotificationModalOpen) {
-            setIsNotificationModalOpen(false);
-        }
-    }, [canConfigureNotifications, isNotificationModalOpen]);
-
-    useEffect(() => {
-        if (selectedSiteID === 'ALL' && effectiveSites.length <= 1) {
-            setSelectedSiteID(sites[0]?.id || "");
-        }
-    }, [selectedSiteID, effectiveSites.length, sites]);
 
     const handleSiteChange = (id: string) => {
         if (!id) {
@@ -428,6 +416,7 @@ function AppContent() {
         navigate(nextLocation + (searchStr ? '?' + searchStr : ''), { preserveViewSite: false });
 
         setSelectedSiteID(nextSiteID);
+        setIsNotificationModalOpen(false);
 
         // Immediately reset settings when switching sites to prevent stale flashes
         setSettings(null);
@@ -435,7 +424,7 @@ function AppContent() {
     };
 
     return (
-        <FeaturesProvider features={settings?.features ?? lastFeatures}>
+        <FeaturesProvider features={effectiveSettings?.features ?? lastFeatures}>
             <div className={isHome ? "app-container-home" : "app-container"}>
                 <Header
                     loggedIn={loggedIn}
@@ -531,7 +520,7 @@ function AppContent() {
                                         {!effectiveSiteID && effectiveSites.length === 0 ? (
                                             <Redirect to="/welcome" replace />
                                         ) : (
-                                            <Dashboard siteID={effectiveSiteID} settings={settings} />
+                                            <Dashboard siteID={effectiveSiteID} settings={effectiveSettings} />
                                         )}
                                     </ProtectedRoute>
                                 </Route>
@@ -542,7 +531,7 @@ function AppContent() {
                                         ) : effectiveSiteID === 'ALL' ? (
                                             <Redirect to="/dashboard" replace />
                                         ) : (
-                                            <Forecast siteID={effectiveSiteID} settings={settings} />
+                                            <Forecast siteID={effectiveSiteID} settings={effectiveSettings} />
                                         )}
                                     </ProtectedRoute>
                                 </Route>
@@ -553,7 +542,7 @@ function AppContent() {
                                         ) : effectiveSiteID === 'ALL' ? (
                                             <Redirect to="/dashboard" replace />
                                         ) : (
-                                            <History siteID={effectiveSiteID} settings={settings} />
+                                            <History siteID={effectiveSiteID} settings={effectiveSettings} />
                                         )}
                                     </ProtectedRoute>
                                 </Route>
@@ -564,7 +553,7 @@ function AppContent() {
                                         ) : effectiveSiteID === 'ALL' ? (
                                             <Redirect to="/dashboard" replace />
                                         ) : (
-                                            <Settings siteID={effectiveSiteID} settings={settings} onSettingsSaved={handleSettingsSaved} onShowTutorial={() => setShowTutorial(true)} sites={effectiveSites} beforeLeaveRef={settingsBeforeLeaveRef} />
+                                            <Settings siteID={effectiveSiteID} settings={effectiveSettings} onSettingsSaved={handleSettingsSaved} onShowTutorial={() => setShowTutorial(true)} sites={effectiveSites} beforeLeaveRef={settingsBeforeLeaveRef} />
                                         )}
                                     </ProtectedRoute>
                                 </Route>
@@ -575,7 +564,7 @@ function AppContent() {
                                 </Route>
                                 <Route path="/oauth/authorize">
                                     <ProtectedRoute loggedIn={loggedIn} loading={showLoading}>
-                                        <OAuthAuthorizePage sites={sites} selectedSiteID={selectedSiteID} />
+                                        <OAuthAuthorizePage sites={sites} selectedSiteID={normalizedSelectedSiteID} />
                                     </ProtectedRoute>
                                 </Route>
 
@@ -607,7 +596,7 @@ function AppContent() {
                             onClose={() => setIsNotificationModalOpen(false)}
                             siteID={effectiveSiteID}
                             siteName={effectiveSites.find(s => s.id === effectiveSiteID)?.name || effectiveSiteID}
-                            settings={settings}
+                            settings={effectiveSettings}
                             currentUserID={currentUserID}
                             onSaved={handleSettingsSaved}
                         />
@@ -616,7 +605,7 @@ function AppContent() {
 
                 {showTutorial && (
                     <Suspense fallback={null}>
-                        <TutorialDialog open={showTutorial} onClose={() => setShowTutorial(false)} settings={settings} />
+                        <TutorialDialog open={showTutorial} onClose={() => setShowTutorial(false)} settings={effectiveSettings} />
                     </Suspense>
                 )}
 

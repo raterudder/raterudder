@@ -265,7 +265,8 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 		})
 
 	case "engie_solar_elec_tou":
-		if loc == "ausgrid" {
+		switch loc {
+		case "ausgrid":
 			peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 21}}
 			offPeakHours := []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 15}, {HourStart: 21, HourEnd: 24}}
 
@@ -365,7 +366,7 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
 
-		} else if loc == "endeavour" {
+		case "endeavour":
 			peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 20}}
 			offPeakHours := []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 20, HourEnd: 24}}
 
@@ -464,7 +465,7 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 				Description:   "Endeavour ENGIE Winter Weekend Off-Peak Rate",
 			})
 
-		} else if loc == "energex" {
+		case "energex":
 			periods = append(periods, types.UtilityFeesPeriod{
 				TimePeriod: types.TimePeriod{
 					Name:        "On-Peak",
@@ -501,7 +502,7 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 				Description:   "Energex ENGIE Everyday Shoulder Rate",
 			})
 
-		} else {
+		default:
 			// Legacy VIC (Citipower, Powercor, United Energy, Jemena): 2-Period Everyday TOU
 			periods = append(periods, types.UtilityFeesPeriod{
 				TimePeriod: types.TimePeriod{
@@ -562,7 +563,8 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 		})
 
 	case "engie_solar_elec_tou":
-		if loc == "ausgrid" {
+		switch loc {
+		case "ausgrid":
 			// Ausgrid EA025 TOU:
 			// Daily 15:00-21:00 Peak (Nov 1 - Mar 31 and Jun 1 - Aug 31), Off-Peak all other hours.
 			peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 21}}
@@ -669,7 +671,7 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
 
-		} else if loc == "endeavour" {
+		case "endeavour":
 			// Endeavour N71 TOU:
 			// Weekday 16:00-20:00 Peak (Nov 1 - Mar 31 Summer; Apr 1 - Oct 31 Winter),
 			// Daily 10:00-14:00 Sponge, Off-Peak all other hours (split around 10:00-14:00).
@@ -767,7 +769,7 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 				Description:   "Endeavour ENGIE Weekend Off-Peak Rate",
 			})
 
-		} else if loc == "energex" {
+		case "energex":
 			// Energex 6900 3-Period Everyday TOU
 			// Peak: 16:00 - 21:00
 			periods = append(periods, types.UtilityFeesPeriod{
@@ -808,7 +810,7 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 				Description:   "Energex ENGIE Everyday Shoulder Rate",
 			})
 
-		} else {
+		default:
 			// VIC (Citipower, Powercor, United Energy, Jemena): 3-Period Everyday Saver TOU
 			// Peak: 16:00 - 21:00
 			periods = append(periods, types.UtilityFeesPeriod{

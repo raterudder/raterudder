@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 )
 
@@ -26,13 +27,14 @@ type Settings struct {
 	Release string `json:"release"`
 
 	// Utility Provider
-	UtilityProvider    string              `json:"utilityProvider"`
-	UtilityRate        string              `json:"utilityRate"`
-	UtilityRateOptions UtilityRateOptions  `json:"utilityRateOptions"`
-	UtilityFeesPeriods []UtilityFeesPeriod `json:"utilityFeesPeriods,omitempty"`
+	UtilityProvider    string             `json:"utilityProvider"`
+	UtilityRate        string             `json:"utilityRate"`
+	UtilityRateOptions UtilityRateOptions `json:"utilityRateOptions"`
 
 	// ESS Provider
 	ESS string `json:"ess"`
+	// ESSTimeZone is the authoritative IANA timezone reported by the ESS (e.g. "America/Chicago").
+	ESSTimeZone string `json:"essTimeZone,omitempty"`
 
 	// Price Settings
 
@@ -103,6 +105,14 @@ type Settings struct {
 
 	// Notifications maps userID to notification preferences for this site.
 	Notifications map[string]UserNotificationSettings `json:"notifications,omitempty"`
+}
+
+// TimeLocation returns the site's *time.Location from ESSTimeZone, falling back to time.UTC.
+// ESSTimeZone is the single authoritative site timezone (populated on ESS connect and backfilled
+// on the first site update poll); callers intentionally rely on this rather than scanning actions
+// or energy history.
+func (s Settings) TimeLocation() *time.Location {
+	return common.LoadLocationOr(s.ESSTimeZone, time.UTC)
 }
 
 // LogValue implements slog.LogValuer to omit sensitive fields like EncryptedCredentials when logging.
@@ -254,7 +264,7 @@ func MigrateSettings(s Settings, currentVersion int, release string) (Settings, 
 		case 9:
 			// version 9: set UpdateGroup if it is unset (i.e. 0) if and only if both the ess is configured and a utility is configured.
 			if s.UpdateGroup == 0 && s.ESS != "" && s.UtilityProvider != "" {
-				s.UpdateGroup = rand.IntN(16) + 1
+				s.UpdateGroup = rand.IntN(16) + 1 //nolint:gosec // non-cryptographic update group bucketing
 				migrated = true
 			}
 		case 10:
@@ -298,12 +308,12 @@ func MigrateSettings(s Settings, currentVersion int, release string) (Settings, 
 			} else {
 				if isComEdHourly(s.UtilityProvider, s.UtilityRate) {
 					if s.UpdateGroup < 13 || s.UpdateGroup > 16 {
-						s.UpdateGroup = rand.IntN(4) + 13
+						s.UpdateGroup = rand.IntN(4) + 13 //nolint:gosec // non-cryptographic update group bucketing
 						migrated = true
 					}
 				} else {
 					if s.UpdateGroup < 1 || s.UpdateGroup > 12 {
-						s.UpdateGroup = rand.IntN(12) + 1
+						s.UpdateGroup = rand.IntN(12) + 1 //nolint:gosec // non-cryptographic update group bucketing
 						migrated = true
 					}
 				}
@@ -417,14 +427,15 @@ type OptimizationParams struct {
 	ReserveBufferPercent                  float64 `json:"reserveBufferPercent"`
 	SolarCapacityBufferMinutes            int     `json:"solarCapacityBufferMinutes"`
 	VPPChargingBufferMinutes              int     `json:"vppChargingBufferMinutes"`
-	CloudCoverDeratePercent               float64 `json:"cloudCoverDeratePercent"`
+	SolarUncertaintyCushionFactor         float64 `json:"solarUncertaintyCushionFactor"`
 	GridChargeDegradationDollarsPerKWH    float64 `json:"gridChargeDegradationDollarsPerKWH"`
 	SolarExportDegradationDollarsPerKWH   float64 `json:"solarExportDegradationDollarsPerKWH"`
 	BatteryExportDegradationDollarsPerKWH float64 `json:"batteryExportDegradationDollarsPerKWH"`
 }
 
 // GetOptimizationParams returns the physical round-trip efficiency (η), active reserve buffer (%),
-// cloud cover derating (%), and battery degradation costs ($/kWh) associated with the configured OptimizationProfile.
+// planner-only solar uncertainty cushion factor, and battery degradation costs ($/kWh) associated with
+// the configured OptimizationProfile.
 // BatteryExportDegradationDollarsPerKWH represents the full round-trip cycle degradation hurdle ($0.04 conservative,
 // $0.03 balanced, $0.02 aggressive); when evaluating battery exports, GridChargeDegradationDollarsPerKWH is subtracted
 // from BatteryExportDegradationDollarsPerKWH at the export step so the total cycle hurdle equals BatteryExportDegradationDollarsPerKWH.
@@ -440,7 +451,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  10.0,
 			SolarCapacityBufferMinutes:            20,
 			VPPChargingBufferMinutes:              40,
-			CloudCoverDeratePercent:               10.0,
+			SolarUncertaintyCushionFactor:         0.75,
 			GridChargeDegradationDollarsPerKWH:    0.02,
 			SolarExportDegradationDollarsPerKWH:   0.01,
 			BatteryExportDegradationDollarsPerKWH: 0.04,
@@ -451,7 +462,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  0.0,
 			SolarCapacityBufferMinutes:            0,
 			VPPChargingBufferMinutes:              10,
-			CloudCoverDeratePercent:               0.0,
+			SolarUncertaintyCushionFactor:         0.0,
 			GridChargeDegradationDollarsPerKWH:    0.01,
 			SolarExportDegradationDollarsPerKWH:   0.005,
 			BatteryExportDegradationDollarsPerKWH: 0.02,
@@ -462,7 +473,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  0.0,
 			SolarCapacityBufferMinutes:            0,
 			VPPChargingBufferMinutes:              20,
-			CloudCoverDeratePercent:               5.0,
+			SolarUncertaintyCushionFactor:         0.5,
 			GridChargeDegradationDollarsPerKWH:    0.02,
 			SolarExportDegradationDollarsPerKWH:   0.005,
 			BatteryExportDegradationDollarsPerKWH: 0.03,

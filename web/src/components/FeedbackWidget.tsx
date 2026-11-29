@@ -46,9 +46,9 @@ const FeedbackWidget: React.FC<FeedbackWidgetProps> = ({ siteID }) => {
                 setIsOpen(false);
                 setSuccess(false);
             }, 3000);
-        } catch (err: any) {
+        } catch (err: unknown) {
             console.error("Failed to submit feedback:", err);
-            setError(err.message || 'Failed to submit feedback. Please try again later.');
+            setError((err instanceof Error && err.message) || 'Failed to submit feedback. Please try again later.');
         } finally {
             setLoading(false);
         }

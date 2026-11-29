@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -957,6 +958,73 @@ func TestBaseEversourceVPP(t *testing.T) {
 			assert.Equal(t, fallPrices[2].TSStart, curPrice.TSStart)
 			assert.InDelta(t, 0.08500, curPrice.DollarsPerKWH, 1e-6)
 		}
+	})
+
+	t.Run("Integration_RealAPI", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("skipping live Eversource VPP integration test in short mode")
+		}
+		if os.Getenv("RATERUDDER_LIVE_API_TESTS") != "1" {
+			t.Skip("skipping live Eversource VPP integration test: set RATERUDDER_LIVE_API_TESTS=1 to run")
+		}
+
+		var liveBase *baseEversourceVPP
+		curPrice, err := retryLiveAPIIntegration(t, "eversource_vpp", func() (types.Price, error) {
+			b := &baseEversourceVPP{
+				vppHistoryURL: "https://www.eversource.com/clp/vpp/vpphistory.aspx",
+				client:        common.HTTPClient(20 * time.Second),
+				cachedPrices:  make(map[string][]types.Price),
+			}
+			reqCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			p, fetchErr := b.GetCurrentPrice(reqCtx)
+			if fetchErr != nil {
+				return types.Price{}, fetchErr
+			}
+			liveBase = b
+			return p, nil
+		})
+		require.NoError(t, err)
+		require.NotNil(t, liveBase)
+
+		assert.False(t, curPrice.TSStart.IsZero())
+		assert.Equal(t, time.Hour, curPrice.TSEnd.Sub(curPrice.TSStart))
+		assert.Greater(t, curPrice.DollarsPerKWH, 0.0)
+		assert.Less(t, curPrice.DollarsPerKWH, 2.0)
+		assert.Contains(t, []string{"Eversource CT VPP On-Peak", "Eversource CT VPP Off-Peak"}, curPrice.PeriodName)
+
+		// Verify recent 7-day history parsed from the same live page contains both On-Peak and Off-Peak rates.
+		todayET := truncateDay(liveBase.now().In(etLocation))
+		confirmed, err := liveBase.GetConfirmedPrices(context.Background(), todayET.AddDate(0, 0, -7), todayET)
+		require.NoError(t, err)
+		if assert.GreaterOrEqual(t, len(confirmed), 120) {
+			seenPeriods := make(map[string]bool)
+			for i, p := range confirmed {
+				assert.Equal(t, time.Hour, p.TSEnd.Sub(p.TSStart))
+				assert.Greater(t, p.DollarsPerKWH, 0.0)
+				assert.Less(t, p.DollarsPerKWH, 2.0)
+				seenPeriods[p.PeriodName] = true
+				if i > 0 {
+					assert.Equal(t, confirmed[i-1].TSEnd, p.TSStart)
+				}
+			}
+			assert.True(t, seenPeriods["Eversource CT VPP On-Peak"], "expected weekday On-Peak prices in recent 7-day history")
+			assert.True(t, seenPeriods["Eversource CT VPP Off-Peak"], "expected Off-Peak prices in recent 7-day history")
+		}
+
+		// Verify end-to-end SiteFees layering on top of the live scraped VPP prices.
+		siteFees := &SiteFees{
+			base:   liveBase,
+			siteID: "site-live-ct",
+		}
+		require.NoError(t, siteFees.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "eversource",
+			UtilityRate:     "eversource_ct_vpp",
+		}))
+		siteCurPrice, err := siteFees.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.Greater(t, siteCurPrice.DollarsPerKWH, curPrice.DollarsPerKWH)
+		assert.Contains(t, []string{"On-Peak", "Off-Peak"}, siteCurPrice.PeriodName)
 	})
 }
 

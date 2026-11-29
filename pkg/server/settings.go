@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,15 +10,14 @@ import (
 	"math"
 	"math/rand/v2"
 	"net/http"
-	"reflect"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
-	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/raterudder/raterudder/pkg/utility"
 	"github.com/raterudder/raterudder/pkg/weather"
@@ -119,10 +119,10 @@ func (s *Server) migrateAndDecryptSettings(ctx context.Context, siteID string, s
 
 	var creds types.Credentials
 	var credsMigrated bool
-	if len(sv.Settings.EncryptedCredentials) > 0 {
+	if len(sv.EncryptedCredentials) > 0 {
 		var needsUpgrade bool
 		var err error
-		creds, needsUpgrade, err = s.decryptCredentials(ctx, siteID, sv.Settings.EncryptedCredentials)
+		creds, needsUpgrade, err = s.decryptCredentials(ctx, siteID, sv.EncryptedCredentials)
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to decrypt credentials", slog.Any("error", err))
 			return settingsWithVersion{}, types.Credentials{}, err
@@ -133,23 +133,55 @@ func (s *Server) migrateAndDecryptSettings(ctx context.Context, siteID string, s
 				log.Ctx(ctx).ErrorContext(ctx, "failed to re-encrypt credentials during migration", slog.Any("error", err))
 			} else {
 				log.Ctx(ctx).InfoContext(ctx, "migrating encrypted credentials to v2")
-				sv.Settings.EncryptedCredentials = encrypted
+				sv.EncryptedCredentials = encrypted
 				credsMigrated = true
 			}
 		}
 	}
 
 	if migrated || credsMigrated {
-		if newUpdatedAt, err := s.storage.SetSettings(ctx, siteID, sv.Settings, sv.version, updatedAt); err != nil {
-			if errors.Is(err, storage.ErrSettingsConflict) {
-				log.Ctx(ctx).WarnContext(ctx, "settings modified concurrently during migration", slog.Any("error", err))
-			} else {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to save migrated settings", slog.Any("error", err))
+		savedSettings, savedVersion, newUpdatedAt, err := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			next := current
+			nextVer := curVersion
+			var save bool
+
+			if nextVer < types.CurrentSettingsVersion {
+				migratedCur, changed, migErr := types.MigrateSettings(next, nextVer, s.release)
+				if migErr != nil {
+					return current, curVersion, false, migErr
+				}
+				if changed {
+					next = migratedCur
+					nextVer = types.CurrentSettingsVersion
+					save = true
+				}
 			}
+
+			if len(next.EncryptedCredentials) > 0 {
+				curCreds, curNeedsUpgrade, decErr := s.decryptCredentials(ctx, siteID, next.EncryptedCredentials)
+				if decErr == nil && curNeedsUpgrade {
+					if encrypted, encErr := s.encryptCredentials(ctx, siteID, curCreds); encErr == nil {
+						next.EncryptedCredentials = encrypted
+						save = true
+					}
+				}
+			}
+
+			return next, nextVer, save, nil
+		})
+		if err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to save migrated settings", slog.Any("error", err))
 			// Return migrated settings even if save failed, so current request works with new defaults
 		} else {
-			log.Ctx(ctx).InfoContext(ctx, "saved migrated settings", slog.Int("oldVersion", version), slog.Int("newVersion", sv.version), slog.Bool("credsMigrated", credsMigrated))
+			log.Ctx(ctx).InfoContext(ctx, "saved migrated settings", slog.Int("oldVersion", version), slog.Int("newVersion", savedVersion), slog.Bool("credsMigrated", credsMigrated))
+			sv.Settings = savedSettings
+			sv.version = savedVersion
 			sv.updatedAt = newUpdatedAt
+			if len(savedSettings.EncryptedCredentials) > 0 && !bytes.Equal(savedSettings.EncryptedCredentials, settings.EncryptedCredentials) {
+				if latestCreds, _, decErr := s.decryptCredentials(ctx, siteID, savedSettings.EncryptedCredentials); decErr == nil {
+					creds = latestCreds
+				}
+			}
 		}
 	}
 
@@ -181,51 +213,126 @@ func (s *Server) getESSSystem(ctx context.Context, siteID string, settings setti
 		return nil, settings, fmt.Errorf("failed to get ESS system: %w", err)
 	}
 
+	targetESS := settings.ESS
+	origEncrypted := settings.EncryptedCredentials
+
 	// and apply those settings to the ESS
 	newCreds, updated, err := essSystem.Authenticate(ctx, creds)
 	now := s.now().UTC()
 	if err != nil {
-		settings.ESSAuthStatus.ConsecutiveFailures = nextESSFailureCount(settings.ESSAuthStatus.ConsecutiveFailures, err)
-		settings.ESSAuthStatus.LastAttempt = now
+		var enc []byte
 		if updated {
 			log.Ctx(ctx).DebugContext(ctx, "credentials updated by ess system before error")
-			if enc, encErr := s.encryptCredentials(ctx, siteID, newCreds); encErr != nil {
+			var encErr error
+			if enc, encErr = s.encryptCredentials(ctx, siteID, newCreds); encErr != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt credentials", slog.Any("error", encErr))
 			} else {
 				settings.EncryptedCredentials = enc
 			}
 		}
-		if newUpdatedAt, dbErr := s.storage.SetSettings(ctx, siteID, settings.Settings, settings.version, settings.updatedAt); dbErr != nil {
+		settings.ESSAuthStatus.ConsecutiveFailures = nextESSFailureCount(settings.ESSAuthStatus.ConsecutiveFailures, err)
+		settings.ESSAuthStatus.LastAttempt = now
+
+		saved, savedVer, newUpdatedAt, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			if current.ESS != targetESS {
+				log.Ctx(ctx).InfoContext(ctx, "aborting ess auth write-back because ess provider changed concurrently",
+					slog.String("expectedESS", targetESS),
+					slog.String("currentESS", current.ESS),
+				)
+				return current, curVersion, false, nil
+			}
+			if !bytes.Equal(origEncrypted, current.EncryptedCredentials) {
+				log.Ctx(ctx).InfoContext(ctx, "aborting ess auth write-back because credentials changed concurrently",
+					slog.String("ess", targetESS),
+				)
+				return current, curVersion, false, nil
+			}
+			next := current
+			next.ESSAuthStatus.ConsecutiveFailures = nextESSFailureCount(current.ESSAuthStatus.ConsecutiveFailures, err)
+			next.ESSAuthStatus.LastAttempt = now
+			if len(enc) > 0 {
+				next.EncryptedCredentials = enc
+			}
+			ver := curVersion
+			if ver == 0 {
+				ver = settings.version
+			}
+			return next, ver, true, nil
+		})
+		if dbErr != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
 		} else {
+			settings.Settings = saved
+			settings.version = savedVer
 			settings.updatedAt = newUpdatedAt
 		}
 		return nil, settings, fmt.Errorf("failed to apply settings: %w", err)
 	}
 
-	authStatusChanged := false
-	if settings.ESSAuthStatus.ConsecutiveFailures > 0 {
+	authStatusChanged := settings.ESSAuthStatus.ConsecutiveFailures > 0
+	if authStatusChanged {
 		settings.ESSAuthStatus.ConsecutiveFailures = 0
 		settings.ESSAuthStatus.LastAttempt = now
-		authStatusChanged = true
 	}
 
+	var enc []byte
+	var encFailed bool
 	if updated {
 		log.Ctx(ctx).DebugContext(ctx, "credentials updated by ess system")
-		settings.EncryptedCredentials, err = s.encryptCredentials(ctx, siteID, newCreds)
-		if err != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt credentials", slog.Any("error", err))
+		var encErr error
+		enc, encErr = s.encryptCredentials(ctx, siteID, newCreds)
+		if encErr != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt credentials", slog.Any("error", encErr))
+			encFailed = true
 		} else {
-			if newUpdatedAt, err := s.storage.SetSettings(ctx, siteID, settings.Settings, settings.version, settings.updatedAt); err != nil {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to save settings", slog.Any("error", err))
-			} else {
-				settings.updatedAt = newUpdatedAt
-			}
+			settings.EncryptedCredentials = enc
 		}
-	} else if authStatusChanged {
-		if newUpdatedAt, dbErr := s.storage.SetSettings(ctx, siteID, settings.Settings, settings.version, settings.updatedAt); dbErr != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
+	}
+
+	if (updated && !encFailed) || authStatusChanged {
+		saved, savedVer, newUpdatedAt, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			if current.ESS != targetESS {
+				log.Ctx(ctx).InfoContext(ctx, "aborting ess credential write-back because ess provider changed concurrently",
+					slog.String("expectedESS", targetESS),
+					slog.String("currentESS", current.ESS),
+				)
+				return current, curVersion, false, nil
+			}
+			if !bytes.Equal(origEncrypted, current.EncryptedCredentials) {
+				log.Ctx(ctx).InfoContext(ctx, "aborting ess credential write-back because credentials changed concurrently",
+					slog.String("ess", targetESS),
+				)
+				return current, curVersion, false, nil
+			}
+			next := current
+			changed := false
+			if next.ESSAuthStatus.ConsecutiveFailures > 0 {
+				next.ESSAuthStatus.ConsecutiveFailures = 0
+				next.ESSAuthStatus.LastAttempt = now
+				changed = true
+			}
+			if len(enc) > 0 {
+				next.EncryptedCredentials = enc
+				changed = true
+			}
+			if !changed {
+				return current, curVersion, false, nil
+			}
+			ver := curVersion
+			if ver == 0 {
+				ver = settings.version
+			}
+			return next, ver, true, nil
+		})
+		if dbErr != nil {
+			if updated && !encFailed {
+				log.Ctx(ctx).ErrorContext(ctx, "failed to save settings", slog.Any("error", dbErr))
+			} else {
+				log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
+			}
 		} else {
+			settings.Settings = saved
+			settings.version = savedVer
 			settings.updatedAt = newUpdatedAt
 		}
 	}
@@ -285,6 +392,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		types.Settings
 		Credentials *types.Credentials `json:"credentials,omitempty"`
+		StageToken  string             `json:"stageToken,omitempty"`
 	}
 
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -312,15 +420,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if newSettings.MinBatterySOC < 0 || newSettings.MinBatterySOC > 100 {
 		writeJSONError(w, "minimum battery SOC must be between 0 and 100", http.StatusBadRequest)
 		return
-	}
-
-	if len(newSettings.MinBatterySOCPeriods) > 0 {
-		minSOC, err := s.validateAndCalculateMinBatterySOCPeriods(ctx, siteID, newSettings)
-		if err != nil {
-			writeJSONError(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		newSettings.MinBatterySOC = minSOC
 	}
 
 	if newSettings.SolarBellCurveMultiplier < 0 {
@@ -363,14 +462,23 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	// do this early in case the utility options are invalid
 	var u utility.Utility
-	if newSettings.UtilityProvider != "" {
+	if newSettings.UtilityProvider != "" && s.utilities != nil {
 		var err error
-		u, err = s.utilities.Site(ctx, siteID, newSettings)
+		u, err = s.utilities.ValidateSite(ctx, siteID, newSettings)
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to get utility provider", slog.String("utilityProvider", newSettings.UtilityProvider), slog.Any("error", err))
 			writeJSONError(w, fmt.Sprintf("invalid utility provider settings: %v", err), http.StatusBadRequest)
 			return
 		}
+	}
+
+	if len(newSettings.MinBatterySOCPeriods) > 0 {
+		minSOC, err := s.validateAndCalculateMinBatterySOCPeriods(ctx, siteID, newSettings, u)
+		if err != nil {
+			writeJSONError(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		newSettings.MinBatterySOC = minSOC
 	}
 
 	// Get existing credentials with migration to preserve other fields
@@ -382,13 +490,18 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	existing := existingSV.Settings
 
-	// Preserve existing auth status, encrypted credentials, notifications, and update group by default
+	// Preserve existing auth status, ESS timezone, encrypted credentials, notifications, and update group by default
 	newSettings.ESSAuthStatus = existing.ESSAuthStatus
+	newSettings.ESSTimeZone = existing.ESSTimeZone
 	newSettings.EncryptedCredentials = existing.EncryptedCredentials
 	newSettings.Notifications = existing.Notifications
 	newSettings.UpdateGroup = existing.UpdateGroup
+	if newSettings.ESS == "" || existing.ESS != newSettings.ESS {
+		newSettings.ESSTimeZone = ""
+	}
 
 	// Update Location if zip/country changed
+	var fetchedNewLocation bool
 	if newSettings.PostalCode != "" && newSettings.CountryCode != "" {
 		if existing.PostalCode != newSettings.PostalCode || existing.CountryCode != newSettings.CountryCode || existing.Location == nil {
 			log.Ctx(ctx).InfoContext(
@@ -404,16 +517,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			newSettings.Location = &loc
-
-			updatedWeather = true
-			wg.Go(func() {
-				log.Ctx(ctx).InfoContext(ctx, "fetching initial weather for new location")
-				ctx, done := context.WithTimeout(context.WithoutCancel(ctx), s.getSettingsSyncTimeout())
-				defer done()
-				if err := s.updateWeatherHistory(ctx, siteID, loc); err != nil {
-					log.Ctx(ctx).WarnContext(ctx, "failed to sync weather history after settings update", slog.Any("error", err))
-				}
-			})
+			fetchedNewLocation = true
 		} else {
 			newSettings.Location = existing.Location
 		}
@@ -428,8 +532,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 
 	var credsChanged bool
 	var changedESS bool
+	var authCheckNow, authDoneNow time.Time
 	// Handle credentials or ESS update
-	if req.Credentials != nil || existing.ESS != newSettings.ESS {
+	if req.Credentials != nil || req.StageToken != "" || existing.ESS != newSettings.ESS {
 
 		// check if ESS changed
 		var shouldBackfillHistory bool
@@ -438,14 +543,33 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			shouldBackfillHistory = true
 		}
 		origCreds := existingCreds
-		candidateCreds, credChanged, credBackfill := mergeSettingsCredentials(existingCreds, newSettings.ESS, req.Credentials)
-		if credChanged {
+		if req.StageToken != "" {
+			stagedCreds, err := s.decryptStageCredentials(ctx, siteID, newSettings.ESS, req.StageToken, s.now().UTC())
+			if err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "invalid ess stage token", slog.String("ess", newSettings.ESS), slog.Any("error", err))
+				if errors.Is(err, errESSStageTokenExpired) {
+					writeJSONError(w, "ESS verification session expired. Please start verification again.", http.StatusBadRequest)
+				} else {
+					writeJSONError(w, "invalid ESS verification token", http.StatusBadRequest)
+				}
+				return
+			}
 			changedESS = true
+			if !origCreds.Has()[newSettings.ESS] {
+				shouldBackfillHistory = true
+			}
+			existingCreds = mergeUpdatedProviderCredentials(types.Credentials{}, stagedCreds, newSettings.ESS)
 		}
-		if credBackfill {
-			shouldBackfillHistory = true
+		if req.Credentials != nil || req.StageToken == "" {
+			candidateCreds, credChanged, credBackfill := mergeSettingsCredentials(existingCreds, newSettings.ESS, req.Credentials)
+			if credChanged {
+				changedESS = true
+			}
+			if credBackfill {
+				shouldBackfillHistory = true
+			}
+			existingCreds = candidateCreds
 		}
-		existingCreds = candidateCreds
 
 		// if the ess credentials changed, we need to verify them and potentially backfill history
 		log.Ctx(ctx).InfoContext(
@@ -464,8 +588,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			now := s.now().UTC()
-			if timeLeft := checkInteractiveESSRateLimit(&newSettings.ESSAuthStatus, now); timeLeft > 0 {
+			authCheckNow = s.now().UTC()
+			if timeLeft := checkInteractiveESSRateLimit(&newSettings.ESSAuthStatus, authCheckNow); timeLeft > 0 {
 				writeJSONError(w, fmt.Sprintf("ESS rate limited, try again in %v", timeLeft), http.StatusTooManyRequests)
 				return
 			}
@@ -474,21 +598,10 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			// Verify and update credentials
 			var credsUpdated bool
 			existingCreds, credsUpdated, err = essSystem.Authenticate(ctx, existingCreds)
-			now = s.now().UTC()
+			authDoneNow = s.now().UTC()
 			if err != nil {
 				if errors.Is(err, ess.ErrNeedsNextStage) {
 					log.Ctx(ctx).InfoContext(ctx, "ess credentials require next stage verification", slog.String("ess", newSettings.ESS))
-					if credsUpdated {
-						savedCreds := mergeUpdatedProviderCredentials(origCreds, existingCreds, newSettings.ESS)
-						if enc, encErr := s.encryptCredentials(ctx, siteID, savedCreds); encErr != nil {
-							log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt stage credentials", slog.Any("error", encErr))
-						} else {
-							existing.EncryptedCredentials = enc
-							if _, dbErr := s.storage.SetSettings(ctx, siteID, existing, existingSV.version, existingSV.updatedAt); dbErr != nil {
-								log.Ctx(ctx).ErrorContext(ctx, "failed to save stage credentials", slog.Any("error", dbErr))
-							}
-						}
-					}
 					writeJSONError(w, "A verification code was sent to your email. Please enter the code and try again.", http.StatusBadRequest)
 					return
 				}
@@ -499,20 +612,36 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				// preserving preexisting credentials for another provider and saving any
 				// rotated credentials for the target provider.
 				var credsSaved bool
-				if credsUpdated {
-					savedCreds := mergeUpdatedProviderCredentials(origCreds, existingCreds, newSettings.ESS)
-					if enc, encErr := s.encryptCredentials(ctx, siteID, savedCreds); encErr != nil {
-						log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt rotated credentials", slog.Any("error", encErr))
-					} else {
-						existing.EncryptedCredentials = enc
-						credsSaved = true
+				_, _, _, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+					next := current
+					credsSaved = false
+					if credsUpdated {
+						baseCreds := origCreds
+						if len(current.EncryptedCredentials) > 0 {
+							if dec, _, decErr := s.decryptCredentials(ctx, siteID, current.EncryptedCredentials); decErr == nil {
+								baseCreds = dec
+							}
+						}
+						savedCreds := mergeUpdatedProviderCredentials(baseCreds, existingCreds, newSettings.ESS)
+						if enc, encErr := s.encryptCredentials(ctx, siteID, savedCreds); encErr != nil {
+							log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt rotated credentials", slog.Any("error", encErr))
+						} else {
+							next.EncryptedCredentials = enc
+							credsSaved = true
+						}
 					}
-				}
-				existing.ESSAuthStatus.ConsecutiveFailures++
-				existing.ESSAuthStatus.ConsecutiveUserFailures++
-				existing.ESSAuthStatus.LastAttempt = now
-				existing.ESSAuthStatus.LastUserAttempt = now
-				if _, dbErr := s.storage.SetSettings(ctx, siteID, existing, existingSV.version, existingSV.updatedAt); dbErr != nil {
+					checkInteractiveESSRateLimit(&next.ESSAuthStatus, authCheckNow)
+					next.ESSAuthStatus.ConsecutiveFailures++
+					next.ESSAuthStatus.ConsecutiveUserFailures++
+					next.ESSAuthStatus.LastAttempt = authDoneNow
+					next.ESSAuthStatus.LastUserAttempt = authDoneNow
+					ver := curVersion
+					if ver == 0 {
+						ver = existingSV.version
+					}
+					return next, ver, true, nil
+				})
+				if dbErr != nil {
 					log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
 					credsSaved = false
 				}
@@ -535,16 +664,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
-			if newSettings.ESSAuthStatus.ConsecutiveFailures > 0 || newSettings.ESSAuthStatus.ConsecutiveSetFailures > 0 || newSettings.ESSAuthStatus.ConsecutiveUserFailures > 0 {
-				if newSettings.ESS != "mock" || existing.ESS == "" || existing.ESS == "mock" {
-					newSettings.ESSAuthStatus.ConsecutiveUserFailures = 0
-					newSettings.ESSAuthStatus.LastUserAttempt = now
+			// Populate ESS timezone from status (best-effort; Authenticate already caches status data
+			// for Tesla/Franklin, and updateSite will backfill if this call fails).
+			// Ignore transient "UTC" fallbacks if a valid non-UTC timezone is already saved.
+			if status, statusErr := essSystem.GetStatus(ctx); statusErr != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to get ESS status for timezone during settings update", slog.Any("error", statusErr))
+			} else if status.TimeLocation != "" && (newSettings.ESSTimeZone == "" || status.TimeLocation != "UTC") {
+				if _, tzErr := common.LoadLocation(status.TimeLocation); tzErr == nil {
+					newSettings.ESSTimeZone = status.TimeLocation
 				}
-				newSettings.ESSAuthStatus.ConsecutiveFailures = 0
-				newSettings.ESSAuthStatus.ConsecutiveSetFailures = 0
-				newSettings.ESSAuthStatus.LastAttempt = now
 			}
-
 			// If grid settings have not been manually customized, pull them from the ESS
 			if !newSettings.CustomGridSettings {
 				if gridSettings, err := essSystem.GridSettings(ctx); err != nil {
@@ -579,19 +708,36 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 					}
 				})
 			}
+			credsChanged = true
 		}
-		credsChanged = true
 	}
 
+	var encryptedCreds []byte
 	if credsChanged {
 		// store the existing credentials with the new ones updated in-place
-		encrypted, err := s.encryptCredentials(ctx, siteID, existingCreds)
+		var err error
+		encryptedCreds, err = s.encryptCredentials(ctx, siteID, existingCreds)
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt credentials", slog.Any("error", err))
 			writeJSONError(w, "failed to encrypt credentials", http.StatusInternalServerError)
 			return
 		}
-		newSettings.EncryptedCredentials = encrypted
+	}
+
+	// Defer weather backfill until after ESS verification so we use the newly resolved ESSTimeZone
+	// and avoid writing weather data if ESS auth or credential encryption fails.
+	if (fetchedNewLocation || newSettings.ESSTimeZone != existing.ESSTimeZone) && newSettings.ESSTimeZone != "" && newSettings.Location != nil {
+		updatedWeather = true
+		loc := *newSettings.Location
+		timeLoc := newSettings.TimeLocation()
+		wg.Go(func() {
+			log.Ctx(ctx).InfoContext(ctx, "fetching weather for updated location or ESS timezone")
+			ctx, done := context.WithTimeout(context.WithoutCancel(ctx), s.getSettingsSyncTimeout())
+			defer done()
+			if err := s.updateWeatherHistory(ctx, siteID, loc, timeLoc); err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to sync weather history after settings update", slog.Any("error", err))
+			}
+		})
 	}
 
 	// we want this to be low down at the bottom because it will re-fetch prices
@@ -599,8 +745,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	// errors will happen earlier
 	if newSettings.UtilityProvider != "" && (existing.UtilityProvider != newSettings.UtilityProvider ||
 		existing.UtilityRate != newSettings.UtilityRate ||
-		existing.UtilityRateOptions != newSettings.UtilityRateOptions ||
-		!reflect.DeepEqual(existing.UtilityFeesPeriods, newSettings.UtilityFeesPeriods)) {
+		existing.UtilityRateOptions != newSettings.UtilityRateOptions) {
 		wg.Go(func() {
 			log.Ctx(ctx).InfoContext(
 				ctx,
@@ -616,19 +761,30 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	// setting UpdateGroup means it's ready for updates which we only do if the
-	// ess and utility are set and they're both validated
-	eligible := newSettings.ESS != "" && newSettings.UtilityProvider != "" && (changedESS || len(newSettings.EncryptedCredentials) > 0)
-	if eligible {
-		isComEd := isComEdHourly(newSettings.UtilityProvider, newSettings.UtilityRate)
-		if isComEd && (newSettings.UpdateGroup < 13 || newSettings.UpdateGroup > 16) {
-			newSettings.UpdateGroup = rand.IntN(4) + 13
-		} else if !isComEd && (newSettings.UpdateGroup < 1 || newSettings.UpdateGroup > 12) {
-			newSettings.UpdateGroup = rand.IntN(12) + 1
-		}
-	}
+	defaultComEdGroup := rand.IntN(4) + 13 //nolint:gosec // non-cryptographic update group bucketing
+	defaultTOUGroup := rand.IntN(12) + 1   //nolint:gosec // non-cryptographic update group bucketing
+	var beforeSettings types.Settings
 
-	updatedAt, err := s.storage.SetSettings(ctx, siteID, newSettings, types.CurrentSettingsVersion, time.Time{})
+	savedSettings, _, updatedAt, err := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+		if curVersion > 0 && curVersion < types.CurrentSettingsVersion {
+			if migratedCur, changed, migErr := types.MigrateSettings(current, curVersion, s.release); migErr == nil && changed {
+				current = migratedCur
+			}
+		}
+		beforeSettings = current
+		merged := mergeAdminSettingsUpdate(
+			current,
+			newSettings,
+			fetchedNewLocation,
+			credsChanged,
+			encryptedCreds,
+			authCheckNow,
+			authDoneNow,
+			defaultComEdGroup,
+			defaultTOUGroup,
+		)
+		return merged, types.CurrentSettingsVersion, true, nil
+	})
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to save settings", slog.Any("error", err))
 		writeJSONError(w, "failed to save settings", http.StatusInternalServerError)
@@ -638,35 +794,35 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	log.Ctx(ctx).InfoContext(
 		ctx,
 		"settings updated",
-		slog.Any("before", existingSV.Settings),
-		slog.Any("after", newSettings),
+		slog.Any("before", beforeSettings),
+		slog.Any("after", savedSettings),
 	)
 
-	if existing.ESS == "" && newSettings.ESS != "" {
+	if beforeSettings.ESS == "" && savedSettings.ESS != "" {
 		log.Ctx(ctx).InfoContext(ctx, "ess connected",
 			slog.String("event", eventESSConnected),
 			slog.String("siteID", siteID),
 			slog.String("userID", user.ID),
-			slog.String("ess", newSettings.ESS),
+			slog.String("ess", savedSettings.ESS),
 		)
 	}
-	if existing.UtilityProvider == "" && newSettings.UtilityProvider != "" {
+	if beforeSettings.UtilityProvider == "" && savedSettings.UtilityProvider != "" {
 		log.Ctx(ctx).InfoContext(ctx, "utility configured",
 			slog.String("event", eventUtilityConfigured),
 			slog.String("siteID", siteID),
 			slog.String("userID", user.ID),
-			slog.String("utilityProvider", newSettings.UtilityProvider),
-			slog.String("utilityRate", newSettings.UtilityRate),
+			slog.String("utilityProvider", savedSettings.UtilityProvider),
+			slog.String("utilityRate", savedSettings.UtilityRate),
 		)
 	}
-	if newSettings.ESS != "" {
-		if !existing.Pause && newSettings.Pause {
+	if savedSettings.ESS != "" {
+		if !beforeSettings.Pause && savedSettings.Pause {
 			log.Ctx(ctx).InfoContext(ctx, "site automation paused",
 				slog.String("event", eventSiteAutomationPaused),
 				slog.String("siteID", siteID),
 				slog.String("userID", user.ID),
 			)
-		} else if existing.Pause && !newSettings.Pause {
+		} else if beforeSettings.Pause && !savedSettings.Pause {
 			log.Ctx(ctx).InfoContext(ctx, "site automation resumed",
 				slog.String("event", eventSiteAutomationResumed),
 				slog.String("siteID", siteID),
@@ -675,15 +831,21 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !existing.Pause && newSettings.Pause && newSettings.ManageTOUSchedules {
+	if !beforeSettings.Pause && savedSettings.Pause && savedSettings.ManageTOUSchedules {
+		credsForPause := existingCreds
+		if !credsChanged && len(savedSettings.EncryptedCredentials) > 0 && !bytes.Equal(savedSettings.EncryptedCredentials, existing.EncryptedCredentials) {
+			if latestCreds, _, decErr := s.decryptCredentials(ctx, siteID, savedSettings.EncryptedCredentials); decErr == nil {
+				credsForPause = latestCreds
+			}
+		}
 		s.revertManagedTOUModeOnPause(ctx, siteID, settingsWithVersion{
-			Settings:  newSettings,
+			Settings:  savedSettings,
 			version:   types.CurrentSettingsVersion,
 			updatedAt: updatedAt,
-		}, existingCreds)
+		}, credsForPause)
 	}
 
-	if existing.UtilityProvider == "" && newSettings.UtilityProvider != "" && user.Email != "" {
+	if beforeSettings.UtilityProvider == "" && savedSettings.UtilityProvider != "" && user.Email != "" {
 		if err := s.storage.DeleteInterest(ctx, user.Email); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to automatically clear interest submission", slog.String("email", user.Email), slog.Any("error", err))
 		} else {
@@ -698,12 +860,81 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		log.Ctx(ctx).InfoContext(ctx, "triggering history summary update after settings backfill")
 		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer done()
-		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now()); err != nil {
+		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now().In(newSettings.TimeLocation())); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to backfill history summaries after settings update", slog.Any("error", err))
 		}
 	}
 
 	w.WriteHeader(http.StatusOK)
+}
+
+func mergeAdminSettingsUpdate(
+	current types.Settings,
+	edited types.Settings,
+	fetchedNewLocation bool,
+	credsChanged bool,
+	encryptedCreds []byte,
+	authCheckNow time.Time,
+	authDoneNow time.Time,
+	defaultComEdGroup int,
+	defaultTOUGroup int,
+) types.Settings {
+	merged := edited
+
+	if current.CustomGridSettings && current.ESS == edited.ESS {
+		merged.CustomGridSettings = true
+	}
+
+	if edited.PostalCode == "" || edited.CountryCode == "" {
+		merged.Location = nil
+	} else if fetchedNewLocation {
+		merged.Location = edited.Location
+	} else if current.PostalCode == edited.PostalCode && current.CountryCode == edited.CountryCode && current.Location != nil {
+		merged.Location = current.Location
+	} else {
+		merged.Location = edited.Location
+	}
+
+	merged.Notifications = current.Notifications
+	merged.EncryptedCredentials = current.EncryptedCredentials
+	merged.ESSAuthStatus = current.ESSAuthStatus
+	merged.ESSTimeZone = current.ESSTimeZone
+	merged.UpdateGroup = current.UpdateGroup
+
+	if merged.ESS == "" || current.ESS != merged.ESS {
+		merged.ESSTimeZone = ""
+	}
+
+	if credsChanged {
+		merged.EncryptedCredentials = encryptedCreds
+		if edited.ESSTimeZone != "" && (merged.ESSTimeZone == "" || edited.ESSTimeZone != "UTC") {
+			merged.ESSTimeZone = edited.ESSTimeZone
+		}
+		checkInteractiveESSRateLimit(&merged.ESSAuthStatus, authCheckNow)
+		if merged.ESSAuthStatus.ConsecutiveFailures > 0 || merged.ESSAuthStatus.ConsecutiveSetFailures > 0 || merged.ESSAuthStatus.ConsecutiveUserFailures > 0 {
+			if merged.ESS != "mock" || current.ESS == "" || current.ESS == "mock" {
+				merged.ESSAuthStatus.ConsecutiveUserFailures = 0
+				merged.ESSAuthStatus.LastUserAttempt = authDoneNow
+			}
+			merged.ESSAuthStatus.ConsecutiveFailures = 0
+			merged.ESSAuthStatus.ConsecutiveSetFailures = 0
+			merged.ESSAuthStatus.LastAttempt = authDoneNow
+		}
+	}
+
+	// setting UpdateGroup means it's ready for updates which we only do if the
+	// ess and utility are set and they're both validated
+	eligible := merged.ESS != "" && merged.UtilityProvider != "" && (credsChanged || len(merged.EncryptedCredentials) > 0)
+	if eligible {
+		isComEd := isComEdHourly(merged.UtilityProvider, merged.UtilityRate)
+		if isComEd && (merged.UpdateGroup < 13 || merged.UpdateGroup > 16) {
+			merged.UpdateGroup = defaultComEdGroup
+		} else if !isComEd && (merged.UpdateGroup < 1 || merged.UpdateGroup > 12) {
+			merged.UpdateGroup = defaultTOUGroup
+		}
+	}
+
+	return merged
 }
 
 func (s *Server) revertManagedTOUModeOnPause(ctx context.Context, siteID string, settings settingsWithVersion, creds types.Credentials) {
@@ -787,6 +1018,7 @@ func (s *Server) handleESSStage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ESS         string             `json:"ess"`
 		Credentials *types.Credentials `json:"credentials,omitempty"`
+		StageToken  string             `json:"stageToken,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to decode ess stage request", slog.Any("error", err))
@@ -811,7 +1043,9 @@ func (s *Server) handleESSStage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := s.now().UTC()
-	if timeLeft := checkInteractiveESSRateLimit(&existingRaw.ESSAuthStatus, now); timeLeft > 0 {
+	authCheckNow := now
+	rateLimitStatus := existingRaw.ESSAuthStatus
+	if timeLeft := checkInteractiveESSRateLimit(&rateLimitStatus, authCheckNow); timeLeft > 0 {
 		writeJSONError(w, fmt.Sprintf("ESS rate limited, try again in %v", timeLeft), http.StatusTooManyRequests)
 		return
 	}
@@ -824,21 +1058,36 @@ func (s *Server) handleESSStage(w http.ResponseWriter, r *http.Request) {
 	}
 	existing := existingSV.Settings
 
-	origCreds := existingCreds
+	var stageCreds types.Credentials
+	if req.StageToken != "" {
+		stageCreds, err = s.decryptStageCredentials(ctx, siteID, req.ESS, req.StageToken, now)
+		if err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "invalid ess stage token", slog.String("ess", req.ESS), slog.Any("error", err))
+			if errors.Is(err, errESSStageTokenExpired) {
+				writeJSONError(w, "ESS verification session expired. Please start verification again.", http.StatusBadRequest)
+			} else {
+				writeJSONError(w, "invalid ESS verification token", http.StatusBadRequest)
+			}
+			return
+		}
+	} else if existing.ESS == req.ESS {
+		stageCreds = existingCreds
+	}
+
 	switch req.ESS {
 	case "enphase":
 		if req.Credentials != nil && req.Credentials.Enphase != nil {
-			existingCreds.Enphase = mergeEnphaseCredentials(existingCreds.Enphase, req.Credentials.Enphase)
+			stageCreds.Enphase = mergeEnphaseCredentials(stageCreds.Enphase, req.Credentials.Enphase)
 			// Stage 0 requests (no OTP code and no password) explicitly request a fresh OTP email;
 			// clear any previously cached session so expired OTP-only sessions don't fail with 401.
-			if req.Credentials.Enphase.Code == "" && req.Credentials.Enphase.Password == "" && existingCreds.Enphase != nil {
-				existingCreds.Enphase.SessionID = ""
-				existingCreds.Enphase.ManagerToken = ""
+			if req.Credentials.Enphase.Code == "" && req.Credentials.Enphase.Password == "" && stageCreds.Enphase != nil {
+				stageCreds.Enphase.SessionID = ""
+				stageCreds.Enphase.ManagerToken = ""
 			}
 		}
-		existingCreds.Franklin = nil
-		existingCreds.Mock = nil
-		existingCreds.Tesla = nil
+		stageCreds.Franklin = nil
+		stageCreds.Mock = nil
+		stageCreds.Tesla = nil
 	case "franklin":
 		log.Ctx(ctx).ErrorContext(ctx, "stages not supported for franklin")
 		writeJSONError(w, "Franklin does not support stages", http.StatusBadRequest)
@@ -864,24 +1113,25 @@ func (s *Server) handleESSStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	newCreds, updated, err := essSystem.Authenticate(ctx, existingCreds)
+	newCreds, updated, err := essSystem.Authenticate(ctx, stageCreds)
 	now = s.now().UTC()
-	if updated {
-		savedCreds := mergeUpdatedProviderCredentials(origCreds, newCreds, req.ESS)
-		if enc, encErr := s.encryptCredentials(ctx, siteID, savedCreds); encErr != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt rotated stage credentials", slog.Any("error", encErr))
-		} else {
-			existing.EncryptedCredentials = enc
-		}
-	}
 
 	// its expected that this returns needs next stage if there is one
 	if err != nil && !errors.Is(err, ess.ErrNeedsNextStage) {
-		existing.ESSAuthStatus.ConsecutiveFailures++
-		existing.ESSAuthStatus.ConsecutiveUserFailures++
-		existing.ESSAuthStatus.LastAttempt = now
-		existing.ESSAuthStatus.LastUserAttempt = now
-		if _, dbErr := s.storage.SetSettings(ctx, siteID, existing, existingSV.version, existingSV.updatedAt); dbErr != nil {
+		_, _, _, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			next := current
+			checkInteractiveESSRateLimit(&next.ESSAuthStatus, authCheckNow)
+			next.ESSAuthStatus.ConsecutiveFailures++
+			next.ESSAuthStatus.ConsecutiveUserFailures++
+			next.ESSAuthStatus.LastAttempt = now
+			next.ESSAuthStatus.LastUserAttempt = now
+			ver := curVersion
+			if ver == 0 {
+				ver = existingSV.version
+			}
+			return next, ver, true, nil
+		})
+		if dbErr != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
 		}
 
@@ -890,25 +1140,52 @@ func (s *Server) handleESSStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	credsToStage := stageCreds
+	if updated {
+		credsToStage = newCreds
+	}
+	stageToken, encErr := s.encryptStageCredentials(ctx, siteID, req.ESS, credsToStage, now.Add(essStageTokenTTL))
+	if encErr != nil {
+		log.Ctx(ctx).ErrorContext(ctx, "failed to encrypt stage credentials", slog.Any("error", encErr))
+		writeJSONError(w, "failed to encrypt stage credentials", http.StatusInternalServerError)
+		return
+	}
+
 	// Only reset failure counters when full stage authentication succeeds (err == nil),
 	// NOT when ErrNeedsNextStage is returned on stage 0 before OTP/password verification.
 	authReset := err == nil && (existing.ESSAuthStatus.ConsecutiveFailures > 0 || existing.ESSAuthStatus.ConsecutiveSetFailures > 0 || existing.ESSAuthStatus.ConsecutiveUserFailures > 0)
 	if authReset {
-		existing.ESSAuthStatus.ConsecutiveFailures = 0
-		existing.ESSAuthStatus.ConsecutiveSetFailures = 0
-		existing.ESSAuthStatus.ConsecutiveUserFailures = 0
-		existing.ESSAuthStatus.LastAttempt = now
-		existing.ESSAuthStatus.LastUserAttempt = now
-	}
-	if authReset || updated {
-		if _, dbErr := s.storage.SetSettings(ctx, siteID, existing, existingSV.version, existingSV.updatedAt); dbErr != nil {
+		_, _, _, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			next := current
+			checkInteractiveESSRateLimit(&next.ESSAuthStatus, authCheckNow)
+			if next.ESSAuthStatus.ConsecutiveFailures == 0 && next.ESSAuthStatus.ConsecutiveSetFailures == 0 && next.ESSAuthStatus.ConsecutiveUserFailures == 0 {
+				return current, curVersion, false, nil
+			}
+			next.ESSAuthStatus.ConsecutiveFailures = 0
+			next.ESSAuthStatus.ConsecutiveSetFailures = 0
+			next.ESSAuthStatus.ConsecutiveUserFailures = 0
+			next.ESSAuthStatus.LastAttempt = now
+			next.ESSAuthStatus.LastUserAttempt = now
+			ver := curVersion
+			if ver == 0 {
+				ver = existingSV.version
+			}
+			return next, ver, true, nil
+		})
+		if dbErr != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status", slog.Any("error", dbErr))
 		}
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write([]byte(`{"success":true}`)); err != nil {
+	if encErr := json.NewEncoder(w).Encode(struct {
+		Success    bool   `json:"success"`
+		StageToken string `json:"stageToken"`
+	}{
+		Success:    true,
+		StageToken: stageToken,
+	}); encErr != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -1067,7 +1344,7 @@ func mergeUpdatedProviderCredentials(base, updated types.Credentials, essName st
 	return saved
 }
 
-func (s *Server) validateAndCalculateMinBatterySOCPeriods(ctx context.Context, siteID string, newSettings types.Settings) (float64, error) {
+func (s *Server) validateAndCalculateMinBatterySOCPeriods(ctx context.Context, siteID string, newSettings types.Settings, u utility.Utility) (float64, error) {
 	if len(newSettings.MinBatterySOCPeriods) == 0 {
 		return newSettings.MinBatterySOC, nil
 	}
@@ -1093,9 +1370,12 @@ func (s *Server) validateAndCalculateMinBatterySOCPeriods(ctx context.Context, s
 			}
 		}
 		if newSettings.UtilityProvider != "" && s.utilities != nil {
-			u, err := s.utilities.PreviewSite(ctx, newSettings)
-			if err != nil || u == nil {
-				return 0, errors.New("configured utility has no TOU rate periods for rate-based minimum SOC")
+			if u == nil {
+				var err error
+				u, err = s.utilities.ValidateSite(ctx, siteID, newSettings)
+				if err != nil || u == nil {
+					return 0, errors.New("configured utility has no TOU rate periods for rate-based minimum SOC")
+				}
 			}
 			periods, err := u.GetPeriods(ctx)
 			if err != nil || len(periods) == 0 {

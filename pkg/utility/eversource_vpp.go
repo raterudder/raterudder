@@ -672,7 +672,7 @@ func (c *baseEversourceVPP) fetchHistoryAndCache(ctx context.Context) error {
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch eversource vpp history: %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("eversource vpp history returned status code %d", resp.StatusCode)
@@ -729,7 +729,7 @@ func (c *baseEversourceVPP) fetchHistoryAndCache(ctx context.Context) error {
 				// We already have recent data in DB; ignore historical rates older than 3 days ago.
 				filteredUpsert := make([]types.PriceState, 0, len(toUpsert))
 				for _, ps := range toUpsert {
-					if !ps.Price.TSStart.Before(threeDaysAgo) {
+					if !ps.TSStart.Before(threeDaysAgo) {
 						filteredUpsert = append(filteredUpsert, ps)
 					}
 				}
@@ -837,7 +837,7 @@ func (c *baseEversourceVPP) getPricesForRange(ctx context.Context, start, end ti
 			if allDaysFound {
 				var result []types.Price
 				for _, p := range dbPrices {
-					if !p.Price.TSStart.Before(startET) && p.Price.TSStart.Before(endET) {
+					if !p.TSStart.Before(startET) && p.TSStart.Before(endET) {
 						result = append(result, p.Price)
 					}
 				}

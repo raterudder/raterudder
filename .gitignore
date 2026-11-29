@@ -21,3 +21,5 @@ override.tf*
 /scratch
 /apps
 /downloaded-logs-*.json
+*.jks
+_*/

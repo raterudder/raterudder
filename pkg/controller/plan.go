@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -166,11 +167,17 @@ const (
 	// DC-coupled solar+battery systems (such as Tesla Powerwall 3 with solar_powerwall), where PV strings
 	// feed the battery DC bus via MPPT and discharge through a high-efficiency SiC inverter.
 	defaultDCCoupledRoundTripEfficiency = 0.96
+
+	// liveHomeLoadBlendW0, liveHomeLoadBlendTauHours, and liveHomeLoadBlendMaxHours control
+	// symmetric exponential time-decayed blending of live non-EV HomeKW with the hourly load forecast.
+	liveHomeLoadBlendW0       = 0.60
+	liveHomeLoadBlendTauHours = 0.60
+	liveHomeLoadBlendMaxHours = 2.0
 )
 
-// liveHomeLoadBlendWeights defines the sub-hour decay weights across timeline[0..2] used to blend
-// positive non-EV live household load (currentStatus.HomeKW) with the historical hourly forecast.
-var liveHomeLoadBlendWeights = [3]float64{1.0, 0.67, 0.33}
+// abnormalRecentExcessFloorWeights defines the sub-hour decay weights across timeline[1..2] used
+// to bound near-term load when causal recent non-EV usage is abnormal and live HomeKW dips.
+var abnormalRecentExcessFloorWeights = [2]float64{0.67, 0.33}
 
 // recentUsageMetrics holds the precomputed causal 75th-percentile (Q3) comparison
 // for recent 1–2 hour household energy consumption.
@@ -222,20 +229,22 @@ func resolveRoundTripEfficiency(eff float64, currentStatus types.SystemStatus) f
 
 // planInterval represents a discrete period in the planning horizon.
 type planInterval struct {
-	startTime         time.Time
-	endTime           time.Time
-	durationHours     float64
-	price             types.Price
-	importRate        float64 // Total delivered retail rate: supply + grid use/delivery fees ($/kWh)
-	exportRate        float64 // Total compensation for solar generation / exported solar energy ($/kWh)
-	batteryExportRate float64 // Total compensation for battery energy discharged to grid ($/kWh)
-	loadKWH           float64 // Projected total home load energy for this interval (kWh)
-	solarKWH          float64 // Projected total rooftop solar generation energy for this interval (kWh)
-	minSOC            float64 // Active reserve limit for this interval (%)
-	tempC             float64 // Forecasted ambient outdoor temperature (°C) for this interval
-	hasTemp           bool    // True when tempC is populated from weather forecast
-	hasStepZeroEVEval bool    // True when step-0 EV standby detection was pre-evaluated for this timeline
-	stepZeroEVActive  bool    // Cached result of step-0 EV standby evaluation
+	startTime           time.Time
+	endTime             time.Time
+	durationHours       float64
+	price               types.Price
+	importRate          float64 // Total delivered retail rate: supply + grid use/delivery fees ($/kWh)
+	exportRate          float64 // Total compensation for solar generation / exported solar energy ($/kWh)
+	batteryExportRate   float64 // Total compensation for battery energy discharged to grid ($/kWh)
+	loadKWH             float64 // Projected total home load energy for this interval (kWh)
+	solarKWH            float64 // Planner-internal rooftop solar energy (kWh), conservatively cushioned by uncertainty
+	expectedSolarKWH    float64 // Unbiased expected rooftop solar energy (kWh) reported in PlanPeriod.SolarKWH
+	solarUncertaintyKWH float64 // Modeled solar forecast uncertainty (kWh) reported in PlanPeriod.SolarUncertaintyKWH
+	minSOC              float64 // Active reserve limit for this interval (%)
+	tempC               float64 // Forecasted ambient outdoor temperature (°C) for this interval
+	hasTemp             bool    // True when tempC is populated from weather forecast
+	hasStepZeroEVEval   bool    // True when step-0 EV standby detection was pre-evaluated for this timeline
+	stepZeroEVActive    bool    // Cached result of step-0 EV standby evaluation
 }
 
 // planState tracks the physical battery state at a point in time during forward simulation.
@@ -460,16 +469,16 @@ func (c *Controller) Plan(
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if currentStatus.TimeLocation != "" {
+	if currentStatus.TimeLocation != "" && currentStatus.TimeLocation != "UTC" {
 		if now.Location() != nil && now.Location().String() == currentStatus.TimeLocation {
 			// Already in target timezone
 		} else if currentStatus.Timestamp.Location() != nil && currentStatus.Timestamp.Location().String() == currentStatus.TimeLocation {
 			now = now.In(currentStatus.Timestamp.Location())
-		} else if loc, err := time.LoadLocation(currentStatus.TimeLocation); err == nil {
+		} else if loc, err := common.LoadLocation(currentStatus.TimeLocation); err == nil {
 			now = now.In(loc)
 		}
-	} else if isUTCLikeLocation(currentStatus.Timestamp.Location()) && settings.Location != nil && settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(settings.Location.TimeZone); err == nil {
+	} else if (currentStatus.TimeLocation == "UTC" || isUTCLikeLocation(currentStatus.Timestamp.Location())) && settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(settings.ESSTimeZone); err == nil {
 			now = now.In(loc)
 		}
 	}
@@ -821,21 +830,28 @@ func (c *Controller) buildPlanningTimeline(
 		evalLoc = time.UTC
 	}
 	t2, t1, currentHour, s2, s1, sCurr := findRecentHourlyUsageStats(now, history, evalLoc)
-	var recentTargetHours []time.Time
+	var missingCausalHours []time.Time
 	if s2.HomeKWH > 0 {
-		recentTargetHours = append(recentTargetHours, t2)
+		if _, ok := lookupCausalRecentP75KWH(model, t2); !ok {
+			missingCausalHours = append(missingCausalHours, t2)
+		}
 	}
 	if s1.HomeKWH > 0 {
-		recentTargetHours = append(recentTargetHours, t1)
+		if _, ok := lookupCausalRecentP75KWH(model, t1); !ok {
+			missingCausalHours = append(missingCausalHours, t1)
+		}
 	}
-	q3Profiles := c.buildCausalTimeProfilesForHours(ctx, recentTargetHours, completedHistory, weather, settings, model)
+	q3Profiles := model
+	if len(missingCausalHours) > 0 {
+		q3Profiles = c.buildCausalTimeProfilesForHours(ctx, missingCausalHours, completedHistory, weather, settings, model)
+	}
 	recentKWH, q3KWH, isAbnormal := calculateRecentUsageVsQ3(now, history, q3Profiles, evalLoc)
 	recentUsage := recentUsageMetrics{
 		recentKWH:  recentKWH,
 		q3KWH:      q3KWH,
 		isAbnormal: isAbnormal,
 	}
-	abnormalExcessFloorKW := computeNonEVAbnormalExcessFloorKW(
+	nonEVAbnormalBaselineKW, abnormalExcessFloorKW := computeNonEVAbnormalExcessFloorKW(
 		ctx,
 		recentUsage,
 		stepZeroEVActive,
@@ -884,6 +900,11 @@ func (c *Controller) buildPlanningTimeline(
 	currentPrice := nowPrice
 	idx := 0
 	var step0SolarDepressed bool
+	// SolarUncertaintyCushionFactor scales per-hour solar forecast uncertainty strictly inside the planner:
+	//   Aggressive (0.0)   -> no cushion
+	//   Balanced (0.5)     -> 0.5x uncertainty (moderate cushion on high-spread/high-DHI hours)
+	//   Conservative (0.75)-> 0.75x uncertainty (stronger cushion to protect peak battery reserve)
+	solarCushionFactor := min(max(optParams.SolarUncertaintyCushionFactor, 0.0), 1.5)
 
 	for currentTime.Before(maxEnd) && currentTime.Before(latestPriceTime) {
 		// Default interval boundary is top of the next hour
@@ -1043,27 +1064,12 @@ func (c *Controller) buildPlanningTimeline(
 		h := currentTime.Hour()
 		profile := findTimeProfile(model, currentTime)
 
-		avgSolarKWH := profile.AvgSolarKWH
-		if optParams.SolarCapacityBufferMinutes > 0 && len(model) > 0 && h <= peakSolarHour {
-			shiftHours := optParams.SolarCapacityBufferMinutes / 60
-			shiftMinutes := optParams.SolarCapacityBufferMinutes % 60
-
-			baseHour := (h - shiftHours + 24) % 24
-			prevHour := (baseHour - 1 + 24) % 24
-
-			fraction := float64(shiftMinutes) / 60.0
-			shiftedSolar := (1.0-fraction)*findTimeProfileByHour(model, baseHour).AvgSolarKWH + fraction*findTimeProfileByHour(model, prevHour).AvgSolarKWH
-
-			// In morning ramp up to peak solar, clamp to shifted solar to delay reaching full capacity
-			if shiftedSolar < avgSolarKWH {
-				avgSolarKWH = shiftedSolar
-			}
-		}
-
-		// Projected solar generation energy for this interval (kWh)
-		solarKWH := avgSolarKWH * durationHrs
+		// Compute unbiased expected rooftop solar energy for this interval (kWh).
+		expectedSolarKWH := profile.AvgSolarKWH * durationHrs
+		solarUncertaintyKWH := profile.SolarUncertaintyKWH * durationHrs
 		if currentTime.YearDay() == now.YearDay() {
-			solarKWH *= todaySolarTrend
+			expectedSolarKWH *= todaySolarTrend
+			solarUncertaintyKWH *= todaySolarTrend
 		}
 		if len(history) == 0 && currentStatus.SolarKW > 0 {
 			// Real-time solar active during cold start: scale bell curve so generation at now matches currentStatus.SolarKW
@@ -1077,21 +1083,57 @@ func (c *Controller) buildPlanningTimeline(
 			if h >= 5 && h <= 20 {
 				distFromNoon := math.Abs(float64(h) - 12.0)
 				bellFactor := max(0.05, 1.0-(distFromNoon/7.0))
-				solarKWH = (estimatedPeakKW * bellFactor) * durationHrs
+				expectedSolarKWH = (estimatedPeakKW * bellFactor) * durationHrs
 			}
 		}
 		// For the immediate planning interval (idx == 0), if real-time telemetry is reporting active
-		// solar generation, use live generation power * durationHrs.
+		// solar generation, use live generation power * durationHrs and zero out forecast uncertainty
+		// for this observed step.
 		// If live solar at idx == 0 is massively below idx == 0's predicted rate (< 25%), assume the
 		// next 2 planning periods (40 minutes) are also depressed (clamped to never exceed their
-		// forecasted solarKWH) to avoid premature battery exports before the next 20-minute re-evaluation.
+		// forecasted solarKWH) to avoid premature battery exports before the next 20-minute re-evaluation,
+		// and proportionally rescale solarUncertaintyKWH so uncertainty never exceeds expectedSolarKWH.
+		observedLiveStep0 := false
 		if currentStatus.SolarKW > 0 && durationHrs > 0 {
-			expectedSolarKW := solarKWH / durationHrs
+			expectedSolarKW := expectedSolarKWH / durationHrs
 			if idx == 0 {
 				step0SolarDepressed = expectedSolarKW > 0.1 && currentStatus.SolarKW < expectedSolarKW*0.25
-				solarKWH = currentStatus.SolarKW * durationHrs
+				expectedSolarKWH = currentStatus.SolarKW * durationHrs
+				solarUncertaintyKWH = 0
+				observedLiveStep0 = true
 			} else if idx <= 2 && step0SolarDepressed {
-				solarKWH = min(solarKWH, currentStatus.SolarKW*durationHrs)
+				clampedSolarKWH := min(expectedSolarKWH, currentStatus.SolarKW*durationHrs)
+				if expectedSolarKWH > 0 && clampedSolarKWH < expectedSolarKWH {
+					solarUncertaintyKWH *= clampedSolarKWH / expectedSolarKWH
+				}
+				expectedSolarKWH = clampedSolarKWH
+			}
+		}
+
+		// Apply conservative downside cushioning strictly to the planner's internal SOC trajectory
+		// (interval.solarKWH), while keeping interval.expectedSolarKWH unbiased for PlanPeriod.SolarKWH
+		// storage and UI display. Clear, low-spread hours have ~0 uncertainty so normal sunny days
+		// are not over-charged.
+		planningSolarKWH := max(0.0, expectedSolarKWH-solarCushionFactor*solarUncertaintyKWH)
+
+		// Apply SolarCapacityBufferMinutes morning ramp shift strictly to planningSolarKWH (using min
+		// rather than stacking on top of the uncertainty cushion) so PlanPeriod.SolarKWH stays unbiased
+		// and morning ramp hours are not double-penalized.
+		if !observedLiveStep0 && optParams.SolarCapacityBufferMinutes > 0 && len(model) > 0 && h <= peakSolarHour {
+			shiftHours := optParams.SolarCapacityBufferMinutes / 60
+			shiftMinutes := optParams.SolarCapacityBufferMinutes % 60
+
+			baseHour := (h - shiftHours + 24) % 24
+			prevHour := (baseHour - 1 + 24) % 24
+
+			fraction := float64(shiftMinutes) / 60.0
+			shiftedAvgSolar := (1.0-fraction)*findTimeProfileByHour(model, baseHour).AvgSolarKWH + fraction*findTimeProfileByHour(model, prevHour).AvgSolarKWH
+			shiftedSolarKWH := shiftedAvgSolar * durationHrs
+			if currentTime.YearDay() == now.YearDay() {
+				shiftedSolarKWH *= todaySolarTrend
+			}
+			if shiftedSolarKWH < planningSolarKWH {
+				planningSolarKWH = shiftedSolarKWH
 			}
 		}
 
@@ -1114,13 +1156,19 @@ func (c *Controller) buildPlanningTimeline(
 			liveLoadKWH := currentStatus.HomeKW * durationHrs
 			if len(history) == 0 || loadKWH <= 0 {
 				loadKWH = liveLoadKWH
-			} else if idx < len(liveHomeLoadBlendWeights) && liveLoadKWH > loadKWH {
-				w := liveHomeLoadBlendWeights[idx]
+			} else if hoursAhead < liveHomeLoadBlendMaxHours &&
+				(settings.HomeLoadPredictionStrategy != "conservative" || liveLoadKWH > loadKWH) {
+				midHours := hoursAhead + durationHrs/2.0
+				w := liveHomeLoadBlendW0 * math.Exp(-midHours/liveHomeLoadBlendTauHours)
 				loadKWH = w*liveLoadKWH + (1.0-w)*loadKWH
+			}
+			// Guard immediate step against phantom solar-charging surplus when live load exceeds live solar.
+			if idx == 0 && currentStatus.SolarKW > 0 && currentStatus.HomeKW > currentStatus.SolarKW {
+				loadKWH = max(loadKWH, planningSolarKWH)
 			}
 		}
 		if (idx == 1 || idx == 2) && !stepZeroEVActive && abnormalExcessFloorKW > 0 {
-			floorLoadKWH := (hourlyLoadKWH + liveHomeLoadBlendWeights[idx]*abnormalExcessFloorKW) * durationHrs
+			floorLoadKWH := (nonEVAbnormalBaselineKW + abnormalRecentExcessFloorWeights[idx-1]*abnormalExcessFloorKW) * durationHrs
 			loadKWH = max(loadKWH, floorLoadKWH)
 		}
 
@@ -1140,20 +1188,22 @@ func (c *Controller) buildPlanningTimeline(
 		tempC, hasTemp := tempByHour[currentTime.Truncate(time.Hour).UTC().Unix()]
 
 		interval := planInterval{
-			startTime:         currentTime,
-			endTime:           stepEnd,
-			durationHours:     durationHrs,
-			price:             currentPrice,
-			importRate:        importRate,
-			exportRate:        exportRate,
-			batteryExportRate: batteryExportRate,
-			loadKWH:           loadKWH,
-			solarKWH:          solarKWH,
-			minSOC:            minSOC,
-			tempC:             tempC,
-			hasTemp:           hasTemp,
-			hasStepZeroEVEval: idx == 0 && hasStepZeroEVEval,
-			stepZeroEVActive:  idx == 0 && stepZeroEVActive,
+			startTime:           currentTime,
+			endTime:             stepEnd,
+			durationHours:       durationHrs,
+			price:               currentPrice,
+			importRate:          importRate,
+			exportRate:          exportRate,
+			batteryExportRate:   batteryExportRate,
+			loadKWH:             loadKWH,
+			solarKWH:            planningSolarKWH,
+			expectedSolarKWH:    expectedSolarKWH,
+			solarUncertaintyKWH: solarUncertaintyKWH,
+			minSOC:              minSOC,
+			tempC:               tempC,
+			hasTemp:             hasTemp,
+			hasStepZeroEVEval:   idx == 0 && hasStepZeroEVEval,
+			stepZeroEVActive:    idx == 0 && stepZeroEVActive,
 		}
 
 		timeline = append(timeline, interval)
@@ -1161,6 +1211,28 @@ func (c *Controller) buildPlanningTimeline(
 		idx++
 	}
 
+	var totalExpectedSolarKWH, totalPlanningSolarKWH, totalSolarUncertaintyKWH float64
+	var cushionedIntervals int
+	for _, iv := range timeline {
+		totalExpectedSolarKWH += iv.expectedSolarKWH
+		totalPlanningSolarKWH += iv.solarKWH
+		totalSolarUncertaintyKWH += iv.solarUncertaintyKWH
+		if iv.expectedSolarKWH-iv.solarKWH >= 0.05 {
+			cushionedIntervals++
+		}
+	}
+	if totalSolarCushionKWH := totalExpectedSolarKWH - totalPlanningSolarKWH; totalSolarCushionKWH >= 0.5 {
+		log.Ctx(ctx).DebugContext(
+			ctx,
+			"applied planner solar uncertainty cushion",
+			slog.Float64("cushionFactor", solarCushionFactor),
+			slog.Float64("totalExpectedSolarKWH", totalExpectedSolarKWH),
+			slog.Float64("totalPlanningSolarKWH", totalPlanningSolarKWH),
+			slog.Float64("totalSolarUncertaintyKWH", totalSolarUncertaintyKWH),
+			slog.Float64("totalSolarCushionKWH", totalSolarCushionKWH),
+			slog.Int("cushionedIntervals", cushionedIntervals),
+		)
+	}
 	totalHorizonDuration := time.Duration(0)
 	if len(timeline) > 0 {
 		totalHorizonDuration = timeline[len(timeline)-1].endTime.Sub(now)
@@ -1317,8 +1389,10 @@ func (c *Controller) buildPostHorizonValuation(
 	// When no historical energy model data is available (nil/empty model or all hours sitting at
 	// BuildHourlyEnergyModel's 0.09 kWh standby floor), fall back to defaultPostHorizonLoadKWH (6.0 kWh)
 	// distributed evenly across the post-horizon hours.
-	effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
+	optParams := settings.GetOptimizationParams()
+	effRT := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	oneWayEff := math.Sqrt(effRT)
+	postHorizonCushionFactor := min(max(optParams.SolarUncertaintyCushionFactor, 0.0), 1.5)
 
 	hasLoadModel := false
 	for _, p := range model {
@@ -1363,7 +1437,8 @@ func (c *Controller) buildPostHorizonValuation(
 		if hasLoadModel {
 			homeLoadKWH = interpolateHorizonLoadKWH(prof, tStart.Sub(timeline[0].startTime).Hours())
 		}
-		netLoadKWH := homeLoadKWH - prof.AvgSolarKWH
+		postHorizonSolarKWH := max(0.0, prof.AvgSolarKWH-postHorizonCushionFactor*prof.SolarUncertaintyKWH)
+		netLoadKWH := homeLoadKWH - postHorizonSolarKWH
 		if netLoadKWH <= 0 {
 			// Convert AC surplus solar into stored DC battery energy via one-way charging efficiency
 			postHorizonSolarSurplusKWH += (-netLoadKWH) * oneWayEff
@@ -1853,21 +1928,32 @@ func calculateTerminalValuation(
 	//         solar or off-peak replenishment opportunity.
 	remainingKWH := energyDeltaKWH
 	var totalCredit float64
-	if len(timeline) > 0 && timeline[len(timeline)-1].price.BuyAllSellAll && settings.GridExportSolar {
-		hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0
-		for i := range timeline {
-			if timeline[i].solarKWH > minSolarGenerationKW*timeline[i].durationHours {
-				hasSolar = true
-				break
+	var solarExportFloorRate float64
+	if len(timeline) > 0 && settings.GridExportSolar {
+		if timeline[len(timeline)-1].price.BuyAllSellAll {
+			hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
+			if hasSolar {
+				// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
+				// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
+				// consumption charges. Valuing retained DC energy at replacementRate (1.0 * R) BEFORE
+				// postHorizonSlices avoids draining the battery on flat/uniform rates while remaining strictly
+				// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
+				return -(remainingKWH * replacementRate)
 			}
-		}
-		if hasSolar {
-			// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
-			// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
-			// consumption charges. Valuing retained DC energy at replacementRate (1.0 * R) BEFORE
-			// postHorizonSlices avoids draining the battery on flat/uniform rates while remaining strictly
-			// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
-			return -(remainingKWH * replacementRate)
+		} else if minSolarExportRate, ok := solarExportBeatsBatteryCycle(timeline, settings, replacementRate, chargeEff, dischargeEff); ok {
+			// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
+			// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
+			// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
+			// minSolarExportRate / chargeEff in export credits. Cap the floor at
+			// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
+			// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
+			// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
+			var horizonHours float64
+			for i := range timeline {
+				horizonHours += max(0.0, timeline[i].durationHours)
+			}
+			maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
+			solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
 		}
 	}
 	for _, slice := range postHorizon.postHorizonSlices {
@@ -1875,7 +1961,7 @@ func calculateTerminalValuation(
 			break
 		}
 		usedKWH := min(remainingKWH, slice.loadKWH/dischargeEff)
-		creditRate := max(0.0, slice.importRate) * dischargeEff * terminalTier1DiscountFactor
+		creditRate := max(max(0.0, slice.importRate)*dischargeEff*terminalTier1DiscountFactor, solarExportFloorRate)
 		totalCredit += usedKWH * creditRate
 		remainingKWH -= usedKWH
 	}
@@ -1883,10 +1969,65 @@ func calculateTerminalValuation(
 		usableCapacityKWH := max(0.0, capacityKWH-targetEnergyKWH)
 		unfilledBySolarKWH := max(0.0, usableCapacityKWH-postHorizon.postHorizonSolarSurplusKWH)
 		tier2KWH := min(remainingKWH, unfilledBySolarKWH)
-		tier2CreditRate := replacementRate * dischargeEff * terminalTier1DiscountFactor * terminalSurplusDiscountFactor
+		tier2CreditRate := max(replacementRate*dischargeEff*terminalTier1DiscountFactor*terminalSurplusDiscountFactor, solarExportFloorRate)
 		totalCredit += tier2KWH * tier2CreditRate
+		if solarExportFloorRate > 0 && remainingKWH > tier2KWH {
+			// When exporting solar beats cycling the battery, retained DC energy displaces solar
+			// charging into profitable exports even if post-horizon solar fills the battery.
+			totalCredit += (remainingKWH - tier2KWH) * solarExportFloorRate
+		}
 	}
 	return -totalCredit
+}
+
+// hasTimelineSolar returns true if any timeline interval has meaningful rooftop solar generation
+// (> minSolarGenerationKW), regardless of whether solar exceeds home load (used by Buy-All / Sell-All).
+func hasTimelineSolar(timeline []planInterval) bool {
+	for i := range timeline {
+		if timeline[i].solarKWH > minSolarGenerationKW*timeline[i].durationHours {
+			return true
+		}
+	}
+	return false
+}
+
+// minTimelineSolarSurplusExportRate returns the lowest export rate ($/kWh) across timeline intervals
+// that have actual net solar surplus above home load (solarKWH > loadKWH + minSolarGenerationKW*dur),
+// along with whether any such surplus interval exists. Under standard metering, solar only charges
+// the battery or exports when generation exceeds on-site load.
+func minTimelineSolarSurplusExportRate(timeline []planInterval) (minExportRate float64, hasSurplus bool) {
+	minExportRate = math.MaxFloat64
+	for i := range timeline {
+		if timeline[i].solarKWH > timeline[i].loadKWH+minSolarGenerationKW*timeline[i].durationHours {
+			hasSurplus = true
+			if timeline[i].exportRate < minExportRate {
+				minExportRate = timeline[i].exportRate
+			}
+		}
+	}
+	return minExportRate, hasSurplus
+}
+
+// solarExportBeatsBatteryCycle returns true when a non-Buy-All/Sell-All solar site with solar
+// export enabled has daytime net-solar-surplus export compensation high enough that exporting solar
+// and importing at importRate beats cycling energy through the battery (minSolarExportRate > importRate * modelRTE).
+func solarExportBeatsBatteryCycle(
+	timeline []planInterval,
+	settings types.Settings,
+	importRate float64,
+	chargeEff, dischargeEff float64,
+) (minSolarExportRate float64, ok bool) {
+	if !settings.GridExportSolar || importRate <= 0 {
+		return 0, false
+	}
+	minExp, hasSurplus := minTimelineSolarSurplusExportRate(timeline)
+	if !hasSurplus || minExp == math.MaxFloat64 {
+		return 0, false
+	}
+	if minExp > importRate*chargeEff*dischargeEff+priceEpsilonForEquality {
+		return minExp, true
+	}
+	return minExp, false
 }
 
 // resolvePlanActionReason inspects a winning step in the context of the full plan trajectory
@@ -2068,9 +2209,22 @@ func resolvePlanActionReason(
 			}
 		}
 
-		if interval.price.BuyAllSellAll && (peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality) {
-			return types.ActionReasonHoldSimilarPrice,
-				"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+		if peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality {
+			if interval.price.BuyAllSellAll {
+				return types.ActionReasonHoldSimilarPrice,
+					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+			}
+			var chargeEff, dischargeEff float64
+			if stepIdx < len(winningPath.states) {
+				chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(settings.GetOptimizationParams().RoundTripEfficiency)
+			} else {
+				oneWay := math.Sqrt(sanitizeRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency))
+				chargeEff, dischargeEff = oneWay, oneWay
+			}
+			if _, ok := solarExportBeatsBatteryCycle(timeline, settings, importRate, chargeEff, dischargeEff); ok {
+				return types.ActionReasonHoldSimilarPrice,
+					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+			}
 		}
 
 		// 5. Fallback
@@ -2317,22 +2471,23 @@ func finalizeDecisionAndPlan(
 		}
 
 		periods = append(periods, types.PlanPeriod{
-			TSStart:       interval.startTime,
-			TSEnd:         interval.endTime,
-			DurationHours: interval.durationHours,
-			ImportDollars: interval.importRate,
-			ExportDollars: exportDollars,
-			BatteryMode:   action.batteryMode,
-			SolarMode:     action.solarMode,
-			Reason:        action.reason,
-			StartSOC:      startState.soc,
-			EndSOC:        endState.soc,
-			ReserveSOC:    interval.minSOC,
-			LoadKWH:       interval.loadKWH,
-			SolarKWH:      interval.solarKWH,
-			GridImportKWH: metrics.gridImportKWH,
-			GridExportKWH: metrics.gridExportKWH,
-			CostDollars:   metrics.costDollars,
+			TSStart:             interval.startTime,
+			TSEnd:               interval.endTime,
+			DurationHours:       interval.durationHours,
+			ImportDollars:       interval.importRate,
+			ExportDollars:       exportDollars,
+			BatteryMode:         action.batteryMode,
+			SolarMode:           action.solarMode,
+			Reason:              action.reason,
+			StartSOC:            startState.soc,
+			EndSOC:              endState.soc,
+			ReserveSOC:          interval.minSOC,
+			LoadKWH:             interval.loadKWH,
+			SolarKWH:            interval.expectedSolarKWH,
+			SolarUncertaintyKWH: interval.solarUncertaintyKWH,
+			GridImportKWH:       metrics.gridImportKWH,
+			GridExportKWH:       metrics.gridExportKWH,
+			CostDollars:         metrics.costDollars,
 		})
 	}
 
@@ -2375,18 +2530,6 @@ func solarModeString(m types.SolarMode) string {
 	}
 }
 
-func truncateLocalHour(t time.Time, loc *time.Location) time.Time {
-	tLoc := t.In(loc)
-	if tLoc.Minute() == 0 && tLoc.Second() == 0 && tLoc.Nanosecond() == 0 {
-		return tLoc
-	}
-	return tLoc.Add(
-		-time.Duration(tLoc.Minute())*time.Minute -
-			time.Duration(tLoc.Second())*time.Second -
-			time.Duration(tLoc.Nanosecond())*time.Nanosecond,
-	)
-}
-
 func findRecentHourlyUsageStats(
 	now time.Time,
 	history []types.EnergyStats,
@@ -2395,7 +2538,7 @@ func findRecentHourlyUsageStats(
 	if loc == nil {
 		loc = time.UTC
 	}
-	currentHour = truncateLocalHour(now, loc)
+	currentHour = localHourStart(now, loc)
 	t1 = currentHour.Add(-1 * time.Hour)
 	t2 = currentHour.Add(-2 * time.Hour)
 	if len(history) == 0 {
@@ -2404,7 +2547,7 @@ func findRecentHourlyUsageStats(
 
 	// History is chronologically ordered, so search backwards from the end.
 	for i := len(history) - 1; i >= 0; i-- {
-		th := truncateLocalHour(history[i].TSHourStart, loc)
+		th := localHourStart(history[i].TSHourStart, loc)
 		if th.Equal(t1) && s1.HomeKWH == 0 {
 			s1 = history[i]
 		} else if th.Equal(t2) && s2.HomeKWH == 0 {
@@ -2432,15 +2575,23 @@ func accumulateRecentUsageVsQ3(
 		if homeKWH <= 0 || (skipHour != nil && skipHour(th, homeKWH)) {
 			return
 		}
-		prof, ok := findSameDayTimeProfile(profiles, th)
-		if !ok || prof.P75HomeLoadKWH <= 0 {
+		var p75 float64
+		var ok bool
+		if requireAtOrAboveQ3 {
+			if prof, found := findSameDayTimeProfile(profiles, th); found && prof.P75HomeLoadKWH > 0 {
+				p75, ok = prof.P75HomeLoadKWH, true
+			}
+		} else {
+			p75, ok = lookupCausalRecentP75KWH(profiles, th)
+		}
+		if !ok || p75 <= 0 {
 			return
 		}
-		if requireAtOrAboveQ3 && homeKWH < prof.P75HomeLoadKWH {
+		if requireAtOrAboveQ3 && homeKWH < p75 {
 			return
 		}
 		recentKWH += homeKWH
-		q3KWH += prof.P75HomeLoadKWH
+		q3KWH += p75
 		hoursCounted++
 	}
 	addHour(t1, s1.HomeKWH, false)
@@ -2460,9 +2611,9 @@ func computeNonEVAbnormalExcessFloorKW(
 	settings types.Settings,
 	siteEVMinThresholdKW float64,
 	siteEVMinStepKW float64,
-) float64 {
+) (baselineKW, excessKW float64) {
 	if !recentUsage.isAbnormal || stepZeroEVActive {
-		return 0
+		return 0, 0
 	}
 
 	isEVHour := func(th time.Time, homeKWH float64) bool {
@@ -2476,9 +2627,10 @@ func computeNonEVAbnormalExcessFloorKW(
 	nonEVRecentKWH, nonEVQ3KWH, nonEVHours := accumulateRecentUsageVsQ3(t2, t1, currentHour, s2, s1, sCurr, q3Profiles, isEVHour)
 	excessKWH := nonEVRecentKWH - nonEVQ3KWH
 	if nonEVHours <= 0 || nonEVQ3KWH <= 0 || excessKWH < abnormalRecentUsageThresholdKWH {
-		return 0
+		return 0, 0
 	}
-	return min(maxAbnormalRecentExcessKW, excessKWH/float64(nonEVHours))
+	hours := float64(nonEVHours)
+	return nonEVQ3KWH / hours, min(maxAbnormalRecentExcessKW, excessKWH/hours)
 }
 
 // calculateRecentUsageVsQ3 evaluates recent home usage (last 1–2 hours) against causal same-day

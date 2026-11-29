@@ -216,10 +216,10 @@ func TestValidateFixturePrivacy(t *testing.T) {
 
 	t.Run("RejectsNonSyntheticSiteID", func(t *testing.T) {
 		rawSiteJSON := []byte(`{
-			"siteID": "customer_00",
+			"siteID": "fake-customer-00",
 			"period": "march"
 		}`)
-		err := validateFixturePrivacy("customer_00_march.json", rawSiteJSON, false)
+		err := validateFixturePrivacy("fake-customer-00_march.json", rawSiteJSON, false)
 		assert.ErrorContains(t, err, "does not match ^site[0-9]+$")
 	})
 

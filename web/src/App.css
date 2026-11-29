@@ -758,6 +758,19 @@ button {
   overflow: hidden;
 }
 
+.status-updated {
+  position: absolute;
+  bottom: 0.45rem;
+  right: 0.75rem;
+  font-size: 0.68rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .status-main {
   display: flex;
   align-items: center;
@@ -1410,7 +1423,12 @@ button {
     flex-direction: column;
     align-items: flex-start;
     gap: var(--spacing-md);
-    padding: var(--spacing-md);
+    padding: var(--spacing-md) var(--spacing-md) 1.5rem;
+  }
+
+  .status-updated {
+    bottom: 0.4rem;
+    right: 0.65rem;
   }
 
   .status-metrics {

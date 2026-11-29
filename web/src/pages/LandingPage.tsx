@@ -297,7 +297,6 @@ const LandingPage: React.FC = () => {
             return;
         }
         if (typeof window === 'undefined' || typeof window.IntersectionObserver === 'undefined') {
-            setShouldLoadChart(true);
             return;
         }
         const el = chartContainerRef.current;

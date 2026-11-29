@@ -317,13 +317,13 @@ func TestDetectEVCharging(t *testing.T) {
 			}
 		}
 
-		// Even when settings.Location disagrees (America/Los_Angeles, making 20:00-21:00 EDT look like
+		// Even when settings.ESSTimeZone disagrees (America/Los_Angeles, making 20:00-21:00 EDT look like
 		// daytime 17:00-18:00 PDT), ESS TimeLocation must win so the slow-night guard keeps 4.8 / 3.5 kW.
 		settings := types.Settings{
-			Location: &types.SiteLocation{TimeZone: "America/Los_Angeles"},
+			ESSTimeZone: "America/Los_Angeles",
 		}
 		isEV, _ := DetectEVCharging(ctx, 5.5, history, settings)
-		assert.True(t, isEV, "ESS history TimeLocation must trigger slow-night guard over conflicting settings.Location")
+		assert.True(t, isEV, "ESS history TimeLocation must trigger slow-night guard over conflicting settings.ESSTimeZone")
 	})
 }
 
@@ -452,13 +452,14 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 				load := 1.0
 				temp := 21.0
 
-				if d == 4 {
+				switch d {
+				case 4:
 					// Sustained hot day with heavy AC (5.2 kWh for 9 hours: 11:00..19:00 -> dayP65 = 5.2)
 					temp = 31.0
 					if h >= 11 && h <= 19 {
 						load = 5.2
 					}
-				} else if d == 8 {
+				case 8:
 					// Hot day with 2.5 kWh AC for 10 hours (10:00..19:00 -> dayP65 = 2.5)
 					// PLUS a 2-hour 9.6 kW EV charge at 14:00-15:00 (total 12.1 kWh)
 					temp = 31.0
@@ -550,11 +551,12 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 					load = 0.6
 				}
 				if isEVNight {
-					if h == 1 || h == 2 {
+					switch h {
+					case 1, 2:
 						load = 8.3 // 0.6 base + 7.7 kW EV
-					} else if h == 3 {
+					case 3:
 						load = 3.8 // Partial-charge shoulder hour (< 4.8 kW, adjacent to hour 2)
-					} else if h == 4 {
+					case 4:
 						load = 3.5 // 2 hops away from hour 2 (must NOT chain)
 					}
 				}

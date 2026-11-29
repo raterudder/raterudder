@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -261,10 +263,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		var savedSettings types.Settings
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{
+			DryRun:        false,
+			Notifications: existingNotifs,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedSettings = s
 			return true
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		newSettings := types.Settings{
 			DryRun:                   true,
@@ -300,7 +305,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			EncryptedCredentials: encrypted,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, "site1", mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{
+			DryRun:               false,
+			MinBatterySOC:        15.0,
+			EncryptedCredentials: encrypted,
+		}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		newSettings := types.Settings{
 			DryRun:                   true,
@@ -351,7 +360,15 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES := &mockESS{}
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(time.Time{}, nil)
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESSAuthStatus: types.ESSAuthStatus{ConsecutiveFailures: 1},
+		}, 0, nil, mock.Anything, time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESSAuthStatus: types.ESSAuthStatus{ConsecutiveFailures: 2},
+		}, 0, nil, mock.Anything, time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESSAuthStatus: types.ESSAuthStatus{ConsecutiveFailures: 5},
+		}, 0, nil, mock.Anything, time.Time{}, nil).Once()
 		essMap.SetSystem("site1", mockES)
 
 		testTime := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
@@ -450,10 +467,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		var savedSettings types.Settings
 		// Validate that the storage saves the updated auth status
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{
+			ESSAuthStatus: types.ESSAuthStatus{ConsecutiveFailures: 0},
+		}, 1, func(s types.Settings) bool {
 			savedSettings = s
 			return s.ESSAuthStatus.ConsecutiveFailures == 1 && s.ESSAuthStatus.LastAttempt.Equal(testTime)
-		}), 1, mock.Anything).Return(time.Time{}, nil).Once()
+		}, 1, time.Time{}, nil).Once()
 
 		essMap.SetSystem("site1", mockES)
 
@@ -509,9 +528,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 1. First permanent error from 0 increments to 1 so next poll retries once
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, permErr).Once()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{}, 1, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), 1, mock.Anything).Return(testTime, nil).Once()
+		}, 1, testTime, nil).Once()
 
 		_, out1, err := srv.getESSSystem(ctx, "site1", settingsWithVersion{version: 1}, types.Credentials{})
 		require.ErrorIs(t, err, ess.ErrUnauthorized)
@@ -519,9 +538,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 2. Retry on next poll (ConsecutiveFailures == 1 has 0s backoff): if it succeeds, resets to 0
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", out1.Settings, 1, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0
-		}), 1, mock.Anything).Return(testTime, nil).Once()
+		}, 1, testTime, nil).Once()
 
 		sys, outRecovered, err := srv.getESSSystem(ctx, "site1", out1, types.Credentials{})
 		require.NoError(t, err)
@@ -530,9 +549,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 3. Second permanent error when ConsecutiveFailures >= 1 jumps directly to 40
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, permErr).Once()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", out1.Settings, 1, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 40
-		}), 1, mock.Anything).Return(testTime, nil).Once()
+		}, 1, testTime, nil).Once()
 
 		_, outPaused, err := srv.getESSSystem(ctx, "site1", out1, types.Credentials{})
 		require.ErrorIs(t, err, ess.ErrUnauthorized)
@@ -541,9 +560,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		// 4. Explicit lockout error jumps directly from 0 to 40 without a retry
 		lockedErr := fmt.Errorf("password locked: %w: %w", ess.ErrAccountLocked, ess.ErrUnauthorized)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, lockedErr).Once()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{}, 1, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 40
-		}), 1, mock.Anything).Return(testTime, nil).Once()
+		}, 1, testTime, nil).Once()
 
 		_, outLocked, err := srv.getESSSystem(ctx, "site1", settingsWithVersion{version: 1}, types.Credentials{})
 		require.ErrorIs(t, err, ess.ErrAccountLocked)
@@ -578,10 +597,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(rotated, true, fmt.Errorf("validation failed")).Once()
 
 		var savedSettings types.Settings
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{ESS: "tesla"}, 1, func(s types.Settings) bool {
 			savedSettings = s
 			return s.ESSAuthStatus.ConsecutiveFailures == 1 && len(s.EncryptedCredentials) > 0
-		}), 1, mock.Anything).Return(testTime, nil).Once()
+		}, 1, testTime, nil).Once()
 
 		_, outSV, err := srv.getESSSystem(context.Background(), "site1", settingsWithVersion{
 			Settings: types.Settings{ESS: "tesla"},
@@ -811,7 +830,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		// Valid 24-hour custom period (0 to 24)
 		mockStorage := &mockStorage{}
 		mockStorage.On("GetSettings", mock.Anything, mock.Anything).Return(base, 1, time.Time{}, nil)
-		mockStorage.On("SetSettings", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(time.Time{}, nil)
+		expectUpdateSettings(mockStorage, mock.Anything, mock.Anything, base, 1, nil, mock.Anything, time.Time{}, nil)
 		srvValid := &Server{
 			storage: mockStorage,
 			release: "test",
@@ -918,10 +937,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 		req = withUser(req, "admin@example.com", true)
 		w := httptest.NewRecorder()
 
-		// Expect SetSettings with version
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		// Expect UpdateSettings with version
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			DryRun:        false,
+			MinBatterySOC: 10.0,
+			UpdateGroup:   5,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.MinBatterySOC == 80.0 && s.DryRun == true && s.UpdateGroup == 5
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		if assert.Equal(t, http.StatusOK, w.Result().StatusCode) {
@@ -995,6 +1018,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		})).Return(types.Credentials{
 			Mock: &types.MockCredentials{Strategy: "foo"},
 		}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		// Expect GetEnergyHistory (Sync) because we are providing new credentials
 		// and the default mock storage returns no EncryptedCredentials
@@ -1019,10 +1043,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
 		mockS.On("UpdateHistorySummary", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
 
-		// Expect SetSettings to be called
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		// Expect UpdateSettings to be called
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			DryRun:        false,
+			MinBatterySOC: 10.0,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESS == "mock" && len(s.EncryptedCredentials) > 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1072,10 +1099,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, types.Credentials{}).Return(types.Credentials{}, false, ess.ErrCredentialsMissing)
 
-		// Expect SetSettings to be called to update auth status after failure
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		// Expect UpdateSettings to be called to update auth status after failure
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			DryRun:        false,
+			MinBatterySOC: 10.0,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Result().StatusCode)
@@ -1132,8 +1162,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(existingSettings, types.CurrentSettingsVersion, time.Time{}, nil)
 
-		// Expect SetSettings to be called
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		// Expect UpdateSettings to be called
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, existingSettings, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1191,6 +1221,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{Mock: &types.MockCredentials{Strategy: "simple"}}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockES.On("GridSettings", mock.Anything).Return(types.GridSettings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
@@ -1200,9 +1231,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			ESS: "mock",
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{ESS: "mock"}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.GridChargeBatteries == true && s.GridExportSolar == true && s.GridExportBatteries == true
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1262,6 +1293,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Franklin: &types.FranklinCredentials{Username: "user@example.com", Password: "pw"},
 		}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockES.On("GridSettings", mock.Anything).Return(types.GridSettings{
 			GridChargeBatteries: true,
@@ -1270,9 +1302,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}, nil)
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.GridChargeBatteries == true && s.GridExportSolar == true && s.GridExportBatteries == false && s.ManageTOUSchedules == true
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1333,6 +1365,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Enphase: &types.EnphaseCredentials{Username: "user@example.com", SessionID: "sess"},
 		}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockES.On("GridSettings", mock.Anything).Return(types.GridSettings{
 			GridChargeBatteries: true,
@@ -1341,9 +1374,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}, nil)
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.GridChargeBatteries && s.GridExportSolar && s.GridExportBatteries && s.ManageTOUSchedules
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1403,6 +1436,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Enphase: &types.EnphaseCredentials{Username: "user@example.com", SessionID: "sess"},
 		}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockES.On("GridSettings", mock.Anything).Return(types.GridSettings{
 			GridChargeBatteries: true,
@@ -1411,9 +1445,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}, nil)
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.GridChargeBatteries && s.GridExportSolar && s.GridExportBatteries && !s.ManageTOUSchedules
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1473,13 +1507,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{Mock: &types.MockCredentials{Strategy: "simple"}}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			ESS: "mock",
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{ESS: "mock"}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.CustomGridSettings == true && s.GridChargeBatteries == false && s.GridExportSolar == true && s.GridExportBatteries == false
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1544,6 +1579,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{Mock: &types.MockCredentials{Strategy: "simple"}}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		// Storage returns version 15 settings (CustomGridSettings is false)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
@@ -1553,9 +1589,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 			GridExportBatteries: true,
 		}, 15, time.Time{}, nil)
 		// Migration saves migrated settings with CustomGridSettings: true, then handleUpdateSettings saves updated settings
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESS:                 "mock",
+			GridChargeBatteries: false,
+			GridExportSolar:     true,
+			GridExportBatteries: true,
+		}, 15, func(s types.Settings) bool {
 			return s.CustomGridSettings == true && s.GridChargeBatteries == false && s.GridExportSolar == true && s.GridExportBatteries == true
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Twice()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Twice()
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -1606,7 +1647,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 	t.Run("Update Site Location With Postal Code", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
-		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESS:         "mock",
+			ESSTimeZone: "America/Los_Angeles",
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 		mockW := &mockWeather{}
 
 		srv := &Server{
@@ -1615,6 +1659,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}
 
 		bodyData := types.Settings{
+			ESS:                "mock",
 			PostalCode:         "90210",
 			CountryCode:        "US",
 			SolarTrendRatioMax: 1.0,
@@ -1651,9 +1696,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockS.On("UpdateHistorySummary", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.Location != nil && s.Location.PostalCode == "90210"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -1695,12 +1740,17 @@ func TestHandleUpdateSettings(t *testing.T) {
 			Location:        &existingLoc,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			UtilityProvider: "test",
+			PostalCode:      "90210",
+			CountryCode:     "US",
+			Location:        &existingLoc,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			// Verify that geo data is preserved when zip/country did not change
 			return s.Location != nil &&
 				s.Location.Latitude == 34.0736 &&
 				s.Location.Longitude == -118.4004
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -1720,6 +1770,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}
 
 		bodyData := types.Settings{
+			ESS:                "mock",
 			PostalCode:         "60601",
 			CountryCode:        "US",
 			SolarTrendRatioMax: 1.0,
@@ -1730,6 +1781,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 		req = withUser(req, "test@test.com", true)
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESS:             "mock",
+			ESSTimeZone:     "America/Los_Angeles",
 			UtilityProvider: "test",
 			PostalCode:      "90210",
 			CountryCode:     "US",
@@ -1769,11 +1822,21 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockS.On("UpdateHistorySummary", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			UtilityProvider: "test",
+			PostalCode:      "90210",
+			CountryCode:     "US",
+			Location: &types.SiteLocation{
+				PostalCode:  "90210",
+				CountryCode: "US",
+				Latitude:    34.0736,
+				Longitude:   -118.4004,
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.Location != nil &&
 				s.Location.PostalCode == "60601" &&
 				s.Location.Latitude == 41.8818
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -1841,17 +1904,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			CountryCode: "GB",
 			Latitude:    51.5014,
 			Longitude:   -0.1419,
-			TimeZone:    "Europe/London",
 		}
 		mockW.On("Location", mock.Anything, "GB", "SW1A 1AA").Return(loc, nil).Once()
-		mockW.On("Forecast", mock.Anything, loc, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Once()
-		mockS.On("GetLatestWeatherTime", mock.Anything, types.SiteIDNone).Return(time.Time{}, time.Time{}, 0, nil).Once()
-		mockS.On("GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
-		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
-		mockS.On("UpdateHistorySummary", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.Location != nil && s.Location.PostalCode == "SW1A 1AA" && s.Location.CountryCode == "GB"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		payload, err := json.Marshal(types.Settings{
 			CountryCode:        "GB",
@@ -1871,14 +1928,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			CountryCode: "CA",
 			Latitude:    45.4215,
 			Longitude:   -75.6972,
-			TimeZone:    "America/Toronto",
 		}
 		mockW.On("Location", mock.Anything, "CA", "K1A-0B1").Return(locHyphen, nil).Once()
-		mockW.On("Forecast", mock.Anything, locHyphen, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Once()
-		mockS.On("GetLatestWeatherTime", mock.Anything, types.SiteIDNone).Return(time.Time{}, time.Time{}, 0, nil).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.Location != nil && s.Location.PostalCode == "K1A-0B1" && s.Location.CountryCode == "CA"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		payloadHyphen, err := json.Marshal(types.Settings{
 			CountryCode:        "CA",
@@ -1951,11 +2005,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		h2GeoURL, err := url.Parse(h2Upstream.URL + "/v4/geocode/address")
 		require.NoError(t, err)
-		h2TZURL, err := url.Parse(h2Upstream.URL + "/maps/api/timezone/json")
-		require.NoError(t, err)
 		closedGeoURL, err := url.Parse(closedBaseURL + "/v4/geocode/address")
-		require.NoError(t, err)
-		closedTZURL, err := url.Parse(closedBaseURL + "/maps/api/timezone/json")
 		require.NoError(t, err)
 		closedOMGeoURL, err := url.Parse(closedBaseURL + "/v1/search")
 		require.NoError(t, err)
@@ -1975,7 +2025,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 			ID:          siteID,
 			Permissions: []types.SitePermissions{{UserID: "admin-1"}},
 		}, nil)
-		mockS.On("GetSettings", mock.Anything, siteID).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockS.On("GetSettings", mock.Anything, siteID).Return(types.Settings{
+			ESS:         "mock",
+			ESSTimeZone: "America/Chicago",
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		omClosed := &weather.OpenMeteo{
 			GeocodingURL: closedOMGeoURL,
@@ -1987,7 +2040,6 @@ func TestHandleUpdateSettings(t *testing.T) {
 			OpenMeteo:    omClosed,
 			APIKey:       gmapsMarker,
 			GeocodingURL: h2GeoURL,
-			TimezoneURL:  h2TZURL,
 			HTTPClient:   h2Upstream.Client(),
 		}
 
@@ -2042,6 +2094,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 2. Valid postalCode ("60601") against loopback HTTP/2 TLS stream error
 		validPayload, err := json.Marshal(map[string]any{
+			"ess":                "mock",
 			"countryCode":        "US",
 			"postalCode":         "60601",
 			"solarTrendRatioMax": 3,
@@ -2063,7 +2116,6 @@ func TestHandleUpdateSettings(t *testing.T) {
 			OpenMeteo:    omClosed,
 			APIKey:       gmapsMarker,
 			GeocodingURL: closedGeoURL,
-			TimezoneURL:  closedTZURL,
 			HTTPClient:   closedClient,
 		}
 		resp2, err := apiServer.Client().Do(reqWithSessionCookie(http.MethodPost, apiServer.URL+"/api/settings?siteID="+siteID, validPayload))
@@ -2102,32 +2154,22 @@ func TestHandleUpdateSettings(t *testing.T) {
 				})
 				return
 			}
-			if r.URL.Path == "/maps/api/timezone/json" {
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"status":     "OK",
-					"timeZoneId": "America/Chicago",
-				})
-				return
-			}
 		}))
 		defer okGeoServer.Close()
 
 		okGeoURL, err := url.Parse(okGeoServer.URL + "/v4/geocode/address")
-		require.NoError(t, err)
-		okTZURL, err := url.Parse(okGeoServer.URL + "/maps/api/timezone/json")
 		require.NoError(t, err)
 
 		mockS.On("GetLatestWeatherTime", mock.Anything, siteID).Return(time.Time{}, time.Time{}, 0, nil).Once()
 		mockS.On("GetWeather", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
 		mockS.On("GetEnergyHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockS.On("UpdateHistorySummary", mock.Anything, siteID, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
-		mockS.On("SetSettings", mock.Anything, siteID, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, siteID, types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		srv.weather = &weather.GoogleGeocodingWrapper{
 			OpenMeteo:    omClosed,
 			APIKey:       gmapsMarker,
 			GeocodingURL: okGeoURL,
-			TimezoneURL:  okTZURL,
 			HTTPClient:   okGeoServer.Client(),
 		}
 		resp4, err := apiServer.Client().Do(reqWithSessionCookie(http.MethodPost, apiServer.URL+"/api/settings?siteID="+siteID, validPayload))
@@ -2206,10 +2248,18 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
 			return c.Mock.Strategy == "foo"
 		})).Return(types.Credentials{}, true, nil).Once()
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS:                  "mock",
+			EncryptedCredentials: encrypted,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 1,
+				LastAttempt:         time.Now().UTC(),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -2362,6 +2412,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES := &mockESS{}
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		essMap := ess.NewMap()
 		essMap.SetSystem(types.SiteIDNone, mockES)
@@ -2419,10 +2470,20 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
 			return c.Mock.Strategy == "foo"
 		})).Return(types.Credentials{}, true, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESS:                  "mock",
+			EncryptedCredentials: encrypted,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     5,
+				LastAttempt:             time.Now().UTC().Add(-5 * time.Minute),
+				ConsecutiveUserFailures: 5,
+				LastUserAttempt:         time.Now().UTC().Add(-5 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0 && s.ESSAuthStatus.ConsecutiveUserFailures == 0
-		}), mock.Anything, mock.Anything).Return(time.Time{}, nil)
+		}, mock.Anything, time.Time{}, nil)
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -2507,9 +2568,18 @@ func TestHandleUpdateSettings(t *testing.T) {
 			return c.Mock.Strategy == "foo"
 		})).Return(types.Credentials{}, false, fmt.Errorf("bad password")).Once()
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESS:                  "mock",
+			EncryptedCredentials: encrypted,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     40,
+				LastAttempt:             testTime.Add(-1 * time.Minute),
+				ConsecutiveUserFailures: 10,
+				LastUserAttempt:         testTime.Add(-16 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 41 && s.ESSAuthStatus.ConsecutiveUserFailures == 11
-		}), mock.Anything, mock.Anything).Return(time.Time{}, nil).Once()
+		}, mock.Anything, time.Time{}, nil).Once()
 
 		req2 := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(b))
 		req2 = withUser(req2, "admin@example.com", true)
@@ -2534,9 +2604,18 @@ func TestHandleUpdateSettings(t *testing.T) {
 			return c.Mock.Strategy == "foo"
 		})).Return(types.Credentials{}, false, fmt.Errorf("bad password")).Once()
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESS:                  "mock",
+			EncryptedCredentials: encrypted,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     40,
+				LastAttempt:             testTime.Add(-1 * time.Minute),
+				ConsecutiveUserFailures: 10,
+				LastUserAttempt:         testTime.Add(-31 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 41 && s.ESSAuthStatus.ConsecutiveUserFailures == 1
-		}), mock.Anything, mock.Anything).Return(time.Time{}, nil).Once()
+		}, mock.Anything, time.Time{}, nil).Once()
 
 		req3 := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(b))
 		req3 = withUser(req3, "admin@example.com", true)
@@ -2559,10 +2638,20 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
 			return c.Mock.Strategy == "foo"
 		})).Return(types.Credentials{}, true, nil).Once()
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, types.Settings{
+			ESS:                  "mock",
+			EncryptedCredentials: encrypted,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     41,
+				LastAttempt:             testTime,
+				ConsecutiveUserFailures: 1,
+				LastUserAttempt:         testTime,
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0 && s.ESSAuthStatus.ConsecutiveUserFailures == 0
-		}), mock.Anything, mock.Anything).Return(time.Time{}, nil).Once()
+		}, mock.Anything, time.Time{}, nil).Once()
 
 		req4 := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(b))
 		req4 = withUser(req4, "admin@example.com", true)
@@ -2615,9 +2704,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			UtilityProvider: "old-utility",
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "new-utility"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		srv.handleUpdateSettings(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
@@ -2663,9 +2754,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			UtilityProvider: "",
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "new-utility"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		// Expect DeleteInterest to be called since transitioning from "" to "new-utility"
 		mockS.On("DeleteInterest", mock.Anything, "admin@example.com").Return(nil).Once()
@@ -2726,9 +2819,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS:                  "tesla",
+			UtilityProvider:      "",
+			UpdateGroup:          0,
+			EncryptedCredentials: encrypted,
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "new-utility" && set.UpdateGroup > 0 && set.UpdateGroup <= 16
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		// Expect DeleteInterest to be called since transitioning from "" to "new-utility"
 		mockS.On("DeleteInterest", mock.Anything, "admin@example.com").Return(nil).Once()
@@ -2790,9 +2888,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS:                  "tesla",
+			UtilityProvider:      "",
+			UpdateGroup:          0,
+			EncryptedCredentials: encrypted,
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "comed" && set.UpdateGroup >= 13 && set.UpdateGroup <= 16
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		mockS.On("DeleteInterest", mock.Anything, "admin@example.com").Return(nil).Once()
 
@@ -2853,9 +2956,15 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS:                  "tesla",
+			UtilityProvider:      "comed",
+			UtilityRate:          "comed_besh",
+			UpdateGroup:          14,
+			EncryptedCredentials: encrypted,
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "pge" && set.UpdateGroup >= 1 && set.UpdateGroup <= 12
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		srv.handleUpdateSettings(w, req)
 		if assert.Equal(t, http.StatusOK, w.Result().StatusCode) {
@@ -2901,9 +3010,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(set types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			UtilityProvider: "old-utility",
+		}, types.CurrentSettingsVersion, func(set types.Settings) bool {
 			return set.UtilityProvider == "new-utility"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		// DeleteInterest should NOT be called
 
@@ -2931,6 +3042,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// Change ZIP code (weather backfill) and utility settings (price update)
 		bodyData := types.Settings{
+			ESS:                "mock",
 			PostalCode:         "60601",
 			CountryCode:        "US",
 			UtilityProvider:    "new-utility",
@@ -2944,6 +3056,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// Mock existing settings to have old ZIP code and old utility provider
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{
+			ESS:             "mock",
+			ESSTimeZone:     "America/Chicago",
 			PostalCode:      "90210",
 			CountryCode:     "US",
 			UtilityProvider: "old-utility",
@@ -2989,10 +3103,20 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
 		mockS.On("UpsertPrices", mock.Anything, types.SiteIDNone, prices, types.CurrentPriceHistoryVersion).Return(nil)
 
-		// 3. SetSettings expectation
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		// 3. UpdateSettings expectation
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			PostalCode:      "90210",
+			CountryCode:     "US",
+			UtilityProvider: "old-utility",
+			Location: &types.SiteLocation{
+				PostalCode:  "90210",
+				CountryCode: "US",
+				Latitude:    34.0736,
+				Longitude:   -118.4004,
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.Location != nil && s.Location.PostalCode == "60601" && s.UtilityProvider == "new-utility"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		// 4. History Summary mocks (should be called exactly once since they are waiting for both to finish)
 		mockS.On("GetEnergyHistory", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Once()
@@ -3043,10 +3167,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 			ESS: "mock",
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
-		// Assert that SetSettings receives the updated settings with NetMeteringCredits unset (false)
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		// Assert that UpdateSettings receives the updated settings with NetMeteringCredits unset (false)
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS: "mock",
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.UtilityRateOptions.NetMeteringScheme == "nem2" && !s.UtilityRateOptions.NetMeteringCredits
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		w := httptest.NewRecorder()
 		srv.handleUpdateSettings(w, req)
@@ -3079,9 +3205,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: true,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              false,
+				ManageTOUSchedules: true,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
 			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
@@ -3121,9 +3251,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: true,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              false,
+				ManageTOUSchedules: true,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
 			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
@@ -3161,9 +3295,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: false,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              false,
+				ManageTOUSchedules: false,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && !s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			s := types.Settings{
 				ESS:                      "mock",
@@ -3195,9 +3333,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: true,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              true,
+				ManageTOUSchedules: true,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			s := types.Settings{
 				ESS:                      "mock",
@@ -3229,9 +3371,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: true,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              false,
+				ManageTOUSchedules: true,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
 			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, fmt.Errorf("status error")).Once()
@@ -3266,9 +3412,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				ManageTOUSchedules: true,
 			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
-			mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+			expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+				ESS:                "mock",
+				Pause:              false,
+				ManageTOUSchedules: true,
+			}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 				return s.Pause && s.ManageTOUSchedules
-			}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
 			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
@@ -3353,10 +3503,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 		})).Return(redeemedEnphase, true, fmt.Errorf("credential validation failed: upstream 503")).Once()
 
 		var savedOnFailure types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedOnFailure = s
 			return s.ESS == "franklin" && s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody1, err := json.Marshal(struct {
 			types.Settings
@@ -3403,6 +3553,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
 			return c.Enphase != nil && c.Enphase.SessionID == "enphase-sess-1" && c.Enphase.Code == "" && c.Franklin == nil
 		})).Return(redeemedEnphase, false, nil).Once()
+		mockEnphase.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockEnphase.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Times(3)
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, types.SiteIDNone).Return(time.Time{}, 0, nil).Once()
 		mockS.On("UpsertEnergyHistories", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentEnergyStatsVersion).Return(nil).Maybe()
@@ -3411,10 +3562,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("UpdateHistorySummary", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
 
 		var savedOnSuccess types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, savedOnFailure, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedOnSuccess = s
 			return s.ESS == "enphase" && s.ESSAuthStatus.ConsecutiveFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody2, err := json.Marshal(struct {
 			types.Settings
@@ -3502,12 +3653,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				c.Franklin.GatewayID == "" &&
 				c.Franklin.Token == ""
 		})).Return(discoveredCreds, true, nil).Once()
+		mockFranklin.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		var savedSettings types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedSettings = s
 			return s.ESS == "franklin"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody, err := json.Marshal(struct {
 			types.Settings
@@ -3593,11 +3745,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 				c.Tesla.AccessToken == "" &&
 				c.Tesla.RefreshToken == ""
 		})).Return(types.Credentials{}, false, fmt.Errorf("authorization code is invalid")).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESS == "tesla" &&
 				bytes.Equal(s.EncryptedCredentials, encExisting) &&
 				s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody0, err := json.Marshal(struct {
 			types.Settings
@@ -3651,10 +3803,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 		})).Return(redeemedTesla, true, fmt.Errorf("upstream status 503")).Once()
 
 		var savedOnFailure types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedOnFailure = s
 			return s.ESS == "tesla" && s.ESSAuthStatus.ConsecutiveFailures == 2
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody1, err := json.Marshal(struct {
 			types.Settings
@@ -3696,12 +3848,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 				c.Tesla.RefreshToken == "new-refresh" &&
 				c.Tesla.EnergySiteID == 22222
 		})).Return(redeemedTesla, false, nil).Once()
+		mockTesla.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		var savedOnSuccess types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, savedOnFailure, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedOnSuccess = s
 			return s.ESS == "tesla" && s.ESSAuthStatus.ConsecutiveFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		reqBody2, err := json.Marshal(struct {
 			types.Settings
@@ -3786,7 +3939,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		assert.Equal(t, http.StatusBadRequest, w.Result().StatusCode)
 		assert.Contains(t, w.Body.String(), "A verification code was sent to your email")
-		mockS.AssertNotCalled(t, "SetSettings", mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertNotCalled(t, "UpdateSettings", mock.Anything, mock.Anything, mock.Anything)
 		assert.True(t, mockS.AssertExpectations(t))
 		assert.True(t, mockEnphase.AssertExpectations(t))
 	})
@@ -3832,7 +3985,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(existingSettings, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil).Once()
 		mockTesla.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, fmt.Errorf("failed to exchange auth code")).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		w1 := httptest.NewRecorder()
 		srv.handleUpdateSettings(w1, withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(reqBody)), "admin@example.com", true))
@@ -3844,13 +3997,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 		require.NoError(t, json.NewDecoder(w1.Body).Decode(&resp1))
 		assert.False(t, resp1.CredentialsSaved)
 
-		// Case 2: credsUpdated == true but SetSettings fails -> credentialsSaved must be false
+		// Case 2: credsUpdated == true but UpdateSettings fails -> credentialsSaved must be false
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(existingSettings, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil).Once()
 		mockTesla.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Tesla: &types.TeslaCredentials{AccessToken: "tok", RefreshToken: "ref"},
 		}, true, fmt.Errorf("upstream 503")).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, fmt.Errorf("db write failed")).Once()
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, fmt.Errorf("db write failed")).Once()
 
 		w2 := httptest.NewRecorder()
 		srv.handleUpdateSettings(w2, withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(reqBody)), "admin@example.com", true))
@@ -3924,6 +4077,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 				UserID:       555,
 			},
 		}, true, nil).Once()
+		mockEnphase.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
 		// 2. Changed Password for same username also clears SessionID, ManagerToken, SystemID, and UserID
 		mockEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
@@ -3944,10 +4098,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 				UserID:       666,
 			},
 		}, true, nil).Once()
+		mockEnphase.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESS == "enphase" && s.ESSAuthStatus.ConsecutiveFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Twice()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Twice()
 
 		reqOTP, err := json.Marshal(struct {
 			types.Settings
@@ -3987,6 +4142,355 @@ func TestHandleUpdateSettings(t *testing.T) {
 		assert.True(t, mockEnphase.AssertExpectations(t))
 	})
 
+	t.Run("Concurrent UpdateSiteNotificationSettings And getESSSystem Persist Both Without Error Logs", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockTesla := &mockESS{MockName: "tesla"}
+		essMap := ess.NewMap()
+		essMap.SetSystem("site-conc-1", mockTesla)
+
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv := &Server{
+			storage:       mockS,
+			ess:           essMap,
+			encryptionKey: "test-secret-key-1234567890123456",
+			nowFunc:       func() time.Time { return fixedNow },
+		}
+
+		origCreds := types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "expired-access",
+				RefreshToken: "old-refresh",
+				Expiry:       fixedNow.Add(-time.Minute),
+				EnergySiteID: 42,
+			},
+		}
+		encOrig, err := srv.encryptCredentials(context.Background(), "site-conc-1", origCreds)
+		require.NoError(t, err)
+
+		initialSettings := types.Settings{
+			ESS:                  "tesla",
+			UtilityProvider:      "comed",
+			MinBatterySOC:        20,
+			EncryptedCredentials: encOrig,
+		}
+		store := attachAtomicSettingsStore(mockS, "site-conc-1", initialSettings, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+		authStarted := make(chan struct{})
+		notifCommitted := make(chan struct{})
+		rotatedCreds := types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "rotated-access",
+				RefreshToken: "rotated-refresh",
+				Expiry:       fixedNow.Add(8 * time.Hour),
+				EnergySiteID: 42,
+			},
+		}
+		mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockTesla.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			close(authStarted)
+			<-notifCommitted
+		}).Return(rotatedCreds, true, nil).Once()
+
+		var logBuf bytes.Buffer
+		errCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		svBefore, credsBefore, err := srv.getSettingsWithMigration(errCtx, "site-conc-1")
+		require.NoError(t, err)
+
+		var wg sync.WaitGroup
+		var essErr, notifErr1, notifErr2 error
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _, essErr = srv.getESSSystem(errCtx, "site-conc-1", svBefore, credsBefore)
+		}()
+		go func() {
+			defer wg.Done()
+			<-authStarted
+			notifErr1 = srv.storage.UpdateSiteNotificationSettings(errCtx, "site-conc-1", "member1@example.com", types.UserNotificationSettings{
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    7,
+			})
+			notifErr2 = srv.storage.UpdateSiteNotificationSettings(errCtx, "site-conc-1", "member2@example.com", types.UserNotificationSettings{
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    9,
+			})
+			close(notifCommitted)
+		}()
+		wg.Wait()
+
+		require.NoError(t, essErr)
+		require.NoError(t, notifErr1)
+		require.NoError(t, notifErr2)
+		assert.Empty(t, logBuf.String(), "concurrent notification and token updates must emit zero ERROR logs")
+
+		finalSettings, _, _, _ := store.snapshot()
+		require.Len(t, finalSettings.Notifications, 2)
+		assert.True(t, finalSettings.Notifications["member1@example.com"].MorningSummaryEnabled)
+		assert.Equal(t, 9, finalSettings.Notifications["member2@example.com"].MorningSummaryHour)
+
+		decFinal, _, err := srv.decryptCredentials(context.Background(), "site-conc-1", finalSettings.EncryptedCredentials)
+		require.NoError(t, err)
+		require.NotNil(t, decFinal.Tesla)
+		assert.Equal(t, "rotated-access", decFinal.Tesla.AccessToken)
+		assert.Equal(t, "rotated-refresh", decFinal.Tesla.RefreshToken)
+		assert.True(t, rotatedCreds.Tesla.Expiry.Equal(decFinal.Tesla.Expiry))
+	})
+
+	t.Run("getESSSystem Aborts Write-Back When Concurrent Admin Request Switched ESS Provider", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockTesla := &mockESS{MockName: "tesla"}
+		mockFranklin := &mockESS{MockName: "franklin"}
+		essMap := ess.NewMap()
+		essMap.SetSystem("site-switch", mockTesla)
+
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv := &Server{
+			storage:       mockS,
+			ess:           essMap,
+			encryptionKey: "test-secret-key-1234567890123456",
+			nowFunc:       func() time.Time { return fixedNow },
+		}
+
+		encTesla, err := srv.encryptCredentials(context.Background(), "site-switch", types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "old-tesla-access",
+				RefreshToken: "old-tesla-refresh",
+				Expiry:       fixedNow.Add(-time.Minute),
+				EnergySiteID: 77,
+			},
+		})
+		require.NoError(t, err)
+
+		store := attachAtomicSettingsStore(mockS, "site-switch", types.Settings{
+			ESS:                      "tesla",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
+			EncryptedCredentials:     encTesla,
+		}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+		svTesla, credsTesla, err := srv.getSettingsWithMigration(context.Background(), "site-switch")
+		require.NoError(t, err)
+
+		authStarted := make(chan struct{})
+		switchDone := make(chan struct{})
+		mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockTesla.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			close(authStarted)
+			<-switchDone
+		}).Return(types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "rotated-tesla-access",
+				RefreshToken: "rotated-tesla-refresh",
+				Expiry:       fixedNow.Add(8 * time.Hour),
+				EnergySiteID: 77,
+			},
+		}, true, nil).Once()
+		mockTesla.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+
+		mockFranklin.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockFranklin.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
+			Franklin: &types.FranklinCredentials{
+				Username:  "owner@example.com",
+				Password:  "pw",
+				Token:     "franklin-live-token",
+				GatewayID: "GW-999",
+			},
+		}, true, nil).Once()
+		mockFranklin.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+		mockFranklin.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-switch").Return(fixedNow, types.CurrentEnergyStatsVersion, nil).Maybe()
+		mockS.On("UpsertEnergyHistories", mock.Anything, "site-switch", mock.Anything, mock.Anything).Return(nil).Maybe()
+		mockS.On("GetEnergyHistory", mock.Anything, "site-switch", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+		mockS.On("GetWeather", mock.Anything, "site-switch", mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+		mockS.On("UpdateHistorySummary", mock.Anything, "site-switch", mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, gErr := srv.getESSSystem(context.Background(), "site-switch", svTesla, credsTesla)
+			assert.NoError(t, gErr)
+		}()
+
+		<-authStarted
+		essMap.SetSystem("site-switch", mockFranklin)
+		adminBody, err := json.Marshal(struct {
+			types.Settings
+			Credentials *types.Credentials `json:"credentials"`
+		}{
+			Settings: types.Settings{
+				ESS:                      "franklin",
+				MinBatterySOC:            25,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
+			},
+			Credentials: &types.Credentials{
+				Franklin: &types.FranklinCredentials{
+					Username: "owner@example.com",
+					Password: "pw",
+				},
+			},
+		})
+		require.NoError(t, err)
+		adminReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(adminBody)), "admin@example.com", true)
+		adminReq = adminReq.WithContext(context.WithValue(adminReq.Context(), siteIDContextKey, "site-switch"))
+		adminW := httptest.NewRecorder()
+		srv.handleUpdateSettings(adminW, adminReq)
+		require.Equal(t, http.StatusOK, adminW.Result().StatusCode)
+		close(switchDone)
+
+		wg.Wait()
+
+		finalSettings, _, _, _ := store.snapshot()
+		assert.Equal(t, "franklin", finalSettings.ESS)
+		assert.Equal(t, 25.0, finalSettings.MinBatterySOC)
+		decFinal, _, err := srv.decryptCredentials(context.Background(), "site-switch", finalSettings.EncryptedCredentials)
+		require.NoError(t, err)
+		assert.Nil(t, decFinal.Tesla, "aborted Tesla write-back must not overwrite Franklin credentials")
+		require.NotNil(t, decFinal.Franklin)
+		assert.Equal(t, "franklin-live-token", decFinal.Franklin.Token)
+	})
+
+	t.Run("Update Settings Preserves Concurrent Notifications And Rotated Credentials During External API Calls", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockW := &mockWeather{}
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		uMap := utility.NewMap(mockS)
+		uMap.SetProvider("site-admin-merge", mockU)
+
+		mockTesla := &mockESS{MockName: "tesla"}
+		essMap := ess.NewMap()
+		essMap.SetSystem("site-admin-merge", mockTesla)
+
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv := &Server{
+			storage:       mockS,
+			weather:       mockW,
+			utilities:     uMap,
+			ess:           essMap,
+			encryptionKey: "test-secret-key-1234567890123456",
+			nowFunc:       func() time.Time { return fixedNow },
+		}
+
+		origCreds := types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "initial-access",
+				RefreshToken: "initial-refresh",
+				Expiry:       fixedNow.Add(-time.Minute),
+				EnergySiteID: 1234,
+			},
+		}
+		encOrig, err := srv.encryptCredentials(context.Background(), "site-admin-merge", origCreds)
+		require.NoError(t, err)
+
+		initialSettings := types.Settings{
+			ESS:                      "tesla",
+			UtilityProvider:          "mock",
+			MinBatterySOC:            20,
+			PostalCode:               "90210",
+			CountryCode:              "US",
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
+			EncryptedCredentials:     encOrig,
+			Location: &types.SiteLocation{
+				PostalCode:  "90210",
+				CountryCode: "US",
+				Latitude:    34.07,
+				Longitude:   -118.40,
+			},
+		}
+		store := attachAtomicSettingsStore(mockS, "site-admin-merge", initialSettings, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+		var logBuf bytes.Buffer
+		errCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		svBg, credsBg, err := srv.getSettingsWithMigration(errCtx, "site-admin-merge")
+		require.NoError(t, err)
+
+		rotatedCreds := types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "bg-rotated-access",
+				RefreshToken: "bg-rotated-refresh",
+				Expiry:       fixedNow.Add(8 * time.Hour),
+				EnergySiteID: 1234,
+			},
+		}
+		mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockTesla.On("Authenticate", mock.Anything, mock.Anything).Return(rotatedCreds, true, nil).Once()
+		mockTesla.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+
+		newLoc := types.SiteLocation{
+			PostalCode:  "60601",
+			CountryCode: "US",
+			Latitude:    41.88,
+			Longitude:   -87.62,
+		}
+		mockW.On("Location", mock.Anything, "US", "60601").Run(func(args mock.Arguments) {
+			// While weather.Location is in flight, background poll rotates Tesla credentials and a user updates notifications!
+			_, _, bgErr := srv.getESSSystem(errCtx, "site-admin-merge", svBg, credsBg)
+			require.NoError(t, bgErr)
+			require.NoError(t, srv.storage.UpdateSiteNotificationSettings(errCtx, "site-admin-merge", "member@example.com", types.UserNotificationSettings{
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    8,
+			}))
+		}).Return(newLoc, nil).Once()
+		mockW.On("Forecast", mock.Anything, newLoc, mock.Anything, mock.Anything).Return([]types.Weather{}, nil)
+		mockS.On("GetLatestWeatherTime", mock.Anything, "site-admin-merge").Return(fixedNow.Add(24*time.Hour), fixedNow, types.CurrentWeatherVersion, nil)
+		mockS.On("GetWeather", mock.Anything, "site-admin-merge", mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+		mockS.On("GetEnergyHistory", mock.Anything, "site-admin-merge", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+		mockS.On("UpdateHistorySummary", mock.Anything, "site-admin-merge", mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
+
+		// Omit credentials when saving non-credential settings (matching Settings.tsx when ESS is not dirty)
+		reqPayload, err := json.Marshal(struct {
+			types.Settings
+			Credentials *types.Credentials `json:"credentials,omitempty"`
+		}{
+			Settings: types.Settings{
+				ESS:                      "tesla",
+				UtilityProvider:          "mock",
+				MinBatterySOC:            35,
+				PostalCode:               "60601",
+				CountryCode:              "US",
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
+			},
+		})
+		require.NoError(t, err)
+
+		req := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(reqPayload)), "admin@example.com", true)
+		req = req.WithContext(log.With(context.WithValue(req.Context(), siteIDContextKey, "site-admin-merge"), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError}))))
+		w := httptest.NewRecorder()
+		srv.handleUpdateSettings(w, req)
+
+		require.Equal(t, http.StatusOK, w.Result().StatusCode, w.Body.String())
+		assert.Empty(t, logBuf.String(), "settings update with concurrent mutations must emit zero ERROR logs")
+
+		finalSettings, _, _, _ := store.snapshot()
+		assert.Equal(t, 35.0, finalSettings.MinBatterySOC)
+		require.NotNil(t, finalSettings.Location)
+		assert.Equal(t, "60601", finalSettings.Location.PostalCode)
+		assert.True(t, finalSettings.Notifications["member@example.com"].MorningSummaryEnabled, "concurrent notification update must be preserved")
+
+		decFinal, _, err := srv.decryptCredentials(context.Background(), "site-admin-merge", finalSettings.EncryptedCredentials)
+		require.NoError(t, err)
+		require.NotNil(t, decFinal.Tesla)
+		assert.Equal(t, "bg-rotated-access", decFinal.Tesla.AccessToken, "background rotated access token must be preserved")
+		assert.Equal(t, "bg-rotated-refresh", decFinal.Tesla.RefreshToken, "background rotated refresh token must be preserved")
+	})
+
 	t.Run("EmitsStructuredEventsForESSUtilityAndPauseTransitions", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockES := &mockESS{MockName: "franklin"}
@@ -3994,6 +4498,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Franklin: &types.FranklinCredentials{Username: "u", Password: "p"},
 		}, true, nil).Once()
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
 		mockES.On("GridSettings", mock.Anything).Return(types.GridSettings{}, nil).Once()
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 
@@ -4002,7 +4507,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 1. First time ESS + Utility configured
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockS.On("DeleteInterest", mock.Anything, "admin@example.com").Return(nil).Once()
 		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, mock.Anything).Return(time.Time{}, 0, nil).Maybe()
@@ -4065,7 +4570,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 			SolarTrendRatioMax: 1.5,
 		}
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(existingConnected, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, existingConnected, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		pausedSettings := existingConnected
 		pausedSettings.Pause = true
@@ -4099,7 +4604,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			switch r.URL.Path {
 			case "/api/1/energy_sites/1234/site_info":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
 						"default_real_mode":      "self_consumption",
 						"backup_reserve_percent": 20.0,
@@ -4108,7 +4613,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					},
 				})
 			case "/api/1/energy_sites/1234/live_status":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
 						"percentage_charged": 80.0,
 						"grid_status":        "Active",
@@ -4132,7 +4637,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					if ts.After(now) {
 						ts = parsedStart
 					}
-					json.NewEncoder(w).Encode(map[string]any{
+					_ = json.NewEncoder(w).Encode(map[string]any{
 						"response": map[string]any{
 							"time_series": []map[string]any{
 								{
@@ -4145,7 +4650,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					})
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -4154,7 +4659,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		franklinHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -4166,7 +4671,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/getDeviceInfoV2":
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"zoneInfo": "UTC"}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"zoneInfo": "UTC"}})
 			case "/api-energy/power/getFhpPowerByDay":
 				// 220ms per Franklin call + rate.Limit(4) burst 4: Window 1 (6 calls) finishes in ~1.32s (< 2.6s), while 15 days (17 calls > 3.7s) times out.
 				select {
@@ -4181,7 +4686,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					return
 				}
 				nextDay := dayParsed.AddDate(0, 0, 1).Format("2006-01-02")
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -4238,7 +4743,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 			var mu sync.Mutex
 			mockS := &mockStorage{}
 			mockS.On("GetSettings", mock.Anything, "site-tesla-30s").Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-			mockS.On("SetSettings", mock.Anything, "site-tesla-30s", mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			expectUpdateSettings(mockS, mock.Anything, "site-tesla-30s", types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-tesla-30s").Return(time.Time{}, 0, nil).Once()
 			mockS.On("UpsertEnergyHistories", mock.Anything, "site-tesla-30s", mock.Anything, types.CurrentEnergyStatsVersion).Run(func(args mock.Arguments) {
 				mu.Lock()
@@ -4297,7 +4802,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 			var mu sync.Mutex
 			mockS := &mockStorage{}
 			mockS.On("GetSettings", mock.Anything, "site-franklin-30s").Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-			mockS.On("SetSettings", mock.Anything, "site-franklin-30s", mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+			expectUpdateSettings(mockS, mock.Anything, "site-franklin-30s", types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-franklin-30s").Return(time.Time{}, 0, nil).Once()
 			mockS.On("UpsertEnergyHistories", mock.Anything, "site-franklin-30s", mock.Anything, types.CurrentEnergyStatsVersion).Run(func(args mock.Arguments) {
 				mu.Lock()
@@ -4334,7 +4839,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 				Credentials: &types.Credentials{
 					Franklin: &types.FranklinCredentials{
 						Username:    "owner@example.com",
-						MD5Password: "md5password",
+						MD5Password: "md5password", //nolint:staticcheck // test fixture with legacy field
 						GatewayID:   "gw-1",
 						Token:       "valid-franklin-token",
 					},
@@ -4381,7 +4886,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 	t.Run("NonFatal Weather Energy And Price Sync Failures In HandleUpdateSettings Emit Warn And Zero Error Logs", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetSettings", mock.Anything, "site-settings-warn").Return(types.Settings{}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-		mockS.On("SetSettings", mock.Anything, "site-settings-warn", mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, "site-settings-warn", types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockS.On("DeleteInterest", mock.Anything, "admin@example.com").Return(nil).Maybe()
 		mockS.On("GetLatestWeatherTime", mock.Anything, "site-settings-warn").Return(time.Time{}, time.Time{}, 0, nil).Once()
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-settings-warn").Return(time.Time{}, 0, nil).Once()
@@ -4397,7 +4902,6 @@ func TestHandleUpdateSettings(t *testing.T) {
 			CountryCode: "US",
 			Latitude:    34.07,
 			Longitude:   -118.40,
-			TimeZone:    "America/Los_Angeles",
 		}, nil).Once()
 		mockW.On("Forecast", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Weather{}, fmt.Errorf("weather api returned status 503")).Times(2)
 
@@ -4406,6 +4910,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
 			Franklin: &types.FranklinCredentials{Username: "u@example.com", Token: "tok"},
 		}, false, nil).Once()
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{TimeLocation: "America/Los_Angeles"}, nil).Maybe()
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, fmt.Errorf("upstream 502")).Once()
 
 		essMap := ess.NewMap()
@@ -4468,6 +4973,985 @@ func TestHandleUpdateSettings(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("Failed POST Settings Preserves Cached Site Utility Provider", func(t *testing.T) {
+		mockS := &mockStorage{}
+		initialSettings := types.Settings{
+			UtilityProvider: "comed",
+			UtilityRate:     "comed_besh",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: utility.ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat,
+			},
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+		}
+
+		uMap := utility.Configured(mockS)
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		logCtx := log.With(context.Background(), logger)
+
+		cached, err := uMap.Site(logCtx, "site-preserve-cache", initialSettings)
+		require.NoError(t, err)
+
+		srv := &Server{
+			storage:    mockS,
+			utilities:  uMap,
+			bypassAuth: true,
+		}
+
+		postSettings := func(candidate types.Settings) int {
+			bodyBytes, err := json.Marshal(candidate)
+			require.NoError(t, err)
+			reqCtx := context.WithValue(logCtx, siteIDContextKey, "site-preserve-cache")
+			reqCtx = context.WithValue(reqCtx, userContextKey, types.User{ID: "admin", Email: "admin@example.com", Admin: true})
+			req := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(bodyBytes)).WithContext(reqCtx)
+			w := httptest.NewRecorder()
+			srv.handleUpdateSettings(w, req)
+			return w.Result().StatusCode
+		}
+
+		// 1. Invalid candidate utility rate fails with 400 and preserves cached provider
+		invalidRate := initialSettings
+		invalidRate.UtilityProvider = "pg_e"
+		invalidRate.UtilityRate = "unknown_rate"
+		assert.Equal(t, http.StatusBadRequest, postSettings(invalidRate))
+
+		// 2. Valid candidate utility rate but incomplete named MinBatterySOCPeriods fails with 400 and preserves cached provider
+		missingPeriod := initialSettings
+		missingPeriod.UtilityProvider = "pg_e"
+		missingPeriod.UtilityRate = "pg_e_e_tou_c"
+		missingPeriod.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
+			{UtilityPeriodName: "Peak", MinBatterySOC: 50},
+		}
+		assert.Equal(t, http.StatusBadRequest, postSettings(missingPeriod))
+
+		// 3. Valid candidate utility rate where UpdateSettings fails with 500 preserves cached provider
+		mockS.On("GetSettings", mock.Anything, "site-preserve-cache").Return(initialSettings, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site-preserve-cache").Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Maybe()
+		mockS.On("UpsertPrices", mock.Anything, "site-preserve-cache", mock.Anything, types.CurrentPriceHistoryVersion).Return(nil).Maybe()
+		expectUpdateSettings(mockS, mock.Anything, "site-preserve-cache", initialSettings, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, errors.New("firestore unavailable")).Once()
+
+		saveFail := initialSettings
+		saveFail.UtilityProvider = "pg_e"
+		saveFail.UtilityRate = "pg_e_ev2"
+		assert.Equal(t, http.StatusInternalServerError, postSettings(saveFail))
+
+		logBuf.Reset()
+		after, err := uMap.Site(logCtx, "site-preserve-cache", initialSettings)
+		require.NoError(t, err)
+		assert.Same(t, cached, after)
+		assert.NotContains(t, logBuf.String(), "site changed utility rate")
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("Named MinBatterySOCPeriods Update Validates Tariffs Once", func(t *testing.T) {
+		t.Run("CustomMockProviderValidatedOnce", func(t *testing.T) {
+			mockS := &mockStorage{}
+			existing := types.Settings{
+				UtilityProvider:          "mock",
+				UtilityRate:              "mock",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+			}
+			mockS.On("GetSettings", mock.Anything, "site-named-once").Return(existing, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+			expectUpdateSettings(mockS, mock.Anything, "site-named-once", existing, types.CurrentSettingsVersion, func(saved types.Settings) bool {
+				return saved.MinBatterySOC == 15 && len(saved.MinBatterySOCPeriods) == 2
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+
+			mockU := &mockUtility{}
+			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil).Once()
+			mockU.On("GetPeriods", mock.Anything).Return([]types.TimePeriod{
+				{Name: "On-Peak", Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}}},
+				{Name: "Off-Peak", Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 21, HourEnd: 24}}},
+			}, nil).Once()
+
+			uMap := utility.NewMap(mockS)
+			uMap.SetProvider("site-named-once", mockU)
+
+			srv := &Server{
+				storage:    mockS,
+				utilities:  uMap,
+				bypassAuth: true,
+			}
+
+			updated := existing
+			updated.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
+				{UtilityPeriodName: "On-Peak", MinBatterySOC: 40},
+				{UtilityPeriodName: "Off-Peak", MinBatterySOC: 15},
+			}
+			bodyBytes, err := json.Marshal(updated)
+			require.NoError(t, err)
+
+			reqCtx := context.WithValue(context.Background(), siteIDContextKey, "site-named-once")
+			reqCtx = context.WithValue(reqCtx, userContextKey, types.User{ID: "admin", Email: "admin@example.com", Admin: true})
+			req := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(bodyBytes)).WithContext(reqCtx)
+			w := httptest.NewRecorder()
+			srv.handleUpdateSettings(w, req)
+
+			assert.Equal(t, http.StatusOK, w.Result().StatusCode, w.Body.String())
+			mockS.AssertExpectations(t)
+			mockU.AssertExpectations(t)
+		})
+
+		t.Run("ConfiguredUtilityRebuiltOnNextSiteLookup", func(t *testing.T) {
+			mockS := &mockStorage{}
+			existing := types.Settings{
+				UtilityProvider:          "comed",
+				UtilityRate:              "comed_besh",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+			}
+			var savedSettings types.Settings
+			mockS.On("GetSettings", mock.Anything, "site-rebuild-tou").Return(existing, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+			mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site-rebuild-tou").Return(time.Now().Add(8*time.Hour), types.CurrentPriceHistoryVersion, nil).Once()
+			mockS.On("UpsertPrices", mock.Anything, "site-rebuild-tou", mock.Anything, types.CurrentPriceHistoryVersion).Return(nil).Maybe()
+			expectUpdateSettings(mockS, mock.Anything, "site-rebuild-tou", existing, types.CurrentSettingsVersion, func(saved types.Settings) bool {
+				savedSettings = saved
+				return true
+			}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+
+			uMap := utility.Configured(mockS)
+			var logBuf bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			logCtx := log.With(context.Background(), logger)
+
+			prevU, err := uMap.Site(logCtx, "site-rebuild-tou", existing)
+			require.NoError(t, err)
+
+			srv := &Server{
+				storage:    mockS,
+				utilities:  uMap,
+				bypassAuth: true,
+			}
+
+			candidate := existing
+			candidate.UtilityProvider = "ameren"
+			candidate.UtilityRate = "ameren_mo_overnight"
+			candidate.UtilityRateOptions = types.UtilityRateOptions{PeakPeriodOption: "option_b"}
+			candidate.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
+				{UtilityPeriodName: "On-Peak", MinBatterySOC: 35},
+				{UtilityPeriodName: "Off-Peak", MinBatterySOC: 20},
+				{UtilityPeriodName: "Anytime", MinBatterySOC: 15},
+			}
+			bodyBytes, err := json.Marshal(candidate)
+			require.NoError(t, err)
+
+			logBuf.Reset()
+			reqCtx := context.WithValue(logCtx, siteIDContextKey, "site-rebuild-tou")
+			reqCtx = context.WithValue(reqCtx, userContextKey, types.User{ID: "admin", Email: "admin@example.com", Admin: true})
+			req := httptest.NewRequest("POST", "/api/settings", bytes.NewReader(bodyBytes)).WithContext(reqCtx)
+			w := httptest.NewRecorder()
+			srv.handleUpdateSettings(w, req)
+
+			require.Equal(t, http.StatusOK, w.Result().StatusCode, w.Body.String())
+			assert.Equal(t, 15.0, savedSettings.MinBatterySOC)
+			assert.NotContains(t, logBuf.String(), "site changed utility rate")
+
+			logBuf.Reset()
+			nextU, err := uMap.Site(logCtx, "site-rebuild-tou", savedSettings)
+			require.NoError(t, err)
+			assert.NotSame(t, prevU, nextU)
+			assert.Contains(t, logBuf.String(), `"msg":"site changed utility rate"`)
+			assert.Contains(t, logBuf.String(), `"level":"INFO"`)
+			assert.NotContains(t, logBuf.String(), `"level":"WARN"`)
+			mockS.AssertExpectations(t)
+		})
+	})
+
+	t.Run("getESSSystem Aborts Write-Back When Same-Provider Credentials Change Concurrently", func(t *testing.T) {
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+
+		t.Run("Franklin ErrAccountLocked with updated=false aborts when admin saves new credentials or unlocks token", func(t *testing.T) {
+			mockS := &mockStorage{}
+			mockBgFranklin := &mockESS{MockName: "franklin"}
+			mockAdminFranklin := &mockESS{MockName: "franklin"}
+			essMap := ess.NewMap()
+			essMap.SetSystem("site-franklin-supersede", mockBgFranklin)
+
+			srv := &Server{
+				storage:       mockS,
+				ess:           essMap,
+				encryptionKey: "test-secret-key-1234567890123456",
+				nowFunc:       func() time.Time { return fixedNow },
+			}
+
+			encOrig, err := srv.encryptCredentials(context.Background(), "site-franklin-supersede", types.Credentials{
+				Franklin: &types.FranklinCredentials{
+					Username:  "owner@example.com",
+					Password:  "mock-same-pw",
+					Token:     "mock-expired-franklin-token",
+					GatewayID: "GW-1",
+				},
+			})
+			require.NoError(t, err)
+
+			store := attachAtomicSettingsStore(mockS, "site-franklin-supersede", types.Settings{
+				ESS:                      "franklin",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
+				EncryptedCredentials:     encOrig,
+				ESSAuthStatus: types.ESSAuthStatus{
+					ConsecutiveFailures: 1,
+					LastAttempt:         fixedNow.Add(-5 * time.Minute),
+				},
+			}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+			svBg, credsBg, err := srv.getSettingsWithMigration(context.Background(), "site-franklin-supersede")
+			require.NoError(t, err)
+
+			authStarted := make(chan struct{})
+			adminSaved := make(chan struct{})
+			lockedErr := fmt.Errorf("account locked: %w: %w", ess.ErrAccountLocked, ess.ErrUnauthorized)
+			mockBgFranklin.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockBgFranklin.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+				close(authStarted)
+				<-adminSaved
+			}).Return(types.Credentials{}, false, lockedErr).Once()
+
+			// Admin unlocks account using the SAME username & password, producing a fresh Token
+			mockAdminFranklin.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockAdminFranklin.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{
+				Franklin: &types.FranklinCredentials{
+					Username:  "owner@example.com",
+					Password:  "mock-same-pw",
+					Token:     "mock-unlocked-franklin-token",
+					GatewayID: "GW-1",
+				},
+			}, true, nil).Once()
+			mockAdminFranklin.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+
+			var wg sync.WaitGroup
+			var bgErr error
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, _, bgErr = srv.getESSSystem(context.Background(), "site-franklin-supersede", svBg, credsBg)
+			}()
+
+			<-authStarted
+			essMap.SetSystem("site-franklin-supersede", mockAdminFranklin)
+			adminBody, err := json.Marshal(struct {
+				types.Settings
+				Credentials *types.Credentials `json:"credentials"`
+			}{
+				Settings: types.Settings{
+					ESS:                      "franklin",
+					MinBatterySOC:            20,
+					SolarTrendRatioMax:       3,
+					SolarBellCurveMultiplier: 1,
+					CustomGridSettings:       true,
+				},
+				Credentials: &types.Credentials{
+					Franklin: &types.FranklinCredentials{
+						Username: "owner@example.com",
+						Password: "mock-same-pw",
+					},
+				},
+			})
+			require.NoError(t, err)
+
+			adminReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(adminBody)), "admin@example.com", true)
+			adminReq = adminReq.WithContext(context.WithValue(adminReq.Context(), siteIDContextKey, "site-franklin-supersede"))
+			adminW := httptest.NewRecorder()
+			srv.handleUpdateSettings(adminW, adminReq)
+			require.Equal(t, http.StatusOK, adminW.Result().StatusCode, adminW.Body.String())
+			close(adminSaved)
+
+			wg.Wait()
+			require.ErrorIs(t, bgErr, ess.ErrAccountLocked)
+
+			finalSettings, _, _, _ := store.snapshot()
+			assert.Equal(t, 0, finalSettings.ESSAuthStatus.ConsecutiveFailures, "stale ErrAccountLocked must not jump ConsecutiveFailures to 40 on unlocked credentials")
+			decFinal, _, err := srv.decryptCredentials(context.Background(), "site-franklin-supersede", finalSettings.EncryptedCredentials)
+			require.NoError(t, err)
+			require.NotNil(t, decFinal.Franklin)
+			assert.Equal(t, "mock-unlocked-franklin-token", decFinal.Franklin.Token)
+		})
+
+		t.Run("Enphase OTP re-auth with empty Password aborts stale ErrUnauthorized failure and updated=true failure", func(t *testing.T) {
+			for _, updatedBeforeErr := range []bool{false, true} {
+				name := "updated_false"
+				if updatedBeforeErr {
+					name = "updated_true"
+				}
+				t.Run(name, func(t *testing.T) {
+					siteID := "site-enphase-otp-" + name
+					mockS := &mockStorage{}
+					mockBgEnphase := &mockESS{MockName: "enphase"}
+					mockStageEnphase := &mockESS{MockName: "enphase"}
+					essMap := ess.NewMap()
+					essMap.SetSystem(siteID, mockBgEnphase)
+
+					srv := &Server{
+						storage:       mockS,
+						ess:           essMap,
+						encryptionKey: "test-secret-key-1234567890123456",
+						nowFunc:       func() time.Time { return fixedNow },
+					}
+
+					// OTP account has empty Password before and after re-authentication
+					origCreds := types.Credentials{
+						Enphase: &types.EnphaseCredentials{
+							Username:     "owner@example.com",
+							Password:     "",
+							SessionID:    "mock-expired-otp-sess",
+							ManagerToken: "mock-expired-otp-mgr",
+							SystemID:     555,
+							UserID:       42,
+						},
+					}
+					encOrig, err := srv.encryptCredentials(context.Background(), siteID, origCreds)
+					require.NoError(t, err)
+
+					store := attachAtomicSettingsStore(mockS, siteID, types.Settings{
+						ESS:                  "enphase",
+						MinBatterySOC:        20,
+						EncryptedCredentials: encOrig,
+						ESSAuthStatus: types.ESSAuthStatus{
+							ConsecutiveFailures: 1,
+							LastAttempt:         fixedNow.Add(-5 * time.Minute),
+						},
+					}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+					svBg, credsBg, err := srv.getSettingsWithMigration(context.Background(), siteID)
+					require.NoError(t, err)
+
+					authStarted := make(chan struct{})
+					otpSaved := make(chan struct{})
+					bgReturnedCreds := types.Credentials{}
+					if updatedBeforeErr {
+						bgReturnedCreds = types.Credentials{
+							Enphase: &types.EnphaseCredentials{
+								Username:     "owner@example.com",
+								Password:     "",
+								SessionID:    "mock-stale-rotated-sess",
+								ManagerToken: "mock-stale-rotated-mgr",
+								SystemID:     555,
+								UserID:       42,
+							},
+						}
+					}
+					mockBgEnphase.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+					mockBgEnphase.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+						close(authStarted)
+						<-otpSaved
+					}).Return(bgReturnedCreds, updatedBeforeErr, fmt.Errorf("session expired: %w", ess.ErrUnauthorized)).Once()
+
+					mockStageEnphase.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+					mockStageEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
+						return c.Enphase != nil && c.Enphase.Username == "owner@example.com" && c.Enphase.Code == "" && c.Enphase.SessionID == ""
+					})).Return(types.Credentials{}, false, ess.ErrNeedsNextStage).Once()
+					mockStageEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
+						return c.Enphase != nil && c.Enphase.Username == "owner@example.com" && c.Enphase.Code == "123456"
+					})).Return(types.Credentials{
+						Enphase: &types.EnphaseCredentials{
+							Username:     "owner@example.com",
+							Password:     "",
+							SessionID:    "mock-fresh-otp-sess",
+							ManagerToken: "mock-fresh-otp-mgr",
+							SystemID:     555,
+							UserID:       42,
+						},
+					}, true, nil).Once()
+					mockStageEnphase.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+
+					var wg sync.WaitGroup
+					var bgErr error
+					wg.Add(1)
+					go func() {
+						defer wg.Done()
+						_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
+					}()
+
+					<-authStarted
+					essMap.SetSystem(siteID, mockStageEnphase)
+					stageBody, err := json.Marshal(map[string]any{
+						"ess": "enphase",
+						"credentials": map[string]any{
+							"enphase": map[string]any{
+								"username": "owner@example.com",
+							},
+						},
+					})
+					require.NoError(t, err)
+
+					stageReq := withUser(httptest.NewRequest("POST", "/api/ess/stage", bytes.NewReader(stageBody)), "admin@example.com", true)
+					stageReq = stageReq.WithContext(context.WithValue(stageReq.Context(), siteIDContextKey, siteID))
+					stageW := httptest.NewRecorder()
+					srv.handleESSStage(stageW, stageReq)
+					require.Equal(t, http.StatusOK, stageW.Result().StatusCode, stageW.Body.String())
+
+					var stageResp struct {
+						Success    bool   `json:"success"`
+						StageToken string `json:"stageToken"`
+					}
+					require.NoError(t, json.NewDecoder(stageW.Body).Decode(&stageResp))
+					require.True(t, stageResp.Success)
+					require.NotEmpty(t, stageResp.StageToken)
+
+					// Staging must NOT have mutated persisted EncryptedCredentials yet
+					midSettings, _, _, _ := store.snapshot()
+					assert.Equal(t, encOrig, midSettings.EncryptedCredentials)
+
+					// Completing OTP via handleUpdateSettings with stageToken persists new Enphase credentials
+					saveBody, err := json.Marshal(map[string]any{
+						"ess":                      "enphase",
+						"minBatterySOC":            20,
+						"solarTrendRatioMax":       3,
+						"solarBellCurveMultiplier": 1,
+						"customGridSettings":       true,
+						"stageToken":               stageResp.StageToken,
+						"credentials": map[string]any{
+							"enphase": map[string]any{
+								"username": "owner@example.com",
+								"code":     "123456",
+							},
+						},
+					})
+					require.NoError(t, err)
+					saveReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(saveBody)), "admin@example.com", true)
+					saveReq = saveReq.WithContext(context.WithValue(saveReq.Context(), siteIDContextKey, siteID))
+					saveW := httptest.NewRecorder()
+					srv.handleUpdateSettings(saveW, saveReq)
+					require.Equal(t, http.StatusOK, saveW.Result().StatusCode, saveW.Body.String())
+					close(otpSaved)
+
+					wg.Wait()
+					require.ErrorIs(t, bgErr, ess.ErrUnauthorized)
+
+					finalSettings, _, _, _ := store.snapshot()
+					assert.Equal(t, 0, finalSettings.ESSAuthStatus.ConsecutiveFailures, "stale Enphase failure must not jump ConsecutiveFailures to 40 after OTP re-auth")
+					decFinal, _, err := srv.decryptCredentials(context.Background(), siteID, finalSettings.EncryptedCredentials)
+					require.NoError(t, err)
+					require.NotNil(t, decFinal.Enphase)
+					assert.Empty(t, decFinal.Enphase.Password)
+					assert.Equal(t, "mock-fresh-otp-sess", decFinal.Enphase.SessionID)
+					assert.Equal(t, "mock-fresh-otp-mgr", decFinal.Enphase.ManagerToken)
+				})
+			}
+		})
+
+		t.Run("Tesla aborts stale failure and stale rotation when RefreshToken or EnergySiteID/Region changes without later Expiry", func(t *testing.T) {
+			runCase := func(t *testing.T, name string, bgSucceeds, bgUpdated bool, adminTesla types.TeslaCredentials) {
+				t.Helper()
+				siteID := "site-tesla-supersede-" + name
+				mockS := &mockStorage{}
+				mockBgTesla := &mockESS{MockName: "tesla"}
+				essMap := ess.NewMap()
+				essMap.SetSystem(siteID, mockBgTesla)
+
+				srv := &Server{
+					storage:       mockS,
+					ess:           essMap,
+					encryptionKey: "test-secret-key-1234567890123456",
+					nowFunc:       func() time.Time { return fixedNow },
+				}
+
+				origCreds := types.Credentials{
+					Tesla: &types.TeslaCredentials{
+						Region:       "NA",
+						AccessToken:  "mock-orig-access",
+						RefreshToken: "mock-orig-refresh",
+						Expiry:       fixedNow.Add(-time.Minute),
+						EnergySiteID: 1234,
+					},
+				}
+				encOrig, err := srv.encryptCredentials(context.Background(), siteID, origCreds)
+				require.NoError(t, err)
+
+				store := attachAtomicSettingsStore(mockS, siteID, types.Settings{
+					ESS:                  "tesla",
+					EncryptedCredentials: encOrig,
+					ESSAuthStatus: types.ESSAuthStatus{
+						ConsecutiveFailures: 1,
+						LastAttempt:         fixedNow.Add(-5 * time.Minute),
+					},
+				}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+				svBg, credsBg, err := srv.getSettingsWithMigration(context.Background(), siteID)
+				require.NoError(t, err)
+
+				authStarted := make(chan struct{})
+				adminUpdated := make(chan struct{})
+				bgNewCreds := types.Credentials{}
+				if bgUpdated {
+					bgNewCreds = types.Credentials{
+						Tesla: &types.TeslaCredentials{
+							Region:       "NA",
+							AccessToken:  "mock-bg-rotated-access",
+							RefreshToken: "mock-bg-rotated-refresh",
+							Expiry:       fixedNow.Add(8 * time.Hour),
+							EnergySiteID: 1234,
+						},
+					}
+				}
+				var bgRetErr error
+				if !bgSucceeds {
+					bgRetErr = fmt.Errorf("unauthorized: %w", ess.ErrUnauthorized)
+				}
+
+				mockBgTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+				mockBgTesla.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					close(authStarted)
+					<-adminUpdated
+				}).Return(bgNewCreds, bgUpdated, bgRetErr).Once()
+
+				var wg sync.WaitGroup
+				var bgErr error
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
+				}()
+
+				<-authStarted
+				encAdmin, err := srv.encryptCredentials(context.Background(), siteID, types.Credentials{
+					Tesla: &adminTesla,
+				})
+				require.NoError(t, err)
+				_, _, _, err = store.update(func(cur types.Settings, ver int) (types.Settings, int, bool, error) {
+					cur.EncryptedCredentials = encAdmin
+					cur.ESSAuthStatus.ConsecutiveFailures = 0
+					cur.ESSAuthStatus.LastAttempt = fixedNow
+					return cur, ver, true, nil
+				})
+				require.NoError(t, err)
+				close(adminUpdated)
+
+				wg.Wait()
+				if bgSucceeds {
+					require.NoError(t, bgErr)
+				} else {
+					require.ErrorIs(t, bgErr, ess.ErrUnauthorized)
+				}
+
+				finalSettings, _, _, _ := store.snapshot()
+				assert.Equal(t, 0, finalSettings.ESSAuthStatus.ConsecutiveFailures)
+				decFinal, _, err := srv.decryptCredentials(context.Background(), siteID, finalSettings.EncryptedCredentials)
+				require.NoError(t, err)
+				require.NotNil(t, decFinal.Tesla)
+				assert.Equal(t, adminTesla.RefreshToken, decFinal.Tesla.RefreshToken)
+				assert.Equal(t, adminTesla.AccessToken, decFinal.Tesla.AccessToken)
+				assert.Equal(t, adminTesla.Region, decFinal.Tesla.Region)
+				assert.Equal(t, adminTesla.EnergySiteID, decFinal.Tesla.EnergySiteID)
+				assert.True(t, adminTesla.Expiry.Equal(decFinal.Tesla.Expiry))
+			}
+
+			t.Run("error_updated_true_new_refresh_token_earlier_expiry", func(t *testing.T) {
+				runCase(t, "error_updated_true_new_refresh_token_earlier_expiry", false, true, types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "mock-admin-access",
+					RefreshToken: "mock-admin-refresh-reauth",
+					// Minted 50ms BEFORE the background refresh expiry!
+					Expiry:       fixedNow.Add(8*time.Hour - 50*time.Millisecond),
+					EnergySiteID: 1234,
+				})
+			})
+
+			t.Run("error_updated_false_changed_site_and_region", func(t *testing.T) {
+				runCase(t, "error_updated_false_changed_site_and_region", false, false, types.TeslaCredentials{
+					Region:       "EU",
+					AccessToken:  "mock-orig-access",
+					RefreshToken: "mock-orig-refresh",
+					Expiry:       fixedNow.Add(-time.Minute),
+					EnergySiteID: 9999,
+				})
+			})
+
+			t.Run("success_updated_true_new_refresh_token_earlier_expiry", func(t *testing.T) {
+				runCase(t, "success_updated_true_new_refresh_token_earlier_expiry", true, true, types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "mock-admin-access-ok",
+					RefreshToken: "mock-admin-refresh-ok",
+					Expiry:       fixedNow.Add(8*time.Hour - 50*time.Millisecond),
+					EnergySiteID: 1234,
+				})
+			})
+		})
+	})
+
+	t.Run("handleESSStage Returns Opaque StageToken Without Touching Active Credentials And handleUpdateSettings Completes Switch", func(t *testing.T) {
+		currentNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+
+		for _, bgErrCase := range []bool{false, true} {
+			name := "bg_success"
+			if bgErrCase {
+				name = "bg_error_after_rotation"
+			}
+			t.Run(name, func(t *testing.T) {
+				siteID := "site-stage-token-" + name
+				mockS := &mockStorage{}
+				mockTesla := &mockESS{MockName: "tesla"}
+				mockEnphase := &mockESS{MockName: "enphase"}
+				essMap := ess.NewMap()
+				essMap.SetSystem(siteID, mockTesla)
+				mockS.On("GetLatestEnergyHistoryTime", mock.Anything, siteID).Return(currentNow, types.CurrentEnergyStatsVersion, nil).Maybe()
+				mockS.On("UpsertEnergyHistories", mock.Anything, siteID, mock.Anything, mock.Anything).Return(nil).Maybe()
+				mockS.On("GetEnergyHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+				mockS.On("GetWeather", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+				mockS.On("UpdateHistorySummary", mock.Anything, siteID, mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
+				mockEnphase.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+
+				nowVal := currentNow
+				var nowMu sync.Mutex
+				srv := &Server{
+					storage:       mockS,
+					ess:           essMap,
+					encryptionKey: "test-secret-key-1234567890123456",
+					nowFunc: func() time.Time {
+						nowMu.Lock()
+						defer nowMu.Unlock()
+						return nowVal
+					},
+				}
+
+				encOrig, err := srv.encryptCredentials(context.Background(), siteID, types.Credentials{
+					Tesla: &types.TeslaCredentials{
+						Region:       "NA",
+						AccessToken:  "mock-old-tesla-access",
+						RefreshToken: "mock-old-tesla-refresh",
+						Expiry:       currentNow.Add(-time.Minute),
+						EnergySiteID: 1234,
+					},
+				})
+				require.NoError(t, err)
+
+				store := attachAtomicSettingsStore(mockS, siteID, types.Settings{
+					ESS:                      "tesla",
+					MinBatterySOC:            20,
+					SolarTrendRatioMax:       3,
+					SolarBellCurveMultiplier: 1,
+					CustomGridSettings:       true,
+					EncryptedCredentials:     encOrig,
+				}, types.CurrentSettingsVersion, currentNow.Add(-time.Hour))
+
+				svBg, credsBg, err := srv.getSettingsWithMigration(context.Background(), siteID)
+				require.NoError(t, err)
+
+				authStarted := make(chan struct{})
+				stageDone := make(chan struct{})
+				var authRetErr error
+				if bgErrCase {
+					authRetErr = fmt.Errorf("upstream 502 after token refresh")
+				}
+
+				mockTesla.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+				mockTesla.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+					close(authStarted)
+					<-stageDone
+				}).Return(types.Credentials{
+					Tesla: &types.TeslaCredentials{
+						Region:       "NA",
+						AccessToken:  "mock-rotated-tesla-access",
+						RefreshToken: "mock-rotated-tesla-refresh",
+						Expiry:       currentNow.Add(8 * time.Hour),
+						EnergySiteID: 1234,
+					},
+				}, true, authRetErr).Once()
+
+				mockEnphase.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+				mockEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
+					return c.Enphase != nil && c.Enphase.Username == "owner@example.com" && c.Enphase.Password == "mock-enphase-pw" && c.Enphase.Code == ""
+				})).Return(types.Credentials{}, false, ess.ErrNeedsNextStage).Once()
+				mockEnphase.On("Authenticate", mock.Anything, mock.MatchedBy(func(c types.Credentials) bool {
+					return c.Enphase != nil && c.Enphase.Username == "owner@example.com" && c.Enphase.Password == "mock-enphase-pw" && c.Enphase.Code == "654321"
+				})).Return(types.Credentials{
+					Enphase: &types.EnphaseCredentials{
+						Username:     "owner@example.com",
+						SessionID:    "mock-staged-enphase-sess",
+						ManagerToken: "mock-staged-enphase-mgr",
+						SystemID:     888,
+					},
+				}, true, nil).Once()
+				mockEnphase.On("GetStatus", mock.Anything).Return(types.SystemStatus{}, nil)
+
+				var wg sync.WaitGroup
+				var bgErr error
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
+				}()
+
+				<-authStarted
+				// Concurrently run handleESSStage for Enphase Stage 0 while active ESS remains "tesla"
+				essMap.SetSystem(siteID, mockEnphase)
+				stageBody, err := json.Marshal(map[string]any{
+					"ess": "enphase",
+					"credentials": map[string]any{
+						"enphase": map[string]any{
+							"username": "owner@example.com",
+							"password": "mock-enphase-pw",
+						},
+					},
+				})
+				require.NoError(t, err)
+				stageReq := withUser(httptest.NewRequest("POST", "/api/ess/stage", bytes.NewReader(stageBody)), "admin@example.com", true)
+				stageReq = stageReq.WithContext(context.WithValue(stageReq.Context(), siteIDContextKey, siteID))
+				stageW := httptest.NewRecorder()
+				srv.handleESSStage(stageW, stageReq)
+				require.Equal(t, http.StatusOK, stageW.Result().StatusCode, stageW.Body.String())
+
+				var stageResp struct {
+					Success    bool   `json:"success"`
+					StageToken string `json:"stageToken"`
+				}
+				require.NoError(t, json.NewDecoder(stageW.Body).Decode(&stageResp))
+				require.True(t, stageResp.Success)
+				require.NotEmpty(t, stageResp.StageToken)
+
+				// Stored EncryptedCredentials was untouched during staging, so Tesla rotation still matches origEncrypted!
+				duringStage, _, _, _ := store.snapshot()
+				assert.Equal(t, encOrig, duringStage.EncryptedCredentials)
+				close(stageDone)
+
+				wg.Wait()
+				if bgErrCase {
+					require.ErrorContains(t, bgErr, "upstream 502")
+				} else {
+					require.NoError(t, bgErr)
+				}
+
+				afterBg, _, _, _ := store.snapshot()
+				assert.Equal(t, "tesla", afterBg.ESS)
+				decAfterBg, _, err := srv.decryptCredentials(context.Background(), siteID, afterBg.EncryptedCredentials)
+				require.NoError(t, err)
+				require.NotNil(t, decAfterBg.Tesla, "rotated active Tesla credentials must be saved without conflict")
+				assert.Equal(t, "mock-rotated-tesla-access", decAfterBg.Tesla.AccessToken)
+				assert.Equal(t, "mock-rotated-tesla-refresh", decAfterBg.Tesla.RefreshToken)
+				assert.Nil(t, decAfterBg.Enphase)
+
+				// Persisted EncryptedCredentials blob cannot be replayed as stageToken
+				persistedAsStageBody, err := json.Marshal(map[string]any{
+					"ess":                      "enphase",
+					"minBatterySOC":            20,
+					"solarTrendRatioMax":       3,
+					"solarBellCurveMultiplier": 1,
+					"customGridSettings":       true,
+					"stageToken":               afterBg.EncryptedCredentials,
+				})
+				require.NoError(t, err)
+				badReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(persistedAsStageBody)), "admin@example.com", true)
+				badReq = badReq.WithContext(context.WithValue(badReq.Context(), siteIDContextKey, siteID))
+				badW := httptest.NewRecorder()
+				srv.handleUpdateSettings(badW, badReq)
+				assert.Equal(t, http.StatusBadRequest, badW.Result().StatusCode)
+				assert.Contains(t, badW.Body.String(), "invalid ESS verification token")
+
+				// Completing OTP via handleUpdateSettings with stageToken switches ESS to Enphase
+				saveBody, err := json.Marshal(map[string]any{
+					"ess":                      "enphase",
+					"minBatterySOC":            20,
+					"solarTrendRatioMax":       3,
+					"solarBellCurveMultiplier": 1,
+					"customGridSettings":       true,
+					"stageToken":               stageResp.StageToken,
+					"credentials": map[string]any{
+						"enphase": map[string]any{
+							"code": "654321",
+						},
+					},
+				})
+				require.NoError(t, err)
+				saveReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(saveBody)), "admin@example.com", true)
+				saveReq = saveReq.WithContext(context.WithValue(saveReq.Context(), siteIDContextKey, siteID))
+				saveW := httptest.NewRecorder()
+				srv.handleUpdateSettings(saveW, saveReq)
+				require.Equal(t, http.StatusOK, saveW.Result().StatusCode, saveW.Body.String())
+
+				finalSettings, _, _, _ := store.snapshot()
+				assert.Equal(t, "enphase", finalSettings.ESS)
+				decFinal, _, err := srv.decryptCredentials(context.Background(), siteID, finalSettings.EncryptedCredentials)
+				require.NoError(t, err)
+				require.NotNil(t, decFinal.Enphase)
+				assert.Equal(t, "mock-staged-enphase-sess", decFinal.Enphase.SessionID)
+				assert.Equal(t, "mock-staged-enphase-mgr", decFinal.Enphase.ManagerToken)
+
+				// Once 30m TTL expires, the old stageToken cannot be replayed
+				nowMu.Lock()
+				nowVal = currentNow.Add(essStageTokenTTL + time.Second)
+				nowMu.Unlock()
+				expiredReq := withUser(httptest.NewRequest("POST", "/api/settings", bytes.NewReader(saveBody)), "admin@example.com", true)
+				expiredReq = expiredReq.WithContext(context.WithValue(expiredReq.Context(), siteIDContextKey, siteID))
+				expiredW := httptest.NewRecorder()
+				srv.handleUpdateSettings(expiredW, expiredReq)
+				assert.Equal(t, http.StatusBadRequest, expiredW.Result().StatusCode)
+				assert.Contains(t, expiredW.Body.String(), "ESS verification session expired")
+			})
+		}
+	})
+}
+
+func populateSettingsReflectValue(v reflect.Value, seed int, boolVal bool) {
+	if !v.CanSet() {
+		return
+	}
+	if v.Type() == reflect.TypeFor[time.Time]() {
+		v.Set(reflect.ValueOf(time.Date(2026, time.Month((seed%12)+1), (seed%27)+1, 12, 0, 0, 0, time.UTC)))
+		return
+	}
+	switch v.Kind() {
+	case reflect.Bool:
+		v.SetBool(boolVal)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		v.SetInt(int64(seed))
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		v.SetUint(uint64(seed))
+	case reflect.Float32, reflect.Float64:
+		v.SetFloat(float64(seed) + 0.25)
+	case reflect.String:
+		v.SetString(fmt.Sprintf("mock-val-%d", seed))
+	case reflect.Pointer:
+		elem := reflect.New(v.Type().Elem())
+		populateSettingsReflectValue(elem.Elem(), seed+1, boolVal)
+		v.Set(elem)
+	case reflect.Slice:
+		if v.Type().Elem().Kind() == reflect.Uint8 {
+			v.SetBytes(fmt.Appendf(nil, "mock-bytes-%d", seed))
+			return
+		}
+		sl := reflect.MakeSlice(v.Type(), 1, 1)
+		populateSettingsReflectValue(sl.Index(0), seed+1, boolVal)
+		v.Set(sl)
+	case reflect.Map:
+		m := reflect.MakeMap(v.Type())
+		k := reflect.New(v.Type().Key()).Elem()
+		populateSettingsReflectValue(k, seed+1, boolVal)
+		val := reflect.New(v.Type().Elem()).Elem()
+		populateSettingsReflectValue(val, seed+2, boolVal)
+		m.SetMapIndex(k, val)
+		v.Set(m)
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if v.Type().Field(i).IsExported() {
+				populateSettingsReflectValue(v.Field(i), seed*10+i+1, boolVal)
+			}
+		}
+	default:
+		panic(fmt.Sprintf("unsupported reflect kind %v for %v", v.Kind(), v.Type()))
+	}
+}
+
+func TestMergeAdminSettingsUpdate(t *testing.T) {
+	t.Run("Copies every user-editable field from edited and restores server-managed fields from current", func(t *testing.T) {
+		for _, editedBool := range []bool{true, false} {
+			var current, edited types.Settings
+			populateSettingsReflectValue(reflect.ValueOf(&current).Elem(), 11, !editedBool)
+			populateSettingsReflectValue(reflect.ValueOf(&edited).Elem(), 37, editedBool)
+
+			// Verify reflection helper populated every exported field on both structs
+			rt := reflect.TypeFor[types.Settings]()
+			for i := range rt.NumField() {
+				f := rt.Field(i)
+				if !f.IsExported() || f.Type.Kind() == reflect.Bool {
+					continue
+				}
+				require.False(t, reflect.ValueOf(current).Field(i).IsZero(), "current.%s should be non-zero", f.Name)
+				require.False(t, reflect.ValueOf(edited).Field(i).IsZero(), "edited.%s should be non-zero", f.Name)
+			}
+
+			// Set preconditions for unchanged-location, same-ESS CustomGridSettings preservation, and valid TOU UpdateGroup
+			current.ESS = "tesla"
+			edited.ESS = "tesla"
+			current.CustomGridSettings = true
+			edited.CustomGridSettings = false
+			current.UtilityProvider = "pg_e"
+			edited.UtilityProvider = "ameren"
+			current.UpdateGroup = 7
+			edited.UpdateGroup = 99
+			current.CountryCode = "US"
+			edited.CountryCode = "US"
+			current.PostalCode = "60601"
+			edited.PostalCode = "60601"
+
+			merged := mergeAdminSettingsUpdate(
+				current,
+				edited,
+				false,
+				false,
+				nil,
+				time.Time{},
+				time.Time{},
+				14,
+				5,
+			)
+
+			rvCur := reflect.ValueOf(current)
+			rvEd := reflect.ValueOf(edited)
+			rvMerged := reflect.ValueOf(merged)
+
+			for i := range rt.NumField() {
+				f := rt.Field(i)
+				if !f.IsExported() {
+					continue
+				}
+				curVal := rvCur.Field(i).Interface()
+				edVal := rvEd.Field(i).Interface()
+				mergedVal := rvMerged.Field(i).Interface()
+
+				switch f.Name {
+				case "Notifications", "UpdateGroup", "EncryptedCredentials", "ESSAuthStatus", "ESSTimeZone", "Location", "CustomGridSettings":
+					assert.NotEqual(t, curVal, edVal, "precondition: %s must differ between current and edited", f.Name)
+					assert.Equal(t, curVal, mergedVal, "server-managed field %s must be restored from current", f.Name)
+				case "ESS", "CountryCode", "PostalCode":
+					assert.Equal(t, edVal, mergedVal, "field %s must match edited", f.Name)
+				default:
+					assert.NotEqual(t, curVal, edVal, "precondition: %s must differ between current and edited", f.Name)
+					assert.Equal(t, edVal, mergedVal, "user-editable field %s must come from edited", f.Name)
+				}
+			}
+		}
+	})
+
+	t.Run("Applies new location, credential updates, ESS switch CustomGridSettings, and ComEd UpdateGroup", func(t *testing.T) {
+		var current, edited types.Settings
+		populateSettingsReflectValue(reflect.ValueOf(&current).Elem(), 15, true)
+		populateSettingsReflectValue(reflect.ValueOf(&edited).Elem(), 41, false)
+
+		current.ESS = "tesla"
+		edited.ESS = "franklin"
+		current.CustomGridSettings = true
+		edited.CustomGridSettings = false
+		edited.UtilityProvider = "comed"
+		edited.UtilityRate = "comed_besh"
+		current.UpdateGroup = 4
+
+		authCheck := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		authDone := authCheck.Add(2 * time.Second)
+		newEnc := []byte("mock-new-encrypted-creds")
+
+		merged := mergeAdminSettingsUpdate(
+			current,
+			edited,
+			true,
+			true,
+			newEnc,
+			authCheck,
+			authDone,
+			15,
+			6,
+		)
+
+		assert.Equal(t, "franklin", merged.ESS)
+		assert.False(t, merged.CustomGridSettings, "switching ESS provider should allow CustomGridSettings=false from edited")
+		assert.Equal(t, edited.CountryCode, merged.CountryCode)
+		assert.Equal(t, edited.PostalCode, merged.PostalCode)
+		assert.Equal(t, edited.Location, merged.Location, "fetchedNewLocation=true must use edited.Location")
+		assert.Equal(t, newEnc, merged.EncryptedCredentials)
+		assert.Equal(t, 0, merged.ESSAuthStatus.ConsecutiveFailures)
+		assert.Equal(t, 0, merged.ESSAuthStatus.ConsecutiveSetFailures)
+		assert.Equal(t, 0, merged.ESSAuthStatus.ConsecutiveUserFailures)
+		assert.Equal(t, authDone, merged.ESSAuthStatus.LastAttempt)
+		assert.Equal(t, authDone, merged.ESSAuthStatus.LastUserAttempt)
+		assert.Equal(t, 15, merged.UpdateGroup, "ComEd hourly rate must reassign TOU group into 13..16")
+		assert.Equal(t, current.Notifications, merged.Notifications, "Notifications must always come from current")
+	})
 }
 
 func TestGetSettingsWithMigration(t *testing.T) {
@@ -4497,7 +5981,7 @@ func TestGetSettingsWithMigration(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, types.CurrentSettingsVersion, sv.version)
-		assert.Equal(t, "test-utility", sv.Settings.UtilityProvider)
+		assert.Equal(t, "test-utility", sv.UtilityProvider)
 		assert.Equal(t, "test-strategy", returnedCreds.Mock.Strategy)
 		assert.True(t, mockS.AssertExpectations(t))
 	})
@@ -4525,17 +6009,20 @@ func TestGetSettingsWithMigration(t *testing.T) {
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		upgradedTime := time.Date(2026, 10, 2, 12, 0, 0, 0, time.UTC)
-		mockS.On("SetSettings", ctx, siteID, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, ctx, siteID, types.Settings{
+			UtilityProvider:      "test-utility",
+			EncryptedCredentials: legacyEncrypted,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.UtilityProvider == "test-utility" &&
 				bytes.HasPrefix(s.EncryptedCredentials, []byte(credsEncryptionPrefixV2))
-		}), types.CurrentSettingsVersion, mock.Anything).Return(upgradedTime, nil)
+		}, types.CurrentSettingsVersion, upgradedTime, nil)
 
 		sv, returnedCreds, err := srv.getSettingsWithMigration(ctx, siteID)
 
 		require.NoError(t, err)
 		assert.Equal(t, types.CurrentSettingsVersion, sv.version)
 		assert.Equal(t, upgradedTime, sv.updatedAt)
-		assert.True(t, bytes.HasPrefix(sv.Settings.EncryptedCredentials, []byte(credsEncryptionPrefixV2)))
+		assert.True(t, bytes.HasPrefix(sv.EncryptedCredentials, []byte(credsEncryptionPrefixV2)))
 		assert.Equal(t, "legacy-strategy", returnedCreds.Mock.Strategy)
 		assert.True(t, mockS.AssertExpectations(t))
 	})
@@ -4556,19 +6043,21 @@ func TestGetSettingsWithMigration(t *testing.T) {
 			UtilityProvider: "old-utility",
 		}, oldVersion, time.Time{}, nil)
 
-		// Mock the SetSettings call that should happen after migration
+		// Mock the UpdateSettings call that should happen after migration
 		migratedTime := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-		mockS.On("SetSettings", ctx, siteID, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, ctx, siteID, types.Settings{
+			UtilityProvider: "old-utility",
+		}, oldVersion, func(s types.Settings) bool {
 			// Basic validation to ensure settings are actually migrated/passed correctly
 			return s.UtilityProvider == "old-utility" && s.OptimizationProfile == "balanced"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(migratedTime, nil)
+		}, types.CurrentSettingsVersion, migratedTime, nil)
 
 		sv, creds, err := srv.getSettingsWithMigration(ctx, siteID)
 
 		require.NoError(t, err)
 		assert.Equal(t, types.CurrentSettingsVersion, sv.version)
 		assert.Equal(t, migratedTime, sv.updatedAt)
-		// We expect SetSettings to have been called with the migrated settings
+		// We expect UpdateSettings to have been called with the migrated settings
 		assert.True(t, mockS.AssertExpectations(t))
 
 		hasMap := creds.Has()
@@ -4595,11 +6084,13 @@ func TestGetSettingsWithMigration(t *testing.T) {
 			UtilityProvider: "old-utility",
 		}, oldVersion, time.Time{}, nil)
 
-		// Mock the SetSettings call to return an error
-		mockS.On("SetSettings", ctx, siteID, mock.MatchedBy(func(s types.Settings) bool {
+		// Mock the UpdateSettings call to return an error
+		expectUpdateSettings(mockS, ctx, siteID, types.Settings{
+			UtilityProvider: "old-utility",
+		}, oldVersion, func(s types.Settings) bool {
 			// Basic validation to ensure settings are actually migrated/passed correctly
 			return s.UtilityProvider == "old-utility" && s.OptimizationProfile == "balanced"
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, fmt.Errorf("save failed"))
+		}, types.CurrentSettingsVersion, time.Time{}, fmt.Errorf("save failed"))
 
 		sv, creds, err := srv.getSettingsWithMigration(ctx, siteID)
 
@@ -4742,10 +6233,19 @@ func TestHandleESSStage(t *testing.T) {
 		srv.handleESSStage(w, req)
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
 
-		var resp map[string]bool
+		var resp struct {
+			Success    bool   `json:"success"`
+			StageToken string `json:"stageToken"`
+		}
 		err = json.NewDecoder(w.Body).Decode(&resp)
 		require.NoError(t, err)
-		assert.True(t, resp["success"])
+		assert.True(t, resp.Success)
+		require.NotEmpty(t, resp.StageToken)
+		staged, err := srv.decryptStageCredentials(context.Background(), types.SiteIDNone, "enphase", resp.StageToken, time.Now().UTC())
+		require.NoError(t, err)
+		require.NotNil(t, staged.Enphase)
+		assert.Equal(t, "test@example.com", staged.Enphase.Username)
+		mockS.AssertNotCalled(t, "UpdateSettings", mock.Anything, mock.Anything, mock.Anything)
 	})
 
 	t.Run("Stage failure on other error", func(t *testing.T) {
@@ -4755,7 +6255,7 @@ func TestHandleESSStage(t *testing.T) {
 
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, fmt.Errorf("some other error"))
 
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		body := map[string]any{
 			"ess": "enphase",
@@ -4788,7 +6288,7 @@ func TestHandleESSStage(t *testing.T) {
 			"ess": "franklin",
 			"credentials": map[string]any{
 				"franklin": map[string]any{
-					"password": "123",
+					"password": "fake-password",
 				},
 			},
 		}
@@ -4833,8 +6333,13 @@ func TestHandleESSStage(t *testing.T) {
 		// Authenticate returns error
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, fmt.Errorf("auth failed")).Once()
 
-		// SetSettings must be called to update auth status
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.Anything, types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		// UpdateSettings must be called to update auth status
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS: "enphase",
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 0,
+			},
+		}, types.CurrentSettingsVersion, nil, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		body := map[string]any{
 			"ess": "enphase",
@@ -4923,9 +6428,17 @@ func TestHandleESSStage(t *testing.T) {
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		mockES2.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
-		mockS2.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS2, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS: "enphase",
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     2,
+				LastAttempt:             time.Now().UTC().Add(-10 * time.Minute),
+				ConsecutiveUserFailures: 2,
+				LastUserAttempt:         time.Now().UTC().Add(-10 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0 && s.ESSAuthStatus.ConsecutiveUserFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		w2 := httptest.NewRecorder()
 		req2 := httptest.NewRequest("POST", "/api/ess/stage", bytes.NewReader(b))
@@ -4981,9 +6494,17 @@ func TestHandleESSStage(t *testing.T) {
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS: "enphase",
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     40,
+				LastAttempt:             testTime.Add(-1 * time.Minute),
+				ConsecutiveUserFailures: 10,
+				LastUserAttempt:         testTime.Add(-16 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 0 && s.ESSAuthStatus.ConsecutiveUserFailures == 0
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		req2 := httptest.NewRequest("POST", "/api/ess/stage", bytes.NewReader(b))
 		req2 = withUser(req2, "admin@example.com", true)
@@ -4995,11 +6516,11 @@ func TestHandleESSStage(t *testing.T) {
 		assert.True(t, mockES.AssertExpectations(t))
 	})
 
-	t.Run("Stage saves rotated credentials on error while preserving preexisting provider", func(t *testing.T) {
+	t.Run("Stage failure never overwrites preexisting active provider credentials", func(t *testing.T) {
 		srv, mockES, mockS := newAuthServer()
 
 		preexisting := types.Credentials{
-			Franklin: &types.FranklinCredentials{Username: "owner@example.com", Token: "frank-tok"},
+			Franklin: &types.FranklinCredentials{Username: "owner@example.com", Token: "mock-frank-tok"},
 		}
 		encPreexisting, err := srv.encryptCredentials(context.Background(), types.SiteIDNone, preexisting)
 		require.NoError(t, err)
@@ -5012,8 +6533,8 @@ func TestHandleESSStage(t *testing.T) {
 		rotatedStage := types.Credentials{
 			Enphase: &types.EnphaseCredentials{
 				Username:     "owner@example.com",
-				SessionID:    "stage-sess",
-				ManagerToken: "stage-mgr",
+				SessionID:    "mock-stage-sess",
+				ManagerToken: "mock-stage-mgr",
 				SystemID:     555,
 			},
 		}
@@ -5022,10 +6543,13 @@ func TestHandleESSStage(t *testing.T) {
 		})).Return(rotatedStage, true, fmt.Errorf("validation failed")).Once()
 
 		var savedSettings types.Settings
-		mockS.On("SetSettings", mock.Anything, types.SiteIDNone, mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, types.SiteIDNone, types.Settings{
+			ESS:                  "franklin",
+			EncryptedCredentials: encPreexisting,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			savedSettings = s
 			return s.ESS == "franklin" && s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		body, err := json.Marshal(map[string]any{
 			"ess": "enphase",
@@ -5043,12 +6567,12 @@ func TestHandleESSStage(t *testing.T) {
 		srv.handleESSStage(w, req)
 		assert.Equal(t, http.StatusBadRequest, w.Result().StatusCode)
 
+		assert.Equal(t, encPreexisting, savedSettings.EncryptedCredentials, "handleESSStage must never mutate stored EncryptedCredentials")
 		decrypted, _, err := srv.decryptCredentials(context.Background(), types.SiteIDNone, savedSettings.EncryptedCredentials)
 		require.NoError(t, err)
 		require.NotNil(t, decrypted.Franklin)
-		assert.Equal(t, "frank-tok", decrypted.Franklin.Token)
-		require.NotNil(t, decrypted.Enphase)
-		assert.Equal(t, "stage-sess", decrypted.Enphase.SessionID)
+		assert.Equal(t, "mock-frank-tok", decrypted.Franklin.Token)
+		assert.Nil(t, decrypted.Enphase)
 	})
 
 	t.Run("Stage 0 clears expired Enphase session so fresh OTP can be requested", func(t *testing.T) {
@@ -5094,6 +6618,99 @@ func TestHandleESSStage(t *testing.T) {
 		assert.True(t, mockS.AssertExpectations(t))
 		assert.True(t, mockES.AssertExpectations(t))
 	})
+
+	t.Run("Stage retries stale GetSettings timestamp and preserves concurrent updates without conflict errors", func(t *testing.T) {
+		srv, mockES, mockS := newAuthServer()
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv.nowFunc = func() time.Time { return fixedNow }
+
+		preexisting := types.Credentials{
+			Franklin: &types.FranklinCredentials{Username: "owner@example.com", Token: "frank-tok"},
+		}
+		encPreexisting, err := srv.encryptCredentials(context.Background(), types.SiteIDNone, preexisting)
+		require.NoError(t, err)
+
+		store := attachAtomicSettingsStore(mockS, types.SiteIDNone, types.Settings{
+			ESS:                  "franklin",
+			MinBatterySOC:        20,
+			EncryptedCredentials: encPreexisting,
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures:     2,
+				LastAttempt:             fixedNow.Add(-10 * time.Minute),
+				ConsecutiveUserFailures: 2,
+				LastUserAttempt:         fixedNow.Add(-10 * time.Minute),
+			},
+		}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+		var logBuf bytes.Buffer
+		errLogger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError}))
+
+		mockES.On("Authenticate", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			// Concurrent notification preference + SOC edit commits after handleESSStage called GetSettings
+			require.NoError(t, srv.storage.UpdateSiteNotificationSettings(context.Background(), types.SiteIDNone, "member@example.com", types.UserNotificationSettings{
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    7,
+			}))
+			_, _, _, uErr := store.update(func(cur types.Settings, ver int) (types.Settings, int, bool, error) {
+				cur.MinBatterySOC = 45
+				return cur, ver, true, nil
+			})
+			require.NoError(t, uErr)
+		}).Return(types.Credentials{
+			Enphase: &types.EnphaseCredentials{
+				Username:     "owner@example.com",
+				SessionID:    "stage-verified-sess",
+				ManagerToken: "stage-verified-mgr",
+				SystemID:     777,
+			},
+		}, true, nil).Once()
+
+		body, err := json.Marshal(map[string]any{
+			"ess": "enphase",
+			"credentials": map[string]any{
+				"enphase": map[string]any{
+					"username": "owner@example.com",
+					"code":     "998877",
+				},
+			},
+		})
+		require.NoError(t, err)
+
+		req := withUser(httptest.NewRequest("POST", "/api/ess/stage", bytes.NewReader(body)), "admin@example.com", true)
+		req = req.WithContext(log.With(req.Context(), errLogger))
+		w := httptest.NewRecorder()
+		srv.handleESSStage(w, req)
+
+		require.Equal(t, http.StatusOK, w.Result().StatusCode, w.Body.String())
+		assert.Empty(t, logBuf.String(), "handleESSStage must emit zero ERROR logs when retrying stale snapshot")
+
+		var stageResp struct {
+			Success    bool   `json:"success"`
+			StageToken string `json:"stageToken"`
+		}
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&stageResp))
+		assert.True(t, stageResp.Success)
+		require.NotEmpty(t, stageResp.StageToken)
+
+		stagedCreds, err := srv.decryptStageCredentials(context.Background(), types.SiteIDNone, "enphase", stageResp.StageToken, fixedNow)
+		require.NoError(t, err)
+		require.NotNil(t, stagedCreds.Enphase)
+		assert.Equal(t, "stage-verified-sess", stagedCreds.Enphase.SessionID)
+
+		finalSettings, _, _, _ := store.snapshot()
+		assert.Equal(t, "franklin", finalSettings.ESS)
+		assert.Equal(t, 45.0, finalSettings.MinBatterySOC)
+		assert.Equal(t, 0, finalSettings.ESSAuthStatus.ConsecutiveFailures)
+		assert.Equal(t, 0, finalSettings.ESSAuthStatus.ConsecutiveUserFailures)
+		assert.True(t, finalSettings.Notifications["member@example.com"].MorningSummaryEnabled)
+		assert.Equal(t, encPreexisting, finalSettings.EncryptedCredentials, "handleESSStage must leave stored EncryptedCredentials untouched")
+
+		decrypted, _, err := srv.decryptCredentials(context.Background(), types.SiteIDNone, finalSettings.EncryptedCredentials)
+		require.NoError(t, err)
+		require.NotNil(t, decrypted.Franklin)
+		assert.Equal(t, "frank-tok", decrypted.Franklin.Token)
+		assert.Nil(t, decrypted.Enphase)
+	})
 }
 
 func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
@@ -5102,7 +6719,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 
 	t.Run("EmptyPeriodsReturnsDefaultSOC", func(t *testing.T) {
 		s := types.Settings{MinBatterySOC: 25.0}
-		minSOC, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		minSOC, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 25.0, minSOC)
 	})
@@ -5121,7 +6738,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		minSOC, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		minSOC, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 20.0, minSOC)
 	})
@@ -5135,7 +6752,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "minimum battery SOC period value must be between 0 and 100")
 	})
 
@@ -5148,7 +6765,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "minimum battery SOC period value must be between 0 and 100")
 	})
 
@@ -5161,7 +6778,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "reserve SOC period start and end minutes must be 0")
 	})
 
@@ -5174,7 +6791,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "reserve SOC period start and end minutes must be 0")
 	})
 
@@ -5187,7 +6804,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "reserve SOC period must specify hours")
 	})
 
@@ -5200,7 +6817,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "reserve SOC periods must cover all 24 hours of the day (hour 12 is not covered)")
 	})
 
@@ -5217,7 +6834,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				},
 			},
 		}
-		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := srv.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "reserve SOC periods cannot overlap (hour 12 has multiple periods defined)")
 	})
 
@@ -5231,7 +6848,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				{UtilityPeriodName: "Peak", MinBatterySOC: 50.0},
 			},
 		}
-		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "configured utility has no TOU rate periods for rate-based minimum SOC")
 	})
 
@@ -5245,30 +6862,21 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				{UtilityPeriodName: "Peak", MinBatterySOC: 50.0},
 			},
 		}
-		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "missing minimum battery SOC for utility period name:")
 	})
 
-	t.Run("RateBasedMinSOC_PartialDaySiteFees_ReturnsError", func(t *testing.T) {
+	t.Run("RateBasedMinSOC_SiteFeesNoPeriods_ReturnsError", func(t *testing.T) {
 		mockUMap := utility.Configured(nil)
 		sTest := &Server{utilities: mockUMap}
 		s := types.Settings{
 			UtilityProvider: "comed",
 			UtilityRate:     "comed_besh",
-			UtilityFeesPeriods: []types.UtilityFeesPeriod{
-				{
-					TimePeriod: types.TimePeriod{
-						Name:  "Peak",
-						Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-					},
-					DollarsPerKWH: 0.15,
-				},
-			},
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{UtilityPeriodName: "Peak", MinBatterySOC: 50.0},
 			},
 		}
-		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "configured utility has no TOU rate periods for rate-based minimum SOC")
 	})
 
@@ -5283,7 +6891,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}}, MinBatterySOC: 20.0},
 			},
 		}
-		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		assert.ErrorContains(t, err, "all reserve SOC periods must specify a utility period name")
 	})
 
@@ -5305,7 +6913,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 				{UtilityPeriodName: "Anytime", MinBatterySOC: 20.0},
 			},
 		}
-		minSOC, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s)
+		minSOC, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)
 		require.NoError(t, err)
 		assert.Equal(t, 15.0, minSOC)
 	})

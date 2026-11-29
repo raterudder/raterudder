@@ -80,7 +80,8 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 		holidays := getDominionHolidays(year)
 		ncHolidays := getDominionNCHolidays(year)
 
-		if plan == "dominion_1" {
+		switch plan {
+		case "dominion_1":
 			// Schedule 1 (Residential Service)
 			simplified := []touSimplifiedPeriod{
 				// Summer (June - September)
@@ -109,7 +110,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_1g" {
+		case "dominion_1g":
 			// Schedule 1G (Residential Service TOU)
 			simplified := []touSimplifiedPeriod{
 				// Summer (May - September) - Weekdays & Weekends (except holidays)
@@ -204,7 +205,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_1t" {
+		case "dominion_1t":
 			// VA Schedule 1T (Residential Service TOU):
 			// Base On-Peak = $0.080512 dist + $0.056744 gen + $0.009700 trans = $0.146956/kWh
 			// Base Off-Peak = $0.008440 dist + $0.014167 gen + $0.009700 trans = $0.032307/kWh
@@ -286,7 +287,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_1_nc" {
+		case "dominion_1_nc":
 			// NC Schedule 1 (Residential Service)
 			simplified := []touSimplifiedPeriod{
 				// Summer (June - September)
@@ -315,7 +316,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_1p_nc" {
+		case "dominion_1p_nc":
 			// NC Schedule 1P (Residential Service)
 			simplified := []touSimplifiedPeriod{
 				// Summer (June - September) - Weekdays & Weekends (except holidays)
@@ -382,7 +383,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_1t_nc" {
+		case "dominion_1t_nc":
 			// NC Schedule 1T (Residential Service TOU)
 			simplified := []touSimplifiedPeriod{
 				// Summer (June - September) - Weekdays & Weekends (except holidays)
@@ -449,7 +450,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_5_sc" {
+		case "dominion_5_sc":
 			// SC Rate 5 (Residential Service TOU)
 			isSolarChoice := opts.NetMeteringScheme == "solar_choice" || opts.NetMeteringScheme == ""
 
@@ -528,7 +529,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_8_sc" {
+		case "dominion_8_sc":
 			// SC Rate 8 (Residential Service)
 			simplified := []touSimplifiedPeriod{
 				// Summer (May - September)
@@ -557,7 +558,7 @@ func dominionPeriods(plan string, opts types.UtilityRateOptions, years []int) []
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "dominion_6_sc" {
+		case "dominion_6_sc":
 			// SC Rate 6 (Residential Service Energy Saver)
 			simplified := []touSimplifiedPeriod{
 				// Summer (May - September)

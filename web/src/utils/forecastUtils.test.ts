@@ -8,6 +8,9 @@ import {
     buildPlanPriceSeries,
     computePlanSummaryStats,
     buildPlanSummaryBeats,
+    computeForecastTimeDomain,
+    buildForecastTimeTicks,
+    syncByTimestamp,
 } from './forecastUtils';
 import { BatteryMode, ActionReason, SolarMode } from '../api';
 import type { PlanPeriod } from '../api';
@@ -370,13 +373,16 @@ describe('buildPlanSolarLoadSeries & computePlanSummaryStats', () => {
         ];
 
         const solarLoad = buildPlanSolarLoadSeries(periods);
-        expect(solarLoad).toHaveLength(2);
+        expect(solarLoad).toHaveLength(3);
         expect(solarLoad[0].ts).toBe('2026-09-30T12:00:00Z');
         expect(solarLoad[0].predictedSolarKWH).toBeCloseTo(4.5, 4);
         expect(solarLoad[0].avgHomeLoadKWH).toBeCloseTo(1.2, 4);
         expect(solarLoad[1].ts).toBe('2026-09-30T13:00:00Z');
         expect(solarLoad[1].predictedSolarKWH).toBeCloseTo(3.0, 4);
         expect(solarLoad[1].avgHomeLoadKWH).toBeCloseTo(1.8, 4);
+        expect(solarLoad[2].ts).toBe('2026-09-30T14:00:00Z');
+        expect(solarLoad[2].predictedSolarKWH).toBeCloseTo(3.0, 4);
+        expect(solarLoad[2].avgHomeLoadKWH).toBeCloseTo(1.8, 4);
 
         const stats = computePlanSummaryStats(periods);
         expect(stats.totalSolarKWH).toBeCloseTo(7.5, 4);
@@ -611,5 +617,77 @@ describe('buildPlanSummaryBeats', () => {
             category: 'load',
             socText: '94% → 36%',
         });
+    });
+});
+
+describe('computeForecastTimeDomain & buildForecastTimeTicks', () => {
+    it('computes shared min/max domain across series with different densities', () => {
+        const t0 = new Date('2026-09-30T10:00:00Z').getTime();
+        const t1 = new Date('2026-09-30T10:20:00Z').getTime();
+        const t2 = new Date('2026-10-01T10:00:00Z').getTime();
+
+        const domain = computeForecastTimeDomain([
+            [{ tsMs: t0 }, { tsMs: t1 }, { tsMs: t2 }],
+            [{ tsMs: t0 }, { tsMs: t2 - 3600000 }],
+        ]);
+        expect(domain).toEqual([t0, t2]);
+
+        expect(computeForecastTimeDomain([[], [{ tsMs: NaN }]])).toBeUndefined();
+        expect(computeForecastTimeDomain([[{ tsMs: t0 }]])).toEqual([t0, t0 + 3600000]);
+    });
+
+    it('generates evenly spaced local whole-hour ticks for 24h, 48h, short spans, DST, and half-hour timezones', () => {
+        const min24 = new Date('2026-09-30T12:20:00Z').getTime();
+        const max24 = new Date('2026-10-01T12:20:00Z').getTime();
+        const desktop24 = buildForecastTimeTicks(min24, max24, false, '2026-09-30T12:20:00Z', 'UTC');
+        expect(desktop24.length).toBeGreaterThanOrEqual(11);
+        expect(desktop24[0]).toBe(new Date('2026-09-30T14:00:00Z').getTime());
+        expect(desktop24[1] - desktop24[0]).toBe(2 * 3600000);
+
+        const min48 = new Date('2026-09-29T12:00:00Z').getTime();
+        const desktop48 = buildForecastTimeTicks(min48, max24, false, '2026-09-30T12:20:00Z', 'UTC');
+        expect(desktop48[0]).toBe(new Date('2026-09-29T12:00:00Z').getTime());
+        expect(desktop48[1] - desktop48[0]).toBe(4 * 3600000);
+
+        const mobile24 = buildForecastTimeTicks(min24, max24, true, '2026-09-30T12:20:00Z', 'UTC');
+        expect(mobile24[0]).toBe(new Date('2026-09-30T18:00:00Z').getTime());
+        expect(mobile24[1] - mobile24[0]).toBe(6 * 3600000);
+
+        // Short 5h range on mobile still produces multiple hourly ticks
+        const shortMin = new Date('2026-09-30T10:00:00Z').getTime();
+        const shortMax = new Date('2026-09-30T15:00:00Z').getTime();
+        const shortMobile = buildForecastTimeTicks(shortMin, shortMax, true, undefined, 'UTC');
+        expect(shortMobile.length).toBe(6);
+
+        // DST fall-back in America/Chicago (2026-11-01): ignores pre-DST fixed offset on referenceTs
+        const dstMin = new Date('2026-10-31T22:00:00-05:00').getTime();
+        const dstMax = new Date('2026-11-01T12:00:00-06:00').getTime();
+        const dstTicks = buildForecastTimeTicks(dstMin, dstMax, false, '2026-10-31T22:00:00-05:00', 'America/Chicago');
+        expect(dstTicks).toContain(new Date('2026-11-01T00:00:00-05:00').getTime());
+        expect(dstTicks).toContain(new Date('2026-11-01T02:00:00-06:00').getTime());
+        expect(dstTicks).toContain(new Date('2026-11-01T04:00:00-06:00').getTime());
+
+        // Half-hour timezone (Asia/Kolkata, UTC+05:30) aligns to local whole hours (:30 UTC)
+        const istMin = new Date('2026-09-30T00:00:00+05:30').getTime();
+        const istMax = new Date('2026-09-30T12:00:00+05:30').getTime();
+        const istTicks = buildForecastTimeTicks(istMin, istMax, false, undefined, 'Asia/Kolkata');
+        expect(istTicks[0]).toBe(new Date('2026-09-30T00:00:00+05:30').getTime());
+        expect(new Date(istTicks[0]).getUTCMinutes()).toBe(30);
+    });
+
+    it('syncByTimestamp matches numeric and stringified epoch ms labels across different chart densities', () => {
+        const t0 = new Date('2026-09-30T12:00:00Z').getTime();
+        const t1 = new Date('2026-09-30T13:00:00Z').getTime();
+        const t2 = new Date('2026-09-30T14:00:00Z').getTime();
+        const hourlyTicks = [{ value: t0 }, { value: t1 }, { value: t2 }];
+
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: t1 })).toBe(1);
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: t1 + 20 * 60000 })).toBe(1);
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: t2 })).toBe(2);
+
+        // Recharts 3 stringifies numeric activeLabel values in TOOLTIP_SYNC_EVENT
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: String(t1), activeTooltipIndex: 50 })).toBe(1);
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: String(t1 + 20 * 60000), activeTooltipIndex: 50 })).toBe(1);
+        expect(syncByTimestamp(hourlyTicks, { activeLabel: String(t2), activeTooltipIndex: 50 })).toBe(2);
     });
 });

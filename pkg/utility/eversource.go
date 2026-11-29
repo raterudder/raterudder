@@ -517,8 +517,8 @@ func eversourceMAPeriods(opts types.UtilityRateOptions, year int) []types.Utilit
 
 	var simplified []touSimplifiedPeriod
 	if genRate == "monthly" {
-		switch {
-		case year == 2026:
+		switch year {
+		case 2026:
 			simplified = make([]touSimplifiedPeriod, 0, 12)
 			for m := time.January; m <= time.December; m++ {
 				simplified = append(simplified, touSimplifiedPeriod{
@@ -529,7 +529,7 @@ func eversourceMAPeriods(opts types.UtilityRateOptions, year int) []types.Utilit
 					OtherDescription:   maDesc,
 				})
 			}
-		case year == 2027:
+		case 2027:
 			// Published monthly Basic Service rates end January 31, 2027; Feb–Dec 2027 fall back to fixed supply.
 			simplified = []touSimplifiedPeriod{
 				{

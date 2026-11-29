@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +24,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func init() {
-	log.SetDefaultLogLevel(slog.LevelError)
-}
+var liveAPIRetrySleep = time.Sleep
 
 func isTransientLiveAPIErr(err error) bool {
 	if err == nil {
@@ -39,10 +41,12 @@ func isTransientLiveAPIErr(err error) bool {
 	return strings.Contains(msg, "status 429") ||
 		strings.Contains(msg, "status 5") ||
 		strings.Contains(msg, "status: 429") ||
-		strings.Contains(msg, "status: 5")
+		strings.Contains(msg, "status: 5") ||
+		strings.Contains(msg, "status code 429") ||
+		strings.Contains(msg, "status code 5")
 }
 
-func retryLiveAPIIntegration[T any](t *testing.T, provider string, fn func() (T, error)) (T, error) {
+func retryLiveAPIIntegration[T any](t testing.TB, provider string, fn func() (T, error)) (T, error) {
 	t.Helper()
 	const maxAttempts = 5
 	backoff := time.Second
@@ -60,12 +64,174 @@ func retryLiveAPIIntegration[T any](t *testing.T, provider string, fn func() (T,
 		}
 		t.Logf("%s integration attempt %d/%d failed with transient error: %v", provider, attempt+1, maxAttempts, err)
 		if attempt < maxAttempts-1 {
-			time.Sleep(backoff)
+			liveAPIRetrySleep(backoff)
 			backoff *= 2
 		}
 	}
-	t.Skipf("%s API transiently unavailable after %d attempts: %v", provider, maxAttempts, lastErr)
+	t.Fatalf("%s API unavailable after %d attempts: %v", provider, maxAttempts, lastErr)
 	return zero, lastErr
+}
+
+type recordingUtilityTB struct {
+	testing.TB
+	logs   []string
+	skips  []string
+	fatals []string
+}
+
+func (r *recordingUtilityTB) Helper() {}
+
+func (r *recordingUtilityTB) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingUtilityTB) Skipf(format string, args ...any) {
+	r.skips = append(r.skips, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingUtilityTB) Fatalf(format string, args ...any) {
+	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func TestRetryLiveAPIIntegration(t *testing.T) {
+	runExpectingFatal := func(t *testing.T, provider string, fn func() (types.Price, error)) (*recordingUtilityTB, []time.Duration) {
+		t.Helper()
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		rec := &recordingUtilityTB{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = retryLiveAPIIntegration(rec, provider, fn)
+		}()
+		<-done
+		return rec, sleeps
+	}
+
+	t.Run("HTTP 429 fails after 5 attempts including Eversource status code format", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "eversource_vpp", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("eversource vpp history returned status code 429")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "eversource_vpp API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status code 429")
+		}
+	})
+
+	t.Run("HTTP 502 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "eversource_vpp", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("eversource vpp history returned status code 502")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "eversource_vpp API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status code 502")
+		}
+	})
+
+	t.Run("HTTP 503 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "comed", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("comed api returned status: 503")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "comed API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status: 503")
+		}
+	})
+
+	t.Run("Connection error fails after 5 attempts", func(t *testing.T) {
+		closedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedURL := closedTS.URL
+		closedClient := closedTS.Client()
+		closedTS.Close()
+
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "octopus", func() (types.Price, error) {
+			attempts++
+			_, err := closedClient.Get(closedURL)
+			return types.Price{}, err
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "octopus API unavailable after 5 attempts")
+		}
+	})
+
+	t.Run("Transient error recovers before max attempts", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingUtilityTB{}
+		price, err := retryLiveAPIIntegration(rec, "ameren", func() (types.Price, error) {
+			attempts++
+			if attempts < 3 {
+				return types.Price{}, fmt.Errorf("miso da api status: 503")
+			}
+			return types.Price{DollarsPerKWH: 0.12}, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, sleeps)
+		assert.InDelta(t, 0.12, price.DollarsPerKWH, 1e-6)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
+
+	t.Run("Non-transient error returns immediately without retry", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingUtilityTB{}
+		_, err := retryLiveAPIIntegration(rec, "octopus", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("octopus api error status 400: bad request")
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "status 400")
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, sleeps)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
 }
 
 func TestListUtilities(t *testing.T) {
@@ -236,6 +402,55 @@ func (m *mockUtility) GetVPPInfo(context.Context) (types.UtilityVPPInfo, error) 
 
 func (m *mockUtility) GetPeriods(context.Context) ([]types.TimePeriod, error) {
 	return nil, nil
+}
+
+func defaultUtilityRateOptions(options []types.UtilityRateOption) types.UtilityRateOptions {
+	var out types.UtilityRateOptions
+	for _, opt := range options {
+		switch opt.Field {
+		case "rateClass":
+			if v, ok := opt.Default.(string); ok {
+				out.RateClass = v
+			}
+		case "variableDeliveryRate":
+			if v, ok := opt.Default.(bool); ok {
+				out.VariableDeliveryRate = v
+			}
+		case "netMeteringCredits":
+			if v, ok := opt.Default.(bool); ok {
+				out.NetMeteringCredits = v
+			}
+		case "netMeteringScheme":
+			if v, ok := opt.Default.(string); ok {
+				out.NetMeteringScheme = v
+			}
+		case "peakPeriodOption":
+			if v, ok := opt.Default.(string); ok {
+				out.PeakPeriodOption = v
+			}
+		case "generationRate":
+			if v, ok := opt.Default.(string); ok {
+				out.GenerationRate = v
+			}
+		case "location":
+			if v, ok := opt.Default.(string); ok {
+				out.Location = v
+			}
+		case "evCredit":
+			if v, ok := opt.Default.(bool); ok {
+				out.EVCredit = v
+			}
+		case "vppProgram":
+			if v, ok := opt.Default.(string); ok {
+				out.VPPProgram = v
+			}
+		case "applicationYear":
+			if v, ok := opt.Default.(string); ok {
+				out.ApplicationYear = v
+			}
+		}
+	}
+	return out
 }
 
 func TestMap(t *testing.T) {
@@ -530,7 +745,7 @@ func TestMap(t *testing.T) {
 		assert.Same(t, cached, cachedAgain)
 	})
 
-	t.Run("Site and PreviewSite reject empty UtilityRate on comed and ameren unless custom periods are set", func(t *testing.T) {
+	t.Run("Site and PreviewSite reject empty UtilityRate on comed and ameren", func(t *testing.T) {
 		m := Configured(nil)
 
 		_, err := m.Site(ctx, "site-comed", types.Settings{UtilityProvider: "comed"})
@@ -540,24 +755,6 @@ func TestMap(t *testing.T) {
 		_, err = m.PreviewSite(ctx, types.Settings{UtilityProvider: "ameren"})
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "utility rate is required for provider: ameren")
-
-		uComedCustom, err := m.Site(ctx, "site-comed-custom", types.Settings{
-			UtilityProvider: "comed",
-			UtilityFeesPeriods: []types.UtilityFeesPeriod{
-				{DollarsPerKWH: 0.05},
-			},
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, uComedCustom)
-
-		uAmerenCustom, err := m.PreviewSite(ctx, types.Settings{
-			UtilityProvider: "ameren",
-			UtilityFeesPeriods: []types.UtilityFeesPeriod{
-				{DollarsPerKWH: 0.05},
-			},
-		})
-		require.NoError(t, err)
-		assert.NotNil(t, uAmerenCustom)
 	})
 
 	t.Run("Site rebuilds SiteFees when ComEd rate options change", func(t *testing.T) {
@@ -582,6 +779,121 @@ func TestMap(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.NotSame(t, u1, u2)
+	})
+
+	t.Run("Unchanged Site lookups allocate zero bytes across all catalog rates", func(t *testing.T) {
+		m := Configured(nil)
+		utilities := m.ListUtilities()
+
+		rateCount := 0
+		for _, provider := range utilities {
+			for _, rate := range provider.Rates {
+				rateCount++
+				siteID := "site-alloc-" + provider.ID + "-" + rate.ID
+				settings := types.Settings{
+					UtilityProvider:    provider.ID,
+					UtilityRate:        rate.ID,
+					UtilityRateOptions: defaultUtilityRateOptions(rate.Options),
+				}
+
+				u1, err := m.Site(ctx, siteID, settings)
+				require.NoError(t, err, "initial Map.Site failed for %s/%s", provider.ID, rate.ID)
+				require.NotNil(t, u1)
+
+				allocs := testing.AllocsPerRun(10, func() {
+					u2, err := m.Site(ctx, siteID, settings)
+					if err != nil {
+						t.Fatalf("unchanged Map.Site failed for %s/%s: %v", provider.ID, rate.ID, err)
+					}
+					if u2 != u1 {
+						t.Fatalf("unchanged Map.Site returned different instance for %s/%s", provider.ID, rate.ID)
+					}
+				})
+				assert.Zero(t, allocs, "unchanged Map.Site should allocate 0 times for %s/%s", provider.ID, rate.ID)
+			}
+		}
+		assert.GreaterOrEqual(t, rateCount, 187, "expected all catalog rates to be covered")
+	})
+
+	t.Run("Site switches wrappers cleanly and logs rate change at Info level", func(t *testing.T) {
+		m := Configured(nil)
+		var buf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		logCtx := log.With(ctx, logger)
+
+		uComed, err := m.Site(logCtx, "site-wrap", types.Settings{
+			UtilityProvider: "comed",
+			UtilityRate:     "comed_besh",
+		})
+		require.NoError(t, err)
+		sfComed, ok := uComed.(*SiteFees)
+		require.True(t, ok)
+		assert.Same(t, m.baseComEdHourly, sfComed.base)
+
+		// Switching provider from comed_besh to ameren_psp rebuilds SiteFees and logs at INFO
+		buf.Reset()
+		uAmerenPSP, err := m.Site(logCtx, "site-wrap", types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_psp",
+		})
+		require.NoError(t, err)
+		assert.NotSame(t, uComed, uAmerenPSP)
+		sfAmeren, ok := uAmerenPSP.(*SiteFees)
+		require.True(t, ok)
+		assert.Same(t, m.baseAmerenSmart, sfAmeren.base)
+		assert.Contains(t, buf.String(), `"msg":"site changed utility rate"`)
+		assert.Contains(t, buf.String(), `"level":"INFO"`)
+		assert.NotContains(t, buf.String(), `"level":"WARN"`)
+
+		// Switching ameren from SiteFees ameren_psp to TOU ameren_bgs builds genericTOU
+		uAmerenTOU, err := m.Site(logCtx, "site-wrap", types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_bgs",
+		})
+		require.NoError(t, err)
+		_, isTOU := uAmerenTOU.(*genericTOU)
+		assert.True(t, isTOU)
+	})
+
+	t.Run("ValidateSite validates candidate settings without mutating cached provider", func(t *testing.T) {
+		m := Configured(nil)
+		initialSettings := types.Settings{
+			UtilityProvider: "comed",
+			UtilityRate:     "comed_besh",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat,
+			},
+		}
+		cached, err := m.Site(ctx, "site-validate", initialSettings)
+		require.NoError(t, err)
+
+		// Invalid candidate settings fail without mutating m.utilities
+		_, err = m.ValidateSite(ctx, "site-validate", types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "invalid_rate",
+		})
+		require.Error(t, err)
+		assert.Same(t, cached, m.utilities["site-validate"])
+
+		// Valid changed candidate settings build new instance without mutating m.utilities
+		nextSettings := types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "pg_e_ev2",
+		}
+		candidate, err := m.ValidateSite(ctx, "site-validate", nextSettings)
+		require.NoError(t, err)
+		assert.NotSame(t, cached, candidate)
+		assert.Same(t, cached, m.utilities["site-validate"])
+
+		// Custom mock provider set via SetProvider is validated directly
+		mockP := &mockUtility{}
+		m.SetProvider("site-mock-validate", mockP)
+		validatedMock, err := m.ValidateSite(ctx, "site-mock-validate", types.Settings{
+			UtilityProvider: "mock",
+			UtilityRate:     "mock",
+		})
+		require.NoError(t, err)
+		assert.Same(t, mockP, validatedMock)
 	})
 }
 
@@ -790,18 +1102,20 @@ func TestRatesCoverAllTime(t *testing.T) {
 								assert.Fail(t, "missing named import period", "Hour %v should match a named import period (found %v)", ts, applicableNames)
 							}
 							expectBase := 1
-							if rate.ID == "comed_besh" {
+							switch rate.ID {
+							case "comed_besh":
 								expectBase = 0
-							} else if rate.ID == "ameren_psp" || rate.ID == "ameren_bgs" {
+							case "ameren_psp", "ameren_bgs":
 								// Rider TS and Rider RTP (ameren_psp) or BGS-1 Supply (ameren_bgs) are GridAdditional: false per Rider NMOS.
 								expectBase = 2
 							}
 							isMatch := len(applicableNames) == expectBase
-							if rate.ID == "comed_bes" || rate.ID == "comed_besh" {
+							switch rate.ID {
+							case "comed_bes", "comed_besh":
 								// PSC, PEC/MPCC, and PEA/HPEA are GridAdditional: false.
 								// PEA/HPEA fallback ends Jan 1, 2027, so it has 3 before Jan 1 2027 and 2 after.
 								isMatch = len(applicableNames) == 2 || len(applicableNames) == 3
-							} else if rate.ID == "comed_best" {
+							case "comed_best":
 								// PJM Component, TPEA, and BEST TOU charge are GridAdditional: false
 								isMatch = len(applicableNames) == 3
 							}
@@ -843,5 +1157,40 @@ func TestRatesCoverAllTime(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func BenchmarkMapSiteUnchanged(b *testing.B) {
+	ctx := context.Background()
+	rates := []struct {
+		provider string
+		rate     string
+	}{
+		{provider: "sdge", rate: "sdge_ev_tou_5"},
+		{provider: "sce", rate: "sce_tou_d_prime"},
+		{provider: "pg_e", rate: "pg_e_ev2"},
+		{provider: "duke_indiana", rate: "duke_indiana_rs_tou"},
+	}
+
+	for _, tc := range rates {
+		b.Run(tc.rate, func(b *testing.B) {
+			m := Configured(nil)
+			settings := types.Settings{
+				UtilityProvider: tc.provider,
+				UtilityRate:     tc.rate,
+			}
+			siteID := "bench-" + tc.rate
+			if _, err := m.Site(ctx, siteID, settings); err != nil {
+				b.Fatalf("initial Map.Site(%s) failed: %v", tc.rate, err)
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, err := m.Site(ctx, siteID, settings); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

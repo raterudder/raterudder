@@ -6,16 +6,15 @@ import './LoginPage.css';
 
 const BetaInterstitialPage: React.FC = () => {
     const [, navigate] = useLocation();
-    const [utilitiesList, setUtilitiesList] = useState<UtilityProviderInfo[]>([]);
-    const [essList, setEssList] = useState<ESSProviderInfo[]>([]);
-    const [isLoadingData, setIsLoadingData] = useState(true);
-
     const isRequestUtility = typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).has('requestUtility');
 
+    const [utilitiesList, setUtilitiesList] = useState<UtilityProviderInfo[]>([]);
+    const [essList, setEssList] = useState<ESSProviderInfo[]>([]);
+    const [isLoadingData, setIsLoadingData] = useState(!isRequestUtility);
+
     useEffect(() => {
         if (isRequestUtility) {
-            setIsLoadingData(false);
             return;
         }
         const load = async () => {

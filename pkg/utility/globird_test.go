@@ -20,6 +20,7 @@ func TestGloBirdUtility(t *testing.T) {
 				Location: "ausgrid",
 			},
 		})
+		require.NoError(t, err)
 		periods, err := u.GetPeriods(context.Background())
 		require.NoError(t, err)
 		names := make(map[string]bool)
@@ -228,6 +229,7 @@ func TestGloBirdUtility(t *testing.T) {
 				Location: "ausgrid",
 			},
 		})
+		require.NoError(t, err)
 		require.NoError(t, err)
 
 		// Oct 31, 2026 (pre-revision): 10:30 AM is free ($0.0000), 2:30 PM is shoulder ($0.3751), 6:00 PM is peak ($0.5995 / $0.0800 FiT)

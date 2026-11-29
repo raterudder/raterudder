@@ -1,6 +1,14 @@
-import type { ESSProviderInfo, UtilityProviderInfo } from "../api";
+import type {
+    AuthStatus,
+    ESSProviderInfo,
+    ForecastResponse,
+    HistoryEnergyResponse,
+    SavingsStats,
+    Settings,
+    UtilityProviderInfo,
+} from "../api";
 
-export const defaultAuthStatus = {
+export const defaultAuthStatus: AuthStatus = {
     loggedIn: true,
     authRequired: true,
     clientIDs: { google: 'test-client-id' },
@@ -10,7 +18,8 @@ export const defaultAuthStatus = {
     termsAccepted: true,
 };
 
-export const defaultSavings = {
+export const defaultSavings: SavingsStats = {
+    timestamp: '2026-01-01T00:00:00Z',
     batterySavings: 0,
     solarSavings: 0,
     cost: 0,
@@ -24,7 +33,7 @@ export const defaultSavings = {
     batteryUsed: 0
 };
 
-export const defaultSettings = {
+export const defaultSettings: Settings = {
     dryRun: false,
     pause: false,
     release: 'production',
@@ -35,6 +44,7 @@ export const defaultSettings = {
     gridChargeBatteries: true,
     solarTrendRatioMax: 3.0,
     solarBellCurveMultiplier: 1.0,
+    solarNetMeteringCreditsValue: 'lowest',
     minArbitrageDifferenceDollarsPerKWH: 0,
     minBatteryExportDifferenceDollarsPerKWH: 0,
     countryCode: 'US',
@@ -47,12 +57,24 @@ export const defaultSettings = {
         franklin: true
     },
     features: {},
+    updateGroup: 1,
     homeLoadPredictionStrategy: 'default',
     optimizationProfile: 'balanced',
     notifications: {},
 };
 
-export const defaultUtilities = [
+export const defaultForecast: ForecastResponse = {
+    energyHistory: [],
+    priceHistory: [],
+    updated: '2026-01-01T00:00:00Z',
+};
+
+export const defaultHistoryEnergy: HistoryEnergyResponse = {
+    energy: [],
+    weather: [],
+};
+
+export const defaultUtilities: UtilityProviderInfo[] = [
     {
         id: 'comed',
         name: 'Commonwealth Edison (ComEd)',
@@ -123,9 +145,9 @@ export const defaultUtilities = [
             },
         ],
     },
-] as UtilityProviderInfo[];
+];
 
-export const defaultESSProviders = [
+export const defaultESSProviders: ESSProviderInfo[] = [
     {
         id: 'franklin',
         name: 'FranklinWH',
@@ -181,40 +203,45 @@ export const defaultESSProviders = [
             { field: 'energySiteID', name: 'Energy Site ID (Optional)', type: 'string', required: false }
         ]
     }
-] as ESSProviderInfo[];
+];
 
-export const setupDefaultApiMocks = (api: any) => {
-    if (typeof api.fetchActions?.mockResolvedValue === 'function') api.fetchActions.mockResolvedValue([]);
-    if (typeof api.fetchActionsAndSavings?.mockResolvedValue === 'function') {
-        api.fetchActionsAndSavings.mockResolvedValue({
-            actions: [],
-            savings: defaultSavings
-        });
-    }
-    if (typeof api.fetchAuthStatus?.mockResolvedValue === 'function') api.fetchAuthStatus.mockResolvedValue(defaultAuthStatus);
-    if (typeof api.fetchSettings?.mockResolvedValue === 'function') api.fetchSettings.mockResolvedValue(defaultSettings);
-    if (typeof api.fetchUtilities?.mockResolvedValue === 'function') api.fetchUtilities.mockResolvedValue(defaultUtilities);
-    if (typeof api.fetchESSList?.mockResolvedValue === 'function') api.fetchESSList.mockResolvedValue(defaultESSProviders);
-    if (typeof api.updateSettings?.mockResolvedValue === 'function') api.updateSettings.mockResolvedValue(undefined);
-    if (typeof api.submitESSStage?.mockResolvedValue === 'function') api.submitESSStage.mockResolvedValue(undefined);
-    if (typeof api.login?.mockResolvedValue === 'function') api.login.mockResolvedValue(undefined);
-    if (typeof api.logout?.mockResolvedValue === 'function') api.logout.mockResolvedValue(undefined);
-    if (typeof api.acceptTerms?.mockResolvedValue === 'function') api.acceptTerms.mockResolvedValue(undefined);
-    if (typeof api.fetchModeling?.mockResolvedValue === 'function') api.fetchModeling.mockResolvedValue([]);
-    if (typeof api.fetchUtilityPeriods?.mockResolvedValue === 'function') api.fetchUtilityPeriods.mockResolvedValue([]);
-    if (typeof api.updateNotificationSettings?.mockResolvedValue === 'function') api.updateNotificationSettings.mockResolvedValue(undefined);
-    if (typeof api.fetchNotificationSubscriptions?.mockResolvedValue === 'function') {
-        api.fetchNotificationSubscriptions.mockResolvedValue({
-            subscriptions: [],
-            notificationsEnabled: true,
-        });
-    }
-    if (typeof api.fetchVAPIDPublicKey?.mockResolvedValue === 'function') api.fetchVAPIDPublicKey.mockResolvedValue(new ArrayBuffer(65));
-    if (typeof api.subscribePushNotification?.mockResolvedValue === 'function') api.subscribePushNotification.mockResolvedValue(undefined);
-    if (typeof api.unsubscribePushNotification?.mockResolvedValue === 'function') api.unsubscribePushNotification.mockResolvedValue(undefined);
-    if (typeof api.fetchApps?.mockResolvedValue === 'function') api.fetchApps.mockResolvedValue([]);
-    if (typeof api.createApp?.mockResolvedValue === 'function') api.createApp.mockResolvedValue({ app: { id: 'app1', name: 'Test App', type: 1, siteID: 'site1', tsCreated: '2026-10-19T12:00:00Z' }, token: 'rr_test_token' });
-    if (typeof api.revokeApp?.mockResolvedValue === 'function') api.revokeApp.mockResolvedValue(undefined);
-    if (typeof api.fetchOAuthClientInfo?.mockResolvedValue === 'function') api.fetchOAuthClientInfo.mockResolvedValue({ clientName: 'Claude', redirectURI: 'https://claude.ai/api/mcp/auth_callback', verified: false });
-    if (typeof api.approveOAuthClient?.mockResolvedValue === 'function') api.approveOAuthClient.mockResolvedValue({ redirectURL: 'https://claude.ai/api/mcp/auth_callback?code=rro_test' });
+type MockFnLike = { mockResolvedValue?: (val: unknown) => unknown };
+
+export const setupDefaultApiMocks = (api: Record<string, unknown>) => {
+    const setMock = (name: string, val: unknown) => {
+        const fn = api[name] as MockFnLike | undefined;
+        if (typeof fn?.mockResolvedValue === 'function') {
+            fn.mockResolvedValue(val);
+        }
+    };
+    setMock('fetchActions', []);
+    setMock('fetchActionsAndSavings', {
+        actions: [],
+        savings: defaultSavings
+    });
+    setMock('fetchAuthStatus', defaultAuthStatus);
+    setMock('fetchSettings', defaultSettings);
+    setMock('fetchUtilities', defaultUtilities);
+    setMock('fetchESSList', defaultESSProviders);
+    setMock('updateSettings', undefined);
+    setMock('submitESSStage', undefined);
+    setMock('login', undefined);
+    setMock('logout', undefined);
+    setMock('acceptTerms', undefined);
+    setMock('fetchModeling', defaultForecast);
+    setMock('fetchHistoryEnergy', defaultHistoryEnergy);
+    setMock('fetchUtilityPeriods', []);
+    setMock('updateNotificationSettings', undefined);
+    setMock('fetchNotificationSubscriptions', {
+        subscriptions: [],
+        notificationsEnabled: true,
+    });
+    setMock('fetchVAPIDPublicKey', new ArrayBuffer(65));
+    setMock('subscribePushNotification', undefined);
+    setMock('unsubscribePushNotification', undefined);
+    setMock('fetchApps', []);
+    setMock('createApp', { app: { id: 'app1', name: 'Test App', type: 1, siteID: 'site1', tsCreated: '2026-10-19T12:00:00Z' }, token: 'rr_test_token' });
+    setMock('revokeApp', undefined);
+    setMock('fetchOAuthClientInfo', { clientName: 'Claude', redirectURI: 'https://claude.ai/api/mcp/auth_callback', verified: false });
+    setMock('approveOAuthClient', { redirectURL: 'https://claude.ai/api/mcp/auth_callback?code=rro_test' });
 };

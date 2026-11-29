@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -62,7 +63,7 @@ func configuredBaseTesla() *baseTesla {
 	}
 	lflag.JSON(&teslaBaseURLs, "tesla-base-urls", teslaBaseURLs, "JSON map of Region to Base URL for the Tesla API")
 
-	b := baseTesla{
+	b := baseTesla{ //nolint:gosec // public OAuth token endpoint URL, not a credential
 		baseURLs: teslaBaseURLs,
 		tokenURL: "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
 		authURL:  "https://auth.tesla.com/oauth2/v3/authorize",
@@ -271,6 +272,10 @@ func (b *baseTesla) newPOSTRequest(ctx context.Context, method, path, token, bas
 	return req, nil
 }
 
+// errTeslaEmptyResponse is returned when a Tesla GET endpoint returns an empty,
+// empty-string, or null "response" field (e.g. {"response":""}).
+var errTeslaEmptyResponse = errors.New("tesla API returned empty response")
+
 // teslaHTTPError wraps an error from the Tesla API with its HTTP status code.
 type teslaHTTPError struct {
 	StatusCode int
@@ -290,7 +295,7 @@ func (b *baseTesla) doRequest(req *http.Request, dest any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -418,18 +423,24 @@ func (b *baseTesla) getBaseURL(region string) (string, error) {
 	return "", fmt.Errorf("unknown region %s", region)
 }
 
+const maxRedeemedTeslaRefreshTokens = 16
+
 // Tesla implements the System interface for Tesla Fleet API.
 type Tesla struct {
-	base             *baseTesla
-	settings         types.Settings
-	mu               sync.Mutex
-	token            string
-	baseURL          string
-	energySiteID     int64
-	siteInfoCache    teslaSiteInfoResponse
-	siteInfoExpiry   time.Time
-	liveStatusCache  teslaLiveStatusResponse
-	liveStatusExpiry time.Time
+	base                  *baseTesla
+	settings              types.Settings
+	mu                    sync.Mutex
+	token                 string
+	cachedRefreshToken    string
+	cachedExpiry          time.Time
+	cachedRegion          string
+	redeemedRefreshTokens []string
+	baseURL               string
+	energySiteID          int64
+	siteInfoCache         teslaSiteInfoResponse
+	siteInfoExpiry        time.Time
+	liveStatusCache       teslaLiveStatusResponse
+	liveStatusExpiry      time.Time
 
 	// retry delays for live_status 424 failures
 	retryDelay1 time.Duration
@@ -454,7 +465,7 @@ func (b *Tesla) now(siteInfo teslaSiteInfoResponse) time.Time {
 		now = b.nowFunc()
 	}
 	if siteInfo.InstallationTimeZone != "" {
-		if loc, err := time.LoadLocation(siteInfo.InstallationTimeZone); err == nil {
+		if loc, err := common.LoadLocation(siteInfo.InstallationTimeZone); err == nil {
 			return now.In(loc)
 		}
 	}
@@ -477,6 +488,48 @@ type teslaTokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
+}
+
+func (b *Tesla) currentTime() time.Time {
+	if b.nowFunc != nil {
+		return b.nowFunc()
+	}
+	return time.Now()
+}
+
+func (b *Tesla) applyRedeemedRefreshToken(creds *types.TeslaCredentials) bool {
+	if creds.RefreshToken == "" || b.token == "" {
+		return false
+	}
+	if b.cachedRegion != "" && creds.Region != "" && b.cachedRegion != creds.Region {
+		return false
+	}
+	if !slices.Contains(b.redeemedRefreshTokens, creds.RefreshToken) {
+		return false
+	}
+	changed := creds.AccessToken != b.token ||
+		creds.RefreshToken != b.cachedRefreshToken ||
+		!creds.Expiry.Equal(b.cachedExpiry)
+	creds.AccessToken = b.token
+	creds.RefreshToken = b.cachedRefreshToken
+	creds.Expiry = b.cachedExpiry
+	return changed
+}
+
+func (b *Tesla) cacheRedeemedRefresh(prevRefreshToken string, creds *types.TeslaCredentials) {
+	b.token = creds.AccessToken
+	if prevRefreshToken == "" || (b.cachedRefreshToken != "" && prevRefreshToken != b.cachedRefreshToken) {
+		b.redeemedRefreshTokens = nil
+	}
+	b.cachedRefreshToken = creds.RefreshToken
+	b.cachedExpiry = creds.Expiry
+	b.cachedRegion = creds.Region
+	if prevRefreshToken != "" && !slices.Contains(b.redeemedRefreshTokens, prevRefreshToken) {
+		if len(b.redeemedRefreshTokens) >= maxRedeemedTeslaRefreshTokens {
+			b.redeemedRefreshTokens = b.redeemedRefreshTokens[1:]
+		}
+		b.redeemedRefreshTokens = append(b.redeemedRefreshTokens, prevRefreshToken)
+	}
 }
 
 // Authenticate validates the credentials and performs OAuth exchange or token refresh.
@@ -509,11 +562,17 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 		}
 		creds.Tesla.AccessToken = res.AccessToken
 		creds.Tesla.RefreshToken = res.RefreshToken
-		creds.Tesla.Expiry = time.Now().Add(time.Duration(res.ExpiresIn) * time.Second)
+		creds.Tesla.Expiry = b.currentTime().Add(time.Duration(res.ExpiresIn) * time.Second)
 		creds.Tesla.AuthCode = "" // clear it so we don't try again
 		creds.Tesla.Region = region
 		b.baseURL = baseURL
 		b.token = res.AccessToken
+		b.redeemedRefreshTokens = nil
+		b.cachedRefreshToken = res.RefreshToken
+		b.cachedExpiry = creds.Tesla.Expiry
+		b.cachedRegion = region
+		b.siteInfoExpiry = time.Time{}
+		b.liveStatusExpiry = time.Time{}
 		changed = true
 		refreshed = true
 	} else {
@@ -523,28 +582,40 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 		}
 		b.baseURL = baseURL
 
+		if b.applyRedeemedRefreshToken(creds.Tesla) {
+			log.Ctx(ctx).DebugContext(ctx, "reusing cached rotated tesla credentials for already-redeemed refresh token")
+			changed = true
+		}
+
 		// If token is expired or about to expire, refresh it
-		if creds.Tesla.RefreshToken != "" && time.Now().Add(15*time.Minute).After(creds.Tesla.Expiry) {
+		if creds.Tesla.RefreshToken != "" && b.currentTime().Add(15*time.Minute).After(creds.Tesla.Expiry) {
 			// the refresh token can only be used once so we need to ensure we return it
 			// and it gets updated along with the new one and the updated token
 			// we can't do ensureLogin like we do in franklin because we might use the
 			// refresh token and not be able to ensure it gets stored in the database
 			log.Ctx(ctx).DebugContext(ctx, "refreshing tesla access token", slog.Time("expiry", creds.Tesla.Expiry))
-			res, err := b.refreshToken(ctx, baseURL, creds.Tesla.RefreshToken)
+			prevRefreshToken := creds.Tesla.RefreshToken
+			res, err := b.refreshToken(ctx, baseURL, prevRefreshToken)
 			if err != nil {
-				return creds, false, fmt.Errorf("failed to refresh token: %w", err)
+				return creds, changed, fmt.Errorf("failed to refresh token: %w", err)
 			}
 			creds.Tesla.AccessToken = res.AccessToken
 			if res.RefreshToken != "" {
 				creds.Tesla.RefreshToken = res.RefreshToken
 			}
-			creds.Tesla.Expiry = time.Now().Add(time.Duration(res.ExpiresIn) * time.Second)
-			b.token = res.AccessToken
+			creds.Tesla.Expiry = b.currentTime().Add(time.Duration(res.ExpiresIn) * time.Second)
+			b.cacheRedeemedRefresh(prevRefreshToken, creds.Tesla)
 			changed = true
 			refreshed = true
 		} else {
 			// use the existing token
 			b.token = creds.Tesla.AccessToken
+			if creds.Tesla.RefreshToken == "" || creds.Tesla.RefreshToken != b.cachedRefreshToken {
+				b.redeemedRefreshTokens = nil
+			}
+			b.cachedRefreshToken = creds.Tesla.RefreshToken
+			b.cachedExpiry = creds.Tesla.Expiry
+			b.cachedRegion = creds.Tesla.Region
 		}
 	}
 
@@ -579,7 +650,8 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 		var httpErr *teslaHTTPError
 		if !refreshed && creds.Tesla.RefreshToken != "" && errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusUnauthorized {
 			log.Ctx(ctx).DebugContext(ctx, "tesla access token unauthorized, refreshing token")
-			res, refreshErr := b.refreshToken(ctx, b.baseURL, creds.Tesla.RefreshToken)
+			prevRefreshToken := creds.Tesla.RefreshToken
+			res, refreshErr := b.refreshToken(ctx, b.baseURL, prevRefreshToken)
 			if refreshErr != nil {
 				return creds, changed, fmt.Errorf("failed to refresh token: %w", refreshErr)
 			}
@@ -587,10 +659,9 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 			if res.RefreshToken != "" {
 				creds.Tesla.RefreshToken = res.RefreshToken
 			}
-			creds.Tesla.Expiry = time.Now().Add(time.Duration(res.ExpiresIn) * time.Second)
-			b.token = res.AccessToken
+			creds.Tesla.Expiry = b.currentTime().Add(time.Duration(res.ExpiresIn) * time.Second)
+			b.cacheRedeemedRefresh(prevRefreshToken, creds.Tesla)
 			changed = true
-			refreshed = true
 			err = validateSiteAccess()
 		}
 		if err != nil {
@@ -663,10 +734,13 @@ func (b *Tesla) doGETRequest(ctx context.Context, path string, params url.Values
 	}
 
 	if dest != nil {
+		trimmed := bytes.TrimSpace(response.Response)
+		if len(trimmed) == 0 || bytes.Equal(trimmed, []byte(`""`)) || bytes.Equal(trimmed, []byte("null")) {
+			return errTeslaEmptyResponse
+		}
 		if err := json.Unmarshal(response.Response, dest); err != nil {
-			// We encountered cases where the response field is a string like ""
-			// rather than the expected struct object. Log up to 512 characters of the raw envelope
-			// to help debug why the API returned this shape instead of the expected struct/slice.
+			// Log up to 512 characters of the raw envelope to help debug why the API
+			// returned an unexpected shape instead of the expected struct/slice.
 			body := raw
 			if len(body) > 512 {
 				body = body[:512]
@@ -711,13 +785,13 @@ func (b *Tesla) getSiteInfo(ctx context.Context) (teslaSiteInfoResponse, error) 
 		}
 
 		var httpErr *teslaHTTPError
-		if errors.As(err, &httpErr) && httpErr.StatusCode == 500 {
+		if (errors.As(err, &httpErr) && httpErr.StatusCode == 500) || errors.Is(err, errTeslaEmptyResponse) {
 			delay := b.retryDelay1
 			if attempt == 2 {
 				delay = b.retryDelay2
 			}
 			if attempt < 3 {
-				log.Ctx(ctx).WarnContext(ctx, "tesla site_info failed with 500, retrying", slog.Any("error", err), slog.Duration("delay", delay))
+				log.Ctx(ctx).WarnContext(ctx, "tesla site_info failed, retrying", slog.Any("error", err), slog.Duration("delay", delay))
 				select {
 				case <-time.After(delay):
 				case <-ctx.Done():
@@ -754,13 +828,13 @@ func (b *Tesla) getLiveStatus(ctx context.Context) (teslaLiveStatusResponse, err
 		}
 
 		var httpErr *teslaHTTPError
-		if errors.As(err, &httpErr) && httpErr.StatusCode == 424 {
+		if (errors.As(err, &httpErr) && httpErr.StatusCode == 424) || errors.Is(err, errTeslaEmptyResponse) {
 			delay := b.retryDelay1
 			if attempt == 2 {
 				delay = b.retryDelay2
 			}
 			if attempt < 3 {
-				log.Ctx(ctx).WarnContext(ctx, "tesla live_status failed with 424, retrying", slog.Any("error", err), slog.Duration("delay", delay))
+				log.Ctx(ctx).WarnContext(ctx, "tesla live_status failed, retrying", slog.Any("error", err), slog.Duration("delay", delay))
 				select {
 				case <-time.After(delay):
 				case <-ctx.Done():
@@ -843,7 +917,7 @@ func (b *Tesla) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load installation time zone", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC
@@ -1127,7 +1201,7 @@ func (b *Tesla) updateTOUSettings(ctx context.Context, sched *types.TOUSchedule)
 	}
 	if err := b.base.doRequest(req, nil); err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to update tesla time_of_use_settings", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to update tesla time_of_use_settings", slog.Any("error", err))
 		}
 		return err
 	}
@@ -1513,7 +1587,7 @@ func (b *Tesla) handleStormMode(ctx context.Context, bat types.BatteryMode, site
 
 	if err := b.postGridImportExport(ctx, targetAllowGridCharge, siteInfo.Components.CustomerPreferredExportRule); err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to update tesla grid import export in storm mode", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to update tesla grid import export in storm mode", slog.Any("error", err))
 		}
 		return false, err
 	}
@@ -1877,7 +1951,7 @@ func (b *Tesla) applyTeslaModeUpdates(
 		log.Ctx(ctx).InfoContext(ctx, "updating tesla grid import export", slog.Bool("allowGridCharge", plan.allowGridCharge), slog.String("exportRule", plan.exportRule))
 		if err := b.postGridImportExport(ctx, plan.allowGridCharge, plan.exportRule); err != nil {
 			if !errors.Is(err, ErrUnauthorized) {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to update tesla grid import export", slog.Any("error", err))
+				log.Ctx(ctx).WarnContext(ctx, "failed to update tesla grid import export", slog.Any("error", err))
 			}
 			return false, err
 		}
@@ -1902,7 +1976,7 @@ func (b *Tesla) applyTeslaModeUpdates(
 		}
 		if err := b.base.doRequest(req, nil); err != nil {
 			if !errors.Is(err, ErrUnauthorized) {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to update tesla operation mode", slog.Any("error", err))
+				log.Ctx(ctx).WarnContext(ctx, "failed to update tesla operation mode", slog.Any("error", err))
 			}
 			return false, err
 		}
@@ -1924,7 +1998,7 @@ func (b *Tesla) applyTeslaModeUpdates(
 		}
 		if err := b.base.doRequest(req, nil); err != nil {
 			if !errors.Is(err, ErrUnauthorized) {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to update tesla backup reserve", slog.Any("error", err))
+				log.Ctx(ctx).WarnContext(ctx, "failed to update tesla backup reserve", slog.Any("error", err))
 			}
 			return false, err
 		}
@@ -2117,7 +2191,7 @@ func (b *Tesla) GetEnergyHistory(ctx context.Context, start, end time.Time) ([]t
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load timezone, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC

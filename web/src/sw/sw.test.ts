@@ -10,6 +10,7 @@ import {
   registerServiceWorker,
 } from './handlers';
 import type {
+  ExtendableEvent,
   PushEvent,
   PushMessageData,
   NotificationEvent,
@@ -739,7 +740,7 @@ describe('Service Worker', () => {
         skipWaiting: skipWaitingMock,
       } as unknown as ServiceWorkerGlobalScope;
 
-      handleInstall({} as any, mockSw);
+      handleInstall({} as unknown as ExtendableEvent, mockSw);
 
       expect(skipWaitingMock).toHaveBeenCalledTimes(1);
     });
@@ -756,7 +757,7 @@ describe('Service Worker', () => {
 
       const event = {
         waitUntil: waitUntilMock,
-      } as any;
+      } as unknown as ExtendableEvent;
 
       handleActivate(event, mockSw);
 
