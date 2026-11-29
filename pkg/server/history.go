@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
@@ -39,7 +40,7 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	loc := s.resolveSiteLocation(ctx, siteID, settings)
+	loc := settings.TimeLocation()
 
 	var targetDateLocal time.Time
 	if dateStr == "" {
@@ -68,48 +69,13 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 	flatEnergy := flattenDailyEnergyStats(allStats)
 
 	// Calculate Improved Solar
-	// NOTE: We pass s.now() (the real-world current time) here because the solar calibration
-	// needs to know the true current hour. This allows it to exclude the current in-progress
-	// hour (which only has partial generation telemetry) so that it doesn't skew learned solar efficiencies.
+	// NOTE: We pass s.now().In(loc) (the real-world current time in the site's timezone) here
+	// because the solar calibration needs to know the true current hour. This allows it to
+	// exclude the current in-progress hour (which only has partial generation telemetry) so
+	// that it doesn't skew learned solar efficiencies.
 	var improvedSolarMap map[int64]controller.WeatherSolar
 	if settings.Location != nil {
-		optParams := settings.GetOptimizationParams()
-		improvedSolarMap, _ = controller.CalculateWeatherSolar(ctx, s.now(), flatEnergy, weatherHistory, *settings.Location, optParams.CloudCoverDeratePercent)
-	}
-
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
-	if loc == time.UTC {
-		for _, day := range allStats {
-			if day.TimeLocation != "" {
-				loc = getLocation(day.TimeLocation, time.UTC)
-				if loc != time.UTC {
-					break
-				}
-			} else if !day.TSDayStart.IsZero() && day.TSDayStart.Location() != time.UTC && day.TSDayStart.Location().String() != "" {
-				loc = day.TSDayStart.Location()
-				break
-			}
-		}
-		if loc != time.UTC {
-			if parsed, parseErr := time.ParseInLocation("2006-01-02", dateStr, loc); parseErr == nil {
-				targetDateLocal = parsed
-				end = targetDateLocal.AddDate(0, 0, 1)
-			}
-		}
+		improvedSolarMap, _ = controller.CalculateWeatherSolar(ctx, s.now().In(loc), flatEnergy, weatherHistory, *settings.Location)
 	}
 
 	// NOTE: We pass targetDateLocal (local midnight of the target day) as the 'now' parameter here.
@@ -121,7 +87,7 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 	// This prevents data leakage (using actual load from the target day to predict the target day).
 	var priorEnergy []types.EnergyStats
 	for _, h := range flatEnergy {
-		hLoc := getLocation(h.TimeLocation, loc)
+		hLoc := common.LoadLocationOr(h.TimeLocation, loc)
 		if !h.TSHourStart.IsZero() && h.TSHourStart.In(hLoc).Before(targetDateLocal) {
 			priorEnergy = append(priorEnergy, h)
 		}
@@ -132,10 +98,10 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 	// Filter results for the target day
 	dayStats := make([]types.EnergyStats, 0, 24)
 	for _, day := range allStats {
-		dayLoc := getLocation(day.TimeLocation, loc)
+		dayLoc := common.LoadLocationOr(day.TimeLocation, loc)
 		if day.TSDayStart.In(dayLoc).Format("2006-01-02") == dateStr {
 			for _, h := range day.Hourly {
-				hLoc := getLocation(h.TimeLocation, dayLoc)
+				hLoc := common.LoadLocationOr(h.TimeLocation, dayLoc)
 				h.TSHourStart = h.TSHourStart.In(hLoc)
 				dayStats = append(dayStats, h)
 			}
@@ -147,7 +113,7 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 		if w.TSDayStart.IsZero() {
 			continue
 		}
-		wLoc := getLocation(w.TimeLocation, loc)
+		wLoc := common.LoadLocationOr(w.TimeLocation, loc)
 		if w.TSDayStart.In(wLoc).Format("2006-01-02") != dateStr {
 			continue
 		}

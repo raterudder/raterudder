@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from '@base-ui/react/button';
 import { Field } from '@base-ui/react/field';
@@ -60,8 +60,10 @@ export const ConnectAIDialog = ({
     const [isCreating, setIsCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [copiedKey, setCopiedKey] = useState<string | null>(null);
+    const [prevOpen, setPrevOpen] = useState(open);
 
-    useEffect(() => {
+    if (open !== prevOpen) {
+        setPrevOpen(open);
         if (!open) {
             setSelectedOption('mcp');
             setOtherFallbackOpen(false);
@@ -72,7 +74,7 @@ export const ConnectAIDialog = ({
             setError(null);
             setCopiedKey(null);
         }
-    }, [open]);
+    }
 
     const origin = window.location.origin;
     const mcpUrl = `${origin}/mcp`;

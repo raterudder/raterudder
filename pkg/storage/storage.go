@@ -11,20 +11,30 @@ import (
 	"github.com/raterudder/raterudder/pkg/types"
 )
 
-var (
-	ErrUserNotFound          = errors.New("user not found")
-	ErrSiteNotFound          = errors.New("site not found")
-	ErrAppNotFound           = errors.New("app not found")
-	ErrAppConflict           = errors.New("app conflict: cannot overwrite")
-	ErrSettingsConflict      = errors.New("settings conflict: cannot overwrite")
-	ErrFeatureConfigConflict = errors.New("feature config conflict: cannot overwrite")
+const (
+	MaxUserPushSubscriptions = 10
 )
+
+var (
+	ErrUserNotFound                 = errors.New("user not found")
+	ErrSiteNotFound                 = errors.New("site not found")
+	ErrAppNotFound                  = errors.New("app not found")
+	ErrAppConflict                  = errors.New("app conflict: cannot overwrite")
+	ErrSettingsConflict             = errors.New("settings conflict: cannot overwrite")
+	ErrFeatureConfigConflict        = errors.New("feature config conflict: cannot overwrite")
+	ErrMaxPushSubscriptionsExceeded = errors.New("maximum number of push subscriptions exceeded")
+)
+
+// SettingsMutator mutates the current settings and version during an atomic read-modify-write.
+// Return save=false (with err=nil) to leave stored settings unchanged without writing.
+type SettingsMutator func(current types.Settings, version int) (updated types.Settings, newVersion int, save bool, err error)
 
 // Database defines the interface for persisting data and retrieving settings.
 type Database interface {
 	// Settings
 	GetSettings(ctx context.Context, siteID string) (types.Settings, int, time.Time, error)
 	SetSettings(ctx context.Context, siteID string, settings types.Settings, version int, updatedTime time.Time) (time.Time, error)
+	UpdateSettings(ctx context.Context, siteID string, mutate SettingsMutator) (types.Settings, int, time.Time, error)
 	ListSitesSettings(ctx context.Context, release string, updateGroup []int) (map[string]types.Settings, map[string]int, map[string]time.Time, error)
 
 	// Data Persistence
@@ -60,6 +70,7 @@ type Database interface {
 	ListSites(ctx context.Context) ([]types.Site, error)
 	CreateSite(ctx context.Context, siteID string, site types.Site) error
 	UpdateSite(ctx context.Context, siteID string, site types.Site) error
+	AddSitePermission(ctx context.Context, siteID string, perm types.SitePermissions) error
 	DeleteSite(ctx context.Context, siteID string) error
 	GetUser(ctx context.Context, userID string) (types.User, error)
 	CreateUser(ctx context.Context, user types.User) error
@@ -89,7 +100,7 @@ type Database interface {
 	ReplaceUserPushSubscription(ctx context.Context, prevEndpoint, prevAuth string, newSub *types.PushSubscription) error
 	UpdateSiteNotificationSettings(ctx context.Context, siteID string, userID string, settings types.UserNotificationSettings) error
 	GetNotificationLogs(ctx context.Context, siteID string, start, end time.Time) ([]types.NotificationLog, error)
-	AppendNotificationLog(ctx context.Context, siteID string, log types.NotificationLog) error
+	AppendNotificationLogs(ctx context.Context, siteID string, logs []types.NotificationLog) error
 	RecordNotificationClick(ctx context.Context, siteID string, month string, logID string, clickedAt time.Time) error
 
 	// Apps

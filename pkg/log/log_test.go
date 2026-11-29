@@ -33,7 +33,11 @@ func TestSetDefaultLogLevel(t *testing.T) {
 	t.Run("updates default log level", func(t *testing.T) {
 		// Store the original level to restore it after the test
 		originalLevel := defaultLogLevel.Level()
-		defer SetDefaultLogLevel(originalLevel)
+		originalSet := defaultLogLevelSet.Load()
+		defer func() {
+			defaultLogLevel.Set(originalLevel)
+			defaultLogLevelSet.Store(originalSet)
+		}()
 
 		// Change the log level
 		newLevel := slog.LevelDebug
@@ -41,11 +45,99 @@ func TestSetDefaultLogLevel(t *testing.T) {
 
 		// Verify the log level was updated correctly
 		assert.Equal(t, newLevel, defaultLogLevel.Level(), "Default log level should be updated to Debug")
+		assert.Equal(t, newLevel, dynamicDefaultLevel{}.Level(), "Dynamic default level should reflect explicit Debug level")
 
 		// Change it to another level to be sure
 		anotherLevel := slog.LevelError
 		SetDefaultLogLevel(anotherLevel)
 		assert.Equal(t, anotherLevel, defaultLogLevel.Level(), "Default log level should be updated to Error")
+		assert.Equal(t, anotherLevel, dynamicDefaultLevel{}.Level(), "Dynamic default level should reflect explicit Error level")
+	})
+}
+
+func TestDynamicDefaultLevel(t *testing.T) {
+	resetState := func(t *testing.T) {
+		t.Helper()
+		origTesting := isTesting
+		origFlagParsed := isFlagParsed
+		origVerbose := isVerbose
+		origLevel := defaultLogLevel.Level()
+		origSet := defaultLogLevelSet.Load()
+		t.Cleanup(func() {
+			isTesting = origTesting
+			isFlagParsed = origFlagParsed
+			isVerbose = origVerbose
+			defaultLogLevel.Set(origLevel)
+			defaultLogLevelSet.Store(origSet)
+		})
+		defaultLogLevel.Set(slog.LevelInfo)
+		defaultLogLevelSet.Store(false)
+	}
+
+	t.Run("non-verbose test defaults to warn", func(t *testing.T) {
+		resetState(t)
+		isTesting = func() bool { return true }
+		isFlagParsed = func() bool { return true }
+		isVerbose = func() bool { return false }
+
+		assert.Equal(t, slog.LevelWarn, dynamicDefaultLevel{}.Level())
+		assert.False(t, defaultLogger.Enabled(context.Background(), slog.LevelInfo))
+		assert.True(t, defaultLogger.Enabled(context.Background(), slog.LevelWarn))
+	})
+
+	t.Run("verbose test defaults to info", func(t *testing.T) {
+		resetState(t)
+		isTesting = func() bool { return true }
+		isFlagParsed = func() bool { return true }
+		isVerbose = func() bool { return true }
+
+		assert.Equal(t, slog.LevelInfo, dynamicDefaultLevel{}.Level())
+		assert.True(t, defaultLogger.Enabled(context.Background(), slog.LevelInfo))
+		assert.False(t, defaultLogger.Enabled(context.Background(), slog.LevelDebug))
+	})
+
+	t.Run("non-test defaults to info", func(t *testing.T) {
+		resetState(t)
+		isTesting = func() bool { return false }
+		isFlagParsed = func() bool { return true }
+		isVerbose = func() bool {
+			t.Fatal("isVerbose should not be called outside tests")
+			return false
+		}
+
+		assert.Equal(t, slog.LevelInfo, dynamicDefaultLevel{}.Level())
+	})
+
+	t.Run("before flags parsed defaults to info without calling verbose", func(t *testing.T) {
+		resetState(t)
+		isTesting = func() bool { return true }
+		isFlagParsed = func() bool { return false }
+		isVerbose = func() bool {
+			t.Fatal("isVerbose should not be called before flags are parsed")
+			return false
+		}
+
+		assert.Equal(t, slog.LevelInfo, dynamicDefaultLevel{}.Level())
+	})
+
+	t.Run("explicit SetDefaultLogLevel overrides non-verbose test default", func(t *testing.T) {
+		resetState(t)
+		isTesting = func() bool { return true }
+		isFlagParsed = func() bool { return true }
+		isVerbose = func() bool { return false }
+
+		SetDefaultLogLevel(slog.LevelInfo)
+		assert.Equal(t, slog.LevelInfo, dynamicDefaultLevel{}.Level())
+		assert.True(t, defaultLogger.Enabled(context.Background(), slog.LevelInfo))
+	})
+
+	t.Run("matches current go test verbosity", func(t *testing.T) {
+		resetState(t)
+		expected := slog.LevelWarn
+		if testing.Verbose() {
+			expected = slog.LevelInfo
+		}
+		assert.Equal(t, expected, dynamicDefaultLevel{}.Level())
 	})
 }
 

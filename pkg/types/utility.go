@@ -101,6 +101,22 @@ type Price struct {
 	PeriodName string `json:"periodName,omitempty"`
 }
 
+// Equal reports whether p and other have identical Price fields, comparing timestamps with time.Time.Equal.
+func (p Price) Equal(other Price) bool {
+	return p.Provider == other.Provider &&
+		p.TSStart.Equal(other.TSStart) &&
+		p.TSEnd.Equal(other.TSEnd) &&
+		p.DollarsPerKWH == other.DollarsPerKWH &&
+		p.GridUseDollarsPerKWH == other.GridUseDollarsPerKWH &&
+		p.GenerationCreditDollarsPerKWH == other.GenerationCreditDollarsPerKWH &&
+		p.SeparateGenerationCredit == other.SeparateGenerationCredit &&
+		p.BatteryGenerationCreditDollarsPerKWH == other.BatteryGenerationCreditDollarsPerKWH &&
+		p.SeparateBatteryGenerationCredit == other.SeparateBatteryGenerationCredit &&
+		p.BuyAllSellAll == other.BuyAllSellAll &&
+		p.GenerationAdjustmentDollarsPerKWH == other.GenerationAdjustmentDollarsPerKWH &&
+		p.PeriodName == other.PeriodName
+}
+
 // PriceState embeds Price and adds a Confirmed flag.
 type PriceState struct {
 	Price
@@ -405,9 +421,11 @@ func (up *UtilityFeesPeriod) Apply(p Price, originalPrice Price) (Price, error) 
 
 	switch {
 	case up.SeparateBatteryGenerationCredit:
-		if up.GenerationCreditDollarsPerKWHPreMultiple != 0 && (originalPrice.BatteryGenerationCreditDollarsPerKWH != 0 || originalPrice.DollarsPerKWH != 0) {
-			if originalPrice.BatteryGenerationCreditDollarsPerKWH != 0 {
+		if up.GenerationCreditDollarsPerKWHPreMultiple != 0 && (originalPrice.SeparateBatteryGenerationCredit || originalPrice.SeparateGenerationCredit || originalPrice.DollarsPerKWH != 0) {
+			if originalPrice.SeparateBatteryGenerationCredit {
 				p.BatteryGenerationCreditDollarsPerKWH = originalPrice.BatteryGenerationCreditDollarsPerKWH * up.GenerationCreditDollarsPerKWHPreMultiple
+			} else if originalPrice.SeparateGenerationCredit {
+				p.BatteryGenerationCreditDollarsPerKWH = originalPrice.GenerationCreditDollarsPerKWH * up.GenerationCreditDollarsPerKWHPreMultiple
 			} else {
 				p.BatteryGenerationCreditDollarsPerKWH = originalPrice.DollarsPerKWH * up.GenerationCreditDollarsPerKWHPreMultiple
 			}
@@ -416,8 +434,8 @@ func (up *UtilityFeesPeriod) Apply(p Price, originalPrice Price) (Price, error) 
 		}
 		p.SeparateBatteryGenerationCredit = true
 	case up.SeparateGenerationCredit:
-		if up.GenerationCreditDollarsPerKWHPreMultiple != 0 && (originalPrice.GenerationCreditDollarsPerKWH != 0 || originalPrice.DollarsPerKWH != 0) {
-			if originalPrice.GenerationCreditDollarsPerKWH != 0 {
+		if up.GenerationCreditDollarsPerKWHPreMultiple != 0 && (originalPrice.SeparateGenerationCredit || originalPrice.DollarsPerKWH != 0) {
+			if originalPrice.SeparateGenerationCredit {
 				p.GenerationCreditDollarsPerKWH = originalPrice.GenerationCreditDollarsPerKWH * up.GenerationCreditDollarsPerKWHPreMultiple
 			} else {
 				p.GenerationCreditDollarsPerKWH = originalPrice.DollarsPerKWH * up.GenerationCreditDollarsPerKWHPreMultiple

@@ -223,7 +223,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     const [permission, setPermission] = useState<NotificationPermission>(() => {
         return typeof Notification !== 'undefined' ? Notification.permission : 'default';
     });
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(Boolean(open && siteID));
     const [saving, setSaving] = useState(false);
     const [subscribing, setSubscribing] = useState(false);
     const [removingEndpoint, setRemovingEndpoint] = useState<string | null>(null);
@@ -282,71 +282,81 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         }
     }, []);
 
-    const loadSettings = useCallback(async () => {
-        if (!siteID) {
-            setLoading(false);
-            return;
-        }
-        try {
-            setLoading(true);
-            const subRes = await fetchNotificationSubscriptions();
-            const serverSubs = subRes.subscriptions || [];
-            setSubscriptions(serverSubs);
-            setVapidEnabled(subRes.notificationsEnabled ?? true);
-
-            const uid = currentUserID || '';
-            const server = (settings?.notifications && uid && settings.notifications[uid])
-                ? settings.notifications[uid]
-                : ((settings?.notifications && Object.values(settings.notifications).length > 0)
-                    ? Object.values(settings.notifications)[0]
-                    : (settings as any)?.settings);
-            const hasLegacyCustomAlerts = Boolean(server && (
-                server.gridOutageAlert !== undefined ||
-                server.priceSpikeAlert !== undefined ||
-                server.solarUnderproductionAlert !== undefined ||
-                server.highHomeLoadAlert !== undefined ||
-                server.vppDispatchAlert !== undefined
-            ));
-            const allAlertSensitivity: AlertSensitivity | '' = server?.allAlertSensitivity !== undefined
-                ? (server.allAlertSensitivity || '')
-                : (hasLegacyCustomAlerts ? '' : (defaultSettingsValues.allAlertSensitivity ?? 'medium'));
-            const initial: UserNotificationSettings = server ? {
-                allAlertSensitivity,
-                morningSummaryEnabled: server.morningSummaryEnabled ?? defaultSettingsValues.morningSummaryEnabled,
-                morningSummaryHour: (server.morningSummaryHour !== undefined && server.morningSummaryHour !== null && (server.morningSummaryHour !== 0 || server.morningSummaryEnabled))
-                    ? server.morningSummaryHour
-                    : defaultSettingsValues.morningSummaryHour,
-                morningSummaryFlavor: server.morningSummaryFlavor || defaultSettingsValues.morningSummaryFlavor,
-                eveningSummaryEnabled: server.eveningSummaryEnabled ?? defaultSettingsValues.eveningSummaryEnabled,
-                eveningSummaryHour: (server.eveningSummaryHour !== undefined && server.eveningSummaryHour !== null && (server.eveningSummaryHour !== 0 || server.eveningSummaryEnabled))
-                    ? server.eveningSummaryHour
-                    : defaultSettingsValues.eveningSummaryHour,
-                eveningSummaryFlavor: server.eveningSummaryFlavor || defaultSettingsValues.eveningSummaryFlavor,
-                gridOutageAlert: server.gridOutageAlert ?? defaultSettingsValues.gridOutageAlert,
-                priceSpikeAlert: normalizePerAlertSensitivity(server.priceSpikeAlert),
-                solarUnderproductionAlert: normalizePerAlertSensitivity(server.solarUnderproductionAlert),
-                highHomeLoadAlert: normalizePerAlertSensitivity(server.highHomeLoadAlert),
-                vppDispatchAlert: server.vppDispatchAlert ?? defaultSettingsValues.vppDispatchAlert,
-                quietPeriods: server.quietPeriods || [],
-            } : defaultSettingsValues;
-            setSavedSettings(initial);
-            setDraftSettings(initial);
-
-            await checkLocalSubscription(serverSubs);
-        } catch (err: any) {
-            console.error('Failed to load notification settings', err);
-        } finally {
-            setLoading(false);
-        }
-    }, [siteID, settings, currentUserID, checkLocalSubscription]);
-
-    useEffect(() => {
+    const [prevOpen, setPrevOpen] = useState(open);
+    if (open !== prevOpen) {
+        setPrevOpen(open);
         if (open) {
             setEditMorning(false);
             setEditEvening(false);
-            loadSettings();
+            setLoading(Boolean(siteID));
         }
-    }, [open, loadSettings]);
+    }
+
+    useEffect(() => {
+        if (!open || !siteID) {
+            return;
+        }
+        let active = true;
+        const load = async () => {
+            try {
+                const subRes = await fetchNotificationSubscriptions();
+                if (!active) return;
+                const serverSubs = subRes.subscriptions || [];
+                setSubscriptions(serverSubs);
+                setVapidEnabled(subRes.notificationsEnabled ?? true);
+
+                const uid = currentUserID || '';
+                const server = uid
+                    ? settings?.notifications?.[uid]
+                    : ((settings?.notifications && Object.values(settings.notifications).length > 0)
+                        ? Object.values(settings.notifications)[0]
+                        : (settings as (Settings & { settings?: UserNotificationSettings }) | null)?.settings);
+                const hasLegacyCustomAlerts = Boolean(server && (
+                    server.gridOutageAlert !== undefined ||
+                    server.priceSpikeAlert !== undefined ||
+                    server.solarUnderproductionAlert !== undefined ||
+                    server.highHomeLoadAlert !== undefined ||
+                    server.vppDispatchAlert !== undefined
+                ));
+                const allAlertSensitivity: AlertSensitivity | '' = server?.allAlertSensitivity !== undefined
+                    ? (server.allAlertSensitivity || '')
+                    : (hasLegacyCustomAlerts ? '' : (defaultSettingsValues.allAlertSensitivity ?? 'medium'));
+                const initial: UserNotificationSettings = server ? {
+                    allAlertSensitivity,
+                    morningSummaryEnabled: server.morningSummaryEnabled ?? defaultSettingsValues.morningSummaryEnabled,
+                    morningSummaryHour: (server.morningSummaryHour !== undefined && server.morningSummaryHour !== null && (server.morningSummaryHour !== 0 || server.morningSummaryEnabled))
+                        ? server.morningSummaryHour
+                        : defaultSettingsValues.morningSummaryHour,
+                    morningSummaryFlavor: server.morningSummaryFlavor || defaultSettingsValues.morningSummaryFlavor,
+                    eveningSummaryEnabled: server.eveningSummaryEnabled ?? defaultSettingsValues.eveningSummaryEnabled,
+                    eveningSummaryHour: (server.eveningSummaryHour !== undefined && server.eveningSummaryHour !== null && (server.eveningSummaryHour !== 0 || server.eveningSummaryEnabled))
+                        ? server.eveningSummaryHour
+                        : defaultSettingsValues.eveningSummaryHour,
+                    eveningSummaryFlavor: server.eveningSummaryFlavor || defaultSettingsValues.eveningSummaryFlavor,
+                    gridOutageAlert: server.gridOutageAlert ?? defaultSettingsValues.gridOutageAlert,
+                    priceSpikeAlert: normalizePerAlertSensitivity(server.priceSpikeAlert),
+                    solarUnderproductionAlert: normalizePerAlertSensitivity(server.solarUnderproductionAlert),
+                    highHomeLoadAlert: normalizePerAlertSensitivity(server.highHomeLoadAlert),
+                    vppDispatchAlert: server.vppDispatchAlert ?? defaultSettingsValues.vppDispatchAlert,
+                    quietPeriods: server.quietPeriods || [],
+                } : defaultSettingsValues;
+                setSavedSettings(initial);
+                setDraftSettings(initial);
+
+                await checkLocalSubscription(serverSubs);
+            } catch (err: unknown) {
+                console.error('Failed to load notification settings', err);
+            } finally {
+                if (active) {
+                    setLoading(false);
+                }
+            }
+        };
+        load();
+        return () => {
+            active = false;
+        };
+    }, [open, siteID, settings, currentUserID, checkLocalSubscription]);
 
     const handleSubscribeThisDevice = async () => {
         if (!isPushSupported || !hasNotifications) {
@@ -398,8 +408,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             setLocalEndpoint(sub.endpoint);
             const updated = await fetchNotificationSubscriptions();
             setSubscriptions(updated.subscriptions || []);
-        } catch (err: any) {
-            setError(err.message || 'Failed to update push subscription');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to update push subscription');
         } finally {
             setSubscribing(false);
         }
@@ -500,8 +510,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             setEditEvening(false);
             onSaved?.();
             onClose();
-        } catch (err: any) {
-            setError(err.message || 'Failed to save notification preferences');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to save notification preferences');
         } finally {
             setSaving(false);
         }
@@ -538,8 +548,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             const updatedSubs = updated.subscriptions || [];
             setSubscriptions(updatedSubs);
             await checkLocalSubscription(updatedSubs);
-        } catch (err: any) {
-            setError(err.message || 'Failed to remove device');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to remove device');
         } finally {
             setRemovingEndpoint(null);
         }

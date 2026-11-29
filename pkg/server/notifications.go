@@ -19,7 +19,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"math/big"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -31,14 +30,17 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
+	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
 	"golang.org/x/crypto/hkdf"
+	"golang.org/x/sync/errgroup"
 )
 
 var ffNotifications = feats.Bool("notifications", false)
@@ -188,13 +190,9 @@ func parseVAPIDPrivateKey(privateKeyStr string) (*ecdsa.PrivateKey, string, erro
 	pubBytes := ecdhKey.PublicKey().Bytes()
 	publicKeyStr := base64.RawURLEncoding.EncodeToString(pubBytes)
 
-	priv := &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: elliptic.P256(),
-			X:     new(big.Int).SetBytes(pubBytes[1:33]),
-			Y:     new(big.Int).SetBytes(pubBytes[33:65]),
-		},
-		D: new(big.Int).SetBytes(privBytes),
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), privBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to parse ecdsa private key: %w", err)
 	}
 
 	return priv, publicKeyStr, nil
@@ -593,9 +591,12 @@ func encryptWebPushPayload(plaintext []byte, peerPublicKeyBase64, peerAuthBase64
 	const recordSize uint32 = 4096
 	var buf bytes.Buffer
 	buf.Write(salt)
+	if len(localPubBytes) > math.MaxUint8 {
+		return nil, "", fmt.Errorf("invalid local public key length: %d", len(localPubBytes))
+	}
 	// binary.Write to an in-memory bytes.Buffer never returns an error, so ignoring error is safe.
 	_ = binary.Write(&buf, binary.BigEndian, recordSize)
-	buf.WriteByte(byte(len(localPubBytes)))
+	buf.WriteByte(byte(len(localPubBytes))) //nolint:gosec // length bounds checked above against math.MaxUint8
 	buf.Write(localPubBytes)
 	buf.Write(ciphertext)
 
@@ -671,9 +672,14 @@ func webPushTopic(tag string) string {
 }
 
 const (
-	webPushTimeout        = 10 * time.Second
-	maxPushEndpointLength = 2048
-	maxDNSNameLength      = 253
+	webPushTimeout                 = 10 * time.Second
+	defaultUserPushDispatchTimeout = 15 * time.Second
+	maxConcurrentUserPushes        = 5
+	maxPushEndpointLength          = 2048
+	maxPushUserAgentBytes          = 512
+	maxPushP256DHLength            = 128
+	maxPushAuthLength              = 64
+	maxDNSNameLength               = 253
 )
 
 var (
@@ -842,7 +848,7 @@ func (s *Server) sendWebPush(
 	if err != nil {
 		return 0, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	return res.StatusCode, nil
 }
 
@@ -1168,69 +1174,110 @@ func (s *Server) dispatchPushToUser(
 		return
 	}
 
+	subs := user.Subscriptions
+	if len(subs) > storage.MaxUserPushSubscriptions {
+		subs = subs[:storage.MaxUserPushSubscriptions]
+	}
+
+	dispatchTimeout := s.pushDispatchTimeout
+	if dispatchTimeout <= 0 {
+		dispatchTimeout = defaultUserPushDispatchTimeout
+	}
+	dispatchCtx, cancel := context.WithTimeout(ctx, dispatchTimeout)
+	defer cancel()
+
 	nowUTC := s.now().UTC()
-	for _, sub := range user.Subscriptions {
-		logID := generateNotificationLogID(siteID, user.ID, sub.Endpoint, nowUTC)
-		payload := pushPayload{
-			Title: title,
-			Body:  body,
-			Tag:   notificationTag(notifType, siteID),
-			Icon:  pushPayloadIcon(sub),
-			Badge: "/badge_96.png",
-			Data: map[string]any{
-				"url":      urlPath,
-				"id":       logID,
-				"logID":    logID,
-				"metadata": metadata,
-			},
+	results := make([]*types.NotificationLog, len(subs))
+	g, gCtx := errgroup.WithContext(dispatchCtx)
+	g.SetLimit(maxConcurrentUserPushes)
+
+	for i, sub := range subs {
+		if gCtx.Err() != nil {
+			break
 		}
+		g.Go(func() error {
+			if gCtx.Err() != nil {
+				return nil
+			}
 
-		statusCode, err := s.sendWebPush(ctx, sub, payload, 14400, "normal")
-		success := err == nil && (statusCode >= 200 && statusCode < 300)
+			logID := generateNotificationLogID(siteID, user.ID, sub.Endpoint, nowUTC)
+			payload := pushPayload{
+				Title: title,
+				Body:  body,
+				Tag:   notificationTag(notifType, siteID),
+				Icon:  pushPayloadIcon(sub),
+				Badge: "/badge_96.png",
+				Data: map[string]any{
+					"url":      urlPath,
+					"id":       logID,
+					"logID":    logID,
+					"metadata": metadata,
+				},
+			}
 
-		var errStr string
-		if err != nil {
-			errStr = err.Error()
-		}
+			statusCode, err := s.sendWebPush(gCtx, sub, payload, 14400, "normal")
+			success := err == nil && (statusCode >= 200 && statusCode < 300)
 
-		// Prune dead subscriptions on 404 or 410
-		if statusCode == http.StatusNotFound || statusCode == http.StatusGone {
-			log.Ctx(ctx).InfoContext(ctx, "pruning dead push subscription",
+			// Prune dead subscriptions on 404 or 410
+			if statusCode == http.StatusNotFound || statusCode == http.StatusGone {
+				log.Ctx(ctx).InfoContext(ctx, "pruning dead push subscription",
+					slog.String("userID", user.ID),
+					slog.String("endpoint", sub.Endpoint),
+					slog.Int("statusCode", statusCode),
+				)
+				if rmErr := s.storage.RemoveUserPushSubscription(ctx, user.ID, sub.Endpoint); rmErr != nil {
+					log.Ctx(ctx).WarnContext(ctx, "failed to remove dead push subscription", slog.Any("error", rmErr))
+				}
+			}
+
+			if !success {
+				log.Ctx(ctx).WarnContext(ctx, "failed to send push notification",
+					slog.String("userID", user.ID),
+					slog.String("logID", logID),
+					slog.String("type", notifType),
+					slog.String("flavor", flavor),
+					slog.String("title", title),
+					slog.Int("statusCode", statusCode),
+					slog.Any("error", err),
+				)
+				return nil
+			}
+
+			log.Ctx(ctx).InfoContext(ctx, "sent push notification",
 				slog.String("userID", user.ID),
-				slog.String("endpoint", sub.Endpoint),
+				slog.String("logID", logID),
+				slog.String("type", notifType),
+				slog.String("flavor", flavor),
+				slog.String("title", title),
 				slog.Int("statusCode", statusCode),
 			)
-			if rmErr := s.storage.RemoveUserPushSubscription(ctx, user.ID, sub.Endpoint); rmErr != nil {
-				log.Ctx(ctx).WarnContext(ctx, "failed to remove dead push subscription", slog.Any("error", rmErr))
+
+			results[i] = &types.NotificationLog{
+				ID:         logID,
+				TSCreated:  nowUTC,
+				UserID:     user.ID,
+				Type:       notifType,
+				Flavor:     flavor,
+				Title:      title,
+				Body:       body,
+				Success:    true,
+				StatusCode: statusCode,
+				Metadata:   metadata,
 			}
+			return nil
+		})
+	}
+	_ = g.Wait()
+
+	var logEntries []types.NotificationLog
+	for _, entry := range results {
+		if entry != nil {
+			logEntries = append(logEntries, *entry)
 		}
-
-		log.Ctx(ctx).InfoContext(ctx, "sent push notification",
-			slog.String("userID", user.ID),
-			slog.String("logID", logID),
-			slog.String("type", notifType),
-			slog.String("flavor", flavor),
-			slog.String("title", title),
-			slog.Int("statusCode", statusCode),
-		)
-
-		// Append log to monthly document
-		logEntry := types.NotificationLog{
-			ID:         logID,
-			TSCreated:  nowUTC,
-			UserID:     user.ID,
-			Type:       notifType,
-			Flavor:     flavor,
-			Title:      title,
-			Body:       body,
-			Success:    success,
-			StatusCode: statusCode,
-			Error:      errStr,
-			Metadata:   metadata,
-		}
-
-		if appendErr := s.storage.AppendNotificationLog(ctx, siteID, logEntry); appendErr != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to append notification log",
+	}
+	if len(logEntries) > 0 {
+		if appendErr := s.storage.AppendNotificationLogs(ctx, siteID, logEntries); appendErr != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to append notification logs",
 				slog.String("userID", user.ID),
 				slog.String("type", notifType),
 				slog.Any("error", appendErr),
@@ -1274,7 +1321,7 @@ func (s *Server) logMutedNotification(
 		slog.String("title", title),
 	)
 
-	if appendErr := s.storage.AppendNotificationLog(ctx, siteID, logEntry); appendErr != nil {
+	if appendErr := s.storage.AppendNotificationLogs(ctx, siteID, []types.NotificationLog{logEntry}); appendErr != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to append muted notification log",
 			slog.String("userID", userID),
 			slog.String("type", notifType),
@@ -1504,8 +1551,8 @@ func (h notificationPlanHelper) overnightPlanOutcome(
 
 	// 4. Lasts through sunrise
 	outcome.lastsUntilSunrise = true
-	var minOvernightSOC float64 = currentSOC
-	var sunriseSOC float64 = currentSOC
+	minOvernightSOC := currentSOC
+	sunriseSOC := currentSOC
 	if len(overnightPeriods) > 0 {
 		sunriseSOC = overnightPeriods[len(overnightPeriods)-1].EndSOC
 		for _, p := range overnightPeriods {
@@ -1581,11 +1628,14 @@ func (h notificationPlanHelper) priceSpikeGuidance(
 	}
 
 	// 1. Solar coverage check
+	// Check p.GridImportKWH > 0.05 directly because PlanPeriod.SolarKWH reports unbiased expected
+	// solar while GridImportKWH reflects planner-cushioned SOC simulation; any grid import during
+	// the spike means the plan does not expect solar + battery to cover the spike cleanly.
 	var totalSolar float64
 	solarCoversAll := true
 	for _, p := range spikePeriods {
 		totalSolar += p.SolarKWH
-		if p.SolarKWH < p.LoadKWH && p.GridImportKWH > 0.05 {
+		if p.GridImportKWH > 0.05 {
 			solarCoversAll = false
 		}
 	}
@@ -1634,8 +1684,8 @@ func (h notificationPlanHelper) priceSpikeGuidance(
 	}
 
 	outcome.lastsEntireSpike = true
-	var minSpikeSOC float64 = currentSOC
-	var finalSOC float64 = currentSOC
+	minSpikeSOC := currentSOC
+	finalSOC := currentSOC
 	if len(spikePeriods) > 0 {
 		finalSOC = spikePeriods[len(spikePeriods)-1].EndSOC
 		for _, p := range spikePeriods {
@@ -1715,10 +1765,7 @@ func (s *Server) handleNotifications(
 	}
 	notifications := data.settings.Notifications
 
-	siteLoc := data.status.Timestamp.Location()
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, data.status.Timestamp)
 	nowLocal := s.now().In(siteLoc)
 
 	wg := new(sync.WaitGroup)
@@ -2215,6 +2262,26 @@ func (s *Server) handleGridOutageNotifications(
 	}
 }
 
+func resolveNotificationLocation(data *dataForNotifications, nowLocal time.Time) *time.Location {
+	if data.status.TimeLocation != "" && data.status.TimeLocation != "UTC" {
+		if loc, err := common.LoadLocation(data.status.TimeLocation); err == nil {
+			return loc
+		}
+	}
+	if data.settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(data.settings.ESSTimeZone); err == nil {
+			return loc
+		}
+	}
+	if data.status.TimeLocation == "UTC" {
+		return time.UTC
+	}
+	if !nowLocal.IsZero() && nowLocal.Location() != nil {
+		return nowLocal.Location()
+	}
+	return time.UTC
+}
+
 // handlePriceSpikeNotifications evaluates incoming current and forecasted electricity prices against
 // historical baselines to send price spike push notifications to subscribed users.
 //
@@ -2268,30 +2335,7 @@ func (s *Server) handlePriceSpikeNotifications(
 	}
 
 	// Determine site location / timezone for day-of-week and hour-of-day evaluations
-	var siteLoc *time.Location
-	if data.status.TimeLocation != "" {
-		if loc, err := time.LoadLocation(data.status.TimeLocation); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		if !data.currentPrice.TSStart.IsZero() {
-			siteLoc = data.currentPrice.TSStart.Location()
-		} else if len(data.futurePrices) > 0 && !data.futurePrices[0].TSStart.IsZero() {
-			siteLoc = data.futurePrices[0].TSStart.Location()
-		} else if !nowLocal.IsZero() {
-			siteLoc = nowLocal.Location()
-		}
-	}
-	if (siteLoc == nil || siteLoc == time.UTC || siteLoc.String() == "" || siteLoc.String() == "UTC") &&
-		data.settings.Location != nil && data.settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(data.settings.Location.TimeZone); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, nowLocal)
 	if nowLocal.IsZero() {
 		nowLocal = s.now().In(siteLoc)
 	} else {
@@ -3200,22 +3244,7 @@ func (s *Server) handleHighHomeLoadNotifications(
 		return
 	}
 
-	siteLoc := data.status.Timestamp.Location()
-	if data.status.TimeLocation != "" {
-		if siteLoc == nil || siteLoc.String() != data.status.TimeLocation {
-			if loc, err := time.LoadLocation(data.status.TimeLocation); err == nil {
-				siteLoc = loc
-			}
-		}
-	} else if (siteLoc == nil || siteLoc == time.UTC || siteLoc.String() == "" || siteLoc.String() == "UTC") &&
-		data.settings.Location != nil && data.settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(data.settings.Location.TimeZone); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, nowLocal)
 	if nowLocal.IsZero() {
 		nowLocal = s.now().In(siteLoc)
 	} else {
@@ -3499,6 +3528,69 @@ func (s *Server) handleGetVAPIDPublicKey(w http.ResponseWriter, r *http.Request)
 	}
 }
 
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := maxBytes
+	for cut > 0 && cut > maxBytes-utf8.UTFMax && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	if cut > 0 && !utf8.ValidString(s[cut:maxBytes]) {
+		if r, _ := utf8.DecodeRuneInString(s[cut:]); r != utf8.RuneError {
+			return s[:cut]
+		}
+	}
+	return s[:maxBytes]
+}
+
+func validatePushSubscriptionKey(val string, maxLen int, name string) error {
+	if val == "" {
+		return fmt.Errorf("subscription %s key is required", name)
+	}
+	if len(val) > maxLen {
+		return fmt.Errorf("subscription %s key must be %d characters or fewer", name, maxLen)
+	}
+	trimmed := strings.TrimRight(val, "=")
+	if trimmed == "" || len(val)-len(trimmed) > 2 {
+		return fmt.Errorf("invalid subscription %s key", name)
+	}
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		isBase64URL := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+		if !isBase64URL {
+			return fmt.Errorf("invalid subscription %s key", name)
+		}
+	}
+	return nil
+}
+
+func normalizeAndValidatePushSubscription(sub *types.PushSubscription, nowUTC time.Time) error {
+	if sub.Endpoint == "" || sub.Keys.P256DH == "" || sub.Keys.Auth == "" {
+		return errors.New("subscription endpoint and keys are required")
+	}
+	if _, err := validatePushSubscriptionEndpoint(sub.Endpoint); err != nil {
+		return fmt.Errorf("invalid subscription endpoint: %w", err)
+	}
+	if err := validatePushSubscriptionKey(sub.Keys.P256DH, maxPushP256DHLength, "p256dh"); err != nil {
+		return err
+	}
+	if err := validatePushSubscriptionKey(sub.Keys.Auth, maxPushAuthLength, "auth"); err != nil {
+		return err
+	}
+	switch sub.AppType {
+	case "", types.PushSubscriptionAppTypeBrowser, types.PushSubscriptionAppTypeStandalone, types.PushSubscriptionAppTypeWebAPK:
+	default:
+		return errors.New("invalid subscription appType")
+	}
+
+	sub.UserAgent = truncateUTF8Bytes(sub.UserAgent, maxPushUserAgentBytes)
+	h := sha256.Sum256([]byte(sub.Endpoint))
+	sub.ID = hex.EncodeToString(h[:])
+	sub.TSCreated = nowUTC
+	return nil
+}
+
 // subscribeRequest payload for registering a push subscription.
 type subscribeRequest struct {
 	Subscription types.PushSubscription `json:"subscription"`
@@ -3525,21 +3617,10 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Subscription.Endpoint == "" || req.Subscription.Keys.P256DH == "" || req.Subscription.Keys.Auth == "" {
-		writeJSONError(w, "subscription endpoint and keys are required", http.StatusBadRequest)
+	if err := normalizeAndValidatePushSubscription(&req.Subscription, s.now().UTC()); err != nil {
+		writeJSONError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if _, err := validatePushSubscriptionEndpoint(req.Subscription.Endpoint); err != nil {
-		writeJSONError(w, fmt.Sprintf("invalid subscription endpoint: %v", err), http.StatusBadRequest)
-		return
-	}
-
-	// Generate SHA256 ID from endpoint if empty
-	if req.Subscription.ID == "" {
-		h := sha256.Sum256([]byte(req.Subscription.Endpoint))
-		req.Subscription.ID = hex.EncodeToString(h[:])
-	}
-	req.Subscription.TSCreated = s.now().UTC()
 
 	isNewDevice := true
 	for _, existing := range user.Subscriptions {
@@ -3550,7 +3631,18 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	if isNewDevice && len(user.Subscriptions) >= storage.MaxUserPushSubscriptions {
+		log.Ctx(ctx).WarnContext(ctx, "push subscription rejected: maximum number of subscriptions reached", slog.String("userID", userID))
+		writeJSONError(w, "maximum number of push subscriptions reached", http.StatusBadRequest)
+		return
+	}
+
 	if err := s.storage.AddUserPushSubscription(ctx, userID, req.Subscription); err != nil {
+		if errors.Is(err, storage.ErrMaxPushSubscriptionsExceeded) {
+			log.Ctx(ctx).WarnContext(ctx, "push subscription rejected: maximum number of subscriptions reached", slog.String("userID", userID))
+			writeJSONError(w, "maximum number of push subscriptions reached", http.StatusBadRequest)
+			return
+		}
 		log.Ctx(ctx).ErrorContext(ctx, "failed to save push subscription", slog.Any("error", err))
 		writeJSONError(w, "failed to save subscription", http.StatusInternalServerError)
 		return
@@ -3666,20 +3758,14 @@ func (s *Server) handleReplaceSubscription(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	if req.Subscription != nil && req.Subscription.Endpoint != "" {
-		if _, err := validatePushSubscriptionEndpoint(req.Subscription.Endpoint); err != nil {
-			writeJSONError(w, fmt.Sprintf("invalid subscription endpoint: %v", err), http.StatusBadRequest)
+	if req.Subscription != nil && req.Subscription.Endpoint == "" {
+		req.Subscription = nil
+	}
+	if req.Subscription != nil {
+		if err := normalizeAndValidatePushSubscription(req.Subscription, s.now().UTC()); err != nil {
+			writeJSONError(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.Subscription.Keys.P256DH == "" || req.Subscription.Keys.Auth == "" {
-			writeJSONError(w, "subscription keys are required for replacement", http.StatusBadRequest)
-			return
-		}
-		if req.Subscription.ID == "" {
-			h := sha256.Sum256([]byte(req.Subscription.Endpoint))
-			req.Subscription.ID = hex.EncodeToString(h[:])
-		}
-		req.Subscription.TSCreated = s.now().UTC()
 	}
 
 	ctx := r.Context()
@@ -3718,9 +3804,15 @@ func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http
 		return
 	}
 
+	ctx := r.Context()
 	siteID := s.getSiteID(r)
 	if siteID == "" {
 		writeJSONError(w, "siteID is required", http.StatusBadRequest)
+		return
+	}
+	if !s.hasDirectSitePermission(r) {
+		log.Ctx(ctx).WarnContext(ctx, "update notification settings rejected: user lacks direct site permission", slog.String("userID", userID), slog.String("siteID", siteID))
+		writeJSONError(w, "site access denied", http.StatusForbidden)
 		return
 	}
 
@@ -3783,7 +3875,6 @@ func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http
 		}
 	}
 
-	ctx := r.Context()
 	if err := s.storage.UpdateSiteNotificationSettings(ctx, siteID, userID, req.Settings); err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to update notification settings", slog.Any("error", err))
 		writeJSONError(w, "failed to update notification settings", http.StatusInternalServerError)

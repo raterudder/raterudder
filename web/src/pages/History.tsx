@@ -119,7 +119,7 @@ const HistoryChart = React.memo(function HistoryChart({
     );
 
     const formatTooltipLabel = useCallback(
-        (label: any) => formatHour(String(label), firstTs, timeZone),
+        (label: unknown) => formatHour(String(label), firstTs, timeZone),
         [firstTs, timeZone]
     );
 
@@ -215,7 +215,7 @@ const History: React.FC<{ siteID?: string; settings?: SettingsType | null }> = (
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
 
     const effectiveSettings = settingsProp ?? settings;
-    const siteTimeZone = data[0]?.timeLocation || effectiveSettings?.location?.timeZone;
+    const siteTimeZone = effectiveSettings?.essTimeZone || data[0]?.timeLocation;
 
     const todayDate = useMemo(() => getSiteTodayDate(siteTimeZone), [siteTimeZone]);
 

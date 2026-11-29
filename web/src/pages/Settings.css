@@ -295,16 +295,22 @@
 }
 
 .weather-attribution {
-  font-size: 0.9em;
+  grid-column: 1 / -1;
+  font-size: 0.85em;
   color: var(--on-surface-variant);
-  opacity: 0.8;
+  opacity: 0.85;
   margin-top: 8px;
-  margin-bottom: 16px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ghost-border);
 }
 
 .weather-attribution a {
   color: inherit;
   text-decoration: underline;
+}
+
+.weather-attribution a:hover {
+  color: var(--primary);
 }
 
 .sub-section {

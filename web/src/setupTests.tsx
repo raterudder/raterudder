@@ -27,7 +27,7 @@ vi.mock('recharts', async () => {
         AreaChart: ({ children }: { children: React.ReactNode }) => (
             <div data-testid="area-chart">
                 {React.Children.toArray(children).filter(
-                    (child: any) => child && child.type !== 'defs'
+                    (child) => !(React.isValidElement(child) && child.type === 'defs')
                 )}
             </div>
         ),
@@ -44,12 +44,12 @@ vi.mock('recharts', async () => {
         CartesianGrid: () => <div data-testid="cartesian-grid" />,
         Tooltip: () => <div data-testid="tooltip" />,
         Legend: () => <div data-testid="legend" />,
-        ReferenceArea: ({ label }: any) => (
+        ReferenceArea: ({ label }: { label?: string | number | { value?: React.ReactNode } }) => (
             <div data-testid="reference-area">
                 {label && typeof label === 'object' ? label.value : label}
             </div>
         ),
-        ReferenceLine: ({ label }: any) => (
+        ReferenceLine: ({ label }: { label?: string | number | { value?: React.ReactNode } }) => (
             <div data-testid="reference-line">
                 {label && typeof label === 'object' ? label.value : label}
             </div>

@@ -10,14 +10,11 @@ interface OAuthAuthorizePageProps {
 }
 
 const OAuthAuthorizePage: React.FC<OAuthAuthorizePageProps> = ({ sites, selectedSiteID }) => {
-    const [siteID, setSiteID] = useState<string>(() => {
-        if (selectedSiteID && selectedSiteID !== 'ALL') {
-            return selectedSiteID;
-        }
-        return sites[0]?.id || '';
-    });
+    const [selectedOverrideSiteID, setSelectedOverrideSiteID] = useState<string>('');
+    const siteID = selectedOverrideSiteID || (selectedSiteID && selectedSiteID !== 'ALL' ? selectedSiteID : sites[0]?.id || '');
+    const setSiteID = setSelectedOverrideSiteID;
     const [clientInfo, setClientInfo] = useState<OAuthClientInfo | null>(null);
-    const [loading, setLoading] = useState<boolean>(true);
+    const [fetchedKey, setFetchedKey] = useState<string | null>(null);
     const [approving, setApproving] = useState<boolean>(false);
     const [cancelled, setCancelled] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
@@ -30,17 +27,11 @@ const OAuthAuthorizePage: React.FC<OAuthAuthorizePageProps> = ({ sites, selected
     const codeChallengeMethod = searchParams.get('code_challenge_method') || 'S256';
     const state = searchParams.get('state') || '';
     const resource = searchParams.get('resource') || '';
-
-    useEffect(() => {
-        if (!siteID && sites.length > 0) {
-            setSiteID(selectedSiteID && selectedSiteID !== 'ALL' ? selectedSiteID : sites[0].id);
-        }
-    }, [sites, selectedSiteID, siteID]);
+    const requestKey = `${clientID}|${redirectURI}|${responseType}|${codeChallenge}|${codeChallengeMethod}|${resource}`;
+    const loading = fetchedKey !== requestKey;
 
     useEffect(() => {
         let active = true;
-        setLoading(true);
-        setError(null);
 
         fetchOAuthClientInfo({
             clientID,
@@ -53,6 +44,7 @@ const OAuthAuthorizePage: React.FC<OAuthAuthorizePageProps> = ({ sites, selected
             .then((info) => {
                 if (active) {
                     setClientInfo(info);
+                    setError(null);
                 }
             })
             .catch((err) => {
@@ -62,14 +54,14 @@ const OAuthAuthorizePage: React.FC<OAuthAuthorizePageProps> = ({ sites, selected
             })
             .finally(() => {
                 if (active) {
-                    setLoading(false);
+                    setFetchedKey(requestKey);
                 }
             });
 
         return () => {
             active = false;
         };
-    }, [clientID, redirectURI, responseType, codeChallenge, codeChallengeMethod, resource]);
+    }, [clientID, redirectURI, responseType, codeChallenge, codeChallengeMethod, resource, requestKey]);
 
     const handleApprove = async (e: React.FormEvent) => {
         e.preventDefault();

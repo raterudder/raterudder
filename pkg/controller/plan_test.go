@@ -1029,6 +1029,301 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		assert.True(t, tlForward[0].stepZeroEVActive,
 			"live EV baseline must evaluate against empty completedHistory (1.0 kW default), not future 4.2 kWh hours")
 	})
+
+	t.Run("planner solar uncertainty cushion keeps expectedSolarKWH unbiased", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 8, 15, 6, 0, 0, 0, loc)
+		h12 := time.Date(2026, 8, 15, 12, 0, 0, 0, loc)
+
+		// 3 prior days of midday solar (hours 11 and 12 identical per day so Conservative's 20-min
+		// morning SolarCapacityBufferMinutes ramp shift does not confound expectedSolarKWH at hour 12;
+		// varied across days so calculateSolarClippingCap does not detect an artificial clipping plateau).
+		var history []types.EnergyStats
+		var weather []types.Weather
+		priorSolars := []float64{5.5, 6.0, 6.5}
+		for d := 3; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			dayMidnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+			dayH11 := dayMidnight.Add(11 * time.Hour)
+			dayH12 := dayMidnight.Add(12 * time.Hour)
+			sKWH := priorSolars[3-d]
+			history = append(history,
+				types.EnergyStats{TSHourStart: dayH11, TimeLocation: "America/Chicago", SolarKWH: sKWH, HomeKWH: 1.0, GridExportKWH: sKWH - 1.0},
+				types.EnergyStats{TSHourStart: dayH12, TimeLocation: "America/Chicago", SolarKWH: sKWH, HomeKWH: 1.0, GridExportKWH: sKWH - 1.0},
+			)
+			weather = append(weather, types.Weather{
+				TSDayStart:   dayMidnight,
+				TimeLocation: "America/Chicago",
+				Latitude:     41.88,
+				Longitude:    -87.63,
+				ForecastHours: []types.HourlyWeather{
+					{TSHourStart: dayH11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayH12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+				},
+			})
+		}
+		// Target day hours 11 and 12 have high DHI (300 W/m²) and wide model GHI spread (250 W/m²)
+		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		h11 := todayMidnight.Add(11 * time.Hour)
+		weather = append(weather, types.Weather{
+			TSDayStart:   todayMidnight,
+			TimeLocation: "America/Chicago",
+			Latitude:     41.88,
+			Longitude:    -87.63,
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: h11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+				{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+			},
+			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
+				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
+				"ecmwf_ifs025":   {{GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}},
+			},
+		})
+
+		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
+		var futurePrices []types.Price
+		for k := 0; k < 12; k++ {
+			ts := now.Add(time.Duration(k) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
+		}
+		status := types.SystemStatus{
+			Timestamp:             now,
+			BatterySOC:            50,
+			BatteryCapacityKWH:    13.5,
+			MaxBatteryChargeKW:    5,
+			MaxBatteryDischargeKW: 5,
+		}
+
+		c := NewController()
+		aggSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "aggressive", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		consSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "conservative", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+
+		tlAgg, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, aggSettings, status, nil)
+		require.NoError(t, err)
+		tlCons, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, consSettings, status, nil)
+		require.NoError(t, err)
+
+		var ivAgg, ivCons *planInterval
+		for i := range tlAgg {
+			if tlAgg[i].startTime.Equal(h12) {
+				ivAgg = &tlAgg[i]
+			}
+		}
+		for i := range tlCons {
+			if tlCons[i].startTime.Equal(h12) {
+				ivCons = &tlCons[i]
+			}
+		}
+		require.NotNil(t, ivAgg)
+		require.NotNil(t, ivCons)
+
+		assert.Greater(t, ivAgg.expectedSolarKWH, 1.5)
+		assert.InDelta(t, ivAgg.expectedSolarKWH, ivCons.expectedSolarKWH, 1e-6, "unbiased expectedSolarKWH must be identical across optimization profiles")
+		assert.Greater(t, ivCons.solarUncertaintyKWH, 0.5, "high DHI + wide ModelGHISpread must produce significant solarUncertaintyKWH")
+		assert.InDelta(t, ivAgg.expectedSolarKWH, ivAgg.solarKWH, 1e-6, "aggressive profile (0.0 factor) applies zero planner cushion")
+		assert.InDelta(t, ivCons.expectedSolarKWH-0.75*ivCons.solarUncertaintyKWH, ivCons.solarKWH, 1e-4, "conservative profile (0.75 factor) cushions planner solarKWH by 0.75x uncertainty")
+
+		// Balanced profile (0.5 factor) applies 0.5x uncertainty cushion
+		balSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "balanced", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		tlBal, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, balSettings, status, nil)
+		require.NoError(t, err)
+		var ivBal *planInterval
+		for i := range tlBal {
+			if tlBal[i].startTime.Equal(h12) {
+				ivBal = &tlBal[i]
+			}
+		}
+		require.NotNil(t, ivBal)
+		assert.InDelta(t, ivBal.expectedSolarKWH, ivAgg.expectedSolarKWH, 1e-6)
+		assert.InDelta(t, ivBal.expectedSolarKWH-0.5*ivBal.solarUncertaintyKWH, ivBal.solarKWH, 1e-4, "balanced profile applies 0.5x uncertainty cushion")
+
+		// Morning ramp check at hour 11 (hour 10 has 0 solar, so Conservative's 20-min SolarCapacityBufferMinutes
+		// shifts planningSolarKWH downward without biasing expectedSolarKWH or double-penalizing with uncertainty).
+		var ivAgg11, ivCons11 *planInterval
+		for i := range tlAgg {
+			if tlAgg[i].startTime.Equal(h11) {
+				ivAgg11 = &tlAgg[i]
+			}
+		}
+		for i := range tlCons {
+			if tlCons[i].startTime.Equal(h11) {
+				ivCons11 = &tlCons[i]
+			}
+		}
+		require.NotNil(t, ivAgg11)
+		require.NotNil(t, ivCons11)
+		assert.InDelta(t, ivAgg11.expectedSolarKWH, ivCons11.expectedSolarKWH, 1e-6, "SolarCapacityBufferMinutes must not bias expectedSolarKWH on morning ramp hours")
+		assert.InDelta(t, min(ivAgg11.expectedSolarKWH*(2.0/3.0), ivCons11.expectedSolarKWH-0.75*ivCons11.solarUncertaintyKWH), ivCons11.solarKWH, 1e-3, "morning ramp planningSolarKWH must take min(shifted, expected-cushion) without double-penalizing")
+
+		// End-to-end Controller.Plan propagates unbiased SolarKWH and SolarUncertaintyKWH into Action.Plan.Periods
+		_, planOut, err := c.Plan(ctx, status, currentPrice, futurePrices, history, weather, consSettings, nil)
+		require.NoError(t, err)
+		var period12 *types.PlanPeriod
+		for i := range planOut.Periods {
+			if planOut.Periods[i].TSStart.Equal(h12) {
+				period12 = &planOut.Periods[i]
+				break
+			}
+		}
+		require.NotNil(t, period12)
+		assert.InDelta(t, ivCons.expectedSolarKWH, period12.SolarKWH, 1e-4, "PlanPeriod.SolarKWH must store unbiased expected solar")
+		assert.InDelta(t, ivCons.solarUncertaintyKWH, period12.SolarUncertaintyKWH, 1e-4, "PlanPeriod.SolarUncertaintyKWH must be stored on plan")
+	})
+
+	t.Run("step0 live solar zeroes uncertainty and step0SolarDepressed rescales idx 1-2 uncertainty", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 8, 15, 11, 0, 0, 0, loc)
+		var history []types.EnergyStats
+		var weather []types.Weather
+		for d := 3; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			dayMidnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+			for _, hr := range []int{11, 12, 13} {
+				ts := dayMidnight.Add(time.Duration(hr) * time.Hour)
+				history = append(history, types.EnergyStats{TSHourStart: ts, TimeLocation: "America/Chicago", SolarKWH: 6.0, HomeKWH: 1.0, GridExportKWH: 5.0})
+			}
+			weather = append(weather, types.Weather{
+				TSDayStart:   dayMidnight,
+				TimeLocation: "America/Chicago",
+				Latitude:     41.88,
+				Longitude:    -87.63,
+				ForecastHours: []types.HourlyWeather{
+					{TSHourStart: dayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+				},
+			})
+		}
+		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		weather = append(weather, types.Weather{
+			TSDayStart:   todayMidnight,
+			TimeLocation: "America/Chicago",
+			Latitude:     41.88,
+			Longitude:    -87.63,
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: todayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+			},
+			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
+				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
+				"ecmwf_ifs025":   {{GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}},
+			},
+		})
+		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
+		var futurePrices []types.Price
+		for k := 0; k < 6; k++ {
+			ts := now.Add(time.Duration(k) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
+		}
+		// Live solar is 0.5 kW (< 25% of predicted ~5 kW), triggering step0SolarDepressed
+		status := types.SystemStatus{Timestamp: now, SolarKW: 0.5, BatterySOC: 50, BatteryCapacityKWH: 13.5, MaxBatteryChargeKW: 5, MaxBatteryDischargeKW: 5}
+		c := NewController()
+		settings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "conservative", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		tl, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(tl), 3)
+		assert.Equal(t, 0.0, tl[0].solarUncertaintyKWH, "observed live step0 must have zero forecast uncertainty")
+		assert.LessOrEqual(t, tl[1].solarUncertaintyKWH, tl[1].expectedSolarKWH*maxSolarUncertaintyFraction+1e-6, "depressed idx=1 uncertainty must be proportionally rescaled")
+		assert.Greater(t, tl[1].solarKWH, 0.0, "depressed idx=1 planningSolarKWH must remain positive after proportional rescaling")
+	})
+
+	t.Run("post horizon context cushions solar uncertainty", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		// Timeline ends at 10:00 so post-horizon covers midday solar hours 10:00..14:00
+		t0 := time.Date(2026, 8, 15, 9, 0, 0, 0, loc)
+		timeline := []planInterval{{startTime: t0, endTime: t0.Add(time.Hour), durationHours: 1, importRate: 0.10}}
+		var model []TimeProfile
+		for h := 0; h < 24; h++ {
+			solar := 0.0
+			unc := 0.0
+			if h >= 10 && h <= 14 {
+				solar = 4.0
+				unc = 1.4
+			}
+			model = append(model, TimeProfile{Hour: h, AvgSolarKWH: solar, SolarUncertaintyKWH: unc, AvgHomeLoadKWH: 2.0, ExpectedHomeLoadKWH: 2.0})
+		}
+		c := NewController()
+		aggCtx := c.buildPostHorizonValuation(timeline, nil, types.Settings{OptimizationProfile: "aggressive"}, types.SystemStatus{}, model)
+		consCtx := c.buildPostHorizonValuation(timeline, nil, types.Settings{OptimizationProfile: "conservative"}, types.SystemStatus{}, model)
+		assert.Greater(t, aggCtx.postHorizonSolarSurplusKWH, consCtx.postHorizonSolarSurplusKWH, "conservative profile must cushion post-horizon solar surplus by SolarUncertaintyKWH")
+	})
+
+	t.Run("SymmetricTimeDecayedLiveHomeKWBlendingAndPhantomSolarGuard", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 6, 15, 12, 0, 0, 0, loc)
+
+		var hist []types.EnergyStats
+		for d := 10; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, loc)
+				hist = append(hist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: 2.0, SolarKWH: 3.0})
+			}
+		}
+		var prices []types.Price
+		for h := 0; h < 24; h++ {
+			ts := now.Add(time.Duration(h) * time.Hour)
+			prices = append(prices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.15})
+		}
+		baseSettings := types.Settings{ESSTimeZone: loc.String(), MinBatterySOC: 20}
+
+		// 1. Upward blend decays exponentially across [0, 2.0h) and stops at >= 2.0h.
+		statusHigh := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 5.0}
+		tlHigh, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusHigh, nil)
+		require.NoError(t, err)
+		require.True(t, len(tlHigh) >= 10)
+		rate0 := tlHigh[0].loadKWH / tlHigh[0].durationHours
+		rate1 := tlHigh[1].loadKWH / tlHigh[1].durationHours
+		rateLate := tlHigh[6].loadKWH / tlHigh[6].durationHours // 2.0h ahead
+		assert.Greater(t, rate0, rate1, "live HomeKW blend must decay over time")
+		assert.Greater(t, rate1, 2.2, "second 20m interval must still reflect decayed upward live load")
+		assert.InDelta(t, 2.0, rateLate, 0.15, "intervals >= 2.0h ahead must not be blended with live HomeKW")
+
+		// 2. Symmetric downward blend lowers default strategy, while conservative strategy preserves forecast floor.
+		statusLow := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 0.5}
+		tlLow, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusLow, nil)
+		require.NoError(t, err)
+		assert.Less(t, tlLow[0].loadKWH/tlLow[0].durationHours, 1.5, "default strategy must blend symmetrically downward when HomeKW < forecast")
+
+		consSettings := baseSettings
+		consSettings.HomeLoadPredictionStrategy = "conservative"
+		tlConsLow, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, consSettings, statusLow, nil)
+		require.NoError(t, err)
+		assert.InDelta(t, 2.0, tlConsLow[0].loadKWH/tlConsLow[0].durationHours, 0.15, "conservative strategy must not blend downward below forecast")
+
+		// 3. Phantom solar guard on idx==0: when HomeKW > SolarKW > 0, timeline[0].loadKWH >= timeline[0].solarKWH.
+		statusPhantom := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 4.5, SolarKW: 4.0}
+		tlPhantom, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusPhantom, nil)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, tlPhantom[0].loadKWH, tlPhantom[0].solarKWH, "idx==0 must not project phantom solar surplus when live HomeKW > SolarKW")
+
+		// 4. Nighttime EV standby active skips live blending across all intervals (including sub-30s boundary skip at 19:59:45 -> 20:00:00 across a tariff boundary).
+		evSettings := baseSettings
+		evSettings.EVChargingStandby = true
+		nowPreEV := time.Date(2026, 6, 15, 19, 59, 45, 0, loc)
+		var evPrices []types.Price
+		for h := 0; h < 24; h++ {
+			ts := time.Date(2026, 6, 15, 19+h, 0, 0, 0, loc)
+			rate := 0.10
+			if h == 0 {
+				rate = 0.25 // force tariff boundary at 20:00 so 15s remainder is skipped instead of merged
+			}
+			evPrices = append(evPrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: rate})
+		}
+		statusEV := types.SystemStatus{Timestamp: nowPreEV, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 11.0}
+		tlEV, _, _, err := c.buildPlanningTimeline(ctx, nowPreEV, evPrices[0], evPrices[1:], hist, nil, evSettings, statusEV, nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, tlEV)
+		assert.True(t, tlEV[0].stepZeroEVActive, "sub-30s skip into 20:00 must evaluate EV standby as active")
+		assert.InDelta(t, 2.0, tlEV[0].loadKWH/tlEV[0].durationHours, 0.25, "active EV standby must skip live HomeKW blending")
+	})
 }
 
 // TestExtractVPPAnchors tests the extraction of VPP events and prep deadlines across the horizon.
@@ -1195,6 +1490,20 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 				totalLoad += s.loadKWH
 			}
 			assert.InDelta(t, 6.0, totalLoad, 0.001, "must forecast 4 hours of home consumption from model")
+		}
+
+		// When ExpectedHomeLoadKWH is populated, post-horizon valuation (>= 6h ahead) uses it instead of AvgHomeLoadKWH
+		expectedModel := make([]TimeProfile, 24)
+		for h := 0; h < 24; h++ {
+			expectedModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.5, ExpectedHomeLoadKWH: 2.25}
+		}
+		phExp := c.buildPostHorizonValuation(timeline, nil, types.Settings{}, types.SystemStatus{}, expectedModel)
+		if assert.Len(t, phExp.postHorizonSlices, 4) {
+			var totalLoad float64
+			for _, s := range phExp.postHorizonSlices {
+				totalLoad += s.loadKWH
+			}
+			assert.InDelta(t, 9.0, totalLoad, 0.001, "post-horizon valuation must use ExpectedHomeLoadKWH when available")
 		}
 
 		// Verify net load (AvgHomeLoadKWH - AvgSolarKWH) paired with per-hour futurePrices and sorted by rate descending
@@ -2564,6 +2873,95 @@ func TestCalculateTerminalValuation(t *testing.T) {
 		valBatOnly := calculateTerminalValuation(stateSmallDelta, darkPostHorizon, vosSettings, darkTL, capacityKWH, roundTripEff)
 		assert.InDelta(t, -(2.0 * 0.1168 * math.Sqrt(roundTripEff) * terminalTier1DiscountFactor), valBatOnly, 1e-6,
 			"Battery-only BuyAllSellAll site without solar uses standard postHorizonSlices valuation")
+	})
+
+	t.Run("NEM2_SolarSiteValuesRetainedEnergyAtSolarExportFloor", func(t *testing.T) {
+		t.Parallel()
+		targetEnergy := capacityKWH * 0.20 // 2.7 kWh
+		nem2Price := types.Price{
+			DollarsPerKWH:                 0.22558,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.21328,
+		}
+		sunnyTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, solarKWH: 3.0, minSOC: 20.0},
+		}
+		offPeakPostHorizon := postHorizonValuation{
+			knownPostHorizonRate:       0.22558,
+			postHorizonSolarSurplusKWH: 4.0,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 2.0, importRate: 0.22558},
+			},
+		}
+		nem2Settings := settings
+		nem2Settings.GridExportSolar = true
+
+		// 6.0 kWh above reserve exceeds Tier 1 slice (2.0 kWh) and spills into Tier 2.
+		// Under NEM 2.0 (0.21328 > 0.22558 * 0.90 = 0.2030), floor rate is min(0.21328/sqrt(0.90), 0.22558) = 0.22482,
+		// beating Off-Peak discharge (0.22558 * sqrt(0.90) = 0.2140) while staying below grid-charge cost.
+		stateLargeDelta := planState{
+			energyKWH: targetEnergy + 6.0,
+			soc:       ((targetEnergy + 6.0) / capacityKWH) * 100.0,
+		}
+		expectedFloor := min(0.21328/math.Sqrt(roundTripEff), 0.22558)
+		valNEM2 := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, sunnyTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, -(6.0 * expectedFloor), valNEM2, 1e-6,
+			"NEM 2.0 solar site must apply solar-export replacement floor across both Tier 1 and Tier 2")
+
+		// When post-horizon slices include a higher Peak rate ($0.411), Tier 1 must preserve the higher Peak credit.
+		peakPostHorizon := postHorizonValuation{
+			knownPostHorizonRate: 0.22558,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 2.0, importRate: 0.41099},
+			},
+		}
+		oneWay := math.Sqrt(roundTripEff)
+		tier1DC := 2.0 / oneWay
+		expectedPeakPlusFloor := -(tier1DC*0.41099*oneWay*terminalTier1DiscountFactor + (6.0-tier1DC)*expectedFloor)
+		valPeakSlice := calculateTerminalValuation(stateLargeDelta, peakPostHorizon, nem2Settings, sunnyTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, expectedPeakPlusFloor, valPeakSlice, 1e-6,
+			"NEM 2.0 solar floor must not cap higher post-horizon Peak slice valuation")
+
+		// NEM 3.0 / low-export ($0.02 export << $0.22558 * 0.90) falls through to standard Tier 1 / Tier 2 valuation.
+		nem3TL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.02, solarKWH: 3.0, minSOC: 20.0},
+		}
+		valNEM3 := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, nem3TL, capacityKWH, roundTripEff)
+		assert.Greater(t, valNEM3, valNEM2,
+			"Low-export NEM 3.0 site must not receive NEM 2.0 solar-export terminal floor")
+
+		// Battery-only NEM 2.0 site (zero solar) also falls through to standard Tier 1 / Tier 2 valuation.
+		darkTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, solarKWH: 0.0, minSOC: 20.0},
+		}
+		valBatOnly := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, darkTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, valNEM3, valBatOnly, 1e-6,
+			"Battery-only NEM 2.0 site without solar must use standard Tier 1 / Tier 2 valuation")
+
+		// Cloudy/high-load NEM 2.0 day where solar never exceeds home load (zero solar surplus) must NOT trigger NEM floor.
+		cloudyNoSurplusTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, loadKWH: 1.5, solarKWH: 0.5, minSOC: 20.0},
+		}
+		valCloudy := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, cloudyNoSurplusTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, valNEM3, valCloudy, 1e-6,
+			"Cloudy NEM 2.0 day with zero solar surplus (solarKWH <= loadKWH) must not apply NEM solar-export floor")
+
+		// Learned ChargeEff > 1.0 (e.g. 1.05) on a 34h horizon must cap nemSolarFloorRate at
+		// replacementRate * df(34h) / chargeEff so it stays strictly below discounted grid-charge cost.
+		tl34h := []planInterval{
+			{durationHours: 34.0, price: nem2Price, importRate: 0.40, exportRate: 0.42, loadKWH: 1.0, solarKWH: 5.0, minSOC: 20.0},
+		}
+		stateHighChgEff := stateLargeDelta
+		stateHighChgEff.batteryModel = BatteryModel{
+			EffectiveCapacityKWH: capacityKWH,
+			ChargeEff:            1.05,
+			DischargeEff:         0.90,
+		}
+		postHigh := postHorizonValuation{knownPostHorizonRate: 0.40}
+		valHighChgEff := calculateTerminalValuation(stateHighChgEff, postHigh, nem2Settings, tl34h, capacityKWH, roundTripEff)
+		maxSafeGridCharge := 0.40 * horizonDiscountFactor(34.0) / 1.05
+		assert.GreaterOrEqual(t, valHighChgEff, -(6.0*maxSafeGridCharge)-1e-6,
+			"NEM terminal floor with ChargeEff > 1.0 on 34h horizon must never exceed discounted grid-charge cost")
 	})
 }
 
@@ -4502,7 +4900,7 @@ func TestPlanScenarios(t *testing.T) {
 
 		var futurePrices []types.Price
 		for h := 11; h < 24; h++ {
-			rate := 0.18
+			var rate float64
 			switch h {
 			case 11:
 				rate = 0.18 // 11:00 - 12:00: $0.18
@@ -5919,6 +6317,184 @@ func TestPlanScenarios(t *testing.T) {
 		assert.True(t, sawOnPeakLoad, "Battery should discharge to cover home load during On-Peak 15:00-18:00 ($0.15788)")
 	})
 
+	t.Run("NEM2_EV2A_HoldsOffPeakAndDischargesPeak", func(t *testing.T) {
+		t.Parallel()
+		ptLoc, err := time.LoadLocation("America/Los_Angeles")
+		require.NoError(t, err)
+		// Midnight PST on a winter day under PG&E EV2-A NEM 2.0
+		tNow := time.Date(2026, 11, 28, 0, 0, 0, 0, ptLoc)
+
+		mkEV2A := func(ts time.Time, nem3 bool) types.Price {
+			h := ts.Hour()
+			imp := 0.22558 // Off-Peak (00:00-15:00)
+			if h >= 16 && h < 21 {
+				imp = 0.41099 // On-Peak (16:00-21:00)
+			} else if h == 15 || h >= 21 {
+				imp = 0.39428 // Partial Peak (15:00-16:00, 21:00-24:00)
+			}
+			exp := imp - 0.01230 // NEM 2.0 NBC
+			if nem3 {
+				exp = 0.02
+			}
+			return types.Price{
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(time.Hour),
+				DollarsPerKWH:                 imp,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: exp,
+			}
+		}
+
+		var futNEM2, futNEM3 []types.Price
+		for h := 1; h <= 36; h++ {
+			futNEM2 = append(futNEM2, mkEV2A(tNow.Add(time.Duration(h)*time.Hour), false))
+			futNEM3 = append(futNEM3, mkEV2A(tNow.Add(time.Duration(h)*time.Hour), true))
+		}
+
+		// Winter solar (~4.5 kWh net surplus) and moderate evening load (~5.5 kWh across 15:00-24:00)
+		var hist []types.EnergyStats
+		for d := 1; d <= 5; d++ {
+			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ptLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				sol := 0.0
+				switch h {
+				case 9:
+					sol = 1.2
+				case 10:
+					sol = 2.0
+				case 11:
+					sol = 2.8
+				case 12:
+					sol = 2.7
+				case 13:
+					sol = 2.6
+				case 14:
+					sol = 2.0
+				case 15:
+					sol = 0.9
+				}
+				load := 0.6
+				if h >= 10 && h < 15 {
+					load = 1.2
+				}
+				hist = append(hist, types.EnergyStats{
+					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
+					HomeKWH:      load,
+					SolarKWH:     sol,
+					TimeLocation: "America/Los_Angeles",
+				})
+			}
+		}
+
+		cfg := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			GridExportBatteries: false,
+			ManageTOUSchedules:  true,
+		}
+
+		// 1. Partial-solar winter day starting at 62% SOC at midnight:
+		// Must hold in Standby through Off-Peak (no overnight drain, no unnecessary grid-charge) and discharge at Peak.
+		st62 := types.SystemStatus{
+			Timestamp:             tNow,
+			TimeLocation:          "America/Los_Angeles",
+			BatteryCapacityKWH:    15.0,
+			BatterySOC:            62.0,
+			BatteryAboveMinSOC:    true,
+			MaxBatteryChargeKW:    5.0,
+			MaxBatteryDischargeKW: 5.0,
+			HomeKW:                0.6,
+			SolarKW:               0.0,
+		}
+		dec62, plan62, err := c.Plan(ctx, st62, mkEV2A(tNow, false), futNEM2, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, dec62.Action.BatteryMode,
+			"NEM 2.0 EV2-A at midnight (62%% SOC) must hold in Standby instead of draining during Off-Peak")
+		for _, p := range plan62.Periods {
+			lt := p.TSStart.In(ptLoc)
+			if lt.Day() == tNow.Day() && lt.Hour() < 9 {
+				assert.Equal(t, types.BatteryModeStandby, p.BatteryMode,
+					"Dark Off-Peak period %s must hold in Standby on NEM 2.0", lt.Format("15:04"))
+			}
+			if lt.Day() == tNow.Day() && lt.Hour() < 15 {
+				assert.NotEqual(t, types.BatteryModeChargeAny, p.BatteryMode,
+					"Off-Peak period %s must not unnecessarily grid-charge on NEM 2.0", lt.Format("15:04"))
+				assert.GreaterOrEqual(t, p.EndSOC, p.StartSOC-0.01,
+					"Off-Peak period %s must not discharge battery on NEM 2.0", lt.Format("15:04"))
+			}
+			if lt.Day() == tNow.Day() && lt.Hour() >= 15 {
+				assert.Equal(t, types.BatteryModeLoad, p.BatteryMode,
+					"Partial/On-Peak period %s must discharge battery on NEM 2.0", lt.Format("15:04"))
+			}
+		}
+
+		// 2. Starting at 100% SOC at midnight on a sunny NEM 2.0 day:
+		// Must still hold in Standby through Off-Peak so daytime solar exports directly instead of cycling the battery.
+		st100 := st62
+		st100.BatterySOC = 100.0
+		dec100, _, err := c.Plan(ctx, st100, mkEV2A(tNow, false), futNEM2, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, dec100.Action.BatteryMode,
+			"NEM 2.0 EV2-A at 100%% SOC must hold in Standby overnight rather than cycling battery for Off-Peak solar")
+
+		// 3. Low SOC (20%) on a heavy-peak winter day where solar won't cover Peak:
+		// Must still grid-charge during Off-Peak to cover On-Peak.
+		var heavyHist []types.EnergyStats
+		for _, h := range hist {
+			if h.TSHourStart.In(ptLoc).Hour() >= 15 {
+				h.HomeKWH = 1.8
+			}
+			if h.TSHourStart.In(ptLoc).Hour() >= 9 && h.TSHourStart.In(ptLoc).Hour() <= 15 {
+				h.SolarKWH *= 0.25
+			}
+			heavyHist = append(heavyHist, h)
+		}
+		st20 := st62
+		st20.BatterySOC = 20.0
+		st20.BatteryAboveMinSOC = false
+		_, planLow, err := c.Plan(ctx, st20, mkEV2A(tNow, false), futNEM2, heavyHist, nil, cfg, nil)
+		require.NoError(t, err)
+		hasGridCharge := false
+		for _, p := range planLow.Periods {
+			if p.BatteryMode == types.BatteryModeChargeAny {
+				hasGridCharge = true
+				break
+			}
+		}
+		assert.True(t, hasGridCharge,
+			"NEM 2.0 EV2-A with low SOC and insufficient winter solar must still grid-charge during Off-Peak for Peak")
+
+		// 4. Control check: identical 62% SOC scenario under NEM 3.0 ($0.02 export) should NOT be forced into Standby all night.
+		decNEM3, _, err := c.Plan(ctx, st62, mkEV2A(tNow, true), futNEM3, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeLoad, decNEM3.Action.BatteryMode,
+			"NEM 3.0 ($0.02 export) with surplus carry-over SOC should still allow Off-Peak self-consumption")
+
+		// 5. Flat-rate 1:1 NEM solar site (e.g., PG&E E-1 NEM 2.0: $0.40 import / $0.388 export all day):
+		// Must hold in Standby overnight and report ActionReasonHoldSimilarPrice.
+		mkFlatNEM2 := func(ts time.Time) types.Price {
+			return types.Price{
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(time.Hour),
+				DollarsPerKWH:                 0.40,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.388,
+			}
+		}
+		var futFlat []types.Price
+		for h := 1; h <= 36; h++ {
+			futFlat = append(futFlat, mkFlatNEM2(tNow.Add(time.Duration(h)*time.Hour)))
+		}
+		decFlat, _, err := c.Plan(ctx, st62, mkFlatNEM2(tNow), futFlat, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, decFlat.Action.BatteryMode,
+			"Flat-rate NEM 2.0 solar site must hold in Standby overnight instead of cycling at RTE loss")
+		assert.Equal(t, types.ActionReasonHoldSimilarPrice, decFlat.Action.Reason,
+			"Flat-rate NEM 2.0 Standby should report ActionReasonHoldSimilarPrice")
+	})
+
 	t.Run("GridExportLimit_WidensBatteryExportWindow", func(t *testing.T) {
 		t.Parallel()
 
@@ -6442,5 +7018,49 @@ func TestHorizonDiscountFactor(t *testing.T) {
 		assert.Less(t, df34, df24)
 		assert.Greater(t, df34, terminalTier1DiscountFactor,
 			"In-horizon discount at maxFlexibleHorizonHours (34h) must stay strictly above terminalTier1DiscountFactor (0.95) so post-horizon energy is never overvalued relative to late-horizon intervals")
+	})
+}
+
+func TestInterpolateHorizonLoadKWH(t *testing.T) {
+	t.Parallel()
+
+	t.Run("NearTermUsesAvgHomeLoadKWHAndRampsLinearlyToExpectedHomeLoadKWH", func(t *testing.T) {
+		t.Parallel()
+
+		profile := TimeProfile{
+			Hour:                14,
+			AvgHomeLoadKWH:      1.0,
+			ExpectedHomeLoadKWH: 2.0,
+		}
+
+		// <= 1.0h uses AvgHomeLoadKWH directly
+		assert.InDelta(t, 1.0, interpolateHorizonLoadKWH(profile, 0.0), 1e-9)
+		assert.InDelta(t, 1.0, interpolateHorizonLoadKWH(profile, 1.0), 1e-9)
+		// Midpoint between 1.0h and 3.0h is 2.0h -> 50% blend (1.5 kWh/hr)
+		assert.InDelta(t, 1.5, interpolateHorizonLoadKWH(profile, 2.0), 1e-9)
+		// >= 3.0h converges to ExpectedHomeLoadKWH
+		assert.InDelta(t, 2.0, interpolateHorizonLoadKWH(profile, 3.0), 1e-9)
+		assert.InDelta(t, 2.0, interpolateHorizonLoadKWH(profile, 12.0), 1e-9)
+	})
+
+	t.Run("FallsBackToAvgHomeLoadKWHWhenExpectedHomeLoadKWHUnsetOrInvalid", func(t *testing.T) {
+		t.Parallel()
+
+		profile := TimeProfile{
+			Hour:           14,
+			AvgHomeLoadKWH: 1.4,
+		}
+		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(profile, 0.0), 1e-9)
+		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(profile, 10.0), 1e-9)
+
+		// Negative hoursAhead (e.g. partial current hour or clock skew) uses AvgHomeLoadKWH
+		skewProfile := TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.2, ExpectedHomeLoadKWH: 2.4}
+		assert.InDelta(t, 1.2, interpolateHorizonLoadKWH(skewProfile, -0.5), 1e-9)
+		assert.InDelta(t, 1.2, interpolateHorizonLoadKWH(skewProfile, math.NaN()), 1e-9)
+
+		// Negative, NaN, or infinite ExpectedHomeLoadKWH falls back safely to AvgHomeLoadKWH
+		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: -1.0}, 10.0), 1e-9)
+		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.NaN()}, 10.0), 1e-9)
+		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.Inf(1)}, 10.0), 1e-9)
 	})
 }

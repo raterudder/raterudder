@@ -3,12 +3,14 @@ package types
 import (
 	"math"
 	"time"
+
+	"github.com/raterudder/raterudder/pkg/common"
 )
 
 const (
 	CurrentEnergyStatsVersion   = 3
 	CurrentPriceHistoryVersion  = 2
-	CurrentWeatherVersion       = 4 // Note: Version 5 was burned in staging/development and should not be reused
+	CurrentWeatherVersion       = 6 // Note: Version 5 was burned in staging/development and should not be reused
 	CurrentActionHistoryVersion = 1
 
 	SiteIDNone = "none"
@@ -341,7 +343,6 @@ type SiteLocation struct {
 	Longitude   float64 `json:"longitude"`
 	City        string  `json:"city"`
 	CountryCode string  `json:"countryCode"`
-	TimeZone    string  `json:"timeZone"`
 	Elevation   float64 `json:"elevation"`
 }
 
@@ -353,14 +354,17 @@ type HourlyWeather struct {
 
 // HourlyWeatherMetrics holds the weather forecast metrics for a single model at a specific hour.
 type HourlyWeatherMetrics struct {
-	GHI               float64 `json:"ghi,omitempty"`               // Shortwave radiation in W/m²
-	GTI               float64 `json:"gti,omitempty"`               // Global tilted irradiance in W/m²
-	DHI               float64 `json:"dhi,omitempty"`               // Diffuse radiation in W/m²
-	DNI               float64 `json:"dni,omitempty"`               // Direct normal irradiance in W/m²
-	TemperatureC      float64 `json:"temperatureC,omitempty"`      // Temperature in °C
-	SnowfallCM        float64 `json:"snowfallCM,omitempty"`        // Snowfall in cm
-	SnowDepthCM       float64 `json:"snowDepthCM,omitempty"`       // Snow depth in cm
-	CloudCoverPercent float64 `json:"cloudCoverPercent,omitempty"` // Cloud cover
+	GHI                   float64 `json:"ghi,omitempty"`                   // Shortwave radiation in W/m²
+	GTI                   float64 `json:"gti,omitempty"`                   // Global tilted irradiance in W/m²
+	DHI                   float64 `json:"dhi,omitempty"`                   // Diffuse radiation in W/m²
+	DNI                   float64 `json:"dni,omitempty"`                   // Direct normal irradiance in W/m²
+	TemperatureC          float64 `json:"temperatureC,omitempty"`          // Temperature in °C
+	SnowfallCM            float64 `json:"snowfallCM,omitempty"`            // Snowfall in cm
+	SnowDepthCM           float64 `json:"snowDepthCM,omitempty"`           // Snow depth in cm
+	CloudCoverPercent     float64 `json:"cloudCoverPercent,omitempty"`     // Total cloud cover (%)
+	CloudCoverLowPercent  float64 `json:"cloudCoverLowPercent,omitempty"`  // Low-level cloud cover <3 km (%, stratus/fog)
+	CloudCoverMidPercent  float64 `json:"cloudCoverMidPercent,omitempty"`  // Mid-level cloud cover 3-8 km (%)
+	CloudCoverHighPercent float64 `json:"cloudCoverHighPercent,omitempty"` // High-level cloud cover >8 km (%, cirrus)
 }
 
 // Weather represents the daily weather forecast data.
@@ -526,30 +530,34 @@ type PlanPeriod struct {
 	EndSOC        float64      `json:"endSoc"`
 	ReserveSOC    float64      `json:"reserveSOC,omitempty"`
 	LoadKWH       float64      `json:"loadKWH,omitempty"`
-	SolarKWH      float64      `json:"solarKWH,omitempty"`
-	GridImportKWH float64      `json:"gridImportKWH,omitempty"`
-	GridExportKWH float64      `json:"gridExportKWH,omitempty"`
-	CostDollars   float64      `json:"costDollars,omitempty"`
+	// SolarKWH is the unbiased expected rooftop solar generation for this period (kWh).
+	// Simulated SOC and grid flows may reflect conservative planner-only cushioning derived from SolarUncertaintyKWH.
+	SolarKWH            float64 `json:"solarKWH,omitempty"`
+	SolarUncertaintyKWH float64 `json:"solarUncertaintyKWH,omitempty"`
+	GridImportKWH       float64 `json:"gridImportKWH,omitempty"`
+	GridExportKWH       float64 `json:"gridExportKWH,omitempty"`
+	CostDollars         float64 `json:"costDollars,omitempty"`
 }
 
 // ShortPlanPeriod represents a single discrete scheduling period in a Plan,
 // stored with compact 1-2 character JSON tags and Unix timestamps in Firestore to reduce storage footprint.
 type ShortPlanPeriod struct {
-	UnixStart     int64        `json:"us"`
-	UnixEnd       int64        `json:"ue"`
-	ImportDollars float64      `json:"i"`
-	ExportDollars float64      `json:"e,omitempty"`
-	BatteryMode   BatteryMode  `json:"bm"`
-	SolarMode     SolarMode    `json:"sm"`
-	Reason        ActionReason `json:"r"`
-	StartSOC      float64      `json:"ss"`
-	EndSOC        float64      `json:"es"`
-	ReserveSOC    float64      `json:"rs,omitempty"`
-	LoadKWH       float64      `json:"l,omitempty"`
-	SolarKWH      float64      `json:"s,omitempty"`
-	GridImportKWH float64      `json:"gi,omitempty"`
-	GridExportKWH float64      `json:"ge,omitempty"`
-	CostDollars   float64      `json:"c,omitempty"`
+	UnixStart           int64        `json:"us"`
+	UnixEnd             int64        `json:"ue"`
+	ImportDollars       float64      `json:"i"`
+	ExportDollars       float64      `json:"e,omitempty"`
+	BatteryMode         BatteryMode  `json:"bm"`
+	SolarMode           SolarMode    `json:"sm"`
+	Reason              ActionReason `json:"r"`
+	StartSOC            float64      `json:"ss"`
+	EndSOC              float64      `json:"es"`
+	ReserveSOC          float64      `json:"rs,omitempty"`
+	LoadKWH             float64      `json:"l,omitempty"`
+	SolarKWH            float64      `json:"s,omitempty"`
+	SolarUncertaintyKWH float64      `json:"su,omitempty"`
+	GridImportKWH       float64      `json:"gi,omitempty"`
+	GridExportKWH       float64      `json:"ge,omitempty"`
+	CostDollars         float64      `json:"c,omitempty"`
 }
 
 // SiteActionBucket represents a 12-hour bucket of actions stored in the daily_actions collection.
@@ -565,21 +573,22 @@ func roundFloat(val float64, decimals int) float64 {
 
 func (p PlanPeriod) toShort() ShortPlanPeriod {
 	return ShortPlanPeriod{
-		UnixStart:     p.TSStart.Unix(),
-		UnixEnd:       p.TSEnd.Unix(),
-		ImportDollars: roundFloat(p.ImportDollars, 4),
-		ExportDollars: roundFloat(p.ExportDollars, 4),
-		BatteryMode:   p.BatteryMode,
-		SolarMode:     p.SolarMode,
-		Reason:        p.Reason,
-		StartSOC:      roundFloat(p.StartSOC, 1),
-		EndSOC:        roundFloat(p.EndSOC, 1),
-		ReserveSOC:    roundFloat(p.ReserveSOC, 1),
-		LoadKWH:       roundFloat(p.LoadKWH, 3),
-		SolarKWH:      roundFloat(p.SolarKWH, 3),
-		GridImportKWH: roundFloat(p.GridImportKWH, 3),
-		GridExportKWH: roundFloat(p.GridExportKWH, 3),
-		CostDollars:   roundFloat(p.CostDollars, 4),
+		UnixStart:           p.TSStart.Unix(),
+		UnixEnd:             p.TSEnd.Unix(),
+		ImportDollars:       roundFloat(p.ImportDollars, 4),
+		ExportDollars:       roundFloat(p.ExportDollars, 4),
+		BatteryMode:         p.BatteryMode,
+		SolarMode:           p.SolarMode,
+		Reason:              p.Reason,
+		StartSOC:            roundFloat(p.StartSOC, 1),
+		EndSOC:              roundFloat(p.EndSOC, 1),
+		ReserveSOC:          roundFloat(p.ReserveSOC, 1),
+		LoadKWH:             roundFloat(p.LoadKWH, 3),
+		SolarKWH:            roundFloat(p.SolarKWH, 3),
+		SolarUncertaintyKWH: roundFloat(p.SolarUncertaintyKWH, 3),
+		GridImportKWH:       roundFloat(p.GridImportKWH, 3),
+		GridExportKWH:       roundFloat(p.GridExportKWH, 3),
+		CostDollars:         roundFloat(p.CostDollars, 4),
 	}
 }
 
@@ -590,22 +599,23 @@ func (sp ShortPlanPeriod) toPlanPeriod(loc *time.Location) PlanPeriod {
 	tsStart := time.Unix(sp.UnixStart, 0).In(loc)
 	tsEnd := time.Unix(sp.UnixEnd, 0).In(loc)
 	return PlanPeriod{
-		TSStart:       tsStart,
-		TSEnd:         tsEnd,
-		DurationHours: tsEnd.Sub(tsStart).Hours(),
-		ImportDollars: sp.ImportDollars,
-		ExportDollars: sp.ExportDollars,
-		BatteryMode:   sp.BatteryMode,
-		SolarMode:     sp.SolarMode,
-		Reason:        sp.Reason,
-		StartSOC:      sp.StartSOC,
-		EndSOC:        sp.EndSOC,
-		ReserveSOC:    sp.ReserveSOC,
-		LoadKWH:       sp.LoadKWH,
-		SolarKWH:      sp.SolarKWH,
-		GridImportKWH: sp.GridImportKWH,
-		GridExportKWH: sp.GridExportKWH,
-		CostDollars:   sp.CostDollars,
+		TSStart:             tsStart,
+		TSEnd:               tsEnd,
+		DurationHours:       tsEnd.Sub(tsStart).Hours(),
+		ImportDollars:       sp.ImportDollars,
+		ExportDollars:       sp.ExportDollars,
+		BatteryMode:         sp.BatteryMode,
+		SolarMode:           sp.SolarMode,
+		Reason:              sp.Reason,
+		StartSOC:            sp.StartSOC,
+		EndSOC:              sp.EndSOC,
+		ReserveSOC:          sp.ReserveSOC,
+		LoadKWH:             sp.LoadKWH,
+		SolarKWH:            sp.SolarKWH,
+		SolarUncertaintyKWH: sp.SolarUncertaintyKWH,
+		GridImportKWH:       sp.GridImportKWH,
+		GridExportKWH:       sp.GridExportKWH,
+		CostDollars:         sp.CostDollars,
 	}
 }
 
@@ -641,9 +651,7 @@ func inLoc(t time.Time, loc *time.Location) time.Time {
 func (a *Action) ExpandFromStorage() {
 	var loc *time.Location
 	if a.Location != "" {
-		if l, err := time.LoadLocation(a.Location); err == nil {
-			loc = l
-		}
+		loc = common.LoadLocationOr(a.Location, nil)
 		a.Location = ""
 	}
 	a.SystemTimestamp = inLoc(a.SystemTimestamp, loc)

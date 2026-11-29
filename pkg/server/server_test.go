@@ -33,10 +33,6 @@ import (
 	"golang.org/x/time/rate"
 )
 
-func init() {
-	log.SetDefaultLogLevel(slog.LevelError)
-}
-
 type openRecorderFS struct {
 	fsys   fs.FS
 	onOpen func(name string)

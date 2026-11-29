@@ -54,8 +54,8 @@ export const InterestForm: React.FC<InterestFormProps> = ({
                 comments
             });
             setIsSubmitted(true);
-        } catch (err: any) {
-            setError(err.message || "Failed to submit interest");
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || "Failed to submit interest");
         } finally {
             setIsSubmitting(false);
         }

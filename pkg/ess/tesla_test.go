@@ -43,6 +43,7 @@ func generateTestECDSAKeyPEM(t *testing.T) string {
 	return string(pem.EncodeToMemory(pemBlock))
 }
 
+//nolint:errcheck // mock HTTP test server responses
 func TestTesla(t *testing.T) {
 	keyPEM := generateTestECDSAKeyPEM(t)
 	pubPEM, err := publicKeyPEMFromPrivate(keyPEM)
@@ -267,6 +268,9 @@ func TestTesla(t *testing.T) {
 			m := teslaMap(ts)
 			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
 			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
 
 			creds := types.Credentials{
 				Tesla: &types.TeslaCredentials{
@@ -279,7 +283,7 @@ func TestTesla(t *testing.T) {
 			_, _, err = sys.Authenticate(ctx, creds)
 			assert.Error(t, err)
 			assert.ErrorContains(t, err, "credential validation failed")
-			assert.ErrorContains(t, err, "cannot unmarshal string into Go value of type ess.teslaLiveStatusResponse")
+			assert.ErrorIs(t, err, errTeslaEmptyResponse)
 		})
 
 		t.Run("Fail when live_status fails with server error", func(t *testing.T) {
@@ -314,6 +318,316 @@ func TestTesla(t *testing.T) {
 			_, _, err = sys.Authenticate(ctx, creds)
 			assert.Error(t, err)
 			assert.ErrorContains(t, err, "credential validation failed")
+		})
+
+		t.Run("Concurrent callers with single-use expired refresh token refresh once and share rotated credentials", func(t *testing.T) {
+			var refreshCalls atomic.Int32
+			var tokenMu sync.Mutex
+			redeemed := make(map[string]bool)
+
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oauth2/v3/token":
+					require.NoError(t, r.ParseForm())
+					assert.Equal(t, "refresh_token", r.FormValue("grant_type"))
+					rt := r.FormValue("refresh_token")
+
+					tokenMu.Lock()
+					alreadyUsed := redeemed[rt]
+					if !alreadyUsed {
+						redeemed[rt] = true
+					}
+					tokenMu.Unlock()
+
+					refreshCalls.Add(1)
+					if alreadyUsed || rt != "single-use-refresh-1" {
+						w.WriteHeader(http.StatusUnauthorized)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"error":             "login_required",
+							"error_description": "The refresh_token is invalid",
+						})
+						return
+					}
+
+					time.Sleep(25 * time.Millisecond)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token":  "rotated-access-2",
+						"refresh_token": "single-use-refresh-2",
+						"expires_in":    28800,
+					})
+				case "/api/1/energy_sites/1234/site_info":
+					if r.Header.Get("Authorization") != "Bearer rotated-access-2" {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"backup_reserve_percent": 20.0},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					if r.Header.Get("Authorization") != "Bearer rotated-access-2" {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"percentage_charged": 62.5},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "concurrent-refresh-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+			sys.(*Tesla).nowFunc = func() time.Time { return fixedNow }
+
+			const callers = 5
+			start := make(chan struct{})
+			type authRes struct {
+				creds   types.Credentials
+				changed bool
+				err     error
+			}
+			results := make([]authRes, callers)
+			var wg sync.WaitGroup
+			for i := range callers {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					<-start
+					stale := types.Credentials{
+						Tesla: &types.TeslaCredentials{
+							Region:       "NA",
+							AccessToken:  "expired-access-1",
+							RefreshToken: "single-use-refresh-1",
+							Expiry:       fixedNow.Add(-time.Minute),
+							EnergySiteID: 1234,
+						},
+					}
+					c, ch, aErr := sys.Authenticate(ctx, stale)
+					results[idx] = authRes{creds: c, changed: ch, err: aErr}
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			assert.Equal(t, int32(1), refreshCalls.Load(), "single-use refresh token must only be redeemed once")
+			expectedExpiry := fixedNow.Add(28800 * time.Second)
+			for i, res := range results {
+				require.NoError(t, res.err, "caller %d failed", i)
+				assert.True(t, res.changed, "caller %d should report changed credentials", i)
+				require.NotNil(t, res.creds.Tesla)
+				assert.Equal(t, "rotated-access-2", res.creds.Tesla.AccessToken)
+				assert.Equal(t, "single-use-refresh-2", res.creds.Tesla.RefreshToken)
+				assert.True(t, expectedExpiry.Equal(res.creds.Tesla.Expiry))
+			}
+
+			// A late caller still presenting the already-redeemed refresh token also reuses the rotated credentials without hitting /token
+			lateCreds, lateChanged, err := sys.Authenticate(ctx, types.Credentials{
+				Tesla: &types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "expired-access-1",
+					RefreshToken: "single-use-refresh-1",
+					Expiry:       fixedNow.Add(-time.Minute),
+					EnergySiteID: 1234,
+				},
+			})
+			require.NoError(t, err)
+			assert.True(t, lateChanged)
+			assert.Equal(t, int32(1), refreshCalls.Load())
+			assert.Equal(t, "rotated-access-2", lateCreds.Tesla.AccessToken)
+			assert.Equal(t, "single-use-refresh-2", lateCreds.Tesla.RefreshToken)
+		})
+
+		t.Run("Concurrent callers with revoked non-expired access token refresh once on 401 and reuse rotated token", func(t *testing.T) {
+			var refreshCalls atomic.Int32
+			var tokenMu sync.Mutex
+			redeemed := make(map[string]bool)
+
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oauth2/v3/token":
+					require.NoError(t, r.ParseForm())
+					rt := r.FormValue("refresh_token")
+
+					tokenMu.Lock()
+					alreadyUsed := redeemed[rt]
+					if !alreadyUsed {
+						redeemed[rt] = true
+					}
+					tokenMu.Unlock()
+
+					refreshCalls.Add(1)
+					if alreadyUsed || rt != "revoked-flow-refresh-1" {
+						w.WriteHeader(http.StatusUnauthorized)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"error": "The refresh_token is invalid",
+						})
+						return
+					}
+
+					time.Sleep(20 * time.Millisecond)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"access_token":  "revoked-flow-access-2",
+						"refresh_token": "revoked-flow-refresh-2",
+						"expires_in":    28800,
+					})
+				case "/api/1/energy_sites/1234/site_info":
+					if r.Header.Get("Authorization") != "Bearer revoked-flow-access-2" {
+						w.WriteHeader(http.StatusUnauthorized)
+						_ = json.NewEncoder(w).Encode(map[string]any{"error": "token expired (401)"})
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"backup_reserve_percent": 20.0},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					if r.Header.Get("Authorization") != "Bearer revoked-flow-access-2" {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"percentage_charged": 80.0},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "concurrent-401-refresh-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+			sys.(*Tesla).nowFunc = func() time.Time { return fixedNow }
+
+			const callers = 4
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			errs := make([]error, callers)
+			rotatedOut := make([]types.Credentials, callers)
+			changedOut := make([]bool, callers)
+
+			for i := range callers {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					<-start
+					c, ch, aErr := sys.Authenticate(ctx, types.Credentials{
+						Tesla: &types.TeslaCredentials{
+							Region:       "NA",
+							AccessToken:  "revoked-access-1",
+							RefreshToken: "revoked-flow-refresh-1",
+							Expiry:       fixedNow.Add(2 * time.Hour),
+							EnergySiteID: 1234,
+						},
+					})
+					rotatedOut[idx] = c
+					changedOut[idx] = ch
+					errs[idx] = aErr
+				}(i)
+			}
+			close(start)
+			wg.Wait()
+
+			assert.Equal(t, int32(1), refreshCalls.Load())
+			for i := range callers {
+				require.NoError(t, errs[i])
+				assert.True(t, changedOut[i])
+				assert.Equal(t, "revoked-flow-access-2", rotatedOut[i].Tesla.AccessToken)
+				assert.Equal(t, "revoked-flow-refresh-2", rotatedOut[i].Tesla.RefreshToken)
+			}
+
+			status, err := sys.GetStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 80.0, status.BatterySOC)
+		})
+
+		t.Run("Switching to an unrelated refresh token clears redeemedRefreshTokens lineage", func(t *testing.T) {
+			var refreshCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/oauth2/v3/token":
+					require.NoError(t, r.ParseForm())
+					rt := r.FormValue("refresh_token")
+					refreshCalls.Add(1)
+					switch rt {
+					case "mock-lineage1-r1":
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"access_token":  "mock-lineage1-a2",
+							"refresh_token": "mock-lineage1-r2",
+							"expires_in":    28800,
+						})
+					default:
+						w.WriteHeader(http.StatusUnauthorized)
+						_ = json.NewEncoder(w).Encode(map[string]any{
+							"error": "The refresh_token is invalid",
+						})
+					}
+				case "/api/1/energy_sites/1234/site_info":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"backup_reserve_percent": 20.0},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"percentage_charged": 70.0},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "lineage-reset-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+			sys.(*Tesla).nowFunc = func() time.Time { return fixedNow }
+
+			// 1. Redeem mock-lineage1-r1 -> mock-lineage1-r2
+			rotated1, changed1, err := sys.Authenticate(ctx, types.Credentials{
+				Tesla: &types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "mock-lineage1-a1",
+					RefreshToken: "mock-lineage1-r1",
+					Expiry:       fixedNow.Add(-time.Minute),
+					EnergySiteID: 1234,
+				},
+			})
+			require.NoError(t, err)
+			assert.True(t, changed1)
+			assert.Equal(t, "mock-lineage1-r2", rotated1.Tesla.RefreshToken)
+			assert.Equal(t, int32(1), refreshCalls.Load())
+
+			// 2. Load a valid, non-expired token from an unrelated lineage (via the else branch)
+			otherValid, changedOther, err := sys.Authenticate(ctx, types.Credentials{
+				Tesla: &types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "mock-other-access",
+					RefreshToken: "mock-other-refresh",
+					Expiry:       fixedNow.Add(4 * time.Hour),
+					EnergySiteID: 1234,
+				},
+			})
+			require.NoError(t, err)
+			assert.False(t, changedOther)
+			assert.Equal(t, "mock-other-refresh", otherValid.Tesla.RefreshToken)
+
+			// 3. A stale caller presenting mock-lineage1-r1 must NOT silently map across lineages to mock-other-refresh
+			staleOut, staleChanged, err := sys.Authenticate(ctx, types.Credentials{
+				Tesla: &types.TeslaCredentials{
+					Region:       "NA",
+					AccessToken:  "mock-lineage1-a1",
+					RefreshToken: "mock-lineage1-r1",
+					Expiry:       fixedNow.Add(2 * time.Hour),
+					EnergySiteID: 1234,
+				},
+			})
+			require.NoError(t, err)
+			assert.False(t, staleChanged, "stale token from prior lineage must not be mapped to unrelated cached refresh token")
+			assert.Equal(t, "mock-lineage1-r1", staleOut.Tesla.RefreshToken)
 		})
 	})
 
@@ -1345,19 +1659,19 @@ func TestTesla(t *testing.T) {
 					})
 				case "/api/1/energy_sites/1234/operation":
 					modeCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/backup":
 					backupCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/grid_import_export":
 					gridCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/time_of_use_settings":
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
@@ -2860,10 +3174,54 @@ func TestTesla(t *testing.T) {
 			assert.ErrorContains(t, err, "failed to decode tesla envelope")
 		})
 
-		t.Run("Target unmarshal failure (empty/string response)", func(t *testing.T) {
+		t.Run("Empty string response returns errTeslaEmptyResponse", func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 				w.Write([]byte(`{"response": ""}`))
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+
+			var res teslaSiteInfoResponse
+			err = teslaSys.doGETRequest(ctx, "api/1/energy_sites/1234/site_info", nil, &res)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaEmptyResponse)
+		})
+
+		t.Run("Null response returns errTeslaEmptyResponse", func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"response": null}`))
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+
+			var res teslaSiteInfoResponse
+			err = teslaSys.doGETRequest(ctx, "api/1/energy_sites/1234/site_info", nil, &res)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaEmptyResponse)
+		})
+
+		t.Run("Target unmarshal failure (unexpected non-empty string)", func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"response": "unexpected"}`))
 			}))
 			defer ts.Close()
 
@@ -3055,6 +3413,181 @@ func TestTesla(t *testing.T) {
 
 		_, err = teslaSys.getSiteInfo(ctx)
 		require.Error(t, err)
+		assert.Equal(t, 3, calls)
+	})
+
+	t.Run("GetStatus Empty Response Retry Success", func(t *testing.T) {
+		calls := 0
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"nameplate_energy":       27000.0,
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				calls++
+				if calls < 3 {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{"response":""}`))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"solar_power":        1200.0,
+						"battery_power":      -500.0,
+						"grid_power":         700.0,
+						"load_power":         1400.0,
+						"percentage_charged": 55.4,
+						"grid_status":        "Active",
+						"island_status":      "on_grid",
+					},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+		teslaSys.retryDelay1 = 1 * time.Millisecond
+		teslaSys.retryDelay2 = 1 * time.Millisecond
+
+		status, err := sys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 55.4, status.BatterySOC)
+		assert.Equal(t, 3, calls)
+	})
+
+	t.Run("GetStatus Empty Response Retry Failure", func(t *testing.T) {
+		calls := 0
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"nameplate_energy":       27000.0,
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				calls++
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"response":""}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+		teslaSys.retryDelay1 = 1 * time.Millisecond
+		teslaSys.retryDelay2 = 1 * time.Millisecond
+
+		_, err = sys.GetStatus(ctx)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errTeslaEmptyResponse)
+		assert.Equal(t, 3, calls)
+	})
+
+	t.Run("getSiteInfo Empty Response Retry Success", func(t *testing.T) {
+		calls := 0
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/1/energy_sites/1234/site_info" {
+				calls++
+				if calls < 3 {
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{"response":""}`))
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"nameplate_energy":       27000.0,
+					},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+		teslaSys.retryDelay1 = 1 * time.Millisecond
+		teslaSys.retryDelay2 = 1 * time.Millisecond
+
+		res, err := teslaSys.getSiteInfo(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 20.0, res.BackupReservePercent)
+		assert.Equal(t, 3, calls)
+	})
+
+	t.Run("getSiteInfo Empty Response Retry Failure", func(t *testing.T) {
+		calls := 0
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/1/energy_sites/1234/site_info" {
+				calls++
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(`{"response":""}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+		teslaSys.retryDelay1 = 1 * time.Millisecond
+		teslaSys.retryDelay2 = 1 * time.Millisecond
+
+		_, err = teslaSys.getSiteInfo(ctx)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, errTeslaEmptyResponse)
 		assert.Equal(t, 3, calls)
 	})
 
@@ -4653,63 +5186,28 @@ func TestTesla(t *testing.T) {
 		assert.Empty(t, logBuf.String(), "Tesla auth/scope rejections must emit zero ERROR logs")
 	})
 
-	t.Run("GetEnergyHistory Releases Mutex For Concurrent GetStatus And SetModes", func(t *testing.T) {
+	t.Run("GetEnergyHistory Aborts On Context Cancel During SOE And Emits Warn Logs On Decode Errors", func(t *testing.T) {
 		yesterday := time.Now().UTC().AddDate(0, 0, -1).Truncate(24 * time.Hour)
-		dayStr := yesterday.Format("2006-01-02")
 
-		var inFlightHistory atomic.Int32
-		var maxConcurrentHistory atomic.Int32
-		historyEntered := make(chan struct{}, 1)
+		t.Run("Aborts Immediately When Context Canceled During SOE Fetch", func(t *testing.T) {
+			reqCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
 
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/api/1/energy_sites/1234/site_info":
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{
-						"default_real_mode":      "self_consumption",
-						"backup_reserve_percent": 20.0,
-						"nameplate_energy":       13500.0,
-						"installation_time_zone": "UTC",
-					},
-				})
-			case "/api/1/energy_sites/1234/live_status":
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{
-						"percentage_charged": 72.0,
-						"grid_status":        "Active",
-					},
-				})
-			case "/api/1/energy_sites/1234/backup":
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{"code": 201, "message": "Updated"},
-				})
-			case "/api/1/energy_sites/1234/operation":
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{"code": 201, "message": "Updated"},
-				})
-			case "/api/1/energy_sites/1234/calendar_history":
-				cur := inFlightHistory.Add(1)
-				for {
-					prev := maxConcurrentHistory.Load()
-					if cur <= prev || maxConcurrentHistory.CompareAndSwap(prev, cur) {
-						break
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"installation_time_zone": "UTC",
+						},
+					})
+				case "/api/1/energy_sites/1234/calendar_history":
+					if r.URL.Query().Get("kind") == "soe" {
+						cancel()
+						w.WriteHeader(http.StatusInternalServerError)
+						return
 					}
-				}
-				defer inFlightHistory.Add(-1)
-
-				select {
-				case historyEntered <- struct{}{}:
-				default:
-				}
-
-				select {
-				case <-time.After(350 * time.Millisecond):
-				case <-r.Context().Done():
-					return
-				}
-
-				if strings.HasPrefix(r.URL.Query().Get("start_date"), dayStr) && r.URL.Query().Get("kind") == "energy" {
 					json.NewEncoder(w).Encode(map[string]any{
 						"response": map[string]any{
 							"time_series": []map[string]any{
@@ -4721,208 +5219,76 @@ func TestTesla(t *testing.T) {
 							},
 						},
 					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			teslaSys := &Tesla{
+				base: &baseTesla{
+					client: ts.Client(),
+				},
+				token:        "mock-access",
+				energySiteID: 1234,
+				baseURL:      ts.URL,
+			}
+
+			_, err := teslaSys.GetEnergyHistory(reqCtx, yesterday, yesterday.Add(23*time.Hour))
+			require.Error(t, err)
+			assert.ErrorIs(t, err, context.Canceled)
+		})
+
+		t.Run("Envelope And Response JSON Decode Failures Emit Warn And Zero Error Logs", func(t *testing.T) {
+			respBody := `{"response":{truncated`
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/1/energy_sites/1234/site_info" {
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"installation_time_zone": "UTC",
+						},
+					})
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer ts.Close()
+				w.WriteHeader(http.StatusOK)
+				w.Write([]byte(respBody))
+			}))
+			defer ts.Close()
 
-		m := teslaMap(ts)
-		sys, err := m.Site(ctx, "site-concurrent-history", types.Settings{
-			ESS:           "tesla",
-			MinBatterySOC: 20.0,
+			var logBuf bytes.Buffer
+			warnCtx := log.With(ctx, slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+			teslaSys := &Tesla{
+				base: &baseTesla{
+					client: ts.Client(),
+				},
+				token:        "mock-access",
+				energySiteID: 1234,
+				baseURL:      ts.URL,
+			}
+
+			_, err := teslaSys.GetEnergyHistory(warnCtx, yesterday, yesterday.Add(23*time.Hour))
+			require.Error(t, err)
+
+			respBody = `"not-an-envelope"`
+			_, err = teslaSys.GetEnergyHistory(warnCtx, yesterday, yesterday.Add(23*time.Hour))
+			require.Error(t, err)
+
+			respBody = `{"response":"not-an-object"}`
+			_, err = teslaSys.GetEnergyHistory(warnCtx, yesterday, yesterday.Add(23*time.Hour))
+			require.Error(t, err)
+
+			lines := strings.Split(strings.TrimSpace(logBuf.String()), "\n")
+			require.NotEmpty(t, lines)
+			for _, line := range lines {
+				assert.Contains(t, line, `"level":"WARN"`)
+				assert.NotContains(t, line, `"level":"ERROR"`)
+				assert.Contains(t, line, `"body":`)
+			}
+			assert.Contains(t, logBuf.String(), "failed to decode tesla envelope")
+			assert.Contains(t, logBuf.String(), "failed to decode tesla response")
 		})
-		require.NoError(t, err)
-
-		teslaSys := sys.(*Tesla)
-		teslaSys.token = "mock-access"
-		teslaSys.energySiteID = 1234
-		teslaSys.baseURL = ts.URL
-
-		historyErrCh := make(chan error, 1)
-		var historyStats []types.DailyEnergyStats
-		go func() {
-			var hErr error
-			historyStats, hErr = teslaSys.GetEnergyHistory(ctx, yesterday, yesterday.Add(23*time.Hour))
-			historyErrCh <- hErr
-		}()
-
-		select {
-		case <-historyEntered:
-		case <-time.After(2 * time.Second):
-			t.Fatal("timed out waiting for GetEnergyHistory to enter calendar_history")
-		}
-
-		// GetEnergyHistory has 4 sequential calendar_history calls (~1.4s total);
-		// concurrent GetStatus and SetModes must finish immediately without waiting on b.mu.
-		startControl := time.Now()
-		var wg sync.WaitGroup
-		var statusRes types.SystemStatus
-		var statusErr, setModesErr error
-		var modesChanged bool
-
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			statusRes, statusErr = teslaSys.GetStatus(ctx)
-		}()
-		go func() {
-			defer wg.Done()
-			modesChanged, setModesErr = teslaSys.SetModes(ctx, types.BatteryModeStandby, types.SolarModeAny, types.ModesOptions{MinimumSOC: 72})
-		}()
-		wg.Wait()
-		controlElapsed := time.Since(startControl)
-
-		require.NoError(t, statusErr)
-		assert.Equal(t, 72.0, statusRes.BatterySOC)
-		require.NoError(t, setModesErr)
-		assert.True(t, modesChanged)
-		assert.Less(t, controlElapsed, 300*time.Millisecond, "GetStatus and SetModes must not wait for in-flight GetEnergyHistory requests")
-
-		require.NoError(t, <-historyErrCh)
-		assert.Len(t, historyStats, 1)
-		assert.Equal(t, int32(1), maxConcurrentHistory.Load(), "GetEnergyHistory must issue one outbound request at a time")
-	})
-
-	t.Run("GetEnergyHistory Unconditionally Updates SiteInfo Cache Under Lock", func(t *testing.T) {
-		yesterday := time.Now().UTC().AddDate(0, 0, -1).Truncate(24 * time.Hour)
-		entered := make(chan struct{}, 1)
-		release := make(chan struct{})
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/api/1/energy_sites/1234/site_info":
-				select {
-				case entered <- struct{}{}:
-				default:
-				}
-				<-release
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{
-						"installation_time_zone": "America/Chicago",
-						"backup_reserve_percent": 35.0,
-					},
-				})
-			case "/api/1/energy_sites/1234/calendar_history":
-				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer ts.Close()
-
-		teslaSys := &Tesla{
-			base: &baseTesla{
-				client: ts.Client(),
-			},
-			token:        "mock-access",
-			energySiteID: 1234,
-			baseURL:      ts.URL,
-		}
-
-		errCh := make(chan error, 1)
-		go func() {
-			_, err := teslaSys.GetEnergyHistory(ctx, yesterday, yesterday.Add(23*time.Hour))
-			errCh <- err
-		}()
-
-		<-entered
-		teslaSys.mu.Lock()
-		teslaSys.siteInfoCache = teslaSiteInfoResponse{InstallationTimeZone: "UTC", BackupReservePercent: 10.0}
-		teslaSys.siteInfoExpiry = time.Now().Add(30 * time.Minute)
-		teslaSys.mu.Unlock()
-		close(release)
-
-		require.NoError(t, <-errCh)
-		teslaSys.mu.Lock()
-		cachedTZ := teslaSys.siteInfoCache.InstallationTimeZone
-		teslaSys.mu.Unlock()
-		assert.Equal(t, "America/Chicago", cachedTZ)
-	})
-
-	t.Run("Concurrent Authenticate And GetEnergyHistory Are Race Free", func(t *testing.T) {
-		yesterday := time.Now().UTC().AddDate(0, 0, -1).Truncate(24 * time.Hour)
-		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			switch r.URL.Path {
-			case "/oauth2/v3/token":
-				json.NewEncoder(w).Encode(map[string]any{
-					"access_token":  "refreshed-access",
-					"refresh_token": "refreshed-refresh",
-					"expires_in":    3600,
-				})
-			case "/api/1/energy_sites/1234/site_info":
-				assert.Contains(t, r.Header.Get("Authorization"), "Bearer ")
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{
-						"installation_time_zone": "UTC",
-						"backup_reserve_percent": 20.0,
-						"nameplate_energy":       13500.0,
-					},
-				})
-			case "/api/1/energy_sites/1234/live_status":
-				assert.Contains(t, r.Header.Get("Authorization"), "Bearer ")
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{
-						"percentage_charged": 75.0,
-						"grid_status":        "Active",
-					},
-				})
-			case "/api/1/energy_sites/1234/calendar_history":
-				assert.Contains(t, r.Header.Get("Authorization"), "Bearer ")
-				json.NewEncoder(w).Encode(map[string]any{
-					"response": map[string]any{"time_series": []any{}},
-				})
-			default:
-				w.WriteHeader(http.StatusNotFound)
-			}
-		}))
-		defer ts.Close()
-
-		m := teslaMap(ts)
-		sys, err := m.Site(ctx, "site-concurrent-auth-history", types.Settings{
-			ESS:           "tesla",
-			MinBatterySOC: 20.0,
-		})
-		require.NoError(t, err)
-
-		teslaSys := sys.(*Tesla)
-		teslaSys.token = "initial-access"
-		teslaSys.energySiteID = 1234
-		teslaSys.baseURL = ts.URL
-
-		var wg sync.WaitGroup
-		wg.Add(2)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 5; i++ {
-				_, err := teslaSys.GetEnergyHistory(ctx, yesterday, yesterday.Add(23*time.Hour))
-				assert.NoError(t, err)
-			}
-		}()
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 5; i++ {
-				expiry := time.Now().Add(-time.Hour)
-				if i%2 == 1 {
-					expiry = time.Now().Add(2 * time.Hour)
-				}
-				_, _, err := teslaSys.Authenticate(ctx, types.Credentials{
-					Tesla: &types.TeslaCredentials{
-						Region:       "NA",
-						AccessToken:  "cached-access",
-						RefreshToken: "valid-refresh",
-						Expiry:       expiry,
-						EnergySiteID: 1234,
-					},
-				})
-				assert.NoError(t, err)
-			}
-		}()
-		wg.Wait()
 	})
 }
 

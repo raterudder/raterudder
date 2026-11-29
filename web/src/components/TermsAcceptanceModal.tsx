@@ -27,8 +27,8 @@ export const TermsAcceptanceModal: React.FC<TermsAcceptanceModalProps> = ({
         try {
             await acceptTerms();
             onAccepted();
-        } catch (err: any) {
-            setError(err?.message || 'Failed to save acceptance. Please try again.');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to save acceptance. Please try again.');
         } finally {
             setSubmitting(false);
         }

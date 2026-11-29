@@ -100,102 +100,6 @@ func TestHandleForecast(t *testing.T) {
 		mockS.AssertCalled(t, "GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 	})
 
-	t.Run("Overrides Home Load Prediction Strategy", func(t *testing.T) {
-		mockU := &mockUtility{}
-		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
-		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.10, TSStart: now}, nil)
-		mockU.On("GetFuturePrices", mock.Anything).Return(defaultFuturePrices, nil)
-		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil)
-
-		mockS := &mockStorage{}
-		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil)
-		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
-		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
-			MinBatterySOC:              5.0,
-			UtilityProvider:            "test",
-			ESS:                        "mock",
-			HomeLoadPredictionStrategy: "default",
-		}, types.CurrentSettingsVersion, time.Time{}, nil)
-
-		// Generate mock history with high load variance at hour 12
-		history := []types.EnergyStats{}
-		baseTime := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -10)
-		for day := 0; day < 10; day++ {
-			for hour := 0; hour < 24; hour++ {
-				ts := baseTime.AddDate(0, 0, day).Add(time.Duration(hour) * time.Hour)
-				load := 1.0
-				if hour == 12 {
-					load = float64(day + 1)
-				}
-				history = append(history, types.EnergyStats{
-					TSHourStart: ts,
-					HomeKWH:     load,
-				})
-			}
-		}
-
-		dailyHistory := []types.DailyEnergyStats{
-			{
-				TSDayStart: baseTime,
-				Hourly:     history,
-			},
-		}
-
-		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(dailyHistory, nil)
-		mockS.On("GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
-		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil)
-
-		mockES := &mockESS{}
-		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
-		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
-		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
-			BatterySOC:         50,
-			BatteryCapacityKWH: 10.0,
-			Timestamp:          now,
-		}, nil)
-
-		mockP := ess.NewMap()
-		mockP.SetSystem(types.SiteIDNone, mockES)
-
-		mockUMap := utility.NewMap(mockS)
-		mockUMap.SetProvider(types.SiteIDNone, mockU)
-
-		srv := &Server{
-			utilities:  mockUMap,
-			ess:        mockP,
-			storage:    mockS,
-			controller: controller.NewController(),
-			bypassAuth: true,
-			nowFunc:    func() time.Time { return now },
-		}
-
-		// Make request with query param overrideHomeLoadPredictionStrategy=conservative
-		req := httptest.NewRequest("GET", "/api/forecast?overrideHomeLoadPredictionStrategy=conservative", nil)
-		ctx := context.WithValue(req.Context(), siteIDContextKey, types.SiteIDNone)
-		req = req.WithContext(ctx)
-		w := httptest.NewRecorder()
-
-		srv.handleForecast(w, req)
-
-		resp := w.Result()
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var data ForecastRes
-		err := json.NewDecoder(resp.Body).Decode(&data)
-		require.NoError(t, err)
-
-		// Check the predicted load for hour 12 in plan periods.
-		require.NotNil(t, data.Plan)
-		var foundHour12 bool
-		for _, p := range data.Plan.Periods {
-			if p.TSStart.Hour() == 12 {
-				foundHour12 = true
-				assert.Greater(t, p.LoadKWH, 4.5*p.DurationHours, "should override home load prediction strategy to conservative")
-			}
-		}
-		assert.True(t, foundHour12, "should find hour 12 in plan periods")
-	})
-
 	t.Run("Settings Error Returns 500", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
@@ -378,9 +282,9 @@ func TestHandleForecast(t *testing.T) {
 			Location: &types.SiteLocation{
 				Latitude:  1,
 				Longitude: 1,
-				TimeZone:  "UTC",
 			},
-			ESS: "mock",
+			ESS:         "mock",
+			ESSTimeZone: "UTC",
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{
 			{Hourly: []types.EnergyStats{
@@ -1297,198 +1201,6 @@ func TestHandleForecast(t *testing.T) {
 		mockS.AssertNotCalled(t, "InsertAction", mock.Anything, mock.Anything, mock.Anything)
 	})
 
-	t.Run("OverrideHomeLoadPredictionStrategy Bypasses Fresh Plan Fast-Path", func(t *testing.T) {
-		mockS := &mockStorage{}
-		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
-		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
-			MinBatterySOC:              5.0,
-			UtilityProvider:            "test",
-			ESS:                        "mock",
-			HomeLoadPredictionStrategy: "default",
-		}, types.CurrentSettingsVersion, time.Time{}, nil)
-
-		cachedPlan := &types.Plan{
-			TSCreated:          now.Add(-10 * time.Minute),
-			HorizonHours:       1,
-			TotalProjectedCost: 99.99,
-			Periods: []types.PlanPeriod{
-				{
-					TSStart:       now,
-					TSEnd:         now.Add(time.Hour),
-					DurationHours: 1,
-					BatteryMode:   types.BatteryModeStandby,
-					StartSOC:      50,
-					EndSOC:        50,
-				},
-			},
-		}
-
-		recentAction := &types.Action{
-			Timestamp:    now.Add(-10 * time.Minute),
-			BatteryMode:  types.BatteryModeStandby,
-			CurrentPrice: &types.Price{DollarsPerKWH: 0.10, TSStart: now, TSEnd: now.Add(time.Hour)},
-			Plan:         cachedPlan,
-			SystemStatus: types.SystemStatus{
-				BatterySOC:         50,
-				BatteryCapacityKWH: 10.0,
-				Timestamp:          now.Add(-10 * time.Minute),
-			},
-		}
-
-		history := []types.EnergyStats{}
-		baseTime := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -10)
-		for day := 0; day < 10; day++ {
-			for hour := 0; hour < 24; hour++ {
-				ts := baseTime.AddDate(0, 0, day).Add(time.Duration(hour) * time.Hour)
-				load := 1.0
-				if hour == 12 {
-					load = float64(day + 1)
-				}
-				history = append(history, types.EnergyStats{
-					TSHourStart: ts,
-					HomeKWH:     load,
-				})
-			}
-		}
-		dailyHistory := []types.DailyEnergyStats{
-			{
-				TSDayStart: baseTime,
-				Hourly:     history,
-			},
-		}
-
-		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return(recentAction, nil)
-		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil)
-		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(dailyHistory, nil)
-		mockS.On("GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
-
-		mockES := &mockESS{}
-		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
-		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
-		mockP := ess.NewMap()
-		mockP.SetSystem(types.SiteIDNone, mockES)
-
-		mockU := &mockUtility{}
-		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
-		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{
-			DollarsPerKWH: 0.10,
-			TSStart:       now,
-			TSEnd:         now.Add(time.Hour),
-		}, nil)
-		mockU.On("GetFuturePrices", mock.Anything).Return(defaultFuturePrices, nil)
-		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil)
-
-		mockUMap := utility.NewMap(mockS)
-		mockUMap.SetProvider(types.SiteIDNone, mockU)
-
-		srv := &Server{
-			utilities:  mockUMap,
-			ess:        mockP,
-			storage:    mockS,
-			controller: controller.NewController(),
-			bypassAuth: true,
-			nowFunc:    func() time.Time { return now },
-		}
-
-		req := httptest.NewRequest("GET", "/api/forecast?overrideHomeLoadPredictionStrategy=conservative", nil)
-		req = req.WithContext(context.WithValue(req.Context(), siteIDContextKey, types.SiteIDNone))
-		w := httptest.NewRecorder()
-
-		srv.handleForecast(w, req)
-
-		resp := w.Result()
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var data ForecastRes
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&data))
-		require.NotNil(t, data.Plan)
-		assert.NotEqual(t, 99.99, data.Plan.TotalProjectedCost, "should bypass cached fresh plan when strategy is overridden")
-
-		var foundHour12 bool
-		for _, p := range data.Plan.Periods {
-			if p.TSStart.Hour() == 12 {
-				foundHour12 = true
-				assert.Greater(t, p.LoadKWH, 4.5*p.DurationHours, "should apply conservative home load prediction strategy")
-			}
-		}
-		assert.True(t, foundHour12, "should find hour 12 in plan periods")
-		mockU.AssertCalled(t, "GetCurrentPrice", mock.Anything)
-		mockU.AssertCalled(t, "GetFuturePrices", mock.Anything)
-	})
-
-	t.Run("Matching OverrideHomeLoadPredictionStrategy Uses Fresh Plan Fast-Path", func(t *testing.T) {
-		mockS := &mockStorage{}
-		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
-		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
-			MinBatterySOC:              5.0,
-			UtilityProvider:            "test",
-			ESS:                        "mock",
-			HomeLoadPredictionStrategy: "default",
-		}, types.CurrentSettingsVersion, time.Time{}, nil)
-
-		cachedPlan := &types.Plan{
-			TSCreated:          now.Add(-10 * time.Minute),
-			HorizonHours:       1,
-			TotalProjectedCost: 99.99,
-			Periods: []types.PlanPeriod{
-				{
-					TSStart:       now,
-					TSEnd:         now.Add(time.Hour),
-					DurationHours: 1,
-					BatteryMode:   types.BatteryModeStandby,
-					StartSOC:      50,
-					EndSOC:        50,
-				},
-			},
-		}
-
-		recentAction := &types.Action{
-			Timestamp:    now.Add(-10 * time.Minute),
-			BatteryMode:  types.BatteryModeStandby,
-			CurrentPrice: &types.Price{DollarsPerKWH: 0.10, TSStart: now, TSEnd: now.Add(time.Hour)},
-			Plan:         cachedPlan,
-			SystemStatus: types.SystemStatus{
-				BatterySOC:         50,
-				BatteryCapacityKWH: 10.0,
-				Timestamp:          now.Add(-10 * time.Minute),
-			},
-		}
-
-		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return(recentAction, nil)
-		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil)
-		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
-		mockS.On("GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
-
-		mockU := &mockUtility{}
-		mockUMap := utility.NewMap(mockS)
-		mockUMap.SetProvider(types.SiteIDNone, mockU)
-
-		srv := &Server{
-			utilities:  mockUMap,
-			ess:        ess.NewMap(),
-			storage:    mockS,
-			controller: controller.NewController(),
-			bypassAuth: true,
-			nowFunc:    func() time.Time { return now },
-		}
-
-		req := httptest.NewRequest("GET", "/api/forecast?overrideHomeLoadPredictionStrategy=default", nil)
-		req = req.WithContext(context.WithValue(req.Context(), siteIDContextKey, types.SiteIDNone))
-		w := httptest.NewRecorder()
-
-		srv.handleForecast(w, req)
-
-		resp := w.Result()
-		require.Equal(t, http.StatusOK, resp.StatusCode)
-
-		var data ForecastRes
-		require.NoError(t, json.NewDecoder(resp.Body).Decode(&data))
-		require.NotNil(t, data.Plan)
-		assert.Equal(t, 99.99, data.Plan.TotalProjectedCost, "should reuse cached fresh plan when override matches configured strategy")
-		mockU.AssertNotCalled(t, "GetCurrentPrice", mock.Anything)
-		mockU.AssertNotCalled(t, "GetFuturePrices", mock.Anything)
-	})
-
 	t.Run("Reconstructs FuturePrices from 20-minute plan periods while preserving sub-hourly rate changes", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
@@ -1703,13 +1415,14 @@ func TestHandleForecast(t *testing.T) {
 		mockS.On("GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(priceHist, nil)
 
 		// 1. Live Authenticate permanent ErrUnauthorized returns 200 with history + fault
-		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+		initialForecastSettings := types.Settings{
 			UtilityProvider: "test",
 			ESS:             "franklin",
-		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-		mockS.On("SetSettings", mock.Anything, mock.Anything, mock.MatchedBy(func(s types.Settings) bool {
+		}
+		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(initialForecastSettings, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+		expectUpdateSettings(mockS, mock.Anything, mock.Anything, initialForecastSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(now, nil).Once()
+		}, types.CurrentSettingsVersion, now, nil).Once()
 
 		mockES := &mockESS{MockName: "franklin"}
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
@@ -1836,8 +1549,8 @@ func TestHandleForecast(t *testing.T) {
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 			ESS:             "franklin",
+			ESSTimeZone:     chicagoLoc.String(),
 			Location: &types.SiteLocation{
-				TimeZone:  chicagoLoc.String(),
 				Latitude:  41.8781,
 				Longitude: -87.6298,
 			},
@@ -1963,5 +1676,89 @@ func TestHandleForecast(t *testing.T) {
 		mockFault.AssertNotCalled(t, "GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockFault.AssertNotCalled(t, "GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockFault.AssertExpectations(t)
+	})
+
+	t.Run("Empty Future Prices Estimates From 168h History Without 500 Or Warn", func(t *testing.T) {
+		ukLoc, err := time.LoadLocation("Europe/London")
+		require.NoError(t, err)
+		ukNow := time.Date(2026, 6, 15, 23, 5, 0, 0, ukLoc)
+		slotStart := time.Date(2026, 6, 15, 23, 0, 0, 0, ukLoc)
+		slotEnd := slotStart.Add(30 * time.Minute)
+
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{
+			Provider:                      "octopus",
+			DollarsPerKWH:                 0.30,
+			GenerationCreditDollarsPerKWH: 0.145,
+			SeparateGenerationCredit:      true,
+			TSStart:                       slotStart,
+			TSEnd:                         slotEnd,
+		}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return([]types.Price{}, nil)
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil)
+
+		var histPrices []types.Price
+		histStart := ukNow.Add(-168 * time.Hour).Truncate(time.Hour)
+		for ts := histStart; ts.Before(slotStart); ts = ts.Add(30 * time.Minute) {
+			histPrices = append(histPrices, types.Price{
+				Provider:                      "octopus",
+				DollarsPerKWH:                 0.30,
+				GenerationCreditDollarsPerKWH: 0.12,
+				SeparateGenerationCredit:      true,
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(30 * time.Minute),
+			})
+		}
+
+		mockS := &mockStorage{}
+		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil)
+		mockS.On("GetSite", mock.Anything, mock.Anything).Return(types.Site{}, nil)
+		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			MinBatterySOC:   10.0,
+			UtilityProvider: "test",
+			ESS:             "mock",
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockS.On("GetPriceHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(histPrices, nil)
+		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil)
+
+		mockES := &mockESS{}
+		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			BatterySOC:         50,
+			BatteryCapacityKWH: 13.5,
+			Timestamp:          ukNow,
+		}, nil)
+
+		essMap := ess.NewMap()
+		essMap.SetSystem(types.SiteIDNone, mockES)
+		uMap := utility.NewMap(mockS)
+		uMap.SetProvider(types.SiteIDNone, mockU)
+
+		srv := &Server{
+			utilities:  uMap,
+			ess:        essMap,
+			storage:    mockS,
+			controller: controller.NewController(),
+			bypassAuth: true,
+			nowFunc:    func() time.Time { return ukNow },
+		}
+
+		var warnBuf bytes.Buffer
+		warnLogger := slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		req := httptest.NewRequest("GET", "/api/forecast", nil)
+		req = req.WithContext(log.With(context.WithValue(req.Context(), siteIDContextKey, types.SiteIDNone), warnLogger))
+		w := httptest.NewRecorder()
+
+		srv.handleForecast(w, req)
+
+		require.Equal(t, http.StatusOK, w.Result().StatusCode)
+		var res ForecastRes
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&res))
+		require.NotNil(t, res.Plan)
+		assert.NotEmpty(t, res.Plan.Periods)
+		assert.Empty(t, warnBuf.String(), "empty GetFuturePrices during Octopus publication delay must estimate cleanly without WARN/ERROR logs")
 	})
 }

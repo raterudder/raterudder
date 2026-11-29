@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
@@ -154,33 +155,27 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	configuredStrategy := settings.HomeLoadPredictionStrategy
-	if configuredStrategy == "" {
-		configuredStrategy = "default"
-	}
-	overrideStrategy := r.URL.Query().Get("overrideHomeLoadPredictionStrategy")
-	isStrategyOverridden := overrideStrategy != "" && overrideStrategy != configuredStrategy
-	if overrideStrategy != "" {
-		settings.HomeLoadPredictionStrategy = overrideStrategy
-	}
-
 	if settings.ESS == "" {
 		writeJSONError(w, "no ESS configured", http.StatusBadRequest)
 		return
 	}
 
+	siteLoc := settings.TimeLocation()
 	latestAction, err := s.storage.GetLatestAction(ctx, siteID)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get latest action", slog.Any("error", err))
-	}
-	loc := resolveActionLocation(settings, latestAction)
-	if latestAction != nil {
+	} else if latestAction != nil {
+		loc := siteLoc
+		if settings.ESSTimeZone == "" && latestAction.SystemStatus.TimeLocation != "" {
+			loc = common.LoadLocationOr(latestAction.SystemStatus.TimeLocation, siteLoc)
+		}
 		latestAction.Timestamp = latestAction.Timestamp.In(loc)
 		latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
 		latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
+		siteLoc = loc
 	}
 
-	now := s.now().In(loc)
+	now := s.now().In(siteLoc)
 
 	if latestAction != nil && latestAction.Fault {
 		s.writeFaultedForecast(ctx, w, siteID, now, latestAction, "private, max-age=300")
@@ -190,7 +185,6 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 	// FAST-PATH: If we have a fresh plan generated within the last hour,
 	// bypass the 35-day historical query, ESS status fetch, and controller simulation.
 	isFreshPlan := !regeneratePlan &&
-		!isStrategyOverridden &&
 		latestAction != nil &&
 		latestAction.Plan != nil &&
 		len(latestAction.Plan.Periods) > 0 &&

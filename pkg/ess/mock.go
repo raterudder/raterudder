@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -88,7 +89,7 @@ func (m *MockESS) Authenticate(ctx context.Context, creds types.Credentials) (ty
 		creds.Mock.Location = "America/Chicago"
 		updated = true
 	}
-	loc, err := time.LoadLocation(creds.Mock.Location)
+	loc, err := common.LoadLocation(creds.Mock.Location)
 	if err != nil {
 		return creds, false, err
 	}

@@ -5,6 +5,8 @@ import {
     formatSOCRange,
     formatPrice,
     getHourInTimeZone,
+    getWallClockPartsInTimeZone,
+    extractOffsetMinutes,
     getSummaryBeatHeadline,
     type SummaryPhaseCategory,
     type DaySummaryBeat,
@@ -167,12 +169,21 @@ export function reconstructFuturePricesFromPlan(periods: PlanPeriod[]): PriceHis
     return res;
 }
 
+export interface PlanSolarLoadPoint {
+    ts: string;
+    tsMs: number;
+    hour: number;
+    predictedSolarKWH: number;
+    avgHomeLoadKWH: number;
+    isHistory: boolean;
+}
+
 export function buildPlanSolarLoadSeries(
     periods: PlanPeriod[],
     energyHistory: EnergyHistoryRes[] = [],
     includeHistory: boolean = false,
     timeZone?: string
-): any[] {
+): PlanSolarLoadPoint[] {
     if (!periods || periods.length === 0) return [];
     const refTs = periods[0]?.tsStart;
 
@@ -186,7 +197,8 @@ export function buildPlanSolarLoadSeries(
 
     const buckets: HourBucket[] = [];
     for (const p of periods) {
-        const startMs = new Date(p.tsStart).getTime();
+        const startMs = Date.parse(p.tsStart);
+        if (!Number.isFinite(startMs)) continue;
         const hourMs = Math.floor(startMs / 3600000) * 3600000;
         let bucket = buckets[buckets.length - 1];
         if (!bucket || bucket.hourMs !== hourMs) {
@@ -199,21 +211,23 @@ export function buildPlanSolarLoadSeries(
             };
             buckets.push(bucket);
         }
-        const dur = p.durationHours > 0 ? p.durationHours : (new Date(p.tsEnd).getTime() - startMs) / 3600000;
+        const endMs = Date.parse(p.tsEnd);
+        const dur = p.durationHours > 0 ? p.durationHours : (Number.isFinite(endMs) ? (endMs - startMs) / 3600000 : 0);
         bucket.durationHours += dur;
         bucket.solarKWH += p.solarKWH || 0;
         bucket.loadKWH += p.loadKWH || 0;
     }
 
     const firstHourMs = buckets[0]?.hourMs ?? Infinity;
-    const series: any[] = [];
+    const series: PlanSolarLoadPoint[] = [];
 
     if (includeHistory && energyHistory && energyHistory.length > 0) {
         for (const h of energyHistory) {
-            const hMs = new Date(h.tsHourStart).getTime();
-            if (hMs < firstHourMs) {
+            const hMs = Date.parse(h.tsHourStart);
+            if (Number.isFinite(hMs) && hMs < firstHourMs) {
                 series.push({
                     ts: h.tsHourStart,
+                    tsMs: hMs,
                     hour: getHourInTimeZone(h.tsHourStart, refTs, timeZone),
                     predictedSolarKWH: h.solarKWH || 0,
                     avgHomeLoadKWH: Math.floor((h.homeLoadKWH || 0) * 10) / 10,
@@ -228,6 +242,7 @@ export function buildPlanSolarLoadSeries(
         const loadRate = b.durationHours > 0 ? b.loadKWH / b.durationHours : b.loadKWH;
         series.push({
             ts: b.ts,
+            tsMs: b.hourMs,
             hour: getHourInTimeZone(b.ts, refTs, timeZone),
             predictedSolarKWH: solarRate,
             avgHomeLoadKWH: Math.floor(loadRate * 10) / 10,
@@ -235,7 +250,32 @@ export function buildPlanSolarLoadSeries(
         });
     }
 
+    const lastPeriod = periods[periods.length - 1];
+    if (lastPeriod && series.length > 0) {
+        const lastPt = series[series.length - 1];
+        const endMs = Date.parse(lastPeriod.tsEnd);
+        if (Number.isFinite(endMs) && endMs > lastPt.tsMs) {
+            series.push({
+                ts: lastPeriod.tsEnd,
+                tsMs: endMs,
+                hour: getHourInTimeZone(lastPeriod.tsEnd, refTs, timeZone),
+                predictedSolarKWH: lastPt.predictedSolarKWH,
+                avgHomeLoadKWH: lastPt.avgHomeLoadKWH,
+                isHistory: false,
+            });
+        }
+    }
+
     return series;
+}
+
+export interface PlanPricePoint {
+    ts: string;
+    tsMs: number;
+    hour: number;
+    gridChargeDollarsPerKWH: number;
+    gridExportDollarsPerKWH: number;
+    isHistory: boolean;
 }
 
 export function buildPlanPriceSeries(
@@ -244,7 +284,7 @@ export function buildPlanPriceSeries(
     priceHistory: PriceHistoryRes[] = [],
     includeHistory: boolean = false,
     timeZone?: string
-): any[] {
+): PlanPricePoint[] {
     if (!periods || periods.length === 0) return [];
     const refTs = periods[0]?.tsStart;
 
@@ -258,14 +298,15 @@ export function buildPlanPriceSeries(
             ? new Date(resolvedFuture[0].tsHourStart).getTime()
             : new Date(periods[0].tsStart).getTime();
 
-    const series: any[] = [];
+    const series: PlanPricePoint[] = [];
 
     if (includeHistory && priceHistory && priceHistory.length > 0) {
         for (const p of priceHistory) {
-            const pMs = new Date(p.tsHourStart).getTime();
-            if (pMs < firstFutureMs) {
+            const pMs = Date.parse(p.tsHourStart);
+            if (Number.isFinite(pMs) && pMs < firstFutureMs) {
                 series.push({
                     ts: p.tsHourStart,
+                    tsMs: pMs,
                     hour: getHourInTimeZone(p.tsHourStart, refTs, timeZone),
                     gridChargeDollarsPerKWH: p.dollarsPerKWH + (p.gridUseDollarsPerKWH || 0),
                     gridExportDollarsPerKWH: p.exportDollarsPerKWH ?? p.dollarsPerKWH ?? 0,
@@ -276,8 +317,11 @@ export function buildPlanPriceSeries(
     }
 
     for (const p of resolvedFuture) {
+        const pMs = Date.parse(p.tsHourStart);
+        if (!Number.isFinite(pMs)) continue;
         series.push({
             ts: p.tsHourStart,
+            tsMs: pMs,
             hour: getHourInTimeZone(p.tsHourStart, refTs, timeZone),
             gridChargeDollarsPerKWH: p.dollarsPerKWH + (p.gridUseDollarsPerKWH || 0),
             gridExportDollarsPerKWH: p.exportDollarsPerKWH ?? 0,
@@ -288,9 +332,11 @@ export function buildPlanPriceSeries(
     const lastPeriod = periods[periods.length - 1];
     if (lastPeriod && series.length > 0) {
         const lastPt = series[series.length - 1];
-        if (new Date(lastPeriod.tsEnd).getTime() > new Date(lastPt.ts).getTime()) {
+        const endMs = Date.parse(lastPeriod.tsEnd);
+        if (Number.isFinite(endMs) && endMs > lastPt.tsMs) {
             series.push({
                 ts: lastPeriod.tsEnd,
+                tsMs: endMs,
                 hour: getHourInTimeZone(lastPeriod.tsEnd, refTs, timeZone),
                 gridChargeDollarsPerKWH: lastPt.gridChargeDollarsPerKWH,
                 gridExportDollarsPerKWH: lastPt.gridExportDollarsPerKWH,
@@ -567,16 +613,39 @@ export function buildPlanSummaryBeats(
 
 interface TickTimestampIndex {
     valueToIndex: Map<unknown, number>;
+    msToIndex: Map<number, number>;
     epochMs: number[];
     isSorted: boolean;
 }
 
-const tickTimestampIndexCache = new WeakMap<readonly any[], TickTimestampIndex>();
+export interface TooltipTick {
+    value?: unknown;
+}
 
-function getTickTimestampIndex(tooltipTicks: readonly any[]): TickTimestampIndex {
+export interface SyncState {
+    activeLabel?: unknown;
+    activeTooltipIndex?: number | string | null;
+}
+
+function parseTimestampMs(val: unknown): number {
+    if (typeof val === 'number') return val;
+    if (typeof val === 'string') {
+        const trimmed = val.trim();
+        if (trimmed !== '' && /^-?\d+(\.\d+)?$/.test(trimmed)) {
+            return Number(trimmed);
+        }
+        return Date.parse(trimmed);
+    }
+    return NaN;
+}
+
+const tickTimestampIndexCache = new WeakMap<readonly TooltipTick[], TickTimestampIndex>();
+
+function getTickTimestampIndex(tooltipTicks: readonly TooltipTick[]): TickTimestampIndex {
     let cached = tickTimestampIndexCache.get(tooltipTicks);
     if (!cached) {
         const valueToIndex = new Map<unknown, number>();
+        const msToIndex = new Map<number, number>();
         const len = tooltipTicks.length;
         const epochMs = new Array<number>(len);
         let isSorted = true;
@@ -587,22 +656,113 @@ function getTickTimestampIndex(tooltipTicks: readonly any[]): TickTimestampIndex
             if ((typeof val !== 'number' || !Number.isNaN(val)) && !valueToIndex.has(val)) {
                 valueToIndex.set(val, i);
             }
-            const ms = new Date(String(val)).getTime();
+            const ms = parseTimestampMs(val);
             epochMs[i] = ms;
-            if (isNaN(ms) || ms < prevMs) {
+            if (Number.isFinite(ms) && !msToIndex.has(ms)) {
+                msToIndex.set(ms, i);
+            }
+            if (!Number.isFinite(ms) || ms < prevMs) {
                 isSorted = false;
             } else {
                 prevMs = ms;
             }
         }
 
-        cached = { valueToIndex, epochMs, isSorted };
+        cached = { valueToIndex, msToIndex, epochMs, isSorted };
         tickTimestampIndexCache.set(tooltipTicks, cached);
     }
     return cached;
 }
 
-export function syncByTimestamp(tooltipTicks: readonly any[], syncState: any): number {
+export function computeForecastTimeDomain(
+    seriesList: readonly (readonly { tsMs?: number }[])[]
+): [number, number] | undefined {
+    let minMs = Infinity;
+    let maxMs = -Infinity;
+
+    for (const series of seriesList) {
+        for (const pt of series) {
+            if (typeof pt.tsMs === 'number' && Number.isFinite(pt.tsMs)) {
+                if (pt.tsMs < minMs) minMs = pt.tsMs;
+                if (pt.tsMs > maxMs) maxMs = pt.tsMs;
+            }
+        }
+    }
+
+    if (!Number.isFinite(minMs) || !Number.isFinite(maxMs)) {
+        return undefined;
+    }
+    if (minMs === maxMs) {
+        return [minMs, maxMs + 3600000];
+    }
+    return [minMs, maxMs];
+}
+
+function getLocalHourMinute(
+    epochMs: number,
+    timeZone?: string,
+    fallbackOffsetMinutes?: number | null
+): { hour: number; minute: number } {
+    const d = new Date(epochMs);
+    if (timeZone) {
+        const parts = getWallClockPartsInTimeZone(d, timeZone);
+        if (parts) {
+            return { hour: parts.hour, minute: parts.minute };
+        }
+    }
+    if (fallbackOffsetMinutes !== null && fallbackOffsetMinutes !== undefined) {
+        const shifted = new Date(epochMs + fallbackOffsetMinutes * 60000);
+        return { hour: shifted.getUTCHours(), minute: shifted.getUTCMinutes() };
+    }
+    return { hour: d.getHours(), minute: d.getMinutes() };
+}
+
+export function buildForecastTimeTicks(
+    minMs: number,
+    maxMs: number,
+    isMobile: boolean,
+    referenceTs?: string,
+    timeZone?: string
+): number[] {
+    if (!Number.isFinite(minMs) || !Number.isFinite(maxMs) || maxMs <= minMs) {
+        return [];
+    }
+
+    const quarterHourMs = 15 * 60 * 1000;
+    const hourMs = 3600000;
+    const spanHours = (maxMs - minMs) / hourMs;
+    let stepHours: number;
+    if (spanHours <= 6) {
+        stepHours = 1;
+    } else if (spanHours <= 12) {
+        stepHours = isMobile ? 3 : 2;
+    } else {
+        stepHours = isMobile
+            ? (spanHours > 30 ? 8 : 6)
+            : (spanHours > 30 ? 4 : 2);
+    }
+
+    // Prefer IANA timeZone (DST-aware) over a fixed referenceTs offset.
+    const fallbackOffset = timeZone ? null : extractOffsetMinutes(referenceTs);
+    const firstStep = Math.ceil(minMs / quarterHourMs) * quarterHourMs;
+    const ticks: number[] = [];
+    let lastTickHour: number | null = null;
+    let lastTickMs = -Infinity;
+
+    for (let t = firstStep; t <= maxMs; t += quarterHourMs) {
+        const { hour, minute } = getLocalHourMinute(t, timeZone, fallbackOffset);
+        if (minute !== 0 || hour % stepHours !== 0) continue;
+        // Avoid duplicate labels when DST fall-back repeats the same wall-clock hour.
+        if (lastTickHour === hour && t - lastTickMs <= hourMs) continue;
+        ticks.push(t);
+        lastTickHour = hour;
+        lastTickMs = t;
+    }
+
+    return ticks;
+}
+
+export function syncByTimestamp(tooltipTicks: readonly TooltipTick[], syncState: SyncState | null | undefined): number {
     if (!tooltipTicks || tooltipTicks.length === 0) return -1;
     const activeLabel = syncState?.activeLabel;
     if (activeLabel !== undefined && activeLabel !== null) {
@@ -611,8 +771,10 @@ export function syncByTimestamp(tooltipTicks: readonly any[], syncState: any): n
             const exactIdx = index.valueToIndex.get(activeLabel);
             if (exactIdx !== undefined) return exactIdx;
         }
-        const targetMs = new Date(String(activeLabel)).getTime();
-        if (!isNaN(targetMs)) {
+        const targetMs = parseTimestampMs(activeLabel);
+        if (Number.isFinite(targetMs)) {
+            const exactMsIdx = index.msToIndex.get(targetMs);
+            if (exactMsIdx !== undefined) return exactMsIdx;
             const { epochMs, isSorted } = index;
             if (isSorted) {
                 let lo = 0;
@@ -632,13 +794,16 @@ export function syncByTimestamp(tooltipTicks: readonly any[], syncState: any): n
             let bestIdx = 0;
             for (let i = 0; i < epochMs.length; i++) {
                 const tickMs = epochMs[i];
-                if (!isNaN(tickMs) && tickMs <= targetMs) {
+                if (Number.isFinite(tickMs) && tickMs <= targetMs) {
                     bestIdx = i;
                 }
             }
             return bestIdx;
         }
     }
-    return syncState?.activeTooltipIndex ?? -1;
+    const idx = syncState?.activeTooltipIndex;
+    if (typeof idx === 'number') return idx;
+    if (typeof idx === 'string' && idx !== '' && !isNaN(Number(idx))) return Number(idx);
+    return -1;
 }
 

@@ -1,4 +1,4 @@
-export function areSettingsEqual(a: any, b: any): boolean {
+export function areSettingsEqual(a: unknown, b: unknown): boolean {
     if (a === b) return true;
 
     // Both are undefined or null
@@ -47,12 +47,15 @@ export function areSettingsEqual(a: any, b: any): boolean {
         return false;
     }
 
-    const keysA = Object.keys(a).filter(k => a[k] !== undefined && a[k] !== null);
-    const keysB = Object.keys(b).filter(k => b[k] !== undefined && b[k] !== null);
+    const objA = a as Record<string, unknown>;
+    const objB = b as Record<string, unknown>;
+
+    const keysA = Object.keys(objA).filter(k => objA[k] !== undefined && objA[k] !== null);
+    const keysB = Object.keys(objB).filter(k => objB[k] !== undefined && objB[k] !== null);
 
     const allKeys = new Set([...keysA, ...keysB]);
     for (const key of allKeys) {
-        if (!areSettingsEqual(a[key], b[key])) {
+        if (!areSettingsEqual(objA[key], objB[key])) {
             return false;
         }
     }

@@ -73,22 +73,26 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
-    const [showWhatsNew, setShowWhatsNew] = useState(false);
-    const [showTOUNotice, setShowTOUNotice] = useState(false);
-    const [showGridWarning, setShowGridWarning] = useState(false);
-    const [showLocationWarning, setShowLocationWarning] = useState(false);
-    const [showSBPApplicationYearWarning, setShowSBPApplicationYearWarning] = useState(false);
+    const [showWhatsNew, setShowWhatsNew] = useState(() => {
+        const storedVersion = localStorage.getItem('whats_new_banner_version');
+        return !storedVersion || parseInt(storedVersion, 10) < whatsNewVersion;
+    });
+    const [dismissedWarningsVersion, setDismissedWarningsVersion] = useState(0);
     const enphaseExportSchedules = useFeatureFlag('enphaseExportSchedules');
 
     const [refreshTrigger, setRefreshTrigger] = useState(0);
-    const lastHiddenTimeRef = useRef<number | null>(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden' ? Date.now() : null
-    );
-    const lastFetchTimeRef = useRef<number>(Date.now());
+    const lastHiddenTimeRef = useRef<number | null>(null);
+    const lastFetchTimeRef = useRef<number>(0);
     const isRefreshRef = useRef(false);
 
     useEffect(() => {
         if (typeof document === 'undefined') return;
+        if (lastFetchTimeRef.current === 0) {
+            lastFetchTimeRef.current = Date.now();
+        }
+        if (document.visibilityState === 'hidden' && lastHiddenTimeRef.current === null) {
+            lastHiddenTimeRef.current = Date.now();
+        }
 
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'hidden') {
@@ -115,80 +119,98 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
         };
     }, []);
 
-    useEffect(() => {
-        const storedVersion = localStorage.getItem('whats_new_banner_version');
-        if (!storedVersion || parseInt(storedVersion, 10) < whatsNewVersion) {
-            setShowWhatsNew(true);
-        }
-    }, []);
-
     const dismissWhatsNew = () => {
         localStorage.setItem('whats_new_banner_version', whatsNewVersion.toString());
         setShowWhatsNew(false);
     };
 
-    useEffect(() => {
-        if (settings) {
-            const hasUtility = !!settings.utilityProvider && settings.utilityProvider !== "";
-
-            const gridKey = siteID ? `grid_restrictions_warning_dismissed_${siteID}` : 'grid_restrictions_warning_dismissed';
-            const isGridDismissed = localStorage.getItem(gridKey) === 'true';
-            const allUnchecked = !settings.gridChargeBatteries && !settings.gridExportSolar && !settings.gridExportBatteries;
-            setShowGridWarning(hasUtility && allUnchecked && !isGridDismissed);
-
-            const locationKey = siteID ? `location_warning_dismissed_${siteID}` : 'location_warning_dismissed';
-            const isLocationDismissed = localStorage.getItem(locationKey) === 'true';
-            const missingLocation = !settings.countryCode || !settings.postalCode;
-            setShowLocationWarning(hasUtility && missingLocation && !isLocationDismissed);
-
-            const touKey = siteID ? `tou_notice_dismissed_${siteID}` : 'tou_notice_dismissed';
-            const isTOUDismissed = localStorage.getItem(touKey) === 'true';
-            const supportsTOU = ['tesla', 'franklin'].includes(settings.ess || '') ||
-                (settings.ess === 'enphase' && enphaseExportSchedules);
-            const canExport = Boolean(settings.gridExportSolar || settings.gridExportBatteries);
-            setShowTOUNotice(supportsTOU && canExport && !settings.manageTOUSchedules && !isTOUDismissed);
-
-            const sbpYearKey = siteID ? `sbp_application_year_warning_dismissed_${siteID}` : 'sbp_application_year_warning_dismissed';
-            const isSBPYearDismissed = localStorage.getItem(sbpYearKey) === 'true';
-            const missingSDGESBPYear = settings.utilityProvider === 'sdge' &&
-                settings.utilityRateOptions?.netMeteringScheme === 'sbp' &&
-                !settings.utilityRateOptions?.applicationYear;
-            setShowSBPApplicationYearWarning(missingSDGESBPYear && !isSBPYearDismissed);
-        } else {
-            setShowGridWarning(false);
-            setShowLocationWarning(false);
-            setShowTOUNotice(false);
-            setShowSBPApplicationYearWarning(false);
+    const {
+        showGridWarning,
+        showLocationWarning,
+        showTOUNotice,
+        showSBPApplicationYearWarning,
+        showAPSRCPCohortWarning,
+    } = useMemo(() => {
+        void dismissedWarningsVersion;
+        if (!settings) {
+            return {
+                showGridWarning: false,
+                showLocationWarning: false,
+                showTOUNotice: false,
+                showSBPApplicationYearWarning: false,
+                showAPSRCPCohortWarning: false,
+            };
         }
-    }, [settings, siteID, enphaseExportSchedules]);
+        const hasUtility = !!settings.utilityProvider && settings.utilityProvider !== "";
+
+        const gridKey = siteID ? `grid_restrictions_warning_dismissed_${siteID}` : 'grid_restrictions_warning_dismissed';
+        const isGridDismissed = localStorage.getItem(gridKey) === 'true';
+        const allUnchecked = !settings.gridChargeBatteries && !settings.gridExportSolar && !settings.gridExportBatteries;
+
+        const locationKey = siteID ? `location_warning_dismissed_${siteID}` : 'location_warning_dismissed';
+        const isLocationDismissed = localStorage.getItem(locationKey) === 'true';
+        const missingLocation = !settings.countryCode || !settings.postalCode;
+
+        const touKey = siteID ? `tou_notice_dismissed_${siteID}` : 'tou_notice_dismissed';
+        const isTOUDismissed = localStorage.getItem(touKey) === 'true';
+        const supportsTOU = ['tesla', 'franklin'].includes(settings.ess || '') ||
+            (settings.ess === 'enphase' && enphaseExportSchedules);
+        const canExport = Boolean(settings.gridExportSolar || settings.gridExportBatteries);
+
+        const sbpYearKey = siteID ? `sbp_application_year_warning_dismissed_${siteID}` : 'sbp_application_year_warning_dismissed';
+        const isSBPYearDismissed = localStorage.getItem(sbpYearKey) === 'true';
+        const missingSDGESBPYear = settings.utilityProvider === 'sdge' &&
+            settings.utilityRateOptions?.netMeteringScheme === 'sbp' &&
+            !settings.utilityRateOptions?.applicationYear;
+
+        const apsRCPKey = siteID ? `aps_rcp_cohort_warning_dismissed_${siteID}` : 'aps_rcp_cohort_warning_dismissed';
+        const isAPSRCPDismissed = localStorage.getItem(apsRCPKey) === 'true';
+        const apsNetMeteringScheme = settings.utilityRateOptions?.netMeteringScheme;
+        const missingAPSRCPCohort = settings.utilityProvider === 'aps' &&
+            (apsNetMeteringScheme === 'rcp' || (!apsNetMeteringScheme && Boolean(settings.utilityRate)));
+
+        return {
+            showGridWarning: hasUtility && allUnchecked && !isGridDismissed,
+            showLocationWarning: hasUtility && missingLocation && !isLocationDismissed,
+            showTOUNotice: supportsTOU && canExport && !settings.manageTOUSchedules && !isTOUDismissed,
+            showSBPApplicationYearWarning: missingSDGESBPYear && !isSBPYearDismissed,
+            showAPSRCPCohortWarning: missingAPSRCPCohort && !isAPSRCPDismissed,
+        };
+    }, [settings, siteID, enphaseExportSchedules, dismissedWarningsVersion]);
 
     const dismissSBPApplicationYearWarning = () => {
         const key = siteID ? `sbp_application_year_warning_dismissed_${siteID}` : 'sbp_application_year_warning_dismissed';
         localStorage.setItem(key, 'true');
-        setShowSBPApplicationYearWarning(false);
+        setDismissedWarningsVersion(v => v + 1);
+    };
+
+    const dismissAPSRCPCohortWarning = () => {
+        const key = siteID ? `aps_rcp_cohort_warning_dismissed_${siteID}` : 'aps_rcp_cohort_warning_dismissed';
+        localStorage.setItem(key, 'true');
+        setDismissedWarningsVersion(v => v + 1);
     };
 
     const dismissTOUNotice = () => {
         const key = siteID ? `tou_notice_dismissed_${siteID}` : 'tou_notice_dismissed';
         localStorage.setItem(key, 'true');
-        setShowTOUNotice(false);
+        setDismissedWarningsVersion(v => v + 1);
     };
 
     const dismissGridWarning = () => {
         const key = siteID ? `grid_restrictions_warning_dismissed_${siteID}` : 'grid_restrictions_warning_dismissed';
         localStorage.setItem(key, 'true');
-        setShowGridWarning(false);
+        setDismissedWarningsVersion(v => v + 1);
     };
 
     const dismissLocationWarning = () => {
         const key = siteID ? `location_warning_dismissed_${siteID}` : 'location_warning_dismissed';
         localStorage.setItem(key, 'true');
-        setShowLocationWarning(false);
+        setDismissedWarningsVersion(v => v + 1);
     };
 
     const siteTimeZone =
-        (actions.length > 0 ? actions[actions.length - 1]?.systemStatus?.timeLocation : undefined) ||
-        settings?.location?.timeZone;
+        settings?.essTimeZone ||
+        (actions.length > 0 ? actions[actions.length - 1]?.systemStatus?.timeLocation : undefined);
 
     const todayDate = useMemo(() => {
         void refreshTrigger;
@@ -333,18 +355,19 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
 
             const createSummary = (
                 type: SummaryType,
-                loadSubType?: LoadSubType
+                loadSubType?: LoadSubType,
+                summaryAction: Action = action
             ): ActionSummaryAccumulator => {
-                 const hasSOC = !!(action.systemStatus && action.systemStatus.batterySOC !== undefined && action.systemStatus.batterySOC !== 0);
-                 const soc = (action.systemStatus && action.systemStatus.batterySOC !== undefined && action.systemStatus.batterySOC !== 0) ? action.systemStatus.batterySOC : 0;
-                 const hasSolar = (action.systemStatus?.solarKW ?? 0) > 0;
+                 const hasSOC = !!(summaryAction.systemStatus && summaryAction.systemStatus.batterySOC !== undefined && summaryAction.systemStatus.batterySOC !== 0);
+                 const soc = (summaryAction.systemStatus && summaryAction.systemStatus.batterySOC !== undefined && summaryAction.systemStatus.batterySOC !== 0) ? summaryAction.systemStatus.batterySOC : 0;
+                 const hasSolar = (summaryAction.systemStatus?.solarKW ?? 0) > 0;
                  return {
                     isSummary: true,
                     type: type,
-                    reason: action.reason,
+                    reason: summaryAction.reason,
                     loadSubType,
-                    latestAction: action,
-                    startTime: getActionTimestamp(action),
+                    latestAction: summaryAction,
+                    startTime: getActionTimestamp(summaryAction),
                     count: 1,
                     alarms: new Set<string>(),
                     storms: new Set<string>(),
@@ -365,28 +388,30 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
             };
 
             if (isFault) {
-                if (!action.reason) {
+                let faultReason = action.reason;
+                if (!faultReason) {
                     if (action.systemStatus && action.systemStatus.alarms) {
-                        action.reason = "hasAlarms" as any;
+                        faultReason = ActionReason.HasAlarms;
                     }
                     if (action.systemStatus && action.systemStatus.storms) {
-                        action.reason = "emergencyMode" as any;
+                        faultReason = ActionReason.EmergencyMode;
                     }
                     if (action.systemStatus && action.systemStatus.gridUnavailable) {
-                        action.reason = "gridUnavailable" as any;
+                        faultReason = ActionReason.GridUnavailable;
                     }
                     if (action.systemStatus && action.systemStatus.vppActive) {
-                        action.reason = ActionReason.VPPActive;
+                        faultReason = ActionReason.VPPActive;
                     }
                 }
-                if (currentSummary && currentSummary.type === 'fault' && currentSummary.reason === action.reason) {
+                const faultAction = faultReason !== action.reason ? { ...action, reason: faultReason } : action;
+                if (currentSummary && currentSummary.type === 'fault' && currentSummary.reason === faultReason) {
                     updateSummary(currentSummary);
-                    currentSummary.latestAction = action;
+                    currentSummary.latestAction = faultAction;
                 } else {
                     if (currentSummary) {
                         accumulator.push(currentSummary);
                     }
-                    currentSummary = createSummary('fault');
+                    currentSummary = createSummary('fault', undefined, faultAction);
                 }
 
                 if (action.systemStatus && action.systemStatus.alarms) {
@@ -421,10 +446,14 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                     prevSOC
                 );
 
+                const isEVCharging = action.reason === ActionReason.EVChargingStandby;
+                const prevIsEVCharging = currentSummary?.reason === ActionReason.EVChargingStandby;
+
                 if (
                     currentSummary &&
                     currentSummary.type === 'grouped' &&
                     (currentSummary.loadSubType ?? 'load') === actionLoadSubType &&
+                    prevIsEVCharging === isEVCharging &&
                     (
                         (currentSummary.reason === action.reason && currentSummary.latestAction.batteryMode === effectiveBatteryMode) ||
                         (action.batteryMode === BatteryMode.NoChange)
@@ -552,10 +581,10 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                             </p>
                         </div>
                     )}
-                    {settings && settings.essAuthStatus && settings.essAuthStatus.consecutiveFailures >= 3 && (
+                    {settings && settings.essAuthStatus && (settings.essAuthStatus.consecutiveFailures ?? 0) >= 3 && (
                         <div className="banner warning-banner">
                             <p>
-                                {settings.essAuthStatus.consecutiveFailures >= 40 ? (
+                                {(settings.essAuthStatus.consecutiveFailures ?? 0) >= 40 ? (
                                     <span><strong>Warning:</strong> Energy Storage System authentication is paused.{' '}
                                     <Link href="/settings?ess=1">Update your credentials in Settings</Link> to resume automation.</span>
                                 ) : (
@@ -615,6 +644,19 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                                 </span>
                             </p>
                             <button onClick={dismissSBPApplicationYearWarning} className="banner-dismiss-btn" aria-label="Dismiss SDG&E application year warning">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                        </div>
+                    )}
+                    {showAPSRCPCohortWarning && (
+                        <div className="banner warning-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} data-testid="aps-rcp-cohort-warning-banner">
+                            <p>
+                                <span>
+                                    <strong>Warning:</strong> APS Rate Rider RCP export credits vary significantly by interconnection year (e.g., 2017–2026 tranches).{' '}
+                                    <Link href="/settings?tariff=1">Select your RCP cohort in Settings</Link> for accurate export pricing.
+                                </span>
+                            </p>
+                            <button onClick={dismissAPSRCPCohortWarning} className="banner-dismiss-btn" aria-label="Dismiss APS RCP cohort warning">
                                 <span aria-hidden="true">&times;</span>
                             </button>
                         </div>

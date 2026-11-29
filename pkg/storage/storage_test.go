@@ -1,19 +1,13 @@
 package storage
 
 import (
-	"log/slog"
 	"os"
 	"testing"
 
 	"github.com/levenlabs/go-lflag"
-	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-func init() {
-	log.SetDefaultLogLevel(slog.LevelError)
-}
 
 func TestUnwrap(t *testing.T) {
 	t.Run("UnwrapsDatabaseWrapper", func(t *testing.T) {

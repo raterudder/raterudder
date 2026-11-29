@@ -1,4 +1,4 @@
-import { useEffect, useState, useRef, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef, useMemo } from 'react';
 import { useLocation } from 'wouter';
 import { updateSettings, fetchUtilities, fetchESSList, submitESSStage, deleteSite, deleteUser, fetchUtilityPeriods, fetchApps, createApp, revokeApp, AppType, type Settings as SettingsType, type UtilityProviderInfo, type UtilityRateOption, type ESSProviderInfo, type ESSCredentialField, type CredentialsPayload, type UserSite, type TimePeriod, type MinBatterySOCPeriod, type UserApp } from '../api';
 import { Field } from '@base-ui/react/field';
@@ -11,11 +11,14 @@ import { Dialog } from '@base-ui/react/dialog';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { InterestForm } from '../components/InterestForm';
 import { HelpButton } from '../components/HelpButton';
-import { ConnectAIDialog } from '../components/ConnectAIDialog';
 import { isESSEnabled } from '../utils/enabledProviders';
 import { useFeatureFlag } from '../utils/features';
 import { areSettingsEqual } from '../utils/settingsUtils';
 import './Settings.css';
+
+const ConnectAIDialog = lazy(() =>
+    import('../components/ConnectAIDialog').then((m) => ({ default: m.ConnectAIDialog }))
+);
 
 const countries = [
     { label: 'United States', value: 'US' },
@@ -101,9 +104,20 @@ const LocationForm = ({ settings, onChange }: LocationFormProps) => {
                     placeholder="e.g. 90210"
                 />
             </Field.Root>
+
+            <div className="weather-attribution">
+                Weather data provided by{' '}
+                <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
+                    Open-Meteo
+                </a>{' '}
+                to improve solar prediction.
+            </div>
         </>
     );
 };
+
+type UtilityRateOptionValue = string | number | boolean | undefined;
+type UtilityRateOptionsMap = Record<string, UtilityRateOptionValue>;
 
 interface UtilityFormProps {
     settings: SettingsType;
@@ -114,15 +128,28 @@ interface UtilityFormProps {
     setEditUtility?: (val: boolean) => void;
     isUtilityDirty?: boolean;
     setIsUtilityDirty?: (val: boolean) => void;
-    onUtilityChange?: (provider: string, rate: string, options: Record<string, any>) => void;
+    onUtilityChange?: (provider: string, rate: string, options: UtilityRateOptionsMap) => void;
 }
+
+const isValidUtilityOptionValue = (
+    opt: UtilityRateOption,
+    val: UtilityRateOptionValue
+): boolean => {
+    if (val === undefined || val === null || val === '') {
+        return false;
+    }
+    if (opt.type === 'select' && opt.choices && opt.choices.length > 0) {
+        return opt.choices.some(c => c.value === val);
+    }
+    return true;
+};
 
 const getEffectiveOptionValue = (
     opt: UtilityRateOption,
-    rateOptions: Record<string, any> | undefined
-) => {
+    rateOptions: UtilityRateOptionsMap | undefined
+): UtilityRateOptionValue => {
     const val = rateOptions?.[opt.field];
-    if (val !== undefined && val !== null && val !== '') {
+    if (isValidUtilityOptionValue(opt, val)) {
         return val;
     }
     if (opt.type === 'switch') {
@@ -134,7 +161,7 @@ const getEffectiveOptionValue = (
 const isUtilityOptionVisible = (
     opt: UtilityRateOption,
     allOptions: UtilityRateOption[],
-    rateOptions: Record<string, any> | undefined
+    rateOptions: UtilityRateOptionsMap | undefined
 ): boolean => {
     if (opt.hidden) {
         return false;
@@ -145,20 +172,20 @@ const isUtilityOptionVisible = (
     return Object.entries(opt.dependsOn).every(([depField, allowedValues]) => {
         const depOpt = allOptions.find(o => o.field === depField);
         const val = depOpt ? getEffectiveOptionValue(depOpt, rateOptions) : rateOptions?.[depField];
-        return allowedValues.includes(val);
+        return allowedValues.some(v => v === val);
     });
 };
 
 const applyVisibleUtilityOptionDefaults = (
     rateOptions: UtilityRateOption[],
-    currentOpts: Record<string, any> | undefined
-): Record<string, any> => {
+    currentOpts: UtilityRateOptionsMap | undefined
+): UtilityRateOptionsMap => {
     const finalOpts = { ...currentOpts };
     rateOptions.forEach(opt => {
         if (!isUtilityOptionVisible(opt, rateOptions, finalOpts)) {
             return;
         }
-        if (finalOpts[opt.field] === undefined || finalOpts[opt.field] === null || finalOpts[opt.field] === "") {
+        if (!isValidUtilityOptionValue(opt, finalOpts[opt.field])) {
             if (opt.default !== undefined) {
                 finalOpts[opt.field] = opt.default;
             }
@@ -213,7 +240,9 @@ const UtilityForm = ({
                             newSettings.utilityRate = rate.id;
                             const newOpts: Record<string, string | number | boolean> = {};
                             (rate.options || []).forEach((opt: UtilityRateOption) => {
-                                newOpts[opt.field] = opt.default;
+                                if (opt.default !== undefined) {
+                                    newOpts[opt.field] = opt.default;
+                                }
                             });
                             newSettings.utilityRateOptions = newOpts;
                         }
@@ -273,7 +302,9 @@ const UtilityForm = ({
                             if (rate) {
                                 const newOpts: Record<string, string | number | boolean> = {};
                                 (rate.options || []).forEach((opt: UtilityRateOption) => {
-                                    newOpts[opt.field] = opt.default;
+                                    if (opt.default !== undefined) {
+                                        newOpts[opt.field] = opt.default;
+                                    }
                                 });
                                 onChange('utilityRateOptions', newOpts);
                                 if (onUtilityChange) onUtilityChange(settings.utilityProvider, rateID, newOpts);
@@ -339,11 +370,14 @@ const UtilityForm = ({
                                     <>
                                         <Field.Label htmlFor={`opt-${opt.field}`}>{opt.name}</Field.Label>
                                         <Select.Root
-                                            value={settings.utilityRateOptions?.[opt.field] || opt.default}
+                                            value={(() => {
+                                                const v = getEffectiveOptionValue(opt, settings.utilityRateOptions);
+                                                return v !== undefined ? String(v) : '';
+                                            })()}
                                             onValueChange={(value) => {
                                                 const newOpts = {
                                                     ...settings.utilityRateOptions,
-                                                    [opt.field]: value
+                                                    [opt.field]: value ?? undefined
                                                 };
                                                 onChange('utilityRateOptions', newOpts);
                                                 if (setIsUtilityDirty) setIsUtilityDirty(true);
@@ -351,7 +385,7 @@ const UtilityForm = ({
                                         >
                                             <Select.Trigger className="select-trigger" id={`opt-${opt.field}`}>
                                                 <Select.Value>
-                                                    {opt.choices?.find(c => c.value === (settings.utilityRateOptions?.[opt.field] || opt.default))?.name || (settings.utilityRateOptions?.[opt.field] || opt.default)}
+                                                    {opt.choices?.find(c => c.value === getEffectiveOptionValue(opt, settings.utilityRateOptions))?.name || getEffectiveOptionValue(opt, settings.utilityRateOptions)}
                                                 </Select.Value>
                                                 <Select.Icon style={{ display: 'flex', alignItems: 'center' }}>
                                                     <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -378,7 +412,7 @@ const UtilityForm = ({
                                         <div className="switch-row">
                                             <Switch.Root
                                                 id={`opt-${opt.field}`}
-                                                checked={settings.utilityRateOptions?.[opt.field] ?? !!opt.default}
+                                                checked={Boolean(settings.utilityRateOptions?.[opt.field] ?? opt.default)}
                                                 onCheckedChange={(checked) => {
                                                     const newOpts = {
                                                         ...settings.utilityRateOptions,
@@ -600,19 +634,17 @@ const ESSForm = ({
 
     const effectiveAuthStatus = essAuthStatus ?? settings.essAuthStatus;
     const [nowMs, setNowMs] = useState(() => Date.now());
+    const lastUserAttemptMs = effectiveAuthStatus?.lastUserAttempt ? Date.parse(effectiveAuthStatus.lastUserAttempt) || 0 : 0;
+    const effectiveNowMs = Math.max(nowMs, lastUserAttemptMs);
     const consecutiveFailures = effectiveAuthStatus?.consecutiveFailures ?? 0;
     const consecutiveSetFailures = effectiveAuthStatus?.consecutiveSetFailures ?? 0;
     const hasStoredCredsForSelectedESS = Boolean(!isWizard && settings.ess && settings.hasCredentials?.[settings.ess]);
     const isAuthFailing = hasStoredCredsForSelectedESS && (consecutiveFailures >= 3 || consecutiveSetFailures >= 3);
     const enphaseExportSchedules = useFeatureFlag('enphaseExportSchedules');
     const isTOUSupported = settings.ess === 'tesla' || settings.ess === 'franklin' || (settings.ess === 'enphase' && enphaseExportSchedules);
-    const cooldownSeconds = getRemainingESSCooldownSeconds(effectiveAuthStatus, nowMs);
+    const cooldownSeconds = getRemainingESSCooldownSeconds(effectiveAuthStatus, effectiveNowMs);
     const isCoolingDown = cooldownSeconds > 0;
-    const showFirstRetryCaution = !isCoolingDown && hasRecentFirstInteractiveFailure(effectiveAuthStatus, nowMs);
-
-    useEffect(() => {
-        setNowMs(Date.now());
-    }, [effectiveAuthStatus?.consecutiveUserFailures, effectiveAuthStatus?.lastUserAttempt]);
+    const showFirstRetryCaution = !isCoolingDown && hasRecentFirstInteractiveFailure(effectiveAuthStatus, effectiveNowMs);
 
     useEffect(() => {
         if (!isCoolingDown) return;
@@ -742,7 +774,7 @@ const ESSForm = ({
                                             <Field.Root className="form-group" style={{ marginBottom: '1rem' }}>
                                                 <Field.Label htmlFor={isWizard ? "wizard-oauth-key" : "oauth-key"}>{provider.oAuthKey.name}</Field.Label>
                                                 <Select.Root
-                                                    value={essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || ""}
+                                                    value={essCredentials[provider.oAuthKey.field] || (provider.oAuthKey.default !== undefined ? String(provider.oAuthKey.default) : "")}
                                                     onValueChange={(value) => {
                                                         setEssCredentials({ ...essCredentials, [provider.oAuthKey!.field]: value as string });
                                                         setIsESSDirty(true);
@@ -795,7 +827,7 @@ const ESSForm = ({
                                                     style={{ width: '100%' }}
                                                     disabled={oauthStatus === 'popup_open'}
                                                     onClick={() => {
-                                                        const keyVal = provider.oAuthKey ? (essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || Object.keys(provider.oAuthURLs!)[0]) : Object.keys(provider.oAuthURLs!)[0];
+                                                        const keyVal = String(provider.oAuthKey ? (essCredentials[provider.oAuthKey.field] || provider.oAuthKey.default || Object.keys(provider.oAuthURLs!)[0]) : Object.keys(provider.oAuthURLs!)[0]);
                                                         const url = provider.oAuthURLs![keyVal];
                                                         if (url) {
                                                             handleOAuthLogin(url, "authCode");
@@ -835,7 +867,7 @@ const ESSForm = ({
                                         <Field.Label htmlFor={`ess-${cred.field}`}>{cred.name}</Field.Label>
                                         {cred.type === 'select' ? (
                                             <Select.Root
-                                                value={essCredentials[cred.field] || cred.default || ""}
+                                                value={essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "")}
                                                 disabled={isSaving || isStaging}
                                                 onValueChange={(value) => {
                                                     if (isStage0LoginField && (currentStage > 0 || hasSavedCredentialsForRetry)) {
@@ -870,7 +902,7 @@ const ESSForm = ({
                                         ) : (
                                             <Input
                                                 id={`ess-${cred.field}`}
-                                                value={essCredentials[cred.field] || cred.default || ""}
+                                                value={essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "")}
                                                 type={cred.type === 'password' ? 'password' : 'text'}
                                                 disabled={isSaving || isStaging}
                                                 onChange={(e) => {
@@ -928,7 +960,7 @@ const ESSForm = ({
                         min="0"
                         max="100"
                         value={settings.minBatterySOC ?? 20}
-                        onChange={(e) => onChange('minBatterySOC', e.target.value === '' ? ('' as any) : parseFloat(e.target.value))}
+                        onChange={(e) => onChange('minBatterySOC', e.target.value === '' ? ('' as unknown as number) : parseFloat(e.target.value))}
                     />
                     <Field.Description>Reserve kept in the battery for emergency backup during outages.</Field.Description>
                 </Field.Root>
@@ -1129,6 +1161,7 @@ const Settings = ({
     const [error, setError] = useState<string | null>(null);
     const [successMessage, setSuccessMessage] = useState<string | null>(null);
     const [currentStage, setCurrentStage] = useState(0);
+    const [essStageToken, setEssStageToken] = useState<string | null>(null);
     const [isStaging, setIsStaging] = useState(false);
     const [stageMessage, setStageMessage] = useState<string | null>(null);
     const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
@@ -1145,8 +1178,9 @@ const Settings = ({
     const [minBatteryExportInput, setMinBatteryExportInput] = useState<string>('');
 
     const recordInteractiveESSAuthResult = (succeeded: boolean) => {
-        const nowIso = new Date().toISOString();
-        const nowTime = Date.now();
+        const now = new Date();
+        const nowIso = now.toISOString();
+        const nowTime = now.getTime();
         setLocalEssAuthStatus(prev => {
             const current = prev ?? settings?.essAuthStatus;
             if (succeeded) {
@@ -1183,21 +1217,19 @@ const Settings = ({
     const [showGridSettingsModal, setShowGridSettingsModal] = useState(false);
     const [gridSettingsDirty, setGridSettingsDirty] = useState(false);
 
-    useEffect(() => {
-        if (settings && isInWizard === null) {
-            const isUtility = !!settings.utilityProvider && settings.utilityProvider !== "";
-            const isESS = !!settings.ess && settings.ess !== "" && !!settings.hasCredentials?.[settings.ess];
-            setIsInWizard(!isUtility && !isESS);
-        }
-    }, [settings, isInWizard]);
+    if (settings && isInWizard === null) {
+        const isUtility = !!settings.utilityProvider && settings.utilityProvider !== "";
+        const isESS = !!settings.ess && settings.ess !== "" && !!settings.hasCredentials?.[settings.ess];
+        setIsInWizard(!isUtility && !isESS);
+    }
 
-    const [utilityPeriods, setUtilityPeriods] = useState<TimePeriod[] | null>(null);
+    const [rawUtilityPeriods, setUtilityPeriods] = useState<TimePeriod[] | null>(null);
     const [loadingPeriods, setLoadingPeriods] = useState(false);
     const [scheduleMode, setScheduleMode] = useState<'named' | 'custom'>('named');
     const [editBattery, setEditBattery] = useState(false);
     const [batteryError, setBatteryError] = useState<string | null>(null);
 
-    const [apps, setApps] = useState<UserApp[]>([]);
+    const [rawApps, setApps] = useState<UserApp[]>([]);
     const [newAppName, setNewAppName] = useState('');
     const [createdToken, setCreatedToken] = useState<string | null>(null);
     const [isCreatingApp, setIsCreatingApp] = useState(false);
@@ -1209,15 +1241,18 @@ const Settings = ({
     const [isManualAppsOpen, setIsManualAppsOpen] = useState(false);
 
     const isAppsFeatureEnabled = useFeatureFlag('connectedApps');
+    const apps = !siteID || !isAppsFeatureEnabled ? [] : rawApps;
     const enphaseExportSchedules = useFeatureFlag('enphaseExportSchedules');
     const isTOUSupportedESS = (ess?: string) =>
         ess === 'tesla' || ess === 'franklin' || (ess === 'enphase' && enphaseExportSchedules);
+    const hasSettings = settings !== null;
+    const utilityPeriods = hasSettings && (!settings?.utilityProvider || !settings?.utilityRate) ? [] : rawUtilityPeriods;
     const hasNamedRatePeriods = utilityPeriods !== null ? utilityPeriods.some(p => p.name && p.name !== '') : true;
 
     const validateUtilityAndPeriods = async (
         newProvider: string,
         newRate: string,
-        newOpts: Record<string, any>
+        newOpts: Record<string, unknown>
     ) => {
         if (!newProvider || !newRate) {
             setUtilityPeriods([]);
@@ -1290,19 +1325,19 @@ const Settings = ({
         }
     };
 
-    useEffect(() => {
+    const [prevMinBatterySOCPeriods, setPrevMinBatterySOCPeriods] = useState(settings?.minBatterySOCPeriods);
+    if (settings?.minBatterySOCPeriods !== prevMinBatterySOCPeriods) {
+        setPrevMinBatterySOCPeriods(settings?.minBatterySOCPeriods);
         if (settings?.minBatterySOCPeriods && settings.minBatterySOCPeriods.length > 0) {
             const hasNamed = settings.minBatterySOCPeriods.some((p: MinBatterySOCPeriod) => p.utilityPeriodName);
             setScheduleMode(hasNamed ? 'named' : 'custom');
         }
-    }, [settings?.minBatterySOCPeriods]);
+    }
 
-    const hasSettings = settings !== null;
     const rateOptionsKey = JSON.stringify(settings?.utilityRateOptions);
     useEffect(() => {
         if (!hasSettings) return;
         if (!settings?.utilityProvider || !settings?.utilityRate) {
-            setUtilityPeriods([]);
             return;
         }
         if (siteID) {
@@ -1356,7 +1391,7 @@ const Settings = ({
         if (copy.minBatterySOCPeriods && copy.minBatterySOCPeriods.length > 0) {
             const fallbackSOC = typeof copy.minBatterySOC === 'number' && !isNaN(copy.minBatterySOC) ? copy.minBatterySOC : 20;
             copy.minBatterySOCPeriods = copy.minBatterySOCPeriods.map(p => {
-                const parsed = typeof p.minBatterySOC === 'number' ? p.minBatterySOC : parseFloat(p.minBatterySOC as any);
+                const parsed = typeof p.minBatterySOC === 'number' ? p.minBatterySOC : parseFloat(String(p.minBatterySOC));
                 return {
                     ...p,
                     minBatterySOC: !isNaN(parsed) ? parsed : fallbackSOC,
@@ -1365,7 +1400,7 @@ const Settings = ({
             const minVal = Math.min(...copy.minBatterySOCPeriods.map(p => p.minBatterySOC));
             copy.minBatterySOC = isFinite(minVal) ? minVal : fallbackSOC;
         } else if (copy.minBatterySOC !== undefined && copy.minBatterySOC !== null) {
-            const parsed = typeof copy.minBatterySOC === 'number' ? copy.minBatterySOC : parseFloat(copy.minBatterySOC as any);
+            const parsed = typeof copy.minBatterySOC === 'number' ? copy.minBatterySOC : parseFloat(String(copy.minBatterySOC));
             copy.minBatterySOC = !isNaN(parsed) ? parsed : 20;
         }
         return copy;
@@ -1386,7 +1421,7 @@ const Settings = ({
                 };
             }
             const validSOCs = newPeriods
-                .map(p => typeof p.minBatterySOC === 'number' ? p.minBatterySOC : parseFloat(p.minBatterySOC as any))
+                .map(p => typeof p.minBatterySOC === 'number' ? p.minBatterySOC : parseFloat(String(p.minBatterySOC)))
                 .filter(v => !isNaN(v));
             const minVal = validSOCs.length > 0 ? Math.min(...validSOCs) : (prev.minBatterySOC ?? 20);
             return {
@@ -1430,9 +1465,9 @@ const Settings = ({
         if (!settings) return;
         const newPause = !settings.pause;
         let persistedBase: SettingsType = settings;
-        if (originalSettingsRef.current) {
+        if (originalSettings) {
             try {
-                persistedBase = JSON.parse(originalSettingsRef.current) as SettingsType;
+                persistedBase = JSON.parse(originalSettings) as SettingsType;
             } catch {
                 persistedBase = settings;
             }
@@ -1443,7 +1478,7 @@ const Settings = ({
             setIsSaving(true);
             setError(null);
             await updateSettings(persistedPayload, siteID);
-            originalSettingsRef.current = JSON.stringify(persistedPayload);
+            setOriginalSettings(JSON.stringify(persistedPayload));
             setSuccessMessage(newPause ? 'Automation paused' : 'Automation resumed');
             if (onSettingsSaved) {
                 await onSettingsSaved();
@@ -1464,7 +1499,6 @@ const Settings = ({
     const deletingRef = useRef(false);
     const restoringHistoryRef = useRef(false);
     const skipNextHistoryGuardRef = useRef(false);
-    const initializedSiteRef = useRef<{ initialized: boolean; siteID?: string }>({ initialized: false, siteID: undefined });
     const lastConfirmedLocationRef = useRef({
         pathname: window.location.pathname,
         search: window.location.search,
@@ -1472,8 +1506,8 @@ const Settings = ({
     });
     const submitErrorRef = useRef<HTMLDivElement | null>(null);
     const unsavedBarRef = useRef<HTMLDivElement | null>(null);
-    const originalSettingsRef = useRef<string | null>(null);
-    const oauthTimerRef = useRef<any>(null);
+    const [originalSettings, setOriginalSettings] = useState<string | null>(null);
+    const oauthTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
     const oauthListenerRef = useRef<((event: MessageEvent) => void) | null>(null);
 
     useEffect(() => {
@@ -1495,10 +1529,9 @@ const Settings = ({
     const [highlightEV, setHighlightEV] = useState(false);
     const [highlightESS, setHighlightESS] = useState(false);
     const [highlightUtility, setHighlightUtility] = useState(false);
-    const deepLinkHandledRef = useRef(false);
+    const [deepLinkHandled, setDeepLinkHandled] = useState(false);
 
-    useEffect(() => {
-        if (loading || !settings || deepLinkHandledRef.current) return;
+    if (!loading && settings && !deepLinkHandled) {
         const searchParams = new URLSearchParams(window.location.search);
         const touParam = searchParams.get('tou');
         const hasTOU = (searchParams.has('tou') && touParam !== '0' && touParam !== 'false') || window.location.hash === '#tou';
@@ -1509,7 +1542,7 @@ const Settings = ({
         const tariffParam = searchParams.get('tariff');
         const hasTariff = (searchParams.has('tariff') && tariffParam !== '0' && tariffParam !== 'false') || window.location.hash === '#tariff';
         if (hasTOU || hasEV || hasESS || hasTariff) {
-            deepLinkHandledRef.current = true;
+            setDeepLinkHandled(true);
             setForceFullSettings(true);
             setIsInWizard(false);
             if (hasTOU) {
@@ -1528,7 +1561,7 @@ const Settings = ({
                 setHighlightUtility(true);
             }
         }
-    }, [loading, settings]);
+    }
 
     useEffect(() => {
         if (!highlightTOU || !editESS || loading) return;
@@ -1589,13 +1622,32 @@ const Settings = ({
             } else {
                 window.location.href = '/dashboard';
             }
-        } catch (err: any) {
+        } catch (err: unknown) {
             deletingRef.current = false;
             console.error("Deletion failed", err);
-            setDeleteError(err.message || "An error occurred during deletion");
+            setDeleteError((err instanceof Error && err.message) || "An error occurred during deletion");
             setIsDeleting(false);
         }
     };
+
+    const [prevSiteIDForReset, setPrevSiteIDForReset] = useState(siteID);
+    if (siteID !== prevSiteIDForReset) {
+        setPrevSiteIDForReset(siteID);
+        if (siteID) {
+            setCreatedToken(null);
+            setCopiedToken(false);
+            setCopiedSummaryUrl(false);
+            setAppError(null);
+            setNewAppName('');
+            setIsConnectAIDialogOpen(false);
+            setIsManualAppsOpen(false);
+            setSavedCredentialsProviders({});
+            setReconnectRequiredProviders({});
+            setEssStageToken(null);
+            setStageMessage(null);
+            setResendCooldownSeconds(0);
+        }
+    }
 
     useEffect(() => {
         if (!siteID) return;
@@ -1627,18 +1679,6 @@ const Settings = ({
 
         loadLists();
 
-        setCreatedToken(null);
-        setCopiedToken(false);
-        setCopiedSummaryUrl(false);
-        setAppError(null);
-        setNewAppName('');
-        setIsConnectAIDialogOpen(false);
-        setIsManualAppsOpen(false);
-        setSavedCredentialsProviders({});
-        setReconnectRequiredProviders({});
-        setStageMessage(null);
-        setResendCooldownSeconds(0);
-
         return () => {
             active = false;
         };
@@ -1646,7 +1686,6 @@ const Settings = ({
 
     useEffect(() => {
         if (!siteID || !isAppsFeatureEnabled) {
-            setApps([]);
             return;
         }
         let active = true;
@@ -1724,31 +1763,32 @@ const Settings = ({
 
     const hasSettingsDiff = Boolean(
         settings &&
-        originalSettingsRef.current &&
+        originalSettings &&
         (() => {
             try {
-                return !areSettingsEqual(settings, JSON.parse(originalSettingsRef.current));
+                return !areSettingsEqual(settings, JSON.parse(originalSettings));
             } catch {
-                return JSON.stringify(settings) !== originalSettingsRef.current;
+                return JSON.stringify(settings) !== originalSettings;
             }
         })()
     );
 
     const isDirty = Boolean(
         settings &&
-        originalSettingsRef.current &&
+        originalSettings &&
         (hasSettingsDiff || isESSDirty || hasEssCredentialsDraft || hasSavedCredentialsDraft)
     );
 
-    const isDirtyRef = useRef(isDirty);
-    isDirtyRef.current = isDirty;
-    const isUtilityDirtyRef = useRef(isUtilityDirty);
-    isUtilityDirtyRef.current = isUtilityDirty;
-    const isInWizardRef = useRef(isInWizard);
-    isInWizardRef.current = isInWizard;
+    const [syncedParent, setSyncedParent] = useState<{
+        parentSettings: SettingsType | null;
+        siteID?: string;
+        initialized: boolean;
+    }>({ parentSettings: null, siteID: undefined, initialized: false });
 
-    useEffect(() => {
-        if (!parentSettings) return;
+    if (parentSettings && (syncedParent.parentSettings !== parentSettings || syncedParent.siteID !== siteID)) {
+        const isFirstLoadOrSiteSwitch = !syncedParent.initialized || syncedParent.siteID !== siteID;
+        const wasPreviouslyInitialized = syncedParent.initialized;
+        setSyncedParent({ parentSettings, siteID, initialized: true });
 
         const initial = normalizeMinBatterySOC({
             ...parentSettings,
@@ -1757,20 +1797,15 @@ const Settings = ({
             gridExportBatteries: parentSettings.gridExportBatteries ?? false
         });
 
-        const isFirstLoadOrSiteSwitch =
-            !initializedSiteRef.current.initialized ||
-            initializedSiteRef.current.siteID !== siteID;
-
         if (isFirstLoadOrSiteSwitch) {
-            const wasPreviouslyInitialized = initializedSiteRef.current.initialized;
-            initializedSiteRef.current = { initialized: true, siteID };
             setSettings(initial);
             setMinArbitrageInput(initial.minArbitrageDifferenceDollarsPerKWH ? String(initial.minArbitrageDifferenceDollarsPerKWH) : '');
             setMinBatteryExportInput(initial.minBatteryExportDifferenceDollarsPerKWH ? String(initial.minBatteryExportDifferenceDollarsPerKWH) : '');
             setLocalEssAuthStatus(parentSettings.essAuthStatus);
-            originalSettingsRef.current = JSON.stringify(initial);
+            setOriginalSettings(JSON.stringify(initial));
             if (wasPreviouslyInitialized) {
                 setEssCredentials({});
+                setEssStageToken(null);
                 setOauthStatus('idle');
                 setIsESSDirty(false);
                 setIsUtilityDirty(false);
@@ -1781,13 +1816,10 @@ const Settings = ({
                 setIsInWizard(null);
             }
             setEditESS(Boolean(parentSettings.ess && !parentSettings.hasCredentials?.[parentSettings.ess]));
-            return;
-        }
-
-        if (!savingRef.current && !isInWizardRef.current && (isDirtyRef.current || isUtilityDirtyRef.current)) {
-            if (originalSettingsRef.current) {
+        } else if (!isInWizard && (isDirty || isUtilityDirty)) {
+            if (originalSettings) {
                 try {
-                    const orig = JSON.parse(originalSettingsRef.current) as SettingsType;
+                    const orig = JSON.parse(originalSettings) as SettingsType;
                     const mergedOrig = normalizeMinBatterySOC({
                         ...orig,
                         notifications: parentSettings.notifications,
@@ -1795,9 +1827,9 @@ const Settings = ({
                         features: parentSettings.features,
                         pause: parentSettings.pause ?? orig.pause,
                     });
-                    originalSettingsRef.current = JSON.stringify(mergedOrig);
+                    setOriginalSettings(JSON.stringify(mergedOrig));
                 } catch {
-                    // Keep existing originalSettingsRef on parse error
+                    // Keep existing originalSettings on parse error
                 }
             }
             setSettings(prev => prev ? ({
@@ -1808,18 +1840,17 @@ const Settings = ({
                 pause: parentSettings.pause ?? prev.pause,
             }) : initial);
             setLocalEssAuthStatus(parentSettings.essAuthStatus);
-            return;
+        } else {
+            setSettings(initial);
+            setMinArbitrageInput(initial.minArbitrageDifferenceDollarsPerKWH ? String(initial.minArbitrageDifferenceDollarsPerKWH) : '');
+            setMinBatteryExportInput(initial.minBatteryExportDifferenceDollarsPerKWH ? String(initial.minBatteryExportDifferenceDollarsPerKWH) : '');
+            setLocalEssAuthStatus(parentSettings.essAuthStatus);
+            setOriginalSettings(JSON.stringify(initial));
+            if (parentSettings.ess && !parentSettings.hasCredentials?.[parentSettings.ess]) {
+                setEditESS(true);
+            }
         }
-
-        setSettings(initial);
-        setMinArbitrageInput(initial.minArbitrageDifferenceDollarsPerKWH ? String(initial.minArbitrageDifferenceDollarsPerKWH) : '');
-        setMinBatteryExportInput(initial.minBatteryExportDifferenceDollarsPerKWH ? String(initial.minBatteryExportDifferenceDollarsPerKWH) : '');
-        setLocalEssAuthStatus(parentSettings.essAuthStatus);
-        originalSettingsRef.current = JSON.stringify(initial);
-        if (parentSettings.ess && !parentSettings.hasCredentials?.[parentSettings.ess]) {
-            setEditESS(true);
-        }
-    }, [parentSettings, siteID]);
+    }
 
     useEffect(() => {
         if (!beforeLeaveRef) return;
@@ -2026,8 +2057,8 @@ const Settings = ({
             window.removeEventListener('message', oauthListenerRef.current);
             oauthListenerRef.current = null;
         }
-        if (originalSettingsRef.current) {
-            const restored: SettingsType = JSON.parse(originalSettingsRef.current);
+        if (originalSettings) {
+            const restored: SettingsType = JSON.parse(originalSettings);
             setSettings(restored);
             setMinArbitrageInput(restored.minArbitrageDifferenceDollarsPerKWH ? String(restored.minArbitrageDifferenceDollarsPerKWH) : '');
             setMinBatteryExportInput(restored.minBatteryExportDifferenceDollarsPerKWH ? String(restored.minBatteryExportDifferenceDollarsPerKWH) : '');
@@ -2042,6 +2073,7 @@ const Settings = ({
             setBatteryError(null);
             setSavedCredentialsProviders({});
             setReconnectRequiredProviders({});
+            setEssStageToken(null);
             setStageMessage(null);
             setResendCooldownSeconds(0);
             setError(null);
@@ -2050,6 +2082,7 @@ const Settings = ({
 
     const handleStage0FieldChange = () => {
         setCurrentStage(0);
+        setEssStageToken(null);
         setStageMessage(null);
         setResendCooldownSeconds(0);
         clearOneTimeCredentials();
@@ -2080,7 +2113,7 @@ const Settings = ({
             const payload: Record<string, string> = {};
             const stageFields = (provider.credentials || []).filter(cred => (cred.stage ?? 0) <= currentStage);
             for (const cred of stageFields) {
-                const val = essCredentials[cred.field] || cred.default || "";
+                const val = essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "");
                 if (cred.required && !val) {
                     throw new Error(`The ${cred.name} field is required.`);
                 }
@@ -2088,7 +2121,10 @@ const Settings = ({
             }
 
             attemptedStage = true;
-            await submitESSStage(settings.ess, payload, siteID);
+            const stageRes = essStageToken
+                ? await submitESSStage(settings.ess, payload, siteID, essStageToken)
+                : await submitESSStage(settings.ess, payload, siteID);
+            setEssStageToken(stageRes?.stageToken ?? null);
             setCurrentStage(prev => prev + 1);
             setStageMessage('Verification code sent. Please check your email and enter it below.');
         } catch (err) {
@@ -2119,7 +2155,7 @@ const Settings = ({
             const payload: Record<string, string> = {};
             const stage0Fields = (provider.credentials || []).filter(cred => (cred.stage ?? 0) === 0);
             for (const cred of stage0Fields) {
-                const val = essCredentials[cred.field] || cred.default || "";
+                const val = essCredentials[cred.field] || (cred.default !== undefined ? String(cred.default) : "");
                 if (cred.required && !val) {
                     throw new Error(`The ${cred.name} field is required.`);
                 }
@@ -2127,7 +2163,8 @@ const Settings = ({
             }
 
             attemptedStage = true;
-            await submitESSStage(settings.ess, payload, siteID);
+            const stageRes = await submitESSStage(settings.ess, payload, siteID);
+            setEssStageToken(stageRes?.stageToken ?? null);
             clearOneTimeCredentials();
             setResendCooldownSeconds(30);
             setStageMessage('A new verification code has been sent. Please check your email.');
@@ -2173,7 +2210,7 @@ const Settings = ({
         }
         const credentialsPayload: CredentialsPayload = { [essProvider.id]: {} };
         const processCred = (cred: ESSCredentialField) => {
-            let val = essCredentials[cred.field];
+            let val: string | number | boolean | undefined = essCredentials[cred.field];
             if (val === undefined || val === null || val === "") {
                 val = cred.default;
             }
@@ -2256,14 +2293,19 @@ const Settings = ({
             const credentialsPayload = buildESSCredentialsPayload(essProvider, hasSavedCredentials);
 
             submittedESS = finalSettings.ess || '';
-            attemptedESSAuth = Boolean(credentialsPayload && submittedESS);
-            await updateSettings(finalSettings, siteID, credentialsPayload);
+            const didSubmitESSCredentials = Boolean((credentialsPayload || essStageToken) && submittedESS);
+            attemptedESSAuth = didSubmitESSCredentials;
+            if (essStageToken) {
+                await updateSettings(finalSettings, siteID, credentialsPayload, essStageToken);
+            } else {
+                await updateSettings(finalSettings, siteID, credentialsPayload);
+            }
             if (attemptedESSAuth) {
                 recordInteractiveESSAuthResult(true);
             }
             setSuccessMessage('Settings saved successfully');
 
-            const updatedSettings = credentialsPayload && finalSettings.ess ? {
+            const updatedSettings = didSubmitESSCredentials && finalSettings.ess ? {
                 ...finalSettings,
                 hasCredentials: {
                     ...finalSettings.hasCredentials,
@@ -2283,12 +2325,13 @@ const Settings = ({
 
             const isGridModalSetup = ['tesla', 'franklin', 'enphase'].includes(finalSettings.ess) && !finalSettings.customGridSettings && !isESSAlreadyConfigured && isESSNowConfigured;
             setSettings(updatedSettings);
-            originalSettingsRef.current = JSON.stringify(updatedSettings);
-            if (credentialsPayload && settings.ess) {
+            setOriginalSettings(JSON.stringify(updatedSettings));
+            if (didSubmitESSCredentials && settings.ess) {
                 setEditESS(false);
                 setEssCredentials({});
                 setOauthStatus('idle');
             }
+            setEssStageToken(null);
             setSavedCredentialsProviders({});
             setReconnectRequiredProviders({});
             setStageMessage(null);
@@ -2320,6 +2363,10 @@ const Settings = ({
             }
             if (attemptedESSAuth && credentialsSaved && submittedESS) {
                 setSavedCredentialsProviders(prev => ({ ...prev, [submittedESS]: true }));
+                setEssStageToken(null);
+            } else if (/verification session expired|invalid ess verification token/i.test(errMsg)) {
+                setEssStageToken(null);
+                setCurrentStage(0);
             } else if (
                 attemptedESSAuth &&
                 submittedESS &&
@@ -2364,6 +2411,7 @@ const Settings = ({
 
     const handleChange = <K extends keyof SettingsType>(field: K, value: SettingsType[K]) => {
         if (field === 'ess') {
+            setEssStageToken(null);
             setStageMessage(null);
             setResendCooldownSeconds(0);
             setSavedCredentialsProviders({});
@@ -2427,8 +2475,13 @@ const Settings = ({
             const credentialsPayload = buildESSCredentialsPayload(essProvider, hasSavedCredentials);
 
             submittedESS = finalSettings.ess || '';
-            attemptedESSAuth = Boolean(credentialsPayload && submittedESS);
-            await updateSettings(finalSettings, siteID, credentialsPayload);
+            const didSubmitESSCredentials = Boolean((credentialsPayload || essStageToken) && submittedESS);
+            attemptedESSAuth = didSubmitESSCredentials;
+            if (essStageToken) {
+                await updateSettings(finalSettings, siteID, credentialsPayload, essStageToken);
+            } else {
+                await updateSettings(finalSettings, siteID, credentialsPayload);
+            }
             if (attemptedESSAuth) {
                 recordInteractiveESSAuthResult(true);
             }
@@ -2438,19 +2491,20 @@ const Settings = ({
                 await onSettingsSaved();
             }
 
-            const isESSNowConfigured = !!finalSettings.ess && finalSettings.ess !== "" && (!!finalSettings.hasCredentials?.[finalSettings.ess] || !!credentialsPayload?.[finalSettings.ess]);
+            const isESSNowConfigured = !!finalSettings.ess && finalSettings.ess !== "" && (!!finalSettings.hasCredentials?.[finalSettings.ess] || didSubmitESSCredentials);
 
-            if (credentialsPayload && finalSettings.ess) {
+            if (didSubmitESSCredentials && finalSettings.ess) {
                 setEditESS(false);
                 setEssCredentials({});
                 setOauthStatus('idle');
             }
+            setEssStageToken(null);
             setSavedCredentialsProviders({});
             setReconnectRequiredProviders({});
             setStageMessage(null);
             setIsUtilityDirty(false);
             setIsESSDirty(false);
-            originalSettingsRef.current = JSON.stringify(finalSettings);
+            setOriginalSettings(JSON.stringify(finalSettings));
             if (['tesla', 'franklin', 'enphase'].includes(finalSettings.ess)) {
                 savingRef.current = false;
                 setIsSaving(false);
@@ -2474,6 +2528,10 @@ const Settings = ({
             }
             if (attemptedESSAuth && credentialsSaved && submittedESS) {
                 setSavedCredentialsProviders(prev => ({ ...prev, [submittedESS]: true }));
+                setEssStageToken(null);
+            } else if (/verification session expired|invalid ess verification token/i.test(errMsg)) {
+                setEssStageToken(null);
+                setCurrentStage(0);
             } else if (
                 attemptedESSAuth &&
                 submittedESS &&
@@ -2529,7 +2587,7 @@ const Settings = ({
             const nextSettings = { ...settings, customGridSettings: true };
             await updateSettings(nextSettings, siteID);
             setSettings(nextSettings);
-            originalSettingsRef.current = JSON.stringify(nextSettings);
+            setOriginalSettings(JSON.stringify(nextSettings));
             setShowGridSettingsModal(false);
             if (onSettingsSaved) {
                 await onSettingsSaved();
@@ -2682,9 +2740,9 @@ const Settings = ({
         : 0;
 
     const initialSettingsObj: SettingsType | null = (() => {
-        if (originalSettingsRef.current) {
+        if (originalSettings) {
             try {
-                return JSON.parse(originalSettingsRef.current);
+                return JSON.parse(originalSettings);
             } catch {
                 return null;
             }
@@ -3082,7 +3140,7 @@ const Settings = ({
                                         min="0"
                                         max="100"
                                         value={settings.minBatterySOC ?? ''}
-                                        onChange={(e) => handleChange('minBatterySOC', e.target.value === '' ? ('' as any) : parseFloat(e.target.value))}
+                                        onChange={(e) => handleChange('minBatterySOC', e.target.value === '' ? ('' as unknown as number) : parseFloat(e.target.value))}
                                     />
                                     <Field.Description>Maintain battery charge at or above this level at all costs.</Field.Description>
                                 </Field.Root>
@@ -3121,7 +3179,7 @@ const Settings = ({
                                                         max="100"
                                                         value={p.minBatterySOC ?? ''}
                                                         onChange={(e) => {
-                                                            const val = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                                                            const val = e.target.value === '' ? ('' as unknown as number) : parseFloat(e.target.value);
                                                             const next = [...settings.minBatterySOCPeriods!];
                                                             next[idx] = { ...next[idx], minBatterySOC: val };
                                                             updateMinBatterySOCPeriods(next);
@@ -3238,7 +3296,7 @@ const Settings = ({
                                                                             style={{ width: '80px', height: '36px', padding: '0.4rem 0.625rem', boxSizing: 'border-box' }}
                                                                             value={p.minBatterySOC ?? ''}
                                                                             onChange={(e) => {
-                                                                                const val = e.target.value === '' ? ('' as any) : parseFloat(e.target.value);
+                                                                                const val = e.target.value === '' ? ('' as unknown as number) : parseFloat(e.target.value);
                                                                                 const next = [...settings.minBatterySOCPeriods!];
                                                                                 next[idx] = { ...next[idx], minBatterySOC: val };
                                                                                 updateMinBatterySOCPeriods(next);
@@ -3453,10 +3511,6 @@ const Settings = ({
                     <div className="grid-strategy-grid">
                         <LocationForm settings={settings} onChange={handleChange} />
                     </div>
-
-                <div className="weather-attribution">
-                    Weather data provided by <a href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">Open-Meteo</a> to improve solar prediction
-                </div>
                 </div>
 
                 {/* Utility Service Section */}
@@ -4077,12 +4131,16 @@ const Settings = ({
                         </Collapsible.Panel>
                     </Collapsible.Root>
 
-                    <ConnectAIDialog
-                        open={isConnectAIDialogOpen}
-                        onOpenChange={setIsConnectAIDialogOpen}
-                        apps={apps}
-                        onCreateApp={handleCreateAppWithName}
-                    />
+                    {isConnectAIDialogOpen && (
+                        <Suspense fallback={null}>
+                            <ConnectAIDialog
+                                open={isConnectAIDialogOpen}
+                                onOpenChange={setIsConnectAIDialogOpen}
+                                apps={apps}
+                                onCreateApp={handleCreateAppWithName}
+                            />
+                        </Suspense>
+                    )}
                 </div>
             )}
 

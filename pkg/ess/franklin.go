@@ -3,7 +3,7 @@ package ess
 import (
 	"bytes"
 	"context"
-	"crypto/md5"
+	"crypto/md5" //nolint:gosec // MD5 is mandated by the FranklinWH API protocol
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -41,7 +41,6 @@ type Franklin struct {
 	userType             string
 	gatewayID            string
 	tokenStr             string
-	credMu               sync.RWMutex
 	mu                   sync.Mutex
 	settings             types.Settings
 	deviceInfoCache      franklinDeviceInfoV2Result
@@ -74,11 +73,6 @@ const (
 	// Special runtime overlay mode IDs reported in RuntimeData.TOUID (JSON "mode"):
 	franklinOverlayModeStormHedge franklinWorkMode = 6 // Storm Hedge active override (grid charge, 100% reserve SOC)
 	franklinOverlayModeVPP        franklinWorkMode = 9 // Virtual Power Plant (VPP) demand response event active
-
-	// WorkMode aliases:
-	franklinWorkModeStormHedge    = franklinOverlayModeStormHedge
-	franklinWorkModeVPP           = franklinOverlayModeVPP
-	franklinWorkModeSmartDispatch = franklinWorkModeSmartEnergyDispatch
 )
 
 func (m franklinWorkMode) String() string {
@@ -167,7 +161,7 @@ func (f *Franklin) ApplySettings(ctx context.Context, settings types.Settings) e
 // successful login the new token is written back into creds so the caller can
 // persist it.
 func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (types.Credentials, bool, error) {
-	if creds.Franklin == nil || creds.Franklin.Username == "" || (creds.Franklin.Password == "" && creds.Franklin.MD5Password == "") {
+	if creds.Franklin == nil || creds.Franklin.Username == "" || (creds.Franklin.Password == "" && creds.Franklin.MD5Password == "") { //nolint:staticcheck // backward compatibility with legacy MD5 credentials
 		return creds, false, ErrCredentialsMissing
 	}
 
@@ -183,13 +177,13 @@ func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (t
 		// nolint:gosec
 		hash := md5.Sum([]byte(creds.Franklin.Password))
 		currentMD5 = hex.EncodeToString(hash[:])
-		if creds.Franklin.MD5Password != "" {
+		if creds.Franklin.MD5Password != "" { //nolint:staticcheck // backward compatibility with legacy MD5 credentials
 			// Clear deprecated MD5Password if we are migrating to raw password
-			creds.Franklin.MD5Password = ""
+			creds.Franklin.MD5Password = "" //nolint:staticcheck // backward compatibility with legacy MD5 credentials
 			changed = true
 		}
-	} else if creds.Franklin.MD5Password != "" {
-		currentMD5 = creds.Franklin.MD5Password
+	} else if creds.Franklin.MD5Password != "" { //nolint:staticcheck // backward compatibility with legacy MD5 credentials
+		currentMD5 = creds.Franklin.MD5Password //nolint:staticcheck // backward compatibility with legacy MD5 credentials
 	}
 
 	// Determine if we need a fresh login. We need one when:
@@ -215,9 +209,7 @@ func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (t
 		f.username = creds.Franklin.Username
 		f.md5Password = currentMD5
 		f.userType = resolvedUserType
-		f.credMu.Lock()
 		f.tokenStr = token
-		f.credMu.Unlock()
 		// Persist the new token so we can skip login next time.
 		creds.Franklin.Token = token
 		if creds.Franklin.UserType != resolvedUserType {
@@ -240,22 +232,17 @@ func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (t
 		f.username = creds.Franklin.Username
 		f.md5Password = currentMD5
 		f.userType = creds.Franklin.UserType
-		f.credMu.Lock()
 		f.tokenStr = creds.Franklin.Token
-		f.credMu.Unlock()
 	}
 
 	if creds.Franklin.GatewayID == "" {
 		return creds, false, fmt.Errorf("missing gateway ID: %w", ErrCredentialsMissing)
 	}
 
-	f.credMu.Lock()
-	gatewayChanged := f.gatewayID != creds.Franklin.GatewayID
-	f.gatewayID = creds.Franklin.GatewayID
-	f.credMu.Unlock()
-	if gatewayChanged {
+	if f.gatewayID != creds.Franklin.GatewayID {
 		f.powerControlExpiry = time.Time{}
 	}
+	f.gatewayID = creds.Franklin.GatewayID
 
 	refreshExpiredToken := func(origErr error) error {
 		log.Ctx(ctx).DebugContext(ctx, "franklin token expired", slog.Any("error", origErr))
@@ -263,9 +250,7 @@ func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (t
 		if err != nil {
 			return err
 		}
-		f.credMu.Lock()
 		f.tokenStr = token
-		f.credMu.Unlock()
 		f.userType = resolvedUserType
 		// Persist the new token so we can skip login next time.
 		creds.Franklin.Token = token
@@ -484,10 +469,7 @@ func (f *Franklin) doRequest(req *http.Request, dest any) error {
 	if strings.HasSuffix(req.URL.Path, franklinLoginPath) {
 		isLogin = true
 	} else {
-		f.credMu.RLock()
-		tokenStr := f.tokenStr
-		f.credMu.RUnlock()
-		req.Header.Set("logintoken", tokenStr)
+		req.Header.Set("logintoken", f.tokenStr)
 	}
 
 	// TODO: should we set softwareversion, optsystemversion, opttime, optdevicename, optsource, optdevice
@@ -499,7 +481,7 @@ func (f *Franklin) doRequest(req *http.Request, dest any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -622,7 +604,7 @@ func (f *Franklin) getRuntimeData(ctx context.Context) (franklinDeviceCompositeI
 				delay = f.retryDelay2
 			}
 			if delay > 0 {
-				delay = delay + rand.N(delay)
+				delay = delay + rand.N(delay) //nolint:gosec // non-cryptographic retry jitter
 			}
 			attrs := []any{
 				slog.Int("attempt", attempt),
@@ -720,12 +702,8 @@ func (f *Franklin) getDefaultGatewayID(ctx context.Context) (string, error) {
 }
 
 func (f *Franklin) getDeviceInfo(ctx context.Context) (franklinDeviceInfoV2Result, error) {
-	f.credMu.RLock()
-	gatewayID := f.gatewayID
-	f.credMu.RUnlock()
-
 	params := url.Values{}
-	params.Set("gatewayId", gatewayID)
+	params.Set("gatewayId", f.gatewayID)
 	params.Set("lang", "en_US")
 
 	req, err := f.newGetRequest(ctx, "hes-gateway/terminal/getDeviceInfoV2", params)
@@ -738,7 +716,7 @@ func (f *Franklin) getDeviceInfo(ctx context.Context) (franklinDeviceInfoV2Resul
 		return franklinDeviceInfoV2Result{}, err
 	}
 
-	loc, err := time.LoadLocation(res.TimeZone)
+	loc, err := common.LoadLocation(res.TimeZone)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load location, defaulting to UTC", slog.String("tz", res.TimeZone), slog.Any("error", err))
 		loc = time.UTC
@@ -1356,7 +1334,7 @@ func (f *Franklin) saveFranklinTOUSchedule(ctx context.Context, sched *types.TOU
 	}
 	if err := f.doRequest(req, nil); err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to save tou dispatch", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to save tou dispatch", slog.Any("error", err))
 		}
 		return err
 	}
@@ -1431,7 +1409,7 @@ func buildFranklinDayTypeVo(sched *types.TOUSchedule) franklinDayTypeVo {
 func buildFranklinTouDetailsFromSchedule(sched *types.TOUSchedule, tiers []touTier) []franklinDetailVoItem {
 	var details []franklinDetailVoItem
 	for i, p := range sched.Periods {
-		dispatchID := franklinDispatchSelfConsumption
+		var dispatchID franklinDispatchID
 		waveType := 0
 		name := "Off-peak"
 
@@ -1525,8 +1503,8 @@ func parseFranklinTOUSchedule(strategies []franklinTOUStrategy) *types.TOUSchedu
 			return nil
 		}
 
-		var bMode types.BatteryMode = types.BatteryModeLoad
-		var sMode types.SolarMode = types.SolarModeAny
+		var bMode types.BatteryMode
+		sMode := types.SolarModeAny
 		switch franklinDispatchID(d.DispatchID) {
 		case franklinDispatchAPowerToHomeAndGrid:
 			bMode = types.BatteryModeExport
@@ -1889,7 +1867,7 @@ func (f *Franklin) provisionMissingTOUMode(
 		)
 		refreshedModes, err := f.getAvailableModes(ctx, rd)
 		if err != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to re-fetch available modes after saving tou dispatch", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to re-fetch available modes after saving tou dispatch", slog.Any("error", err))
 			return err
 		}
 		*modes = refreshedModes
@@ -1996,7 +1974,7 @@ func (f *Franklin) postFranklinSOCUpdate(ctx context.Context, targetMode frankli
 	}
 	if err := f.doRequest(req, nil); err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to update soc", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to update soc", slog.Any("error", err))
 		}
 		return err
 	}
@@ -2027,7 +2005,7 @@ func (f *Franklin) postFranklinModeUpdate(ctx context.Context, targetMode frankl
 	}
 	if err := f.doRequest(req, nil); err != nil {
 		if !errors.Is(err, ErrUnauthorized) {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to update tou mode", slog.Any("error", err))
+			log.Ctx(ctx).WarnContext(ctx, "failed to update tou mode", slog.Any("error", err))
 		}
 		return err
 	}
@@ -2038,28 +2016,20 @@ func (f *Franklin) postFranklinModeUpdate(ctx context.Context, targetMode frankl
 // It aggregates 5-minute intervals into hourly EnergyStats.
 func (f *Franklin) GetEnergyHistory(ctx context.Context, start, end time.Time) ([]types.DailyEnergyStats, error) {
 	log.Ctx(ctx).DebugContext(ctx, "getting franklin energy history", slog.String("start", start.String()), slog.String("end", end.String()))
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
 	f.mu.Lock()
-	var di franklinDeviceInfoV2Result
-	hasCachedDeviceInfo := time.Now().Before(f.deviceInfoExpiry)
-	if hasCachedDeviceInfo {
-		di = f.deviceInfoCache
-	}
-	f.mu.Unlock()
+	defer f.mu.Unlock()
 
-	if !hasCachedDeviceInfo {
+	var di franklinDeviceInfoV2Result
+	if time.Now().Before(f.deviceInfoExpiry) {
+		di = f.deviceInfoCache
+	} else {
 		var err error
 		di, err = f.getDeviceInfo(ctx)
 		if err != nil {
 			return nil, err
 		}
-		f.mu.Lock()
 		f.deviceInfoCache = di
 		f.deviceInfoExpiry = time.Now().Add(time.Minute)
-		f.mu.Unlock()
 	}
 
 	startInLoc := start.In(di.location)
@@ -2156,13 +2126,9 @@ func (f *Franklin) getStormList(ctx context.Context) ([]franklinStormListResult,
 }
 
 func (f *Franklin) getEnergyPointsForDay(ctx context.Context, day time.Time, loc *time.Location) ([]franklinEnergyPoint, error) {
-	f.credMu.RLock()
-	gatewayID := f.gatewayID
-	f.credMu.RUnlock()
-
 	day = day.In(loc)
 	params := url.Values{}
-	params.Set("gatewayId", gatewayID)
+	params.Set("gatewayId", f.gatewayID)
 	params.Set("dayTime", day.Format("2006-01-02"))
 
 	req, err := f.newGetRequest(ctx, "api-energy/power/getFhpPowerByDay", params)

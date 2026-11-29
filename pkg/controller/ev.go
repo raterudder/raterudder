@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -117,20 +118,12 @@ func isUTCLikeLocation(loc *time.Location) bool {
 	return name == "" || name == "UTC"
 }
 
-func resolveEnergyStatsLocation(tz string, fallback *time.Location, cache map[string]*time.Location) *time.Location {
+func resolveEnergyStatsLocation(tz string, fallback *time.Location) *time.Location {
 	if tz != "" {
 		if fallback != nil && fallback.String() == tz {
 			return fallback
 		}
-		if cache != nil {
-			if cached, ok := cache[tz]; ok && cached != nil {
-				return cached
-			}
-		}
-		if loaded, err := time.LoadLocation(tz); err == nil {
-			if cache != nil {
-				cache[tz] = loaded
-			}
+		if loaded, err := common.LoadLocation(tz); err == nil {
 			return loaded
 		}
 	}
@@ -149,8 +142,8 @@ func IsEVStandbyEligible(settings types.Settings, ts time.Time) bool {
 		return false
 	}
 	localTS := ts
-	if isUTCLikeLocation(localTS.Location()) && settings.Location != nil && settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(settings.Location.TimeZone); err == nil {
+	if isUTCLikeLocation(localTS.Location()) && settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(settings.ESSTimeZone); err == nil {
 			localTS = localTS.In(loc)
 		}
 	}
@@ -271,10 +264,9 @@ func calculateRecentBaseline(ctx context.Context, history []types.EnergyStats, m
 		return 1.0 // Default baseline assumption when no history is present
 	}
 
-	locCache := make(map[string]*time.Location)
 	var settingsLoc *time.Location
-	if settings.Location != nil && settings.Location.TimeZone != "" {
-		settingsLoc = resolveEnergyStatsLocation(settings.Location.TimeZone, nil, locCache)
+	if settings.ESSTimeZone != "" {
+		settingsLoc = common.LoadLocationOr(settings.ESSTimeZone, nil)
 	}
 
 	// Copy and localize timestamps before sorting descending (most recent first)
@@ -286,7 +278,7 @@ func calculateRecentBaseline(ctx context.Context, history []types.EnergyStats, m
 			if settingsLoc != nil && isUTCLikeLocation(fallbackLoc) {
 				fallbackLoc = settingsLoc
 			}
-			ptLoc := resolveEnergyStatsLocation(h.TimeLocation, fallbackLoc, locCache)
+			ptLoc := resolveEnergyStatsLocation(h.TimeLocation, fallbackLoc)
 			hCopy[i].TSHourStart = h.TSHourStart.In(ptLoc)
 		}
 	}
@@ -635,7 +627,7 @@ func prepareEVOutlierContext(
 	// Pass nil for loc so detectWeatherHVACSensitivity indexes hours via pt.TSHourStart.Hour(),
 	// matching allHourLoads, allHourWithTemp, and computePointRefLoad (dayMap points are already
 	// localized by buildHistoryDayMapAndStandby).
-	hvac := detectWeatherHVACSensitivity(dayMap, weatherByHour, nil)
+	hvac := detectWeatherHVACSensitivity(dayMap, weatherByHour, nil, nil, EVMinThresholdKW)
 
 	computePointRefLoad := func(pt types.EnergyStats, hr int, dayP65, dayP75 float64, hasDayStats bool) float64 {
 		refLoad := allRefByHour[hr]
@@ -704,7 +696,7 @@ func prepareEVOutlierContext(
 				// daytime HVAC hours or confirmed cold-heating/hot-cooling hours (excluding overnight hours
 				// already anchored down for frequent/configured EV charging so EV sessions do not mask each other).
 				allowElevatedTempRef := isDaytimeHVACHour ||
-					((isColdHeatingHour || isHotCoolingHour) && !(isNighttimeEVHour(hr) && anchoredOvernightEV[hr]))
+					((isColdHeatingHour || isHotCoolingHour) && (!isNighttimeEVHour(hr) || !anchoredOvernightEV[hr]))
 				if tempRef > refLoad && (allowElevatedTempRef || tempRef < EVMinThresholdKW) {
 					refLoad = tempRef
 				}
@@ -845,11 +837,7 @@ func buildHistoryDayMapAndStandby(
 	ctx context.Context,
 	history []types.EnergyStats,
 	defaultLoc *time.Location,
-	locCache map[string]*time.Location,
 ) (map[string]*dayPoints, float64, float64, *time.Location) {
-	if locCache == nil {
-		locCache = make(map[string]*time.Location)
-	}
 	loc := defaultLoc
 	if isUTCLikeLocation(loc) {
 		for _, h := range history {
@@ -857,7 +845,7 @@ func buildHistoryDayMapAndStandby(
 				continue
 			}
 			if loc == nil || h.TimeLocation != loc.String() {
-				loc = resolveEnergyStatsLocation(h.TimeLocation, loc, locCache)
+				loc = resolveEnergyStatsLocation(h.TimeLocation, loc)
 			}
 		}
 	}
@@ -889,7 +877,7 @@ func buildHistoryDayMapAndStandby(
 		if h.TSHourStart.IsZero() || h.HomeKWH <= 0.0 {
 			continue
 		}
-		ptLoc := resolveEnergyStatsLocation(h.TimeLocation, loc, locCache)
+		ptLoc := resolveEnergyStatsLocation(h.TimeLocation, loc)
 		localTS := h.TSHourStart.In(ptLoc)
 		dateStr := localTS.Format("2006-01-02")
 
@@ -952,22 +940,21 @@ func inferSiteEVThresholdsFromStats(ctx context.Context, history []types.EnergyS
 	if len(history) < evAdaptiveMinHistoryHours {
 		return EVMinThresholdKW, EVMinStepKW
 	}
-	locCache := make(map[string]*time.Location)
 	var fallbackLoc *time.Location
 	for _, h := range history {
 		if h.TSHourStart.IsZero() {
 			continue
 		}
 		if h.TimeLocation != "" {
-			fallbackLoc = resolveEnergyStatsLocation(h.TimeLocation, fallbackLoc, locCache)
+			fallbackLoc = resolveEnergyStatsLocation(h.TimeLocation, fallbackLoc)
 		} else if !isUTCLikeLocation(h.TSHourStart.Location()) {
 			fallbackLoc = h.TSHourStart.Location()
 		}
 	}
-	if isUTCLikeLocation(fallbackLoc) && settings.Location != nil && settings.Location.TimeZone != "" {
-		fallbackLoc = resolveEnergyStatsLocation(settings.Location.TimeZone, fallbackLoc, locCache)
+	if isUTCLikeLocation(fallbackLoc) && settings.ESSTimeZone != "" {
+		fallbackLoc = resolveEnergyStatsLocation(settings.ESSTimeZone, fallbackLoc)
 	}
-	dayMap, standbyLoad, _, _ := buildHistoryDayMapAndStandby(ctx, history, fallbackLoc, locCache)
+	dayMap, standbyLoad, _, _ := buildHistoryDayMapAndStandby(ctx, history, fallbackLoc)
 	evCtx := prepareEVOutlierContext(ctx, dayMap, nil, settings, standbyLoad)
 	return inferSiteEVThresholds(ctx, dayMap, evCtx)
 }

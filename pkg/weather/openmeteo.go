@@ -29,7 +29,6 @@ type geocodingResponse struct {
 		Latitude    float64 `json:"latitude"`
 		Longitude   float64 `json:"longitude"`
 		CountryCode string  `json:"country_code"`
-		Timezone    string  `json:"timezone"`
 		Elevation   float64 `json:"elevation"`
 		Population  int     `json:"population"`
 	} `json:"results"`
@@ -65,7 +64,7 @@ func (s *OpenMeteo) Location(ctx context.Context, countryCode, postalCode string
 	if err != nil {
 		return types.SiteLocation{}, fmt.Errorf("geocoding request failed: %w", redactRequestError(err, s.APIKey))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return types.SiteLocation{}, fmt.Errorf("geocoding api returned status %d", resp.StatusCode)
@@ -93,7 +92,6 @@ func (s *OpenMeteo) Location(ctx context.Context, countryCode, postalCode string
 				Latitude:    result.Latitude,
 				Longitude:   result.Longitude,
 				City:        result.Name,
-				TimeZone:    result.Timezone,
 				Elevation:   result.Elevation,
 			}
 		}
@@ -113,9 +111,6 @@ var (
 
 func isCONUSSite(loc types.SiteLocation) bool {
 	if loc.CountryCode != "" && !strings.EqualFold(loc.CountryCode, "US") && !strings.EqualFold(loc.CountryCode, "USA") {
-		return false
-	}
-	if loc.TimeZone != "" && !strings.HasPrefix(loc.TimeZone, "America/") && !strings.HasPrefix(loc.TimeZone, "US/") {
 		return false
 	}
 	return loc.Latitude >= 24.0 && loc.Latitude <= 50.0 && loc.Longitude >= -125.0 && loc.Longitude <= -66.0
@@ -180,6 +175,9 @@ type modelHourlySeries struct {
 	snowfall               []nullableFloat
 	snowDepth              []nullableFloat
 	cloudCover             []nullableFloat
+	cloudCoverLow          []nullableFloat
+	cloudCoverMid          []nullableFloat
+	cloudCoverHigh         []nullableFloat
 }
 
 func round2(v float64) float64 {
@@ -275,6 +273,32 @@ func parseModelHourlySeries(ctx context.Context, hourlyMap map[string]json.RawMe
 		return ms, fmt.Errorf("hourly data mismatch: %d times, %d cloud cover", expectedLen, len(ms.cloudCover))
 	}
 
+	// Cloud altitude layers (low <3 km stratus/fog, mid 3-8 km, high >8 km cirrus) are optional
+	// so older mocks or partial model responses still decode cleanly. When present, validate length.
+	if ms.cloudCoverLow, _, err = decodeNullableFloatSlice(hourlyMap, "cloud_cover_low"+suffix); err != nil {
+		return ms, fmt.Errorf("failed to decode cloud_cover_low%s: %w", suffix, err)
+	}
+	if len(ms.cloudCoverLow) > 0 && len(ms.cloudCoverLow) != expectedLen {
+		log.Ctx(ctx).WarnContext(ctx, "open-meteo: hourly data mismatch", slog.String("model", model), slog.Int("timeCount", expectedLen), slog.Int("cloudCoverLowCount", len(ms.cloudCoverLow)))
+		return ms, fmt.Errorf("hourly data mismatch: %d times, %d cloud cover low", expectedLen, len(ms.cloudCoverLow))
+	}
+
+	if ms.cloudCoverMid, _, err = decodeNullableFloatSlice(hourlyMap, "cloud_cover_mid"+suffix); err != nil {
+		return ms, fmt.Errorf("failed to decode cloud_cover_mid%s: %w", suffix, err)
+	}
+	if len(ms.cloudCoverMid) > 0 && len(ms.cloudCoverMid) != expectedLen {
+		log.Ctx(ctx).WarnContext(ctx, "open-meteo: hourly data mismatch", slog.String("model", model), slog.Int("timeCount", expectedLen), slog.Int("cloudCoverMidCount", len(ms.cloudCoverMid)))
+		return ms, fmt.Errorf("hourly data mismatch: %d times, %d cloud cover mid", expectedLen, len(ms.cloudCoverMid))
+	}
+
+	if ms.cloudCoverHigh, _, err = decodeNullableFloatSlice(hourlyMap, "cloud_cover_high"+suffix); err != nil {
+		return ms, fmt.Errorf("failed to decode cloud_cover_high%s: %w", suffix, err)
+	}
+	if len(ms.cloudCoverHigh) > 0 && len(ms.cloudCoverHigh) != expectedLen {
+		log.Ctx(ctx).WarnContext(ctx, "open-meteo: hourly data mismatch", slog.String("model", model), slog.Int("timeCount", expectedLen), slog.Int("cloudCoverHighCount", len(ms.cloudCoverHigh)))
+		return ms, fmt.Errorf("hourly data mismatch: %d times, %d cloud cover high", expectedLen, len(ms.cloudCoverHigh))
+	}
+
 	return ms, nil
 }
 
@@ -290,11 +314,11 @@ func (s *OpenMeteo) Forecast(
 		return nil, fmt.Errorf("latitude and longitude are required")
 	}
 
-	timezone := loc.TimeZone
-	tLoc, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, fmt.Errorf("invalid timezone: %w", err)
+	tLoc := startDate.Location()
+	if tLoc == nil || tLoc.String() == "" || tLoc.String() == "Local" {
+		tLoc = time.UTC
 	}
+	timezone := tLoc.String()
 
 	startDate = startDate.In(tLoc)
 	endDate = endDate.In(tLoc)
@@ -315,7 +339,7 @@ func (s *OpenMeteo) Forecast(
 	}
 	q.Set("latitude", fmt.Sprintf("%f", loc.Latitude))
 	q.Set("longitude", fmt.Sprintf("%f", loc.Longitude))
-	hourly := []string{"shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance", "snow_depth", "snowfall", "cloud_cover", "temperature_2m"}
+	hourly := []string{"shortwave_radiation", "diffuse_radiation", "direct_normal_irradiance", "snow_depth", "snowfall", "cloud_cover", "cloud_cover_low", "cloud_cover_mid", "cloud_cover_high", "temperature_2m"}
 	q.Set("hourly", strings.Join(hourly, ","))
 	q.Set("daily", "sunrise,sunset")
 	q.Set("models", strings.Join(models, ","))
@@ -333,7 +357,7 @@ func (s *OpenMeteo) Forecast(
 	if err != nil {
 		return nil, fmt.Errorf("weather request failed: %w", redactRequestError(err, s.APIKey))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		var errData map[string]interface{}
@@ -495,7 +519,35 @@ func (s *OpenMeteo) Forecast(
 
 				var sumGHI, sumDHI, sumDNI, sumGTI float64
 				var sumTemp, sumSnowfall, sumSnowDepth, sumCloud float64
+				var sumCloudLow, sumCloudMid, sumCloudHigh float64
 				var countIrradiance, countGTI, countTemp, countSnowfall, countSnowDepth, countCloud int
+				var countCloudLow, countCloudMid, countCloudHigh int
+
+				avgInstantaneous := func(series []nullableFloat) (float64, bool) {
+					if len(series) <= i {
+						return 0, false
+					}
+					v0 := float64(series[i])
+					has0 := !math.IsNaN(v0)
+					if i+1 < len(series) {
+						v1 := float64(series[i+1])
+						has1 := !math.IsNaN(v1)
+						if has0 && has1 {
+							return (v0 + v1) / 2.0, true
+						}
+						if has0 {
+							return v0, true
+						}
+						if has1 {
+							return v1, true
+						}
+						return 0, false
+					}
+					if !has0 {
+						return 0, false
+					}
+					return v0, true
+				}
 
 				for _, ms := range modelSeries {
 					var mMetrics types.HourlyWeatherMetrics
@@ -528,6 +580,21 @@ func (s *OpenMeteo) Forecast(
 						mMetrics.CloudCoverPercent = round2(cloud)
 						sumCloud += cloud
 						countCloud++
+					}
+					if cloudLow, ok := avgInstantaneous(ms.cloudCoverLow); ok {
+						mMetrics.CloudCoverLowPercent = round2(cloudLow)
+						sumCloudLow += cloudLow
+						countCloudLow++
+					}
+					if cloudMid, ok := avgInstantaneous(ms.cloudCoverMid); ok {
+						mMetrics.CloudCoverMidPercent = round2(cloudMid)
+						sumCloudMid += cloudMid
+						countCloudMid++
+					}
+					if cloudHigh, ok := avgInstantaneous(ms.cloudCoverHigh); ok {
+						mMetrics.CloudCoverHighPercent = round2(cloudHigh)
+						sumCloudHigh += cloudHigh
+						countCloudHigh++
 					}
 
 					// irradiance values and snowfall are for the hour preceding the timestamp
@@ -585,6 +652,15 @@ func (s *OpenMeteo) Forecast(
 				}
 				if countCloud > 0 {
 					hw.CloudCoverPercent = round2(sumCloud / float64(countCloud))
+				}
+				if countCloudLow > 0 {
+					hw.CloudCoverLowPercent = round2(sumCloudLow / float64(countCloudLow))
+				}
+				if countCloudMid > 0 {
+					hw.CloudCoverMidPercent = round2(sumCloudMid / float64(countCloudMid))
+				}
+				if countCloudHigh > 0 {
+					hw.CloudCoverHighPercent = round2(sumCloudHigh / float64(countCloudHigh))
 				}
 
 				w.ForecastHours = append(w.ForecastHours, hw)

@@ -433,6 +433,85 @@ func TestPriceContains(t *testing.T) {
 	})
 }
 
+func TestPriceEqual(t *testing.T) {
+	chi, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+	startUTC := time.Date(2026, 7, 15, 17, 0, 0, 0, time.UTC)
+	endUTC := time.Date(2026, 7, 15, 17, 30, 0, 0, time.UTC)
+
+	base := Price{
+		Provider:                             "octopus",
+		TSStart:                              startUTC,
+		TSEnd:                                endUTC,
+		DollarsPerKWH:                        0.25,
+		GridUseDollarsPerKWH:                 0.05,
+		GenerationCreditDollarsPerKWH:        0.15,
+		SeparateGenerationCredit:             true,
+		BatteryGenerationCreditDollarsPerKWH: 0.12,
+		SeparateBatteryGenerationCredit:      true,
+		BuyAllSellAll:                        true,
+		GenerationAdjustmentDollarsPerKWH:    -0.01,
+		PeriodName:                           "Peak",
+	}
+
+	t.Run("equal across time zones", func(t *testing.T) {
+		sameInstant := base
+		sameInstant.TSStart = startUTC.In(chi)
+		sameInstant.TSEnd = endUTC.In(chi)
+		assert.True(t, base.Equal(sameInstant))
+	})
+
+	t.Run("differs on each field", func(t *testing.T) {
+		diffProvider := base
+		diffProvider.Provider = "ercot"
+		assert.False(t, base.Equal(diffProvider))
+
+		diffStart := base
+		diffStart.TSStart = startUTC.Add(time.Minute)
+		assert.False(t, base.Equal(diffStart))
+
+		diffEnd := base
+		diffEnd.TSEnd = endUTC.Add(time.Minute)
+		assert.False(t, base.Equal(diffEnd))
+
+		diffDollars := base
+		diffDollars.DollarsPerKWH = 0.26
+		assert.False(t, base.Equal(diffDollars))
+
+		diffGridUse := base
+		diffGridUse.GridUseDollarsPerKWH = 0.06
+		assert.False(t, base.Equal(diffGridUse))
+
+		diffGenCredit := base
+		diffGenCredit.GenerationCreditDollarsPerKWH = 0.16
+		assert.False(t, base.Equal(diffGenCredit))
+
+		diffSepGen := base
+		diffSepGen.SeparateGenerationCredit = false
+		assert.False(t, base.Equal(diffSepGen))
+
+		diffBatCredit := base
+		diffBatCredit.BatteryGenerationCreditDollarsPerKWH = 0.13
+		assert.False(t, base.Equal(diffBatCredit))
+
+		diffSepBat := base
+		diffSepBat.SeparateBatteryGenerationCredit = false
+		assert.False(t, base.Equal(diffSepBat))
+
+		diffBuyAll := base
+		diffBuyAll.BuyAllSellAll = false
+		assert.False(t, base.Equal(diffBuyAll))
+
+		diffGenAdj := base
+		diffGenAdj.GenerationAdjustmentDollarsPerKWH = 0.02
+		assert.False(t, base.Equal(diffGenAdj))
+
+		diffPeriod := base
+		diffPeriod.PeriodName = "Off-Peak"
+		assert.False(t, base.Equal(diffPeriod))
+	})
+}
+
 func TestUtilityFeesPeriodApply(t *testing.T) {
 	testTime := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	basePrice := 0.20
@@ -504,13 +583,67 @@ func TestUtilityFeesPeriodApply(t *testing.T) {
 			TSStart:                       testTime,
 			DollarsPerKWH:                 1.50,
 			SeparateGenerationCredit:      false,
-			GenerationCreditDollarsPerKWH: 0.0,
+			GenerationCreditDollarsPerKWH: 0.50, // Ignored when SeparateGenerationCredit is false
 		}
 		result, err := up.Apply(p, p)
 		require.NoError(t, err)
 		assert.Equal(t, 1.50, result.DollarsPerKWH)
 		assert.InDelta(t, 1.35, result.GenerationCreditDollarsPerKWH, 0.0001) // 1.50 * 0.90
 		assert.True(t, result.SeparateGenerationCredit)
+
+		upBattery := UtilityFeesPeriod{
+			TimePeriod:                               TimePeriod{},
+			SeparateBatteryGenerationCredit:          true,
+			GenerationCreditDollarsPerKWHPreMultiple: 0.90,
+		}
+		pBattery := Price{
+			TSStart:                              testTime,
+			DollarsPerKWH:                        1.50,
+			SeparateGenerationCredit:             true,
+			GenerationCreditDollarsPerKWH:        0.80,
+			SeparateBatteryGenerationCredit:      false,
+			BatteryGenerationCreditDollarsPerKWH: 0.40, // Ignored when SeparateBatteryGenerationCredit is false
+		}
+		resBattery, err := upBattery.Apply(pBattery, pBattery)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.72, resBattery.BatteryGenerationCreditDollarsPerKWH, 0.0001) // 0.80 * 0.90
+		assert.True(t, resBattery.SeparateBatteryGenerationCredit)
+	})
+
+	t.Run("GenerationCreditDollarsPerKWHPreMultiple on zero-dollar wholesale interval", func(t *testing.T) {
+		up := UtilityFeesPeriod{
+			TimePeriod:                               TimePeriod{},
+			DollarsPerKWH:                            0.25,
+			SeparateGenerationCredit:                 true,
+			GenerationCreditDollarsPerKWHPreMultiple: 0.90,
+		}
+		p := Price{
+			TSStart:                       testTime,
+			DollarsPerKWH:                 0.0,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.0,
+		}
+		result, err := up.Apply(p, p)
+		require.NoError(t, err)
+		assert.Equal(t, 0.0, result.GenerationCreditDollarsPerKWH)
+		assert.True(t, result.SeparateGenerationCredit)
+
+		upBattery := UtilityFeesPeriod{
+			TimePeriod:                               TimePeriod{},
+			DollarsPerKWH:                            0.25,
+			SeparateBatteryGenerationCredit:          true,
+			GenerationCreditDollarsPerKWHPreMultiple: 0.90,
+		}
+		pBattery := Price{
+			TSStart:                              testTime,
+			DollarsPerKWH:                        0.15,
+			SeparateBatteryGenerationCredit:      true,
+			BatteryGenerationCreditDollarsPerKWH: 0.0,
+		}
+		resBattery, err := upBattery.Apply(pBattery, pBattery)
+		require.NoError(t, err)
+		assert.Equal(t, 0.0, resBattery.BatteryGenerationCreditDollarsPerKWH)
+		assert.True(t, resBattery.SeparateBatteryGenerationCredit)
 	})
 
 	t.Run("DollarsPerKWHPreMultiple", func(t *testing.T) {
@@ -774,5 +907,43 @@ func TestApplyUtilityFeesPeriods(t *testing.T) {
 		// BuyAllSellAll without SeparateBatteryGenerationCredit does not assume $0 battery export; it falls back to ExportRateDollars
 		vosWithoutSeparateBat := Price{DollarsPerKWH: 0.15, GenerationCreditDollarsPerKWH: 0.1289, SeparateGenerationCredit: true, BuyAllSellAll: true}
 		assert.InDelta(t, 0.1289, vosWithoutSeparateBat.BatteryExportRateDollars(Settings{}, nil), 1e-6)
+	})
+
+	t.Run("Zero-dollar ERCOT wholesale interval prices export credit at $0.00/kWh", func(t *testing.T) {
+		periods := []UtilityFeesPeriod{
+			{
+				TimePeriod:    TimePeriod{Name: "On-Peak"},
+				DollarsPerKWH: 0.1800,
+				Description:   "Tesla Dynamic On-Peak Energy Rate",
+			},
+			{
+				TimePeriod:     TimePeriod{},
+				DollarsPerKWH:  0.06533,
+				GridAdditional: true,
+				Description:    "CenterPoint TDU Delivery Charge",
+			},
+			{
+				TimePeriod:                               TimePeriod{},
+				DollarsPerKWH:                            0.2500,
+				SeparateGenerationCredit:                 true,
+				GenerationCreditDollarsPerKWHPreMultiple: 0.90,
+				Description:                              "Tesla Dynamic Peak Export Credit",
+			},
+		}
+		zeroERCOT := Price{
+			Provider:                      "ercot",
+			TSStart:                       testTime,
+			TSEnd:                         testTime.Add(time.Hour),
+			DollarsPerKWH:                 0.0,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.0,
+		}
+		result, err := ApplyUtilityFeesPeriods(zeroERCOT, periods)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.1800, result.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.06533, result.GridUseDollarsPerKWH, 1e-6)
+		assert.Equal(t, 0.0, result.GenerationCreditDollarsPerKWH)
+		assert.Equal(t, 0.0, result.ExportRateDollars(Settings{}, nil))
+		assert.Equal(t, 0.0, result.BatteryExportRateDollars(Settings{}, nil))
 	})
 }

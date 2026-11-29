@@ -372,7 +372,7 @@ func (e *Enphase) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load location, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC
@@ -572,7 +572,7 @@ func resolveEnphaseTimezone(tz string) (string, *time.Location) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		loc = time.UTC
 	}
@@ -922,7 +922,7 @@ func (e *Enphase) applyEnphaseProfileUpdate(ctx context.Context, currentProfile,
 		BatteryBackupPercentage: backupPercent,
 	}
 	if err := e.updateBatteryProfile(ctx, payload); err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to update enphase battery profile", slog.Any("error", err))
+		log.Ctx(ctx).WarnContext(ctx, "failed to update enphase battery profile", slog.Any("error", err))
 		return false, err
 	}
 	return true, nil
@@ -965,7 +965,9 @@ func (e *Enphase) applyEnphaseSettingsUpdate(
 		slog.Bool("dtgEnabled", plan.wantDTG),
 	)
 	if err := e.updateBatterySettings(ctx, payload); err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to set enphase battery settings", slog.Any("error", err))
+		if !errors.Is(err, ErrUnauthorized) {
+			log.Ctx(ctx).WarnContext(ctx, "failed to set enphase battery settings", slog.Any("error", err))
+		}
 		return false, err
 	}
 	return true, nil
@@ -1514,7 +1516,7 @@ func (e *Enphase) ensureDTGSchedule(ctx context.Context, tz string, loc *time.Lo
 
 	targetTZ := tz
 	if len(activeDTG) > 0 && activeDTG[0].Timezone != "" {
-		if loadedLoc, err := time.LoadLocation(activeDTG[0].Timezone); err == nil && loadedLoc.String() == loc.String() {
+		if loadedLoc, err := common.LoadLocation(activeDTG[0].Timezone); err == nil && loadedLoc.String() == loc.String() {
 			targetTZ = activeDTG[0].Timezone
 		}
 	}
@@ -3078,7 +3080,7 @@ func (e *Enphase) GetEnergyHistory(ctx context.Context, start, end time.Time) ([
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load enphase timezone, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC
@@ -3447,7 +3449,7 @@ func (e *Enphase) doRequest(req *http.Request, dest any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	csrfToken := resp.Header.Get("X-Csrf-Token")
 	if csrfToken != "" {
@@ -3507,6 +3509,7 @@ func (e *Enphase) doRequest(req *http.Request, dest any) error {
 	return nil
 }
 
+//nolint:gosec // client-side cookie jar, not server Set-Cookie responses
 func (e *Enphase) syncCookies() {
 	if e.sessionID == "" || e.client.Jar == nil {
 		return

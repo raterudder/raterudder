@@ -9,7 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -30,7 +30,7 @@ func ctxWithCapturedWarnLogger(buf *bytes.Buffer) context.Context {
 func TestFirestoreProvider(t *testing.T) {
 	// Check if emulator is running or configured
 	// We assume it is running on localhost:8087 as per task
-	os.Setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8087")
+	t.Setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8087")
 
 	// Use a test project ID
 	projectID := "test-project-id"
@@ -44,7 +44,7 @@ func TestFirestoreProvider(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, f.Init(ctx))
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	require.NoError(t, f.Ping(ctx))
 
 	t.Run("Validate", func(t *testing.T) {
@@ -103,6 +103,92 @@ func TestFirestoreProvider(t *testing.T) {
 		staleSettings.DryRun = true
 		_, err = f.SetSettings(ctx, siteID, staleSettings, version, updatedTime)
 		assert.ErrorIs(t, err, ErrSettingsConflict)
+	})
+
+	t.Run("UpdateSettingsAtomicAndConcurrentWithNotifications", func(t *testing.T) {
+		siteID := "atomic-rmw-site"
+
+		// 1. UpdateSettings creates document when missing and sets top-level release and updateGroup fields
+		created, ver, commitTime1, err := f.UpdateSettings(ctx, siteID, func(cur types.Settings, curVer int) (types.Settings, int, bool, error) {
+			assert.Equal(t, 0, curVer)
+			cur.Release = "production"
+			cur.UpdateGroup = 4
+			cur.ESS = "tesla"
+			cur.MinBatterySOC = 15
+			return cur, types.CurrentSettingsVersion, true, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, types.CurrentSettingsVersion, ver)
+		assert.False(t, commitTime1.IsZero())
+		assert.Equal(t, 15.0, created.MinBatterySOC)
+
+		// Verify ListSitesSettings indexes top-level release and updateGroup written by UpdateSettings
+		grouped, groupedVers, groupedTimes, err := f.ListSitesSettings(ctx, "production", []int{4})
+		require.NoError(t, err)
+		require.Contains(t, grouped, siteID)
+		assert.Equal(t, types.CurrentSettingsVersion, groupedVers[siteID])
+		assert.True(t, commitTime1.Equal(groupedTimes[siteID]))
+
+		// 2. UpdateSettings with save=false is a no-op that preserves UpdateTime
+		noopSettings, noopVer, noopTime, err := f.UpdateSettings(ctx, siteID, func(cur types.Settings, curVer int) (types.Settings, int, bool, error) {
+			cur.MinBatterySOC = 99
+			return cur, curVer, false, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, types.CurrentSettingsVersion, noopVer)
+		assert.Equal(t, 15.0, noopSettings.MinBatterySOC)
+		assert.True(t, commitTime1.Equal(noopTime))
+
+		// 3. Concurrent UpdateSiteNotificationSettings and UpdateSettings persist every mutation without errors
+		var logBuf bytes.Buffer
+		errCtx := log.With(ctx, slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		const numUsers = 5
+		var wg sync.WaitGroup
+		errCh := make(chan error, numUsers*2)
+
+		for i := range numUsers {
+			wg.Add(2)
+			go func(idx int) {
+				defer wg.Done()
+				userID := fmt.Sprintf("member-%d@example.com", idx)
+				errCh <- f.UpdateSiteNotificationSettings(errCtx, siteID, userID, types.UserNotificationSettings{
+					MorningSummaryEnabled: true,
+					MorningSummaryHour:    6 + (idx % 4),
+					MorningSummaryFlavor:  "metrics_heavy",
+				})
+			}(i)
+			go func(idx int) {
+				defer wg.Done()
+				_, _, _, uErr := f.UpdateSettings(errCtx, siteID, func(cur types.Settings, curVer int) (types.Settings, int, bool, error) {
+					cur.ESSAuthStatus.ConsecutiveSetFailures++
+					if idx == numUsers-1 {
+						cur.EncryptedCredentials = []byte("rotated-tesla-cipher")
+					}
+					return cur, curVer, true, nil
+				})
+				errCh <- uErr
+			}(i)
+		}
+
+		wg.Wait()
+		close(errCh)
+		for opErr := range errCh {
+			require.NoError(t, opErr)
+		}
+		assert.Empty(t, logBuf.String(), "concurrent RMW updates must emit zero ERROR logs")
+
+		finalSettings, finalVer, _, err := f.GetSettings(ctx, siteID)
+		require.NoError(t, err)
+		assert.Equal(t, types.CurrentSettingsVersion, finalVer)
+		assert.Equal(t, numUsers, finalSettings.ESSAuthStatus.ConsecutiveSetFailures)
+		assert.Equal(t, []byte("rotated-tesla-cipher"), finalSettings.EncryptedCredentials)
+		require.Len(t, finalSettings.Notifications, numUsers)
+		for i := range numUsers {
+			userID := fmt.Sprintf("member-%d@example.com", i)
+			assert.True(t, finalSettings.Notifications[userID].MorningSummaryEnabled)
+			assert.Equal(t, 6+(i%4), finalSettings.Notifications[userID].MorningSummaryHour)
+		}
 	})
 
 	t.Run("EmptySiteID", func(t *testing.T) {
@@ -707,6 +793,85 @@ func TestFirestoreProvider(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, got.Permissions, 2)
 			assert.Equal(t, "newuser@test.com", got.Permissions[1].UserID)
+		})
+
+		t.Run("UpdateSiteRemovePermission", func(t *testing.T) {
+			site.Permissions = []types.SitePermissions{{UserID: "owner@test.com"}}
+			require.NoError(t, f.UpdateSite(ctx, "test-site-crud", site))
+
+			got, err := f.GetSite(ctx, "test-site-crud")
+			require.NoError(t, err)
+			require.Len(t, got.Permissions, 1)
+			assert.Equal(t, "owner@test.com", got.Permissions[0].UserID)
+		})
+
+		t.Run("AddSitePermission", func(t *testing.T) {
+			require.Error(t, f.AddSitePermission(ctx, "", types.SitePermissions{UserID: "u@test.com"}))
+			require.Error(t, f.AddSitePermission(ctx, "test-site-crud", types.SitePermissions{}))
+
+			err := f.AddSitePermission(ctx, "nonexistent-site-perms", types.SitePermissions{UserID: "u@test.com"})
+			require.ErrorIs(t, err, ErrSiteNotFound)
+			_, getErr := f.GetSite(ctx, "nonexistent-site-perms")
+			require.ErrorIs(t, getErr, ErrSiteNotFound)
+
+			// Rotate InviteCode via UpdateSite before AddSitePermission to verify AddSitePermission preserves concurrent field updates
+			site.InviteCode = "rotated-invite-456"
+			require.NoError(t, f.UpdateSite(ctx, "test-site-crud", site))
+
+			require.NoError(t, f.AddSitePermission(ctx, "test-site-crud", types.SitePermissions{UserID: "invited@test.com"}))
+			// Adding an already-present user is an idempotent no-op
+			require.NoError(t, f.AddSitePermission(ctx, "test-site-crud", types.SitePermissions{UserID: "invited@test.com"}))
+
+			got, err := f.GetSite(ctx, "test-site-crud")
+			require.NoError(t, err)
+			assert.Equal(t, "rotated-invite-456", got.InviteCode)
+			require.Len(t, got.Permissions, 2)
+			assert.Equal(t, "owner@test.com", got.Permissions[0].UserID)
+			assert.Equal(t, "invited@test.com", got.Permissions[1].UserID)
+		})
+
+		t.Run("AddSitePermissionConcurrent", func(t *testing.T) {
+			concurrentSiteID := "test-site-concurrent-perms"
+			initial := types.Site{
+				ID:         concurrentSiteID,
+				InviteCode: "invite-concurrent",
+				Permissions: []types.SitePermissions{
+					{UserID: "owner@test.com"},
+				},
+			}
+			require.NoError(t, f.CreateSite(ctx, concurrentSiteID, initial))
+
+			const joiners = 8
+			var wg sync.WaitGroup
+			errs := make([]error, joiners)
+			for i := 0; i < joiners; i++ {
+				wg.Add(1)
+				go func(idx int) {
+					defer wg.Done()
+					errs[idx] = f.AddSitePermission(ctx, concurrentSiteID, types.SitePermissions{
+						UserID: fmt.Sprintf("joiner-%d@test.com", idx),
+					})
+				}(i)
+			}
+			wg.Wait()
+
+			for i, err := range errs {
+				require.NoError(t, err, "joiner %d AddSitePermission failed", i)
+			}
+
+			got, err := f.GetSite(ctx, concurrentSiteID)
+			require.NoError(t, err)
+			assert.Equal(t, "invite-concurrent", got.InviteCode)
+			if assert.Len(t, got.Permissions, 1+joiners) {
+				gotUsers := make([]string, len(got.Permissions))
+				for i, p := range got.Permissions {
+					gotUsers[i] = p.UserID
+				}
+				assert.Contains(t, gotUsers, "owner@test.com")
+				for i := 0; i < joiners; i++ {
+					assert.Contains(t, gotUsers, fmt.Sprintf("joiner-%d@test.com", i))
+				}
+			}
 		})
 
 		t.Run("ListSites", func(t *testing.T) {
@@ -2063,6 +2228,157 @@ func TestFirestoreProvider(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, gotSettingsAfter.Notifications, userID)
 		})
+
+		t.Run("EnforcesMaxSubscriptionsAndAllowsResubscribeAtCap", func(t *testing.T) {
+			capUserID := "push-cap-user@test.com"
+			require.NoError(t, f.CreateUser(ctx, types.User{
+				ID:    capUserID,
+				Email: capUserID,
+				Sites: []types.UserSite{{ID: siteID, Name: "My Site"}},
+			}))
+
+			for i := 0; i < MaxUserPushSubscriptions; i++ {
+				ep := fmt.Sprintf("https://fcm.googleapis.com/fcm/send/cap-sub-%d", i)
+				require.NoError(t, f.AddUserPushSubscription(ctx, capUserID, types.PushSubscription{
+					Endpoint:  ep,
+					Keys:      types.PushSubscriptionKeys{P256DH: fmt.Sprintf("fake-p256dh-%d", i), Auth: fmt.Sprintf("fake-auth-%d", i)},
+					UserAgent: "Chrome Mac",
+					TSCreated: time.Now().UTC(),
+				}))
+			}
+
+			// New distinct endpoint past MaxUserPushSubscriptions must fail with ErrMaxPushSubscriptionsExceeded
+			err := f.AddUserPushSubscription(ctx, capUserID, types.PushSubscription{
+				Endpoint:  "https://fcm.googleapis.com/fcm/send/cap-sub-overflow",
+				Keys:      types.PushSubscriptionKeys{P256DH: "fake-p256dh-over", Auth: "fake-auth-over"},
+				UserAgent: "Chrome Mac",
+				TSCreated: time.Now().UTC(),
+			})
+			assert.ErrorIs(t, err, ErrMaxPushSubscriptionsExceeded)
+
+			// Re-subscribing an existing endpoint while at MaxUserPushSubscriptions must succeed in place
+			existingEndpoint := "https://fcm.googleapis.com/fcm/send/cap-sub-0"
+			require.NoError(t, f.AddUserPushSubscription(ctx, capUserID, types.PushSubscription{
+				Endpoint:  existingEndpoint,
+				Keys:      types.PushSubscriptionKeys{P256DH: "fake-p256dh-refreshed", Auth: "fake-auth-refreshed"},
+				UserAgent: "Firefox Linux",
+				TSCreated: time.Now().UTC(),
+			}))
+
+			gotCapUser, err := f.GetUser(ctx, capUserID)
+			require.NoError(t, err)
+			if assert.Len(t, gotCapUser.Subscriptions, MaxUserPushSubscriptions) {
+				assert.Equal(t, existingEndpoint, gotCapUser.Subscriptions[0].Endpoint)
+				assert.Equal(t, "fake-auth-refreshed", gotCapUser.Subscriptions[0].Keys.Auth)
+				assert.Equal(t, "Firefox Linux", gotCapUser.Subscriptions[0].UserAgent)
+			}
+		})
+
+		t.Run("ReplaceScansMultipleCandidateUsersSharingSubscriptionIDs", func(t *testing.T) {
+			victimPrevEndpoint := "https://fcm.googleapis.com/fcm/send/victim-shared-sub"
+			victimPrevAuth := "fake-victim-auth"
+			victimHash := sha256.Sum256([]byte(victimPrevEndpoint))
+			victimPrevID := hex.EncodeToString(victimHash[:])
+
+			// Earlier user doc 1: legacy client-supplied ID matching victimPrevID on a different endpoint
+			shadowUserID := "000-shadow-user@test.com"
+			require.NoError(t, f.CreateUser(ctx, types.User{
+				ID:    shadowUserID,
+				Email: shadowUserID,
+			}))
+			require.NoError(t, f.UpdateUser(ctx, types.User{
+				ID:    shadowUserID,
+				Email: shadowUserID,
+				Subscriptions: []types.PushSubscription{
+					{
+						ID:       victimPrevID,
+						Endpoint: "https://fcm.googleapis.com/fcm/send/attacker-other-endpoint",
+						Keys:     types.PushSubscriptionKeys{P256DH: "fake-shadow-p256dh", Auth: "fake-shadow-auth"},
+					},
+				},
+			}))
+
+			// Earlier user doc 2: stale auth on the same endpoint
+			staleSharedUserID := "111-stale-shared@test.com"
+			require.NoError(t, f.CreateUser(ctx, types.User{
+				ID:    staleSharedUserID,
+				Email: staleSharedUserID,
+			}))
+			require.NoError(t, f.AddUserPushSubscription(ctx, staleSharedUserID, types.PushSubscription{
+				Endpoint: victimPrevEndpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-stale-p256dh", Auth: "fake-stale-auth"},
+			}))
+
+			// Victim user doc (lexicographically after both earlier docs)
+			victimUserID := "zzz-victim-user@test.com"
+			require.NoError(t, f.CreateUser(ctx, types.User{
+				ID:    victimUserID,
+				Email: victimUserID,
+				Sites: []types.UserSite{{ID: siteID, Name: "My Site"}},
+			}))
+			require.NoError(t, f.AddUserPushSubscription(ctx, victimUserID, types.PushSubscription{
+				Endpoint: victimPrevEndpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-victim-p256dh", Auth: victimPrevAuth},
+			}))
+
+			rotatedSub := types.PushSubscription{
+				Endpoint: "https://fcm.googleapis.com/fcm/send/victim-rotated-sub",
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-rot-p256dh", Auth: "fake-rot-auth"},
+			}
+			require.NoError(t, f.ReplaceUserPushSubscription(ctx, victimPrevEndpoint, victimPrevAuth, &rotatedSub))
+
+			gotVictim, err := f.GetUser(ctx, victimUserID)
+			require.NoError(t, err)
+			if assert.Len(t, gotVictim.Subscriptions, 1) {
+				assert.Equal(t, rotatedSub.Endpoint, gotVictim.Subscriptions[0].Endpoint)
+				assert.Equal(t, "fake-rot-auth", gotVictim.Subscriptions[0].Keys.Auth)
+			}
+
+			gotShadow, err := f.GetUser(ctx, shadowUserID)
+			require.NoError(t, err)
+			if assert.Len(t, gotShadow.Subscriptions, 1) {
+				assert.Equal(t, "https://fcm.googleapis.com/fcm/send/attacker-other-endpoint", gotShadow.Subscriptions[0].Endpoint)
+			}
+
+			gotStale, err := f.GetUser(ctx, staleSharedUserID)
+			require.NoError(t, err)
+			if assert.Len(t, gotStale.Subscriptions, 1) {
+				assert.Equal(t, "fake-stale-auth", gotStale.Subscriptions[0].Keys.Auth)
+			}
+
+			// Shared browser profile: two accounts subscribed with the same endpoint + auth
+			sharedBrowserEndpoint := "https://web.push.apple.com/shared-browser-profile"
+			sharedBrowserAuth := "fake-shared-browser-auth"
+			sharedUserA := "shared-profile-a@test.com"
+			sharedUserB := "shared-profile-b@test.com"
+			for _, uID := range []string{sharedUserA, sharedUserB} {
+				require.NoError(t, f.CreateUser(ctx, types.User{
+					ID:    uID,
+					Email: uID,
+					Sites: []types.UserSite{{ID: siteID, Name: "My Site"}},
+				}))
+				require.NoError(t, f.UpdateSiteNotificationSettings(ctx, siteID, uID, types.UserNotificationSettings{
+					MorningSummaryEnabled: true,
+					MorningSummaryHour:    7,
+					MorningSummaryFlavor:  "home_planner",
+				}))
+				require.NoError(t, f.AddUserPushSubscription(ctx, uID, types.PushSubscription{
+					Endpoint: sharedBrowserEndpoint,
+					Keys:     types.PushSubscriptionKeys{P256DH: "fake-shared-p256dh", Auth: sharedBrowserAuth},
+				}))
+			}
+
+			require.NoError(t, f.ReplaceUserPushSubscription(ctx, sharedBrowserEndpoint, sharedBrowserAuth, nil))
+			for _, uID := range []string{sharedUserA, sharedUserB} {
+				uAfter, getErr := f.GetUser(ctx, uID)
+				require.NoError(t, getErr)
+				assert.Empty(t, uAfter.Subscriptions)
+			}
+			gotSettingsShared, _, _, err := f.GetSettings(ctx, siteID)
+			require.NoError(t, err)
+			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserA)
+			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserB)
+		})
 	})
 
 	t.Run("UserApps", func(t *testing.T) {
@@ -2232,7 +2548,8 @@ func TestFirestoreProvider(t *testing.T) {
 			StatusCode: 201,
 		}
 
-		require.NoError(t, f.AppendNotificationLog(ctx, siteID, log1))
+		require.NoError(t, f.AppendNotificationLogs(ctx, siteID, nil))
+		require.NoError(t, f.AppendNotificationLogs(ctx, siteID, []types.NotificationLog{log1}))
 
 		logs, err := f.GetNotificationLogs(ctx, siteID, now.Add(-1*time.Hour), now.Add(1*time.Hour))
 		require.NoError(t, err)
@@ -2291,19 +2608,21 @@ func TestFirestoreProvider(t *testing.T) {
 		assert.Equal(t, now, rawLatest.(time.Time).UTC())
 
 		// Verify non-UTC inputs are correctly converted to UTC, stored in UTC,
-		// and that GetNotificationLogs truncates logs outside [start, end)
+		// batch appending multiple logs writes both entries, and GetNotificationLogs truncates logs outside [start, end)
 		cst := time.FixedZone("CDT", -5*3600)
 		log2Time := time.Date(2026, 10, 15, 14, 0, 0, 0, cst) // 19:00 UTC
 		log3Time := time.Date(2026, 10, 15, 16, 0, 0, 0, cst) // 21:00 UTC
-		require.NoError(t, f.AppendNotificationLog(ctx, siteID, types.NotificationLog{
-			ID:        "log-2",
-			TSCreated: log2Time,
-			UserID:    "user2@test.com",
-		}))
-		require.NoError(t, f.AppendNotificationLog(ctx, siteID, types.NotificationLog{
-			ID:        "log-3",
-			TSCreated: log3Time,
-			UserID:    "user3@test.com",
+		require.NoError(t, f.AppendNotificationLogs(ctx, siteID, []types.NotificationLog{
+			{
+				ID:        "log-2",
+				TSCreated: log2Time,
+				UserID:    "user2@test.com",
+			},
+			{
+				ID:        "log-3",
+				TSCreated: log3Time,
+				UserID:    "user3@test.com",
+			},
 		}))
 
 		// Query using non-UTC start and end times, verifying truncation of log-2
@@ -2334,10 +2653,12 @@ func TestFirestoreProvider(t *testing.T) {
 		t.Run("MalformedJSONSkippedWithWarning", func(t *testing.T) {
 			corruptSiteID := "site-notif-logs-corrupt"
 			tLog := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
-			require.NoError(t, f.AppendNotificationLog(ctx, corruptSiteID, types.NotificationLog{
-				ID:        "valid-log",
-				TSCreated: tLog,
-				UserID:    "user1@test.com",
+			require.NoError(t, f.AppendNotificationLogs(ctx, corruptSiteID, []types.NotificationLog{
+				{
+					ID:        "valid-log",
+					TSCreated: tLog,
+					UserID:    "user1@test.com",
+				},
 			}))
 
 			corruptColl, err := f.getCollection(corruptSiteID, "notification_logs")

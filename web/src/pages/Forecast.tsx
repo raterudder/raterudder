@@ -38,6 +38,8 @@ import {
     buildPlanPriceSeries,
     computePlanSummaryStats,
     buildPlanSummaryBeats,
+    computeForecastTimeDomain,
+    buildForecastTimeTicks,
     syncByTimestamp,
     type PlanSummaryStats,
 } from '../utils/forecastUtils';
@@ -48,7 +50,7 @@ const planCharts: ChartConfig[] = [
     {
         title: 'Battery Schedule & SOC (%)',
         dataKey: 'plannedSOC',
-        color: '#38bdf8',
+        color: '#94a3b8',
         gradientId: 'plannedBatteryGrad',
         unit: '%',
         height: 200,
@@ -90,7 +92,7 @@ const planCharts: ChartConfig[] = [
         gradientId: 'priceGrad',
         unit: ' $/kWh',
         areaType: 'stepAfter',
-        height: 140,
+        height: 180,
         helpDescription: (
             <p>
                 Displays hourly electricity import prices and export credit rates ($/kWh) according to your utility rate plan. RateRudder uses these rates to schedule low-cost grid charging, avoid expensive peak pricing, and optimize solar or battery export credits.
@@ -130,31 +132,71 @@ const NOW_REFERENCE_LABEL = {
     fill: 'var(--primary)',
     fontSize: 11,
 };
+const TOOLTIP_WRAPPER_STYLE: React.CSSProperties = {
+    pointerEvents: 'none',
+};
 const TOOLTIP_CONTAINER_STYLE_BASE: React.CSSProperties = {
     backgroundColor: 'var(--surface-container-high)',
     border: '1px solid var(--border)',
     borderRadius: '8px',
     boxShadow: 'var(--shadow-lg)',
-    padding: '8px 12px',
     color: 'var(--on-surface)',
     backdropFilter: 'blur(10px)',
-    minWidth: '140px',
+    pointerEvents: 'none',
 };
 const TOOLTIP_CONTAINER_STYLE_MOBILE: React.CSSProperties = {
     ...TOOLTIP_CONTAINER_STYLE_BASE,
-    fontSize: '0.75rem',
+    padding: '4px 7px',
+    fontSize: '0.72rem',
+    lineHeight: 1.25,
 };
 const TOOLTIP_CONTAINER_STYLE_DESKTOP: React.CSSProperties = {
     ...TOOLTIP_CONTAINER_STYLE_BASE,
+    padding: '8px 12px',
+    minWidth: '120px',
     fontSize: '0.85rem',
 };
 
+interface ForecastChartPoint {
+    ts: string;
+    tsMs: number;
+    hour: number;
+    plannedSOC?: number;
+    batteryReserveSOC?: number;
+    historySOC?: number;
+    predictedSolarKWH?: number;
+    avgHomeLoadKWH?: number;
+    gridChargeDollarsPerKWH?: number;
+    gridExportDollarsPerKWH?: number;
+    solarOppDollarsPerKWH?: number;
+    isHistory?: boolean;
+    period?: PlanPeriod;
+    zone?: string;
+    zoneColor?: string;
+}
+
+interface ForecastTooltipPayloadEntry {
+    payload?: ForecastChartPoint;
+    dataKey?: string | number | ((obj: unknown) => unknown);
+    value?: unknown;
+    color?: string;
+    name?: string | number;
+}
+
+interface ForecastTooltipProps {
+    active?: boolean;
+    payload?: readonly ForecastTooltipPayloadEntry[];
+    label?: string | number;
+}
+
 interface ForecastChartProps {
-    data: any[];
+    data: ForecastChartPoint[];
     config: ChartConfig;
     isMobile: boolean;
     showCurrentTime: boolean;
     nowMs: number;
+    timeDomain?: [number, number];
+    timeTicks?: number[];
     planPeriods?: PlanPeriod[];
     planStats?: PlanSummaryStats | null;
     scheduleBeats?: DaySummaryBeat[];
@@ -168,37 +210,39 @@ const ForecastChart = React.memo(function ForecastChart({
     isMobile,
     showCurrentTime,
     nowMs,
+    timeDomain,
+    timeTicks,
     planPeriods,
     planStats,
     scheduleBeats,
     currencySymbol = '$',
     timeZone,
 }: ForecastChartProps) {
-    const dataTimestampsMs = useMemo(
-        () => (showCurrentTime && data.length > 0 ? data.map((d) => new Date(d.ts).getTime()) : null),
-        [data, showCurrentTime]
-    );
-
-    const currentTimeStr = useMemo(() => {
-        if (!dataTimestampsMs) return undefined;
-        // find closest hour in data
-        let closest = data[0].ts;
-        let minDiff = Infinity;
-        for (let i = 0; i < dataTimestampsMs.length; i++) {
-            const diff = Math.abs(dataTimestampsMs[i] - nowMs);
-            if (diff < minDiff) {
-                minDiff = diff;
-                closest = data[i].ts;
-            }
-        }
-        return closest;
-    }, [data, dataTimestampsMs, nowMs]);
+    const nowLineX = useMemo(() => {
+        if (!showCurrentTime || !timeDomain) return undefined;
+        if (nowMs < timeDomain[0] || nowMs > timeDomain[1]) return undefined;
+        return nowMs;
+    }, [showCurrentTime, timeDomain, nowMs]);
 
     const firstTs = data[0]?.ts;
     const isDollarUnit = config.unit.includes('$');
 
     const formatXAxisTick = useCallback(
-        (ts: string) => formatHour(ts, firstTs, timeZone),
+        (val: number | string) => {
+            let iso: string;
+            if (typeof val === 'number') {
+                if (!Number.isFinite(val)) return '';
+                iso = new Date(val).toISOString();
+            } else if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val.trim())) {
+                const ms = Number(val);
+                if (!Number.isFinite(ms)) return '';
+                iso = new Date(ms).toISOString();
+            } else {
+                iso = val;
+            }
+            // Prefer IANA timeZone (DST-aware) over firstTs's fixed offset.
+            return formatHour(iso, timeZone ? undefined : firstTs, timeZone);
+        },
         [firstTs, timeZone]
     );
 
@@ -208,25 +252,33 @@ const ForecastChart = React.memo(function ForecastChart({
     );
 
     const renderTooltipContent = useCallback(
-        ({ active, payload, label }: any) => {
+        ({ active, payload, label }: ForecastTooltipProps) => {
             if (!active || !payload || !payload.length) return null;
-            const pt = payload[0].payload;
-            const timeStr = formatHour(String(label || pt.ts), firstTs, timeZone);
+            const pt = payload[0]?.payload;
+            if (!pt) return null;
+            const labelIso = pt.ts || (
+                typeof label === 'number'
+                    ? (Number.isFinite(label) ? new Date(label).toISOString() : '')
+                    : String(label ?? '')
+            );
+            const timeStr = formatHour(labelIso, timeZone ? undefined : firstTs, timeZone);
             const containerStyle = isMobile ? TOOLTIP_CONTAINER_STYLE_MOBILE : TOOLTIP_CONTAINER_STYLE_DESKTOP;
+            const rowGap = isMobile ? '8px' : '12px';
+            const rowMarginBottom = isMobile ? '2px' : '4px';
 
             if (config.dataKey === 'plannedSOC') {
                 const soc = pt.plannedSOC;
                 return (
                     <div style={containerStyle}>
-                        <div style={{ color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 700 }}>
+                        <div style={{ color: 'var(--text-muted)', marginBottom: rowMarginBottom, fontWeight: 700 }}>
                             {timeStr}
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', marginBottom: '4px' }}>
-                            <span style={{ color: 'var(--text-muted)' }}>Battery SOC:</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', gap: rowGap, marginBottom: rowMarginBottom }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Battery:</span>
                             <span style={{ fontWeight: 600 }}>{soc !== undefined ? `${Number(soc).toFixed(1)}%` : '--'}</span>
                         </div>
                         {pt.zone && (
-                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', gap: rowGap, alignItems: 'center' }}>
                                 <span style={{ color: 'var(--text-muted)' }}>Mode:</span>
                                 <span style={{ color: pt.zoneColor, fontWeight: 700 }}>{pt.zone}</span>
                             </div>
@@ -237,21 +289,21 @@ const ForecastChart = React.memo(function ForecastChart({
 
             return (
                 <div style={containerStyle}>
-                    <div style={{ color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 700 }}>
+                    <div style={{ color: 'var(--text-muted)', marginBottom: rowMarginBottom, fontWeight: 700 }}>
                         {timeStr}
                     </div>
-                    {payload.map((entry: any, i: number) => {
+                    {payload.map((entry: ForecastTooltipPayloadEntry, i: number) => {
                         let displayName = config.title;
                         if (entry.dataKey === 'batteryReserveSOC') {
-                            displayName = 'Reserve SOC';
+                            displayName = 'Reserve';
                         } else if (entry.dataKey === 'predictedSolarKWH') {
                             displayName = 'Solar';
                         } else if (entry.dataKey === 'avgHomeLoadKWH') {
-                            displayName = 'Home Load';
+                            displayName = 'Home';
                         } else if (entry.dataKey === 'gridChargeDollarsPerKWH') {
-                            displayName = 'Import Rate';
+                            displayName = 'Import';
                         } else if (entry.dataKey === 'gridExportDollarsPerKWH' || entry.dataKey === 'solarOppDollarsPerKWH') {
-                            displayName = 'Export Rate';
+                            displayName = 'Export';
                         }
 
                         const val = Number(entry.value ?? 0);
@@ -265,8 +317,8 @@ const ForecastChart = React.memo(function ForecastChart({
                                 style={{
                                     display: 'flex',
                                     justifyContent: 'space-between',
-                                    gap: '12px',
-                                    marginBottom: i < payload.length - 1 ? '4px' : 0,
+                                    gap: rowGap,
+                                    marginBottom: i < payload.length - 1 ? rowMarginBottom : 0,
                                 }}
                             >
                                 <span style={{ color: 'var(--text-muted)' }}>{displayName}:</span>
@@ -409,7 +461,11 @@ const ForecastChart = React.memo(function ForecastChart({
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--outline-variant)" vertical={false} opacity={0.4} />
                     <XAxis
-                        dataKey="ts"
+                        dataKey="tsMs"
+                        type="number"
+                        scale="time"
+                        domain={timeDomain ?? ['dataMin', 'dataMax']}
+                        ticks={timeTicks && timeTicks.length >= 2 ? timeTicks : undefined}
                         tickFormatter={formatXAxisTick}
                         tick={isMobile ? AXIS_TICK_MOBILE : AXIS_TICK_DESKTOP}
                         stroke="var(--outline-variant)"
@@ -424,7 +480,7 @@ const ForecastChart = React.memo(function ForecastChart({
                         tickLine={false}
                         tickFormatter={formatYAxisTick}
                     />
-                    <Tooltip content={renderTooltipContent} />
+                    <Tooltip content={renderTooltipContent} wrapperStyle={TOOLTIP_WRAPPER_STYLE} />
                     {config.dataKey === 'plannedSOC' ? (
                         <>
                             <Area
@@ -515,9 +571,9 @@ const ForecastChart = React.memo(function ForecastChart({
                             ))}
                         </>
                     )}
-                    {showCurrentTime && currentTimeStr && (
+                    {nowLineX !== undefined && (
                         <ReferenceLine
-                            x={currentTimeStr}
+                            x={nowLineX}
                             stroke="var(--primary)"
                             strokeDasharray="3 3"
                             label={NOW_REFERENCE_LABEL}
@@ -543,30 +599,50 @@ interface ForecastProps {
 
 export const STALE_FORECAST_TIMEOUT_MS = 10 * 60 * 1000;
 export const STALE_DASHBOARD_TIMEOUT_MS = STALE_FORECAST_TIMEOUT_MS;
+export const SHOW_HISTORY_STORAGE_KEY = 'forecast_show_history';
 
 const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     const [rawModelingData, setRawModelingData] = useState<ForecastResponse | null>(null);
-    const loadStrategy = settings?.homeLoadPredictionStrategy === 'conservative' ? 'conservative' : 'default';
     const [loading, setLoading] = useState(true);
     const [regenerating, setRegenerating] = useState(false);
     const [nowMs, setNowMs] = useState(() => Date.now());
     const [error, setError] = useState<string | null>(null);
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
-    const [includeHistory, setIncludeHistory] = useState(false);
+    const [includeHistory, setIncludeHistory] = useState<boolean>(() => {
+        try {
+            return localStorage.getItem(SHOW_HISTORY_STORAGE_KEY) === 'true';
+        } catch {
+            return false;
+        }
+    });
+
+    const handleToggleHistory = useCallback((checked: boolean) => {
+        setIncludeHistory(checked);
+        try {
+            localStorage.setItem(SHOW_HISTORY_STORAGE_KEY, String(checked));
+        } catch {
+            // Ignore storage errors (e.g. private browsing / quota)
+        }
+    }, []);
 
     const [refreshTrigger, setRefreshTrigger] = useState(0);
-    const lastHiddenTimeRef = useRef<number | null>(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden' ? Date.now() : null
-    );
-    const lastFetchTimeRef = useRef<number>(Date.now());
+    const lastHiddenTimeRef = useRef<number | null>(null);
+    const lastFetchTimeRef = useRef<number>(0);
     const isRefreshRef = useRef(false);
-    const loadStrategyRef = useRef(loadStrategy);
-    loadStrategyRef.current = loadStrategy;
     const siteIDRef = useRef(siteID);
-    siteIDRef.current = siteID;
+
+    useEffect(() => {
+        siteIDRef.current = siteID;
+    }, [siteID]);
 
     useEffect(() => {
         if (typeof document === 'undefined') return;
+        if (lastFetchTimeRef.current === 0) {
+            lastFetchTimeRef.current = Date.now();
+        }
+        if (document.visibilityState === 'hidden' && lastHiddenTimeRef.current === null) {
+            lastHiddenTimeRef.current = Date.now();
+        }
 
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'hidden') {
@@ -599,13 +675,13 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
-    // Initial load on siteID change or settings strategy change: fetch matching forecast.
+    // Initial load on siteID change: fetch forecast.
     useEffect(() => {
         let isCancelled = false;
         const loadInitialData = async () => {
             setLoading(true);
             try {
-                const mod = await fetchModeling(siteID, loadStrategy);
+                const mod = await fetchModeling(siteID);
 
                 if (!isCancelled) {
                     setRawModelingData(mod);
@@ -626,7 +702,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         return () => {
             isCancelled = true;
         };
-    }, [siteID, loadStrategy]);
+    }, [siteID]);
 
     // Refresh forecast when returning to page after timeout
     useEffect(() => {
@@ -638,7 +714,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
             setLoading(true);
             setError(null);
             try {
-                const mod = await fetchModeling(siteIDRef.current, loadStrategyRef.current);
+                const mod = await fetchModeling(siteIDRef.current);
                 if (!isCancelled) {
                     setRawModelingData(mod);
                     setNowMs(Date.now());
@@ -665,7 +741,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         setRegenerating(true);
         setError(null);
         try {
-            const mod = await fetchModeling(siteID, loadStrategy, true);
+            const mod = await fetchModeling(siteID, true);
             setRawModelingData(mod);
             setNowMs(Date.now());
             lastFetchTimeRef.current = Date.now();
@@ -677,8 +753,8 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     };
 
     const siteTimeZone =
-        rawModelingData?.latestAction?.systemStatus?.timeLocation ||
-        settings?.location?.timeZone;
+        settings?.essTimeZone ||
+        rawModelingData?.latestAction?.systemStatus?.timeLocation;
 
     const data = useMemo(() => {
         if (!rawModelingData) return [];
@@ -686,7 +762,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         const periods = rawModelingData.plan?.periods || [];
         const refTs = periods[0]?.tsStart || rawModelingData.energyHistory?.[0]?.tsHourStart;
 
-        let planData: any[] = [];
+        let planData: ForecastChartPoint[] = [];
         if (includeHistory && rawModelingData.energyHistory && rawModelingData.priceHistory) {
             const energyHist = rawModelingData.energyHistory || [];
             const priceHist = rawModelingData.priceHistory || [];
@@ -697,14 +773,16 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                     priceByHourMs.set(pTime, p);
                 }
             }
-            planData = energyHist.map((h: any) => {
-                const hTime = new Date(h.tsHourStart).getTime();
-                const price = !isNaN(hTime) ? priceByHourMs.get(hTime) : undefined;
+            planData = energyHist.reduce<ForecastChartPoint[]>((acc, h) => {
+                const hTime = Date.parse(h.tsHourStart);
+                if (!Number.isFinite(hTime)) return acc;
+                const price = priceByHourMs.get(hTime);
                 const exportPrice = price
                     ? (price.exportDollarsPerKWH ?? price.dollarsPerKWH ?? 0)
                     : 0;
-                return {
+                acc.push({
                     ts: h.tsHourStart,
+                    tsMs: hTime,
                     hour: getHourInTimeZone(h.tsHourStart, refTs, siteTimeZone),
                     plannedSOC: h.avgBatterySOC,
                     batteryReserveSOC: periods[0]?.reserveSOC ?? 0,
@@ -714,10 +792,11 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                     gridChargeDollarsPerKWH: price ? price.dollarsPerKWH + (price.gridUseDollarsPerKWH || 0) : 0,
                     gridExportDollarsPerKWH: exportPrice,
                     isHistory: true,
-                    zone: 'Historical Actual',
+                    zone: 'History',
                     zoneColor: 'var(--text-muted)',
-                };
-            });
+                });
+                return acc;
+            }, []);
         }
 
         if (periods.length === 0) {
@@ -808,8 +887,9 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
             const z = periodZones[idx];
             const rates = getInterpolatedRates(periodRates[idx].startTimeMs);
 
-            const pt: any = {
+            const pt: ForecastChartPoint & Record<string, unknown> = {
                 ts: p.tsStart,
+                tsMs: periodRates[idx].startTimeMs,
                 hour: getHourInTimeZone(p.tsStart, refTs, siteTimeZone),
                 plannedSOC: p.startSoc,
                 batteryReserveSOC: p.reserveSOC,
@@ -839,8 +919,9 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
 
             if (idx === periods.length - 1) {
                 const endRates = getInterpolatedRates(periodRates[idx].endTimeMs);
-                const endPt: any = {
+                const endPt: ForecastChartPoint & Record<string, unknown> = {
                     ts: p.tsEnd,
+                    tsMs: periodRates[idx].endTimeMs,
                     hour: getHourInTimeZone(p.tsEnd, refTs, siteTimeZone),
                     plannedSOC: p.endSoc,
                     batteryReserveSOC: p.reserveSOC,
@@ -865,7 +946,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     const solarLoadData = useMemo(() => {
         if (!rawModelingData?.plan) return [];
         return buildPlanSolarLoadSeries(
-            rawModelingData.plan.periods,
+            rawModelingData.plan.periods ?? [],
             rawModelingData.energyHistory,
             includeHistory,
             siteTimeZone
@@ -875,7 +956,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     const priceData = useMemo(() => {
         if (!rawModelingData?.plan) return [];
         return buildPlanPriceSeries(
-            rawModelingData.plan.periods,
+            rawModelingData.plan.periods ?? [],
             rawModelingData.futurePrices,
             rawModelingData.priceHistory,
             includeHistory,
@@ -883,10 +964,21 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         );
     }, [rawModelingData, includeHistory, siteTimeZone]);
 
+    const timeDomain = useMemo(
+        () => computeForecastTimeDomain([data, solarLoadData, priceData]),
+        [data, solarLoadData, priceData]
+    );
+
+    const timeTicks = useMemo(() => {
+        if (!timeDomain) return undefined;
+        const refTs = data[0]?.ts || solarLoadData[0]?.ts || priceData[0]?.ts;
+        return buildForecastTimeTicks(timeDomain[0], timeDomain[1], isMobile, refTs, siteTimeZone);
+    }, [timeDomain, isMobile, data, solarLoadData, priceData, siteTimeZone]);
+
     const planStats = useMemo(() => {
         if (!rawModelingData?.plan) return null;
         return computePlanSummaryStats(
-            rawModelingData.plan.periods,
+            rawModelingData.plan.periods ?? [],
             rawModelingData.futurePrices
         );
     }, [rawModelingData]);
@@ -894,7 +986,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     const planScheduleBeats = useMemo(() => {
         if (!rawModelingData?.plan) return [];
         return buildPlanSummaryBeats(
-            rawModelingData.plan.periods,
+            rawModelingData.plan.periods ?? [],
             currencySymbol,
             siteTimeZone
         );
@@ -932,7 +1024,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                             <Switch.Root
                                  id="showHistoryToggle"
                                  checked={includeHistory}
-                                 onCheckedChange={(checked) => setIncludeHistory(checked)}
+                                 onCheckedChange={handleToggleHistory}
                                  className="switch-root"
                             >
                                 <Switch.Thumb className="switch-thumb" />
@@ -1000,6 +1092,8 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                                     isMobile={isMobile}
                                     showCurrentTime={includeHistory}
                                     nowMs={nowMs}
+                                    timeDomain={timeDomain}
+                                    timeTicks={timeTicks}
                                     planPeriods={rawModelingData?.plan?.periods}
                                     planStats={planStats}
                                     scheduleBeats={config.dataKey === 'plannedSOC' ? planScheduleBeats : undefined}

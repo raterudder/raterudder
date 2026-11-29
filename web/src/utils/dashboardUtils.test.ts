@@ -1048,6 +1048,80 @@ describe('dashboardUtils', () => {
             expect(summary.beats[0].socText).toBe('100%');
         });
 
+        it('keeps EV charging standby in standby timeline category while denoting EV charging in summary beats', () => {
+            const evChargingSummary: ActionSummary = {
+                isSummary: true,
+                type: 'grouped',
+                reason: ActionReason.EVChargingStandby,
+                startTime: '2026-11-26T00:07:00-06:00',
+                endTime: '2026-11-26T02:47:00-06:00',
+                latestAction: {
+                    description: 'EV Charging Active. Standby to protect battery.',
+                    timestamp: '2026-11-26T02:47:00-06:00',
+                    batteryMode: BatteryMode.Standby,
+                    solarMode: SolarMode.Any,
+                    reason: ActionReason.EVChargingStandby,
+                    systemStatus: { batterySOC: 61.9 }
+                },
+                count: 9,
+                alarms: new Set(),
+                storms: new Set(),
+                hasPrice: true,
+                avgPrice: 0.071,
+                min: 0.067,
+                max: 0.075,
+                hasSOC: true,
+                avgSOC: 62.1,
+                minSOC: 61.9,
+                maxSOC: 62.4,
+                startSOC: 62.4,
+                endSOC: 61.9
+            };
+
+            const currentOnly = buildDaySummary([evChargingSummary], '$');
+            expect(currentOnly.legend).toEqual([{ category: 'standby', label: 'Standby' }]);
+            expect(currentOnly.segments.every(s => s.category === 'standby')).toBe(true);
+            expect(currentOnly.beats).toHaveLength(1);
+            expect(currentOnly.beats[0].category).toBe('standby');
+            expect(currentOnly.beats[0].headline).toBe('Holding battery for EV charging');
+
+            const laterLoad: ActionSummary = {
+                isSummary: true,
+                type: 'grouped',
+                reason: ActionReason.SufficientBattery,
+                startTime: '2026-11-26T08:00:00-06:00',
+                endTime: '2026-11-26T10:00:00-06:00',
+                latestAction: {
+                    description: '',
+                    timestamp: '2026-11-26T10:00:00-06:00',
+                    batteryMode: BatteryMode.Load,
+                    solarMode: SolarMode.Any,
+                    reason: ActionReason.SufficientBattery,
+                    systemStatus: { batterySOC: 48.0 }
+                },
+                count: 6,
+                alarms: new Set(),
+                storms: new Set(),
+                hasPrice: true,
+                avgPrice: 0.12,
+                min: 0.12,
+                max: 0.12,
+                hasSOC: true,
+                avgSOC: 55.0,
+                minSOC: 48.0,
+                maxSOC: 61.9,
+                startSOC: 61.9,
+                endSOC: 48.0
+            };
+
+            const fullDay = buildDaySummary([laterLoad, evChargingSummary], '$');
+            expect(fullDay.legend.map(l => l.category)).toEqual(['load', 'standby']);
+            expect(fullDay.beats).toHaveLength(2);
+            expect(fullDay.beats[0].headline).toBe('Running on solar & battery');
+            expect(fullDay.beats[1].category).toBe('standby');
+            expect(fullDay.beats[1].headline).toBe('Held battery for EV charging');
+        });
+
         it('classifies standby SOC increase without solar as grid charge instead of solar charge', () => {
             const daytimeSolarCharge: ActionSummary = {
                 isSummary: true,
@@ -1505,6 +1579,88 @@ describe('dashboardUtils', () => {
             expect(solarSeg!.leftPercent).toBeGreaterThan(35);
             expect(solarSeg!.leftPercent).toBeLessThan(42);
             expect(solarSeg!.widthPercent).toBeGreaterThan(20);
+        });
+
+        it('snaps start and end to midnight when within 30 minutes of day boundaries', () => {
+            const lateStandby: ActionSummary = {
+                isSummary: true,
+                type: 'grouped',
+                reason: ActionReason.HoldSimilarPrice,
+                startTime: '2026-11-27T18:00:00-06:00',
+                endTime: '2026-11-27T23:45:00-06:00',
+                latestAction: {
+                    description: '',
+                    timestamp: '2026-11-27T23:45:00-06:00',
+                    batteryMode: BatteryMode.Standby,
+                    solarMode: SolarMode.Any,
+                    reason: ActionReason.HoldSimilarPrice,
+                    systemStatus: { batterySOC: 50 }
+                },
+                count: 18,
+                alarms: new Set(),
+                storms: new Set(),
+                hasPrice: true,
+                avgPrice: 0.08,
+                min: 0.08,
+                max: 0.08,
+                hasSOC: true,
+                avgSOC: 50,
+                minSOC: 50,
+                maxSOC: 50,
+                startSOC: 50,
+                endSOC: 50
+            };
+
+            const earlyStandby: ActionSummary = {
+                isSummary: true,
+                type: 'grouped',
+                reason: ActionReason.HoldSimilarPrice,
+                startTime: '2026-11-27T00:12:00-06:00',
+                endTime: '2026-11-27T17:40:00-06:00',
+                latestAction: {
+                    description: '',
+                    timestamp: '2026-11-27T17:40:00-06:00',
+                    batteryMode: BatteryMode.Standby,
+                    solarMode: SolarMode.Any,
+                    reason: ActionReason.HoldSimilarPrice,
+                    systemStatus: { batterySOC: 50 }
+                },
+                count: 50,
+                alarms: new Set(),
+                storms: new Set(),
+                hasPrice: true,
+                avgPrice: 0.08,
+                min: 0.08,
+                max: 0.08,
+                hasSOC: true,
+                avgSOC: 50,
+                minSOC: 50,
+                maxSOC: 50,
+                startSOC: 50,
+                endSOC: 50
+            };
+
+            const snapped = buildDaySummary([lateStandby, earlyStandby], '$', 'America/Chicago');
+            expect(snapped.segments).toHaveLength(1);
+            expect(snapped.segments[0].leftPercent).toBe(0);
+            expect(snapped.segments[0].leftPercent + snapped.segments[0].widthPercent).toBe(100);
+
+            const outsideWindow: ActionSummary = {
+                ...earlyStandby,
+                startTime: '2026-11-27T00:35:00-06:00',
+                endTime: '2026-11-27T23:25:00-06:00',
+                latestAction: {
+                    ...earlyStandby.latestAction,
+                    timestamp: '2026-11-27T23:25:00-06:00'
+                }
+            };
+            const unsnapped = buildDaySummary([outsideWindow], '$', 'America/Chicago');
+            expect(unsnapped.segments).toHaveLength(1);
+            expect(unsnapped.segments[0].leftPercent).toBeCloseTo((35 / 1440) * 100, 4);
+            expect(unsnapped.segments[0].leftPercent + unsnapped.segments[0].widthPercent).toBeCloseTo(
+                (1405 / 1440) * 100,
+                4
+            );
         });
     });
 });

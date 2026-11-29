@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -276,21 +277,6 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 	var earliestSummaryStart time.Time
 	var latestSummaryEnd time.Time
 
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	energyDayStart := func(day types.DailyEnergyStats) time.Time {
 		if !day.TSDayStart.IsZero() {
 			return day.TSDayStart
@@ -303,7 +289,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 
 	resolveDayLocation := func(day types.DailyEnergyStats) *time.Location {
 		if day.TimeLocation != "" {
-			return getLocation(day.TimeLocation, baseLoc)
+			return common.LoadLocationOr(day.TimeLocation, baseLoc)
 		}
 		ts := energyDayStart(day)
 		if baseLoc == time.UTC && !ts.IsZero() && ts.Location() != nil && ts.Location() != time.UTC {
@@ -681,10 +667,11 @@ func (s *Server) getSiteSavingsWithSettings(
 		}
 	}
 
-	prelimLoc := resolveActionLocation(settings, nil)
-	if prelimLoc == time.UTC && minStart.Location() != nil && minStart.Location() != time.UTC {
-		prelimLoc = minStart.Location()
+	fallbackLoc := minStart.Location()
+	if fallbackLoc == nil {
+		fallbackLoc = time.UTC
 	}
+	prelimLoc := common.LoadLocationOr(settings.ESSTimeZone, fallbackLoc)
 
 	// Cap lookback at shadowWarmupLookbackDays prior to the earliest period to warm up shadowSOC.
 	lookbackStart := minStart.In(prelimLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
@@ -725,19 +712,15 @@ func (s *Server) getSiteSavingsWithSettings(
 	actions, err := s.storage.GetActionHistory(ctx, siteID, lookbackStart, actionQueryEnd)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get action history for new savings", slog.String("siteID", siteID), slog.Any("error", err))
-	} else {
-		sort.Slice(actions, func(i, j int) bool {
-			return actions[i].Timestamp.Before(actions[j].Timestamp)
-		})
+		return nil, nil, fmt.Errorf("failed to get action history: %w", err)
 	}
+	sort.Slice(actions, func(i, j int) bool {
+		return actions[i].Timestamp.Before(actions[j].Timestamp)
+	})
 
-	var latestAction *types.Action
-	if len(actions) > 0 {
-		latestAction = &actions[len(actions)-1]
-	}
-	siteLoc := resolveActionLocation(settings, latestAction)
-	if siteLoc == time.UTC && minStart.Location() != nil && minStart.Location() != time.UTC {
-		siteLoc = minStart.Location()
+	siteLoc := prelimLoc
+	if settings.ESSTimeZone == "" && len(actions) > 0 && actions[len(actions)-1].SystemStatus.TimeLocation != "" {
+		siteLoc = common.LoadLocationOr(actions[len(actions)-1].SystemStatus.TimeLocation, siteLoc)
 	}
 
 	energyLookbackStart := minStart.In(siteLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
@@ -775,6 +758,22 @@ func (s *Server) getSiteSavingsWithSettings(
 		}
 	}
 
+	if len(actions) == 0 && len(energyStats) > 0 {
+		log.Ctx(ctx).DebugContext(ctx, "no actions in savings window, falling back to latest action for battery capacity",
+			slog.String("siteID", siteID),
+			slog.Time("lookbackStart", lookbackStart),
+			slog.Time("actionQueryEnd", actionQueryEnd),
+		)
+		latestAction, err := s.storage.GetLatestAction(ctx, siteID)
+		if err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to get latest action for savings", slog.String("siteID", siteID), slog.Any("error", err))
+			return nil, nil, fmt.Errorf("failed to get latest action: %w", err)
+		}
+		if latestAction != nil && latestAction.SystemStatus.BatteryCapacityKWH > 0 {
+			capacityKWH = latestAction.SystemStatus.BatteryCapacityKWH
+		}
+	}
+
 	if capacityKWH <= 0 {
 		if len(actions) > 0 {
 			log.Ctx(ctx).ErrorContext(ctx, "missing battery capacity on actions for savings calculation", slog.String("siteID", siteID), slog.Int("actionsCount", len(actions)))
@@ -791,17 +790,6 @@ func (s *Server) getSiteSavingsWithSettings(
 	optParams := settings.GetOptimizationParams()
 	rtEff := inferRoundTripEfficiency(energyStats, capacityKWH, optParams.RoundTripEfficiency)
 	oneWayEff := math.Sqrt(rtEff)
-
-	if siteLoc == time.UTC {
-		for _, day := range energyStatsDaily {
-			if day.TimeLocation != "" {
-				if l, err := time.LoadLocation(day.TimeLocation); err == nil {
-					siteLoc = l
-					break
-				}
-			}
-		}
-	}
 
 	baselineReserveForTime := inferDailyBaselineReserve(
 		energyLookbackStart,

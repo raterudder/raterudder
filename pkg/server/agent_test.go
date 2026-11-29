@@ -57,11 +57,9 @@ func TestHandleAgentSummary(t *testing.T) {
 		mockStore.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
 			ESS:             "tesla",
+			ESSTimeZone:     "America/Chicago",
 			UtilityProvider: "comed",
 			MinBatterySOC:   10,
-			Location: &types.SiteLocation{
-				TimeZone: "America/Chicago",
-			},
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		actionTS := time.Date(2026, 6, 15, 14, 20, 0, 0, loc)
@@ -259,6 +257,7 @@ func TestHandleAgentSummary(t *testing.T) {
 		mockStore.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
 			ESS:             "franklinwh",
+			ESSTimeZone:     "America/Chicago",
 			UtilityProvider: "comed",
 			Pause:           true,
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
@@ -368,6 +367,7 @@ func TestHandleAgentSummary(t *testing.T) {
 		mockStore.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
 			ESS:             "franklinwh",
+			ESSTimeZone:     "America/Chicago",
 			UtilityProvider: "comed",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
@@ -553,10 +553,7 @@ func TestHandleAgentSummary(t *testing.T) {
 		assert.Empty(t, wUnauth.Header().Get("WWW-Authenticate"))
 	})
 
-	t.Run("LocationFallsBackToSystemTimestamp", func(t *testing.T) {
-		nyLoc, err := time.LoadLocation("America/New_York")
-		require.NoError(t, err)
-
+	t.Run("LocationFallsBackToUTCWhenESSTimeZoneUnset", func(t *testing.T) {
 		mockStore := &mockStorage{}
 		srv := &Server{
 			storage:           mockStore,
@@ -570,7 +567,7 @@ func TestHandleAgentSummary(t *testing.T) {
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return(&types.Action{
 			Timestamp:       fixedNow.UTC(),
-			SystemTimestamp: fixedNow.In(nyLoc),
+			SystemTimestamp: fixedNow.UTC(),
 			SystemStatus: types.SystemStatus{
 				BatterySOC: 50,
 			},
@@ -579,7 +576,7 @@ func TestHandleAgentSummary(t *testing.T) {
 
 		res, err := srv.buildAgentSummary(context.Background(), "site-1")
 		require.NoError(t, err)
-		assert.Equal(t, "America/New_York", res.TimeZone)
+		assert.Equal(t, "UTC", res.TimeZone)
 		mockStore.AssertExpectations(t)
 	})
 }

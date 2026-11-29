@@ -30,7 +30,7 @@ All tariff integrations implement the `utility.Utility` interface. The repositor
 ### Weather & Geocoding (`pkg/weather`)
 Weather and location lookups sit behind the `weather.Service` interface, allowing underlying providers to be swapped out if needed:
 - **Solar & Temperature Forecasts**: Fetched from Open-Meteo (including global horizontal, direct normal, and diffuse solar irradiance as well as ambient temperature).
-- **Geocoding & Timezones**: Resolved from site postal codes using Open-Meteo Geocoding by default, with optional support for the Google Maps Geocoding and Time Zone APIs.
+- **Geocoding**: Resolved from site postal codes using Open-Meteo Geocoding by default, with optional support for the Google Maps Geocoding API.
 
 ### Storage & Infrastructure (`pkg/storage`)
 RateRudder is built to run as a stateless service on Google Cloud Run with Google Cloud Firestore as its primary database, triggered periodically by Cloud Scheduler. However, all persistence operations in `pkg/storage` are defined against the `storage.Database` interface, allowing other databases to be added without changing the controller or HTTP server packages.

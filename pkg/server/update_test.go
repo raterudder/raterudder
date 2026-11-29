@@ -640,6 +640,7 @@ func TestHandleUpdate(t *testing.T) {
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			Pause:           true,
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -984,6 +985,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -1070,6 +1072,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -1301,12 +1304,12 @@ func TestHandleUpdate(t *testing.T) {
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			DryRun:          true,
+			ESSTimeZone:     timeLoc,
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 			Location: &types.SiteLocation{
 				Latitude:    41.8781,
 				Longitude:   -87.6298,
-				TimeZone:    timeLoc,
 				PostalCode:  "60601",
 				CountryCode: "US",
 			},
@@ -1397,6 +1400,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 			Release:         "production",
@@ -1486,6 +1490,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:         "UTC",
 			UtilityProvider:     "test",
 			MinBatterySOC:       20.0,
 			GridChargeBatteries: true,
@@ -2048,9 +2053,10 @@ func TestHandleUpdate(t *testing.T) {
 			action, status, err := srv.performSiteUpdate(siteCtx, "site-budget-tight", settingsWithVersion{
 				Settings: types.Settings{
 					ESS:             "tesla",
+					ESSTimeZone:     "UTC",
 					MinBatterySOC:   10.0,
 					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "UTC"},
+					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
 				},
 				version: types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
@@ -2147,9 +2153,10 @@ func TestHandleUpdate(t *testing.T) {
 			action, _, err := srv.performSiteUpdate(siteCtx, "site-budget-skip", settingsWithVersion{
 				Settings: types.Settings{
 					ESS:             "tesla",
+					ESSTimeZone:     "UTC",
 					MinBatterySOC:   10.0,
 					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "UTC"},
+					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
 				},
 				version: types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
@@ -2191,7 +2198,7 @@ func TestHandleUpdate(t *testing.T) {
 		franklinHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/getDeviceInfoV2":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2201,7 +2208,7 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2216,7 +2223,7 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/tou/getGatewayTouListV2":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2225,13 +2232,13 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/tou/getPowerControlSetting":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result":  map[string]any{"gridMaxFlag": 2, "gridFeedMaxFlag": 1},
 				})
 			case "/hes-gateway/common/getPowerCapConfigList":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": []map[string]any{
@@ -2240,7 +2247,7 @@ func TestHandleUpdate(t *testing.T) {
 				})
 			case "/api-energy/power/getFhpPowerByDay":
 				w.WriteHeader(franklinHistStatus)
-				w.Write([]byte(franklinHistBody))
+				_, _ = w.Write([]byte(franklinHistBody))
 			default:
 				http.Error(w, "not found", http.StatusNotFound)
 			}
@@ -2249,21 +2256,21 @@ func TestHandleUpdate(t *testing.T) {
 		enphaseHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/app-api/123/data.json":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"app":   map[string]any{"timezone": "UTC", "user_id": 555},
 					"state": map[string]any{"site_id": 123, "battery_config": map[string]any{"usage": "self-consumption", "battery_backup_percentage": 20}},
 				})
 			case "/pv/systems/123/today":
-				w.Write([]byte(`{"start_date":"2026-07-20","battery_details":{"aggregate_soc":70},"stats":[]}`))
+				_, _ = w.Write([]byte(`{"start_date":"2026-07-20","battery_details":{"aggregate_soc":70},"stats":[]}`))
 			case "/pv/settings/123/battery_status.json":
-				w.Write([]byte(`{"max_capacity":10,"available_power":7.68}`))
+				_, _ = w.Write([]byte(`{"max_capacity":10,"available_power":7.68}`))
 			case "/app-api/123/grid_control_check.json":
-				w.Write([]byte(`{"gridOutageCheck":false}`))
+				_, _ = w.Write([]byte(`{"gridOutageCheck":false}`))
 			case "/app-api/123/get_pel_details":
-				w.Write([]byte(`{"pel_type":"Not Configured","export_limit":null}`))
+				_, _ = w.Write([]byte(`{"pel_type":"Not Configured","export_limit":null}`))
 			case "/pv/systems/123/daily_energy":
 				w.WriteHeader(enphaseHistStatus)
-				w.Write([]byte(enphaseHistBody))
+				_, _ = w.Write([]byte(enphaseHistBody))
 			default:
 				http.Error(w, "not found", http.StatusNotFound)
 			}
@@ -2271,7 +2278,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		weatherTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(weatherStatus)
-			w.Write([]byte(weatherBody))
+			_, _ = w.Write([]byte(weatherBody))
 		}))
 		defer weatherTS.Close()
 
@@ -2328,6 +2335,7 @@ func TestHandleUpdate(t *testing.T) {
 			}
 			mockU := &mockUtility{}
 			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
 			mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.15, TSStart: now, TSEnd: now.Add(time.Hour)}, nil).Once()
 			mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Once()
 			mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
@@ -2350,13 +2358,14 @@ func TestHandleUpdate(t *testing.T) {
 
 			settings := types.Settings{
 				ESS:             essName,
+				ESSTimeZone:     "UTC",
 				Pause:           true,
 				DryRun:          true,
 				MinBatterySOC:   20.0,
 				UtilityProvider: "test",
 			}
 			if failWeather {
-				settings.Location = &types.SiteLocation{Latitude: 34.07, Longitude: -118.40, CountryCode: "US", TimeZone: "UTC"}
+				settings.Location = &types.SiteLocation{Latitude: 34.07, Longitude: -118.40, CountryCode: "US"}
 			}
 
 			_, _, runErr := srv.performSiteUpdate(ctx, "site-log-check", settingsWithVersion{
@@ -2378,7 +2387,7 @@ func TestHandleUpdate(t *testing.T) {
 		franklinCreds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "u@example.com",
-				MD5Password: "md5",
+				MD5Password: "md5", //nolint:staticcheck // test fixture with legacy field
 				GatewayID:   "gw-1",
 				Token:       "valid-tok",
 			},
@@ -2416,6 +2425,112 @@ func TestHandleUpdate(t *testing.T) {
 		runSingleSyncFailureCheck("franklin", franklinCreds, true, "failed to update weather history")
 		weatherStatus, weatherBody = http.StatusOK, `{"hourly":{bad`
 		runSingleSyncFailureCheck("franklin", franklinCreds, true, "failed to update weather history")
+	})
+
+	t.Run("ESSTimeZoneBackfillAndMismatchWarning", func(t *testing.T) {
+		runCase := func(t *testing.T, savedTZ, statusTZ string, expectSave bool, expectWarn bool) {
+			t.Helper()
+			now := time.Date(2026, 7, 20, 15, 0, 0, 0, time.UTC)
+			statusLoc, err := time.LoadLocation(statusTZ)
+			require.NoError(t, err)
+			nowInStatus := now.In(statusLoc)
+
+			mockS := &mockStorage{}
+			mockS.On("GetLatestAction", mock.Anything, "site-tz").Return((*types.Action)(nil), nil).Maybe()
+			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
+			mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
+			mockS.On("GetHistorySummaries", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.HistorySummary{
+				{Energy: []types.DailyEnergyStats{{TSDayStart: truncateDay(nowInStatus).AddDate(0, 0, -1), TimeLocation: statusTZ}}},
+			}, nil).Maybe()
+			mockS.On("GetEnergyHistory", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+			mockS.On("GetWeather", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+			mockS.On("GetPriceHistory", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+			mockS.On("InsertAction", mock.Anything, "site-tz", mock.Anything).Return(nil).Once()
+
+			if expectSave {
+				initialSettings := types.Settings{
+					ESS:             "tesla",
+					ESSTimeZone:     savedTZ,
+					Pause:           true,
+					UtilityProvider: "test",
+					MinBatterySOC:   20.0,
+				}
+				expectUpdateSettings(mockS, mock.Anything, "site-tz", initialSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
+					return s.ESSTimeZone == statusTZ
+				}, types.CurrentSettingsVersion, now, nil).Once()
+			}
+
+			mockES := &mockESS{MockName: "tesla"}
+			mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
+			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+				BatterySOC:         60,
+				BatteryCapacityKWH: 13.5,
+				Timestamp:          nowInStatus,
+				TimeLocation:       statusTZ,
+			}, nil).Once()
+			mockP := ess.NewMap()
+			mockP.SetSystem("site-tz", mockES)
+
+			var futurePrices []types.Price
+			for h := 1; h <= 6; h++ {
+				futurePrices = append(futurePrices, types.Price{
+					DollarsPerKWH: 0.15,
+					TSStart:       now.Add(time.Duration(h) * time.Hour),
+					TSEnd:         now.Add(time.Duration(h+1) * time.Hour),
+				})
+			}
+			mockU := &mockUtility{}
+			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+			mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.15, TSStart: now, TSEnd: now.Add(time.Hour)}, nil).Once()
+			mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Maybe()
+			mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+			mockUMap := utility.NewMap(mockS)
+			mockUMap.SetProvider("site-tz", mockU)
+
+			srv := &Server{
+				utilities:  mockUMap,
+				ess:        mockP,
+				storage:    mockS,
+				weather:    &mockWeather{},
+				controller: controller.NewController(),
+				nowFunc:    func() time.Time { return now },
+			}
+
+			var logBuf bytes.Buffer
+			ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			_, _, err = srv.performSiteUpdate(ctx, "site-tz", settingsWithVersion{
+				Settings: types.Settings{
+					ESS:             "tesla",
+					ESSTimeZone:     savedTZ,
+					Pause:           true,
+					UtilityProvider: "test",
+					MinBatterySOC:   20.0,
+				},
+				version: types.CurrentSettingsVersion,
+			}, types.Credentials{}, false)
+			require.NoError(t, err)
+			mockS.AssertExpectations(t)
+			if !expectSave {
+				mockS.AssertNotCalled(t, "UpdateSettings", mock.Anything, mock.Anything, mock.Anything)
+			}
+			if expectWarn {
+				assert.Contains(t, logBuf.String(), "ESS reported timezone differs from saved settings")
+			} else {
+				assert.NotContains(t, logBuf.String(), "ESS reported timezone differs from saved settings")
+			}
+		}
+
+		t.Run("BackfillsWhenEmpty", func(t *testing.T) {
+			runCase(t, "", "America/Chicago", true, false)
+		})
+		t.Run("WarnsAndUpdatesOnNonUTCMismatch", func(t *testing.T) {
+			runCase(t, "America/Chicago", "America/New_York", true, true)
+		})
+		t.Run("IgnoresTransientUTCFallbackWhenNonUTCSaved", func(t *testing.T) {
+			runCase(t, "America/Chicago", "UTC", false, false)
+		})
 	})
 }
 
@@ -2790,16 +2905,17 @@ func TestHandleUpdateSites(t *testing.T) {
 				},
 			},
 		}, nil)
-		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(map[string]types.Settings{
-			"site-write-rate-limited": {
-				Release: "production",
-				ESS:     "mock",
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 2,
-					LastAttempt:            time.Now(),
-				},
-				UtilityProvider: "test",
+		initialWriteRateLimited := types.Settings{
+			Release: "production",
+			ESS:     "mock",
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 2,
+				LastAttempt:            time.Now(),
 			},
+			UtilityProvider: "test",
+		}
+		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(map[string]types.Settings{
+			"site-write-rate-limited": initialWriteRateLimited,
 		}, map[string]int{
 			"site-write-rate-limited": types.CurrentSettingsVersion,
 		}, map[string]time.Time{}, nil)
@@ -2816,9 +2932,9 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, true, nil)
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
 		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{BatterySOC: 80}, nil)
-		mockS.On("SetSettings", mock.Anything, "site-write-rate-limited", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site-write-rate-limited", initialWriteRateLimited, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveSetFailures == 2
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil).Once()
+		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		mockP := ess.NewMap()
 		mockP.SetSystem("site-write-rate-limited", mockES)
@@ -3242,9 +3358,13 @@ func TestHandleUpdateSites(t *testing.T) {
 			"site1": types.CurrentSettingsVersion,
 		}, map[string]time.Time{}, nil)
 		mockS.On("GetLatestAction", mock.Anything, "site1").Return((*types.Action)(nil), nil)
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{
+			ESS:             "franklin",
+			UtilityProvider: "test",
+			UpdateGroup:     1,
+		}, types.CurrentSettingsVersion, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveFailures == 1
-		}), types.CurrentSettingsVersion, mock.Anything).Return(time.Time{}, nil)
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
 
 		mockES := &mockESS{MockName: "franklin"}
 		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
@@ -3335,6 +3455,157 @@ func TestHandleUpdateSites(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, w.Result().StatusCode)
 		assert.NotContains(t, logBuf.String(), "site_update_heartbeat")
 		mockS.AssertExpectations(t)
+	})
+
+	t.Run("SlowPushEndpointsBoundedWithinPerUserDeadline", func(t *testing.T) {
+		now := time.Date(2026, 9, 4, 7, 5, 0, 0, time.UTC)
+		hourStart := now.Truncate(time.Hour)
+		futurePrices := make([]types.Price, 8)
+		for i := range futurePrices {
+			ts := hourStart.Add(time.Duration(i+1) * time.Hour)
+			futurePrices[i] = types.Price{
+				DollarsPerKWH: 0.15,
+				TSStart:       ts,
+				TSEnd:         ts.Add(time.Hour),
+			}
+		}
+
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{
+			DollarsPerKWH: 0.15,
+			TSStart:       hourStart,
+			TSEnd:         hourStart.Add(time.Hour),
+		}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil)
+		mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+
+		templateUser := createTestPushUser(t, "user-slow", "https://fcm.googleapis.com/fcm/send/sub-0")
+		subs := make([]types.PushSubscription, 12)
+		for i := range subs {
+			subs[i] = types.PushSubscription{
+				ID:       fmt.Sprintf("sub-%d", i),
+				Endpoint: fmt.Sprintf("https://fcm.googleapis.com/fcm/send/slow-endpoint-%d", i),
+				Keys:     templateUser.Subscriptions[0].Keys,
+			}
+		}
+
+		mockS := &mockStorage{}
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{
+			Features: map[string][]feats.Criteria{
+				"notifications": {{SitePercent: 100, Value: true}},
+			},
+		}, now, nil).Maybe()
+		mockS.On("GetLatestAction", mock.Anything, "site1").Return((*types.Action)(nil), nil).Maybe()
+		mockS.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: truncateDay(now).AddDate(0, 0, -1)},
+				},
+			},
+		}, nil)
+		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(map[string]types.Settings{
+			"site1": {
+				ESS:             "mock",
+				UtilityProvider: "test",
+				Release:         "production",
+				Notifications: map[string]types.UserNotificationSettings{
+					"user-slow": {
+						EveningSummaryEnabled: true,
+						EveningSummaryHour:    7,
+						EveningSummaryFlavor:  "home_planner",
+					},
+				},
+			},
+		}, map[string]int{
+			"site1": types.CurrentSettingsVersion,
+		}, map[string]time.Time{}, nil)
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
+		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(now.Add(-time.Hour), types.CurrentPriceHistoryVersion, nil)
+		mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockS.On("GetPriceHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		mockS.On("InsertAction", mock.Anything, "site1", mock.Anything).Return(nil)
+		mockS.On("GetNotificationLogs", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil)
+		mockS.On("GetUser", mock.Anything, "user-slow").Return(types.User{
+			ID:            "user-slow",
+			Email:         "userslow@example.com",
+			Subscriptions: subs,
+		}, nil)
+
+		mockES := &mockESS{}
+		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			Timestamp:          now,
+			BatterySOC:         80,
+			BatteryCapacityKWH: 13.5,
+		}, nil)
+		mockES.On("SetModes", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
+
+		mockP := ess.NewMap()
+		mockP.SetSystem("site1", mockES)
+		mockUMap := utility.NewMap(mockS)
+		mockUMap.SetProvider("site1", mockU)
+
+		privB64, _ := generateTestVAPIDKeys(t)
+		privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
+		require.NoError(t, err)
+
+		var inFlight atomic.Int32
+		var maxInFlight atomic.Int32
+		pushClient := newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			cur := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			select {
+			case <-time.After(5 * time.Second):
+				return &http.Response{
+					StatusCode: http.StatusCreated,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+					Request:    r,
+				}, nil
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+		})
+
+		srvSlow := &Server{
+			utilities:           mockUMap,
+			ess:                 mockP,
+			storage:             mockS,
+			controller:          controller.NewController(),
+			bypassAuth:          true,
+			release:             "production",
+			vapidKey:            privKey,
+			vapidPublicKey:      pubKey,
+			vapidSubject:        "mailto:support@raterudder.com",
+			pushHTTPClient:      pushClient,
+			pushDispatchTimeout: 150 * time.Millisecond,
+			nowFunc:             func() time.Time { return now },
+		}
+
+		start := time.Now()
+		reqSlow := httptest.NewRequest(http.MethodPost, "/api/updateSites", nil)
+		wSlow := httptest.NewRecorder()
+		srvSlow.handleUpdateSites(wSlow, reqSlow)
+		elapsed := time.Since(start)
+
+		require.Equal(t, http.StatusOK, wSlow.Result().StatusCode)
+		var slowResults map[string]string
+		require.NoError(t, json.NewDecoder(wSlow.Body).Decode(&slowResults))
+		assert.Equal(t, "success", slowResults["site1"])
+		assert.Less(t, elapsed, 2*time.Second)
+		assert.LessOrEqual(t, maxInFlight.Load(), int32(maxConcurrentUserPushes))
+		assert.GreaterOrEqual(t, maxInFlight.Load(), int32(2))
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 	})
 }
 
@@ -3922,7 +4193,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		CountryCode: "US",
 		Latitude:    34.09,
 		Longitude:   -118.4,
-		TimeZone:    loc.String(),
 	}
 
 	// Fixed test time: 2026-06-05 10:00:00 UTC (3:00 AM PDT)
@@ -3956,7 +4226,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -3995,7 +4265,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 	})
@@ -4017,7 +4287,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockW.AssertNotCalled(t, "Forecast")
 	})
@@ -4052,7 +4322,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4074,7 +4344,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weather: mockW,
 			nowFunc: func() time.Time { return testTime },
 		}
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockW.AssertNotCalled(t, "Forecast")
 	})
@@ -4107,7 +4377,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return normalTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4120,7 +4390,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 		utcLoc := time.UTC
 		utcSl := sl
-		utcSl.TimeZone = utcLoc.String()
 
 		// 22:15 local time is 10:00pm local slot.
 		tenPMTime := time.Date(2026, 6, 5, 22, 15, 0, 0, utcLoc)
@@ -4145,7 +4414,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return tenPMTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", utcSl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", utcSl, utcLoc)
 		assert.NoError(t, err)
 		mockS.AssertNotCalled(t, "GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4161,7 +4430,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		require.NoError(t, err)
 
 		cstSl := sl
-		cstSl.TimeZone = cstLoc.String()
 
 		// 11:00pm CST June 4th
 		elevenPMTime := time.Date(2026, 6, 4, 23, 0, 0, 0, cstLoc)
@@ -4186,7 +4454,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return elevenPMTime },
 		}
 
-		err = srv.updateWeatherHistory(context.Background(), "test-site", cstSl)
+		err = srv.updateWeatherHistory(context.Background(), "test-site", cstSl, cstLoc)
 		assert.NoError(t, err)
 		mockS.AssertNotCalled(t, "GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4223,7 +4491,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return midnightSlotTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4259,7 +4527,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return twoAMTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4292,7 +4560,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-		err := srv.updateWeatherHistory(ctx, "test-site", sl)
+		err := srv.updateWeatherHistory(ctx, "test-site", sl, loc)
 		require.NoError(t, err)
 
 		lines := strings.Split(strings.TrimSpace(warnBuf.String()), "\n")
@@ -4323,7 +4591,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weatherRetryDelay: time.Millisecond,
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		require.ErrorContains(t, err, "weather api returned status 503")
 		mockS.AssertNotCalled(t, "UpsertWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4353,12 +4621,71 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		defer cancel()
 
 		start := time.Now()
-		err := srv.updateWeatherHistory(ctx, "test-site", sl)
+		err := srv.updateWeatherHistory(ctx, "test-site", sl, loc)
 		elapsed := time.Since(start)
 
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Less(t, elapsed, 500*time.Millisecond)
 		mockW.AssertExpectations(t)
+	})
+
+	t.Run("Staggered Slot Defers Until Site Offset And Rotates Across Dates", func(t *testing.T) {
+		siteID := "stagger-test-site"
+		baseDay := time.Date(2026, 6, 1, 0, 0, 0, 0, loc)
+
+		seenOffsets := make(map[time.Duration]bool)
+		var nonZeroDay time.Time
+		var nonZeroOffset time.Duration
+		for d := 0; d < 30; d++ {
+			day := baseDay.AddDate(0, 0, d)
+			off := siteStaggerOffset(siteID, day)
+			seenOffsets[off] = true
+			if nonZeroDay.IsZero() && off > 0 {
+				nonZeroDay = day
+				nonZeroOffset = off
+			}
+		}
+		require.True(t, seenOffsets[0] && seenOffsets[20*time.Minute] && seenOffsets[40*time.Minute], "expected site offset to rotate across 0m, 20m, and 40m over 30 days")
+		require.False(t, nonZeroDay.IsZero())
+
+		yesterdayMidnight := nonZeroDay.AddDate(0, 0, -1)
+		tomorrowMidnight := nonZeroDay.AddDate(0, 0, 1)
+		lastUpdate := yesterdayMidnight.Add(22*time.Hour + siteStaggerOffset(siteID, yesterdayMidnight) + 5*time.Minute)
+
+		// Before 00:00 + stagger: still in yesterday's 22:00 slot, so skip.
+		mockSBefore := &mockStorage{}
+		mockWBefore := &mockWeather{}
+		beforeSlot := nonZeroDay.Add(nonZeroOffset - time.Minute)
+		mockSBefore.On("GetLatestWeatherTime", mock.Anything, siteID).Return(nonZeroDay, lastUpdate, types.CurrentWeatherVersion, nil).Once()
+		srvBefore := &Server{
+			storage: mockSBefore,
+			weather: mockWBefore,
+			nowFunc: func() time.Time { return beforeSlot },
+		}
+		require.NoError(t, srvBefore.updateWeatherHistory(context.Background(), siteID, sl, loc))
+		mockWBefore.AssertNotCalled(t, "Forecast", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		mockSBefore.AssertExpectations(t)
+
+		// At 00:00 + stagger: midnight slot fires and backfills yesterday through tomorrow.
+		mockSAfter := &mockStorage{}
+		mockWAfter := &mockWeather{}
+		atSlot := nonZeroDay.Add(nonZeroOffset)
+		mockSAfter.On("GetLatestWeatherTime", mock.Anything, siteID).Return(nonZeroDay, lastUpdate, types.CurrentWeatherVersion, nil).Once()
+		mockSAfter.On("GetWeather", mock.Anything, siteID, nonZeroDay, nonZeroDay.Add(24*time.Hour)).Return([]types.Weather{}, nil).Once()
+		mockWAfter.On("Forecast", mock.Anything, sl, yesterdayMidnight, nonZeroDay.AddDate(0, 0, 2)).Return([]types.Weather{
+			{TSDayStart: yesterdayMidnight},
+			{TSDayStart: nonZeroDay},
+			{TSDayStart: tomorrowMidnight},
+		}, nil).Once()
+		mockSAfter.On("UpsertWeather", mock.Anything, siteID, mock.Anything, types.CurrentWeatherVersion).Return(nil).Once()
+		srvAfter := &Server{
+			storage: mockSAfter,
+			weather: mockWAfter,
+			nowFunc: func() time.Time { return atSlot },
+		}
+		require.NoError(t, srvAfter.updateWeatherHistory(context.Background(), siteID, sl, loc))
+		mockSAfter.AssertExpectations(t)
+		mockWAfter.AssertExpectations(t)
 	})
 }
 
@@ -4371,15 +4698,6 @@ func TestSetESSModes(t *testing.T) {
 		// Expect SetModes to succeed with changed=true
 		mockES.On("SetModes", mock.Anything, types.BatteryModeChargeAny, types.SolarModeAny, mock.Anything).Return(true, nil)
 
-		// Expect settings to be saved with ConsecutiveSetFailures reset to 0
-		mockS.On("SetSettings", mock.Anything, "test-site", mock.MatchedBy(func(s types.Settings) bool {
-			return s.ESSAuthStatus.ConsecutiveSetFailures == 0
-		}), 1, mock.Anything).Return(time.Time{}, nil)
-
-		srv := &Server{
-			storage: mockS,
-		}
-
 		settings := settingsWithVersion{
 			Settings: types.Settings{
 				ESSAuthStatus: types.ESSAuthStatus{
@@ -4388,6 +4706,15 @@ func TestSetESSModes(t *testing.T) {
 				},
 			},
 			version: 1,
+		}
+
+		// Expect settings to be saved with ConsecutiveSetFailures reset to 0
+		expectUpdateSettings(mockS, mock.Anything, "test-site", settings.Settings, 1, func(s types.Settings) bool {
+			return s.ESSAuthStatus.ConsecutiveSetFailures == 0
+		}, 1, time.Time{}, nil)
+
+		srv := &Server{
+			storage: mockS,
 		}
 
 		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{}, settings)
@@ -4422,7 +4749,7 @@ func TestSetESSModes(t *testing.T) {
 		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
 		assert.NoError(t, err)
 		assert.False(t, changed)
-		mockS.AssertNotCalled(t, "SetSettings")
+		mockS.AssertNotCalled(t, "UpdateSettings")
 		mockES.AssertExpectations(t)
 	})
 
@@ -4433,9 +4760,6 @@ func TestSetESSModes(t *testing.T) {
 
 		// 1. First permanent unauthorized error increments 0 -> 1
 		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, ess.ErrUnauthorized).Twice()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
-			return s.ESSAuthStatus.ConsecutiveSetFailures == 1
-		}), 1, mock.Anything).Return(time.Time{}, nil).Once()
 
 		srv := &Server{
 			storage: mockS,
@@ -4449,15 +4773,14 @@ func TestSetESSModes(t *testing.T) {
 			},
 			version: 1,
 		}
+		expectUpdateSettings(mockS, mock.Anything, "site1", s0.Settings, 1, func(s types.Settings) bool {
+			return s.ESSAuthStatus.ConsecutiveSetFailures == 1
+		}, 1, time.Time{}, nil).Once()
 
 		_, err := srv.setESSModes(context.Background(), "site1", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, s0)
 		assert.ErrorIs(t, err, ess.ErrUnauthorized)
 
 		// 2. Second permanent unauthorized error when ConsecutiveSetFailures >= 1 jumps to 40
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
-			return s.ESSAuthStatus.ConsecutiveSetFailures == 40
-		}), 1, mock.Anything).Return(time.Time{}, nil).Once()
-
 		s1 := settingsWithVersion{
 			Settings: types.Settings{
 				ESSAuthStatus: types.ESSAuthStatus{
@@ -4467,6 +4790,9 @@ func TestSetESSModes(t *testing.T) {
 			},
 			version: 1,
 		}
+		expectUpdateSettings(mockS, mock.Anything, "site1", s1.Settings, 1, func(s types.Settings) bool {
+			return s.ESSAuthStatus.ConsecutiveSetFailures == 40
+		}, 1, time.Time{}, nil).Once()
 
 		_, err = srv.setESSModes(context.Background(), "site1", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, s1)
 		assert.ErrorIs(t, err, ess.ErrUnauthorized)
@@ -4474,9 +4800,9 @@ func TestSetESSModes(t *testing.T) {
 		// 3. Explicit lockout error jumps directly from 0 to 40
 		lockedErr := fmt.Errorf("locked: %w: %w", ess.ErrAccountLocked, ess.ErrUnauthorized)
 		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, lockedErr).Once()
-		mockS.On("SetSettings", mock.Anything, "site1", mock.MatchedBy(func(s types.Settings) bool {
+		expectUpdateSettings(mockS, mock.Anything, "site1", s0.Settings, 1, func(s types.Settings) bool {
 			return s.ESSAuthStatus.ConsecutiveSetFailures == 40
-		}), 1, mock.Anything).Return(time.Time{}, nil).Once()
+		}, 1, time.Time{}, nil).Once()
 
 		_, err = srv.setESSModes(context.Background(), "site1", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, s0)
 		assert.ErrorIs(t, err, ess.ErrAccountLocked)
@@ -4494,7 +4820,7 @@ func TestSetESSModes(t *testing.T) {
 		otherErr := fmt.Errorf("network timeout")
 		mockES.On("SetModes", mock.Anything, types.BatteryModeStandby, types.SolarModeAny, mock.Anything).Return(false, otherErr)
 
-		// SetSettings should NOT be called since it is not an unauthorized error
+		// UpdateSettings should NOT be called since it is not an unauthorized error
 		srv := &Server{
 			storage: mockS,
 		}
@@ -4511,7 +4837,7 @@ func TestSetESSModes(t *testing.T) {
 
 		_, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeStandby, types.SolarModeAny, types.ModesOptions{}, settings)
 		assert.ErrorIs(t, err, otherErr)
-		mockS.AssertNotCalled(t, "SetSettings")
+		mockS.AssertNotCalled(t, "UpdateSettings")
 		mockES.AssertExpectations(t)
 	})
 
@@ -4555,6 +4881,258 @@ func TestSetESSModes(t *testing.T) {
 		require.NoError(t, err2)
 		assert.True(t, changed2)
 		mockES.AssertExpectations(t)
+	})
+
+	t.Run("Retries on client timeout and succeeds", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockES := &mockESS{}
+		timeoutErr := &url.Error{
+			Op:  "Post",
+			URL: "https://energy.franklinwh.com/hes-gateway/terminal/tou/updateSocV2",
+			Err: context.DeadlineExceeded,
+		}
+
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, timeoutErr).Once()
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(true, nil).Once()
+
+		srv := &Server{
+			storage:            mockS,
+			setModesRetryDelay: time.Millisecond,
+		}
+		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+
+		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		mockES.AssertExpectations(t)
+	})
+
+	t.Run("Exhausts max attempts on persistent client timeout", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockES := &mockESS{}
+		timeoutErr := &url.Error{
+			Op:  "Post",
+			URL: "https://energy.franklinwh.com/hes-gateway/terminal/tou/updateTouModeV2",
+			Err: context.DeadlineExceeded,
+		}
+
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, timeoutErr).Times(setModesMaxAttempts)
+
+		srv := &Server{
+			storage:            mockS,
+			setModesRetryDelay: time.Millisecond,
+		}
+		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+
+		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
+		assert.ErrorIs(t, err, timeoutErr)
+		assert.False(t, changed)
+		mockES.AssertExpectations(t)
+		mockS.AssertNotCalled(t, "SetSettings")
+		mockS.AssertNotCalled(t, "UpdateSettings")
+	})
+
+	t.Run("Does not retry when parent context is canceled", func(t *testing.T) {
+		mockES := &mockESS{}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, context.DeadlineExceeded).Once()
+
+		srv := &Server{
+			setModesRetryDelay: time.Millisecond,
+		}
+		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+
+		changed, err := srv.setESSModes(ctx, "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.False(t, changed)
+		mockES.AssertExpectations(t)
+	})
+
+	t.Run("Stops retry wait immediately when context is canceled during backoff", func(t *testing.T) {
+		mockES := &mockESS{}
+		ctx, cancel := context.WithCancel(context.Background())
+		timeoutErr := &url.Error{
+			Op:  "Post",
+			URL: "https://energy.franklinwh.com/hes-gateway/terminal/tou/updateSocV2",
+			Err: context.DeadlineExceeded,
+		}
+
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Run(func(args mock.Arguments) {
+			go func() {
+				time.Sleep(10 * time.Millisecond)
+				cancel()
+			}()
+		}).Return(false, timeoutErr).Once()
+
+		srv := &Server{
+			setModesRetryDelay: 5 * time.Second,
+		}
+		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+
+		start := time.Now()
+		changed, err := srv.setESSModes(ctx, "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
+		assert.Less(t, time.Since(start), time.Second, "should abort backoff immediately on context cancellation")
+		assert.ErrorIs(t, err, timeoutErr)
+		assert.False(t, changed)
+		mockES.AssertExpectations(t)
+	})
+
+	t.Run("Retries stale ListSitesSettings timestamp without conflict errors and aborts on ESS switch", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockES := &mockESS{}
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv := &Server{
+			storage: mockS,
+			nowFunc: func() time.Time { return fixedNow },
+		}
+
+		store := attachAtomicSettingsStore(mockS, "site-modes-rmw", types.Settings{
+			ESS:                  "tesla",
+			MinBatterySOC:        20,
+			EncryptedCredentials: []byte("initial-cipher"),
+		}, types.CurrentSettingsVersion, fixedNow.Add(-time.Hour))
+
+		// Snapshot from ListSitesSettings becomes stale when notifications and battery reserve update concurrently
+		staleSnapshot := settingsWithVersion{
+			Settings: types.Settings{
+				ESS:                  "tesla",
+				MinBatterySOC:        20,
+				EncryptedCredentials: []byte("initial-cipher"),
+			},
+			version:   types.CurrentSettingsVersion,
+			updatedAt: fixedNow.Add(-time.Hour),
+		}
+		require.NoError(t, srv.storage.UpdateSiteNotificationSettings(context.Background(), "site-modes-rmw", "member@example.com", types.UserNotificationSettings{
+			MorningSummaryEnabled: true,
+			MorningSummaryHour:    7,
+		}))
+		_, _, _, err := store.update(func(cur types.Settings, ver int) (types.Settings, int, bool, error) {
+			cur.MinBatterySOC = 45
+			return cur, ver, true, nil
+		})
+		require.NoError(t, err)
+
+		var logBuf bytes.Buffer
+		errCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		// 1. Unauthorized failure merges ConsecutiveSetFailures onto latest stored settings without clobbering notifications or concurrent edits
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, ess.ErrUnauthorized).Once()
+		_, err = srv.setESSModes(errCtx, "site-modes-rmw", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, staleSnapshot)
+		require.ErrorIs(t, err, ess.ErrUnauthorized)
+		assert.Empty(t, logBuf.String())
+
+		afterFail, _, _, _ := store.snapshot()
+		assert.Equal(t, 1, afterFail.ESSAuthStatus.ConsecutiveSetFailures)
+		assert.Equal(t, 45.0, afterFail.MinBatterySOC)
+		assert.Equal(t, []byte("initial-cipher"), afterFail.EncryptedCredentials)
+		assert.True(t, afterFail.Notifications["member@example.com"].MorningSummaryEnabled)
+
+		// 2. Subsequent recovery with stale snapshot resets ConsecutiveSetFailures while preserving concurrent changes
+		staleRecoverySnapshot := staleSnapshot
+		staleRecoverySnapshot.ESSAuthStatus.ConsecutiveSetFailures = 1
+		staleRecoverySnapshot.ESSAuthStatus.LastAttempt = fixedNow
+		mockES.On("SetModes", mock.Anything, types.BatteryModeChargeAny, types.SolarModeAny, mock.Anything).Return(true, nil).Once()
+		changed, err := srv.setESSModes(errCtx, "site-modes-rmw", mockES, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{}, staleRecoverySnapshot)
+		require.NoError(t, err)
+		assert.True(t, changed)
+		assert.Empty(t, logBuf.String())
+
+		afterRecover, _, _, _ := store.snapshot()
+		assert.Equal(t, 0, afterRecover.ESSAuthStatus.ConsecutiveSetFailures)
+		assert.Equal(t, 45.0, afterRecover.MinBatterySOC)
+		assert.Equal(t, []byte("initial-cipher"), afterRecover.EncryptedCredentials)
+		assert.True(t, afterRecover.Notifications["member@example.com"].MorningSummaryEnabled)
+
+		// 3. If admin switched ESS provider concurrently, setESSModes aborts auth-status write-back
+		_, _, _, err = store.update(func(cur types.Settings, ver int) (types.Settings, int, bool, error) {
+			cur.ESS = "franklin"
+			return cur, ver, true, nil
+		})
+		require.NoError(t, err)
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, ess.ErrUnauthorized).Once()
+		_, err = srv.setESSModes(errCtx, "site-modes-rmw", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, staleSnapshot)
+		require.ErrorIs(t, err, ess.ErrUnauthorized)
+
+		afterSwitch, _, _, _ := store.snapshot()
+		assert.Equal(t, "franklin", afterSwitch.ESS)
+		assert.Equal(t, 0, afterSwitch.ESSAuthStatus.ConsecutiveSetFailures)
+	})
+
+	t.Run("Aborts ConsecutiveSetFailures write-back when same-provider credentials changed concurrently", func(t *testing.T) {
+		mockS := &mockStorage{}
+		mockES := &mockESS{MockName: "tesla"}
+		fixedNow := time.Date(2026, 6, 5, 12, 0, 0, 0, time.UTC)
+		srv := &Server{
+			storage:       mockS,
+			encryptionKey: "test-secret-key-1234567890123456",
+			nowFunc:       func() time.Time { return fixedNow },
+		}
+
+		encOrig, err := srv.encryptCredentials(context.Background(), "site-modes-cred-supersede", types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "mock-old-access",
+				RefreshToken: "mock-old-refresh",
+				Expiry:       fixedNow.Add(time.Hour),
+				EnergySiteID: 1234,
+			},
+		})
+		require.NoError(t, err)
+
+		encAdminNew, err := srv.encryptCredentials(context.Background(), "site-modes-cred-supersede", types.Credentials{
+			Tesla: &types.TeslaCredentials{
+				Region:       "NA",
+				AccessToken:  "mock-fresh-admin-access",
+				RefreshToken: "mock-fresh-admin-refresh",
+				Expiry:       fixedNow.Add(8 * time.Hour),
+				EnergySiteID: 1234,
+			},
+		})
+		require.NoError(t, err)
+
+		store := attachAtomicSettingsStore(mockS, "site-modes-cred-supersede", types.Settings{
+			ESS:                  "tesla",
+			EncryptedCredentials: encAdminNew,
+		}, types.CurrentSettingsVersion, fixedNow)
+
+		staleSnapshot := settingsWithVersion{
+			Settings: types.Settings{
+				ESS:                  "tesla",
+				EncryptedCredentials: encOrig,
+			},
+			version:   types.CurrentSettingsVersion,
+			updatedAt: fixedNow.Add(-5 * time.Minute),
+		}
+
+		var logBuf bytes.Buffer
+		errCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		// 1. Admin saved fresh credentials for same ESS ("tesla") while SetModes failed with old credentials -> aborts write-back
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, ess.ErrUnauthorized).Once()
+		_, err = srv.setESSModes(errCtx, "site-modes-cred-supersede", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, staleSnapshot)
+		require.ErrorIs(t, err, ess.ErrUnauthorized)
+		assert.Empty(t, logBuf.String())
+
+		afterSupersede, _, _, _ := store.snapshot()
+		assert.Equal(t, 0, afterSupersede.ESSAuthStatus.ConsecutiveSetFailures)
+		assert.Equal(t, encAdminNew, afterSupersede.EncryptedCredentials)
+
+		// 2. EncryptedCredentials cleared concurrently -> also aborts write-back
+		_, _, _, err = store.update(func(cur types.Settings, ver int) (types.Settings, int, bool, error) {
+			cur.EncryptedCredentials = nil
+			return cur, ver, true, nil
+		})
+		require.NoError(t, err)
+
+		mockES.On("SetModes", mock.Anything, types.BatteryModeLoad, types.SolarModeAny, mock.Anything).Return(false, ess.ErrUnauthorized).Once()
+		_, err = srv.setESSModes(errCtx, "site-modes-cred-supersede", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, staleSnapshot)
+		require.ErrorIs(t, err, ess.ErrUnauthorized)
+		assert.Empty(t, logBuf.String())
+
+		afterClear, _, _, _ := store.snapshot()
+		assert.Equal(t, 0, afterClear.ESSAuthStatus.ConsecutiveSetFailures)
 	})
 }
 
@@ -4917,13 +5495,14 @@ func TestGetFuturePrices(t *testing.T) {
 				rate := 0.10 + float64(h)*0.005 + float64(day)*0.01
 				grid := 0.03
 				if h == 14 {
-					if day == 1 {
+					switch day {
+					case 1:
 						rate = 0.14
 						grid = 0.06
-					} else if day == 2 {
+					case 2:
 						rate = 0.12
 						grid = 0.04
-					} else {
+					default:
 						rate = 0.10
 						grid = 0.02
 					}
@@ -5829,9 +6408,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		settings := settingsWithVersion{
 			Settings: types.Settings{
-				Location: &types.SiteLocation{
-					TimeZone: nyLoc.String(),
-				},
+				ESSTimeZone: nyLoc.String(),
+				Location:    &types.SiteLocation{},
 			},
 		}
 
@@ -5880,9 +6458,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		settings := settingsWithVersion{
 			Settings: types.Settings{
-				Location: &types.SiteLocation{
-					TimeZone: "UTC",
-				},
+				ESSTimeZone: "UTC",
+				Location:    &types.SiteLocation{},
 			},
 		}
 
@@ -5920,8 +6497,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		locSettings := settingsWithVersion{
 			Settings: types.Settings{
+				ESSTimeZone: chicagoLoc.String(),
 				Location: &types.SiteLocation{
-					TimeZone:  chicagoLoc.String(),
 					Latitude:  41.8781,
 					Longitude: -87.6298,
 				},
@@ -6034,7 +6611,8 @@ func TestGetCombinedHistory(t *testing.T) {
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
 		locSettings := settingsWithVersion{
 			Settings: types.Settings{
-				Location: &types.SiteLocation{TimeZone: chicagoLoc.String(), Latitude: 41.8, Longitude: -87.6},
+				ESSTimeZone: chicagoLoc.String(),
+				Location:    &types.SiteLocation{Latitude: 41.8, Longitude: -87.6},
 			},
 		}
 
@@ -6047,6 +6625,44 @@ func TestGetCombinedHistory(t *testing.T) {
 		if assert.Len(t, weatherRes, 1) {
 			assert.Equal(t, "2026-07-19", weatherRes[0].TSDayStart.In(chicagoLoc).Format("2006-01-02"))
 		}
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("WarnsWhenSummaryMoreThanOneDayBehindWithinFirstHour", func(t *testing.T) {
+		mockS := &mockStorage{}
+		now := time.Date(2026, 11, 4, 0, 45, 0, 0, chicagoLoc)
+		todayStart := truncateDay(now)
+		threeDaysAgo := todayStart.AddDate(0, 0, -3)
+		twoDaysAgo := todayStart.AddDate(0, 0, -2)
+		historyStart := todayStart.AddDate(0, 0, -35)
+
+		summaries := []types.HistorySummary{
+			{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: threeDaysAgo, TimeLocation: chicagoLoc.String(), Hourly: []types.EnergyStats{{TSHourStart: threeDaysAgo, HomeKWH: 1.0}}},
+				},
+				Weather: []types.Weather{
+					{TSDayStart: threeDaysAgo, TimeLocation: chicagoLoc.String(), ForecastHours: []types.HourlyWeather{{TSHourStart: threeDaysAgo, TemperatureC: 10}}},
+				},
+			},
+		}
+
+		mockS.On("GetEnergyHistory", mock.Anything, "site1", twoDaysAgo, todayStart.AddDate(0, 0, 1)).Return([]types.DailyEnergyStats{
+			{TSDayStart: twoDaysAgo, TimeLocation: chicagoLoc.String(), Hourly: []types.EnergyStats{{TSHourStart: twoDaysAgo, HomeKWH: 1.0}}},
+		}, nil).Once()
+		mockS.On("GetWeather", mock.Anything, "site1", twoDaysAgo, todayStart.AddDate(0, 0, 2)).Return([]types.Weather{
+			{TSDayStart: twoDaysAgo, TimeLocation: chicagoLoc.String(), ForecastHours: []types.HourlyWeather{{TSHourStart: twoDaysAgo, TemperatureC: 12}}},
+		}, nil).Once()
+
+		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
+		settings := settingsWithVersion{Settings: types.Settings{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}}
+
+		var warnBuf bytes.Buffer
+		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+		_, _, err := srv.getCombinedHistory(ctx, "site1", settings, historyStart, now, summaries)
+		require.NoError(t, err)
+		assert.Contains(t, warnBuf.String(), "energy history summary is behind")
+		assert.Contains(t, warnBuf.String(), "weather history summary is behind")
 		mockS.AssertExpectations(t)
 	})
 }

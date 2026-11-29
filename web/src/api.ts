@@ -14,11 +14,43 @@ export interface SystemStorm {
     tsEnd: string;
 }
 
+export interface VPPEvent {
+    description: string;
+    tsStart: string;
+    tsEnd: string;
+    vppSoc: number;
+    optOut: boolean;
+    mandatory: boolean;
+    dollarsPerKWH?: number;
+}
+
 export interface SystemStatus {
+    timestamp?: string;
+    timeLocation?: string;
+    batterySOC?: number;
+    batteryKW?: number;
+    batteryCapacityKWH?: number;
+    maxBatteryChargeKW?: number;
+    maxBatteryDischargeKW?: number;
+    maxGridImportKW?: number;
+    maxGridExportKW?: number;
+    solarKW?: number;
+    gridKW?: number;
+    homeKW?: number;
+    elevatedMinBatterySOC?: boolean;
+    batteryAboveMinSOC?: boolean;
+    emergencyMode?: boolean;
+    gridUnavailable?: boolean;
+    batteryChargingDisabled?: boolean;
     alarms?: SystemAlarm[];
     storms?: SystemStorm[];
-    // Add other fields from backend if useful, but alarms is what we need now
-    [key: string]: any;
+    vppActive?: boolean;
+    vppKW?: number;
+    vppSOC?: number;
+    vppEvents?: VPPEvent[];
+    managedTouMode?: boolean;
+    batteryHeating?: boolean;
+    dcCoupled?: boolean;
 }
 
 export const ActionReason = {
@@ -55,10 +87,18 @@ export const ActionReason = {
 export type ActionReason = typeof ActionReason[keyof typeof ActionReason];
 
 export interface PriceInfo {
+    provider?: string;
     tsStart: string;
     tsEnd: string;
     dollarsPerKWH: number;
-    gridUseDollarsPerKWH: number; // delivery adder; true grid charge cost = dollarsPerKWH + gridUseDollarsPerKWH
+    gridUseDollarsPerKWH?: number; // delivery adder; true grid charge cost = dollarsPerKWH + (gridUseDollarsPerKWH ?? 0)
+    generationCreditDollarsPerKWH?: number;
+    separateGenerationCredit?: boolean;
+    batteryGenerationCreditDollarsPerKWH?: number;
+    separateBatteryGenerationCredit?: boolean;
+    buyAllSellAll?: boolean;
+    generationAdjustmentDollarsPerKWH?: number;
+    periodName?: string;
 }
 
 export interface SimulationParams {
@@ -66,16 +106,24 @@ export interface SimulationParams {
     panelAzimuth: number;
     panelTilt: number;
     averageSolarEfficiency: number;
+    detectedShift?: string;
+    batteryDischargeEfficiency?: number;
+    batteryChargeEfficiency?: number;
+    batteryDischargeFixedKW?: number;
+    batteryHeaterTriggerTempC?: number;
+    batteryHeaterPowerKW?: number;
 }
 
 export interface Action {
     timestamp: string;
     systemTimestamp?: string;
-    batteryMode: number;
-    solarMode: number;
-    targetBatteryMode?: number;
-    targetSolarMode?: number;
+    location?: string;
+    batteryMode: BatteryMode;
+    solarMode: SolarMode;
+    targetBatteryMode?: BatteryMode;
+    targetSolarMode?: SolarMode;
     chargeToSoc?: number;
+    reserveSOC?: number;
     reason?: ActionReason;
     description: string;
     currentPrice?: PriceInfo;
@@ -84,10 +132,13 @@ export interface Action {
     hitBufferedDeficitAt?: string;
     hitThresholdDeficitAt?: string;
     capacityAt?: string;
+    strategyBenefitDollars?: number;
     systemStatus?: SystemStatus;
     dryRun?: boolean;
     fault?: boolean;
+    failed?: boolean;
     paused?: boolean;
+    error?: string;
     simulationParams?: SimulationParams;
     recentHomeUsageKWH?: number;
     q3HomeUsageKWH?: number;
@@ -128,18 +179,18 @@ export interface PlanPeriod {
     reserveSOC?: number;
     loadKWH?: number;
     solarKWH?: number;
-    gridImportKWH: number;
-    gridExportKWH: number;
-    costDollars: number;
+    gridImportKWH?: number;
+    gridExportKWH?: number;
+    costDollars?: number;
 }
 
 export interface Plan {
     tsCreated: string;
     horizonHours: number;
-    totalProjectedCost: number;
-    totalExportCredits: number;
-    netEconomicBenefit: number;
-    periods: PlanPeriod[];
+    totalProjectedCost?: number;
+    totalExportCredits?: number;
+    netEconomicBenefit?: number;
+    periods?: PlanPeriod[];
 }
 
 export const fetchActions = async (start: Date, end: Date, siteID?: string): Promise<Action[]|null> => {
@@ -184,9 +235,17 @@ export interface SavingsStats {
 }
 
 export interface UtilityRateOptions {
+    rateClass?: string;
+    variableDeliveryRate?: boolean;
+    netMeteringCredits?: boolean;
+    netMeteringScheme?: string;
+    peakPeriodOption?: string;
     generationRate?: string;
     location?: string;
-    [key: string]: any;
+    evCredit?: boolean;
+    vppProgram?: string;
+    applicationYear?: string;
+    [key: string]: string | number | boolean | undefined;
 }
 
 export interface UtilityOptionChoice {
@@ -202,9 +261,9 @@ export interface UtilityRateOption {
     type: UtilityOptionType;
     description?: string;
     choices?: UtilityOptionChoice[];
-    default?: any;
+    default?: string | number | boolean;
     hidden?: boolean;
-    dependsOn?: Record<string, any[]>;
+    dependsOn?: Record<string, (string | number | boolean)[]>;
 }
 
 export interface UtilityProviderInfo {
@@ -235,7 +294,7 @@ export interface ESSCredentialField {
   required: boolean;
   description?: string;
   choices?: ESSCredentialFieldChoice[];
-  default?: any;
+  default?: string | number | boolean;
   stage?: number;
   hidden?: boolean;
   oneTime?: boolean;
@@ -256,8 +315,15 @@ export interface SiteLocation {
     longitude?: number;
     city?: string;
     countryCode?: string;
-    timeZone?: string;
     elevation?: number;
+}
+
+export interface ESSAuthStatus {
+    consecutiveFailures?: number;
+    lastAttempt?: string;
+    consecutiveSetFailures?: number;
+    consecutiveUserFailures?: number;
+    lastUserAttempt?: string;
 }
 
 export interface Settings {
@@ -284,18 +350,14 @@ export interface Settings {
     utilityRate: string;
     utilityRateOptions: UtilityRateOptions;
     ess: string;
+    essTimeZone?: string;
     hasCredentials: {
         [key: string]: boolean;
     };
     features?: Record<string, boolean>;
     notifications?: Record<string, UserNotificationSettings>;
-    essAuthStatus?: {
-        consecutiveFailures: number;
-        lastAttempt: string;
-        consecutiveSetFailures?: number;
-        consecutiveUserFailures?: number;
-        lastUserAttempt?: string;
-    };
+    essAuthStatus?: ESSAuthStatus;
+    updateGroup?: number;
     homeLoadPredictionStrategy?: string;
     optimizationProfile?: string;
 }
@@ -313,7 +375,9 @@ export interface TimePeriod {
     end?: string;
     hours?: UtilityHourPeriod[];
     daysOfTheWeek?: number[];
+    hoursNot?: boolean;
     specificDates?: string[];
+    specificDatesNot?: boolean;
 }
 
 export interface MinBatterySOCPeriod extends TimePeriod {
@@ -325,7 +389,7 @@ export const fetchUtilityPeriods = async (
     siteID?: string,
     utilityProvider?: string,
     utilityRate?: string,
-    utilityRateOptions?: Record<string, any>
+    utilityRateOptions?: Record<string, unknown>
 ): Promise<TimePeriod[] | null> => {
     const query = new URLSearchParams();
     if (siteID) {
@@ -347,20 +411,7 @@ export const fetchUtilityPeriods = async (
     return response.json();
 };
 
-export interface FranklinCredentials {
-    username: string;
-    md5Password: string;
-    gatewayID: string;
-    userType?: string;
-}
-
-export type CredentialsPayload = Record<string, Record<string, any>>;
-
-export interface SettingsUpdate {
-    settings: Settings;
-    credentials?: CredentialsPayload;
-    siteID?: string;
-}
+export type CredentialsPayload = Record<string, Record<string, string | number | boolean | undefined>>;
 
 export class UpdateSettingsError extends Error {
     credentialsSaved: boolean;
@@ -372,8 +423,8 @@ export class UpdateSettingsError extends Error {
     }
 }
 
-export const updateSettings = async (settings: Settings, siteID?: string, credentials?: CredentialsPayload): Promise<void> => {
-    const payload: any = {
+export const updateSettings = async (settings: Settings, siteID?: string, credentials?: CredentialsPayload, stageToken?: string): Promise<void> => {
+    const payload: Settings & { siteID?: string; credentials?: CredentialsPayload; stageToken?: string } = {
         ...settings,
         siteID: siteID,
     };
@@ -384,6 +435,10 @@ export const updateSettings = async (settings: Settings, siteID?: string, creden
 
     if (credentials) {
         payload.credentials = credentials;
+    }
+
+    if (stageToken) {
+        payload.stageToken = stageToken;
     }
 
     const response = await fetch('/api/settings', {
@@ -528,13 +583,10 @@ export const listUserSites = async (): Promise<UserSite[]> => {
     return response.json();
 };
 
-export const fetchModeling = async (siteID?: string, overrideHomeLoadPredictionStrategy?: string, regeneratePlan?: boolean): Promise<ForecastResponse> => {
+export const fetchModeling = async (siteID?: string, regeneratePlan?: boolean): Promise<ForecastResponse> => {
     const query = new URLSearchParams();
     if (siteID) {
         query.append('siteID', siteID);
-    }
-    if (overrideHomeLoadPredictionStrategy) {
-        query.append('overrideHomeLoadPredictionStrategy', overrideHomeLoadPredictionStrategy);
     }
     if (regeneratePlan) {
         query.append('regeneratePlan', 'true');
@@ -687,12 +739,10 @@ export interface PriceHistoryRes {
 
 export interface WeatherRes {
     tsHourStart: string;
-    irradiance: number;
+    irradiance?: number;
     temperatureC?: number;
-    temperatureCellC?: number;
     snowfallCM?: number;
     improvedSolarGeneration?: number;
-    unclippedSolarGeneration?: number;
     improvedHomeLoad?: number;
     snowDepthCM?: number;
     tempFactor?: number;
@@ -705,7 +755,6 @@ export interface ForecastResponse {
     energyHistory?: EnergyHistoryRes[];
     priceHistory?: PriceHistoryRes[];
     futurePrices?: PriceHistoryRes[];
-    weather?: WeatherRes[];
     updated?: string;
 }
 export interface EnergyStats {
@@ -726,6 +775,11 @@ export interface EnergyStats {
     solarToGridKWH: number;
     batteryToGridKWH: number;
     alarms?: SystemAlarm[];
+    hadBatteryHeating?: boolean;
+    hadVppActive?: boolean;
+    hadGridUnavailable?: boolean;
+    hadEmergencyMode?: boolean;
+    hadSolarNoExport?: boolean;
 }
 
 export interface HistoryEnergyResponse {
@@ -752,8 +806,13 @@ export const fetchHistoryEnergy = async (date: Date, siteID?: string): Promise<H
     return response.json();
 };
 
-export const submitESSStage = async (ess: string, credentials: Record<string, any>, siteID?: string): Promise<void> => {
-    const payload: any = {
+export interface ESSStageResponse {
+    success: boolean;
+    stageToken?: string;
+}
+
+export const submitESSStage = async (ess: string, credentials: Record<string, unknown>, siteID?: string, stageToken?: string): Promise<ESSStageResponse> => {
+    const payload: { ess: string; credentials: Record<string, Record<string, unknown>>; siteID?: string; stageToken?: string } = {
         ess,
         credentials: {
             [ess]: credentials,
@@ -761,6 +820,9 @@ export const submitESSStage = async (ess: string, credentials: Record<string, an
     };
     if (siteID) {
         payload.siteID = siteID;
+    }
+    if (stageToken) {
+        payload.stageToken = stageToken;
     }
     const response = await fetch('/api/ess/stage', {
         method: 'POST',
@@ -772,6 +834,7 @@ export const submitESSStage = async (ess: string, credentials: Record<string, an
     if (!response.ok) {
         throw new Error(await extractError(response, 'Failed to trigger next stage'));
     }
+    return response.json();
 };
 
 interface SavingsPeriod {
@@ -848,28 +911,6 @@ export interface PushSubscription {
     userAgent?: string;
     appType?: string;
     tsCreated?: string;
-}
-
-export interface NotificationLog {
-    id: string;
-    tsCreated: string;
-    userID: string;
-    type: string;
-    flavor: string;
-    title: string;
-    body: string;
-    success: boolean;
-    muted?: boolean;
-    statusCode: number;
-    error?: string;
-    clicked?: boolean;
-    tsClicked?: string;
-    metadata?: Record<string, string>;
-}
-
-export interface MonthlyNotificationLogs {
-    tsMonthStart: string;
-    logs: NotificationLog[];
 }
 
 export interface NotificationSubscriptionsResponse {

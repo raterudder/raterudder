@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
@@ -10,6 +11,7 @@ import (
 	"log/slog"
 	"math"
 	"math/rand/v2"
+	"net"
 	"net/http"
 	"runtime/debug"
 	"slices"
@@ -34,9 +36,11 @@ type updateResult struct {
 }
 
 const (
-	energyBackfillWindowDays = 5
-	siteUpdateControlReserve = 30 * time.Second
-	defaultWeatherRetryDelay = 3 * time.Second
+	energyBackfillWindowDays  = 5
+	siteUpdateControlReserve  = 30 * time.Second
+	defaultWeatherRetryDelay  = 3 * time.Second
+	defaultSetModesRetryDelay = 2 * time.Second
+	setModesMaxAttempts       = 3
 )
 
 func (s *Server) getWeatherRetryDelay() time.Duration {
@@ -44,6 +48,13 @@ func (s *Server) getWeatherRetryDelay() time.Duration {
 		return s.weatherRetryDelay
 	}
 	return defaultWeatherRetryDelay
+}
+
+func (s *Server) getSetModesRetryDelay() time.Duration {
+	if s.setModesRetryDelay > 0 {
+		return s.setModesRetryDelay
+	}
+	return defaultSetModesRetryDelay
 }
 
 func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
@@ -331,6 +342,7 @@ func (s *Server) performSiteUpdate(
 		// TODO: how should we alert the user when this fails?
 		return nil, "", fmt.Errorf("failed to get ESS system: %w", err)
 	}
+	notifData.settings = settings.Settings
 	notifData.essSystem = essSystem
 
 	// get utility
@@ -370,10 +382,14 @@ func (s *Server) performSiteUpdate(
 				log.Ctx(ctx).WarnContext(ctx, "failed to update price history", slog.Any("error", err))
 			}
 		})
-		if settings.Location != nil {
+		// Weather sync intentionally requires ESSTimeZone so Open-Meteo always receives an IANA zone.
+		// New sites populate ESSTimeZone and backfill weather during handleUpdateSettings; legacy
+		// sites backfill ESSTimeZone after GetStatus below and sync weather on the next poll.
+		if settings.Location != nil && settings.ESSTimeZone != "" {
 			loc := *settings.Location
+			timeLoc := settings.TimeLocation()
 			syncWG.Go(func() {
-				if err := s.updateWeatherHistory(syncCtx, siteID, loc); err != nil {
+				if err := s.updateWeatherHistory(syncCtx, siteID, loc, timeLoc); err != nil {
 					log.Ctx(ctx).WarnContext(ctx, "failed to update weather history", slog.Any("error", err))
 				}
 			})
@@ -388,6 +404,49 @@ func (s *Server) performSiteUpdate(
 	status, err := essSystem.GetStatus(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get ess status: %w", err)
+	}
+
+	// Backfill ESSTimeZone on settings if unset, or warn and update if the ESS-reported
+	// timezone ever changes (ignoring transient "UTC" fallbacks when a non-UTC zone is saved).
+	if status.TimeLocation != "" && status.TimeLocation != settings.ESSTimeZone {
+		if _, tzErr := common.LoadLocation(status.TimeLocation); tzErr == nil {
+			if settings.ESSTimeZone == "" || status.TimeLocation != "UTC" {
+				if settings.ESSTimeZone == "" {
+					log.Ctx(ctx).InfoContext(ctx, "backfilling ESS timezone on settings",
+						slog.String("siteID", siteID),
+						slog.String("essTimeZone", status.TimeLocation),
+					)
+				} else {
+					log.Ctx(ctx).WarnContext(ctx, "ESS reported timezone differs from saved settings",
+						slog.String("siteID", siteID),
+						slog.String("savedTimeZone", settings.ESSTimeZone),
+						slog.String("essTimeZone", status.TimeLocation),
+					)
+				}
+				saved, savedVer, newUpdatedAt, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+					if current.ESSTimeZone == status.TimeLocation {
+						return current, curVersion, false, nil
+					}
+					if current.ESSTimeZone != "" && status.TimeLocation == "UTC" {
+						return current, curVersion, false, nil
+					}
+					current.ESSTimeZone = status.TimeLocation
+					return current, curVersion, true, nil
+				})
+				if dbErr != nil {
+					log.Ctx(ctx).WarnContext(ctx, "failed to save ESS timezone on settings", slog.Any("error", dbErr))
+					settings.ESSTimeZone = status.TimeLocation
+					notifData.settings = settings.Settings
+				} else {
+					settings = settingsWithVersion{
+						Settings:  saved,
+						version:   savedVer,
+						updatedAt: newUpdatedAt,
+					}
+					notifData.settings = settings.Settings
+				}
+			}
+		}
 	}
 
 	log.Ctx(ctx).DebugContext(ctx, "update: ess status fetched", slog.Any("status", status))
@@ -441,13 +500,21 @@ func (s *Server) performSiteUpdate(
 	} else {
 		// Track archived energy and weather dates separately so weather-only months never
 		// repeat full backfills while still backfilling late ESS energy across the 35-day window.
-		needEnergy := latestEnergyDay.IsZero() || latestEnergyDay.Before(yesterdayStart)
+		// Defer during the staggered midnight window only when yesterday is the single missing day;
+		// if summaries are more than one day behind, catch up immediately.
+		summaryReady := !now.Before(todayStart.Add(siteStaggerOffset(siteID, todayStart)))
+		dayBeforeYesterday := yesterdayStart.AddDate(0, 0, -1)
+
+		needEnergy := (latestEnergyDay.IsZero() || latestEnergyDay.Before(yesterdayStart)) &&
+			(summaryReady || latestEnergyDay.IsZero() || latestEnergyDay.Before(dayBeforeYesterday))
 		energyStart := historyStart
 		if !latestEnergyDay.IsZero() {
 			energyStart = latestEnergyDay.AddDate(0, 0, 1)
 		}
 
-		needWeather := settings.Location != nil && (latestWeatherDay.IsZero() || latestWeatherDay.Before(yesterdayStart))
+		needWeather := settings.Location != nil &&
+			(latestWeatherDay.IsZero() || latestWeatherDay.Before(yesterdayStart)) &&
+			(summaryReady || latestWeatherDay.IsZero() || latestWeatherDay.Before(dayBeforeYesterday))
 		weatherStart := historyStart
 		if !latestWeatherDay.IsZero() {
 			weatherStart = latestWeatherDay.AddDate(0, 0, 1)
@@ -504,14 +571,14 @@ func (s *Server) performSiteUpdate(
 	}
 	notifData.energyHistory = energyHistory
 	notifData.weatherHistory = weatherHistory
-	configuredReserveSOC := settings.Settings.GetMinBatterySOC(ctx, s.now(), siteLoc, currentPrice)
+	configuredReserveSOC := settings.GetMinBatterySOC(ctx, s.now(), siteLoc, currentPrice)
 
 	// don't update if we're in emergency mode
 	if status.EmergencyMode {
 		log.Ctx(ctx).InfoContext(ctx, "update: emergency mode, ensuring grid charge is enabled")
 
 		minSOC := int(math.Round(configuredReserveSOC))
-		if _, err := essSystem.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeNoChange, types.ModesOptions{MinimumSOC: minSOC}); err != nil {
+		if _, err := s.setModesWithRetry(ctx, essSystem, types.BatteryModeChargeAny, types.SolarModeNoChange, types.ModesOptions{MinimumSOC: minSOC}); err != nil {
 			if errors.Is(err, ess.ErrUnauthorized) {
 				log.Ctx(ctx).WarnContext(ctx, "failed to set modes in emergency mode", slog.Any("error", err))
 			} else {
@@ -744,7 +811,24 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		}
 	}
 
-	nowTime := s.now()
+	return FillMissingFuturePrices(ctx, s.now(), futurePrices, func(start, end time.Time) ([]types.Price, error) {
+		return s.storage.GetPriceHistory(ctx, siteID, start, end)
+	})
+}
+
+// FillMissingFuturePrices verifies that futurePrices contiguously cover through
+// the end of tomorrow (in the price or nowTime location). When coverage is
+// incomplete, it invokes fetchHistory(nowTime-168h, nowTime) and synthesizes
+// median-profile estimates for missing intervals, preserving sub-hour cadence,
+// DST transitions, and separate generation credits.
+func FillMissingFuturePrices(
+	ctx context.Context,
+	nowTime time.Time,
+	futurePrices []types.Price,
+	fetchHistory func(start, end time.Time) ([]types.Price, error),
+) ([]types.Price, error) {
+	futurePrices = slices.Clone(futurePrices)
+
 	loc := nowTime.Location()
 	if len(futurePrices) > 0 && futurePrices[0].TSStart.Location() != nil {
 		loc = futurePrices[0].TSStart.Location()
@@ -802,7 +886,7 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		}
 	}
 
-	if !hasAllTomorrow {
+	if !hasAllTomorrow && fetchHistory != nil {
 		log.Ctx(ctx).InfoContext(ctx, "less than all tomorrow prices available, estimating missing hours using 168h history",
 			slog.Int("existingFuturePricesCount", len(futurePrices)),
 			slog.Time("missingCoverage", missingCoverage),
@@ -812,7 +896,7 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		// (e.g. before PJM publishes tomorrow's Day-Ahead prices around 1:30 PM ET,
 		// or before Octopus publishes tomorrow's Agile rates around 4:00 PM UK time).
 		histStart := nowTime.Add(-168 * time.Hour)
-		histPrices, histErr := s.storage.GetPriceHistory(ctx, siteID, histStart, nowTime)
+		histPrices, histErr := fetchHistory(histStart, nowTime)
 		if histErr != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to get historical prices", slog.Any("error", histErr))
 		} else if len(histPrices) == 0 {
@@ -1036,7 +1120,7 @@ func (s *Server) getLatestAction(ctx context.Context, siteID string) *types.Acti
 		return nil
 	}
 	if latestAction != nil && latestAction.SystemStatus.TimeLocation != "" {
-		if loc, err := time.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
+		if loc, err := common.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
 			latestAction.Timestamp = latestAction.Timestamp.In(loc)
 			latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
 			latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
@@ -1198,10 +1282,23 @@ func (s *Server) updatePriceHistory(ctx context.Context, siteID string, provider
 	return nil
 }
 
-func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc types.SiteLocation) error {
-	timeLoc, err := time.LoadLocation(loc.TimeZone)
-	if err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to load timezone for location", slog.Any("error", err), slog.String("timezone", loc.TimeZone))
+// siteStaggerOffset returns a deterministic 0, 20, or 40 minute offset for a site on a given
+// local date. Without staggering, every site in a timezone refreshes weather and commits daily
+// history summaries on the same top-of-the-hour poll, triggering Firestore write-rate throttling
+// (500/50/5 ramp-up limits) and Open-Meteo request bursts. Hashing the site's local date rotates
+// sites fairly across buckets each day without shifting slots mid-day, and applying the same
+// offset to both weather and updateHistorySummary keeps the midnight weather refresh ahead of
+// daily archival.
+func siteStaggerOffset(siteID string, localDay time.Time) time.Duration {
+	if siteID == "" {
+		return 0
+	}
+	sum := sha256.Sum256([]byte(siteID + "\x00" + localDay.Format("2006-01-02")))
+	return time.Duration(binary.BigEndian.Uint64(sum[:8])%3) * 20 * time.Minute
+}
+
+func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc types.SiteLocation, timeLoc *time.Location) error {
+	if timeLoc == nil {
 		timeLoc = time.UTC
 	}
 
@@ -1224,9 +1321,10 @@ func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc ty
 	for _, dayOffset := range []int{-1, 0} {
 		// targetDay represents the local date (yesterday or today) we are evaluating.
 		targetDay := now.AddDate(0, 0, dayOffset)
+		stagger := siteStaggerOffset(siteID, targetDay)
 		for _, hr := range hours {
 			// slotTime is the absolute timestamp of the scheduled slot on targetDay in timeLoc.
-			slotTime := time.Date(targetDay.Year(), targetDay.Month(), targetDay.Day(), hr, 0, 0, 0, timeLoc)
+			slotTime := time.Date(targetDay.Year(), targetDay.Month(), targetDay.Day(), hr, 0, 0, 0, timeLoc).Add(stagger)
 			// Since hours and days are sorted in ascending order, the first slot we find that is
 			// in the future means all subsequent slots will also be in the future.
 			if slotTime.After(now) {
@@ -1434,6 +1532,55 @@ func (s *Server) canSetModes(settings settingsWithVersion) error {
 	return nil
 }
 
+func isRetryableSetModesError(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil {
+		return false
+	}
+	if errors.Is(err, ess.ErrUnauthorized) || errors.Is(err, errESSRateLimited) {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
+}
+
+func (s *Server) setModesWithRetry(
+	ctx context.Context,
+	essSystem ess.System,
+	batteryMode types.BatteryMode,
+	solarMode types.SolarMode,
+	opts types.ModesOptions,
+) (bool, error) {
+	var lastErr error
+	for attempt := 1; attempt <= setModesMaxAttempts; attempt++ {
+		changed, err := essSystem.SetModes(ctx, batteryMode, solarMode, opts)
+		if err == nil {
+			return changed, nil
+		}
+		lastErr = err
+		if attempt == setModesMaxAttempts || !isRetryableSetModesError(ctx, err) {
+			return false, err
+		}
+		delay := s.getSetModesRetryDelay() * time.Duration(attempt)
+		log.Ctx(ctx).WarnContext(
+			ctx,
+			"set modes timed out, retrying",
+			slog.Int("attempt", attempt),
+			slog.Int("maxAttempts", setModesMaxAttempts),
+			slog.Duration("delay", delay),
+			slog.Any("error", err),
+		)
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return false, lastErr
+		}
+	}
+	return false, lastErr
+}
+
 func (s *Server) setESSModes(
 	ctx context.Context,
 	siteID string,
@@ -1451,45 +1598,74 @@ func (s *Server) setESSModes(
 		solarMode = types.SolarModeAny
 	}
 
-	changed, err := essSystem.SetModes(ctx, batteryMode, solarMode, opts)
+	targetESS := settings.ESS
+	origEncrypted := settings.EncryptedCredentials
+	changed, err := s.setModesWithRetry(ctx, essSystem, batteryMode, solarMode, opts)
 	if err != nil {
 		if errors.Is(err, ess.ErrUnauthorized) {
-			settings.ESSAuthStatus.ConsecutiveSetFailures = nextESSFailureCount(settings.ESSAuthStatus.ConsecutiveSetFailures, err)
-			settings.ESSAuthStatus.LastAttempt = s.now().UTC()
-			if newUpdatedAt, dbErr := s.storage.SetSettings(ctx, siteID, settings.Settings, settings.version, settings.updatedAt); dbErr != nil {
+			now := s.now().UTC()
+			_, _, _, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+				if current.ESS != targetESS {
+					return current, curVersion, false, nil
+				}
+				if !bytes.Equal(origEncrypted, current.EncryptedCredentials) {
+					log.Ctx(ctx).InfoContext(ctx, "aborting ess set-modes auth write-back because credentials changed concurrently",
+						slog.String("ess", targetESS),
+					)
+					return current, curVersion, false, nil
+				}
+				next := current
+				next.ESSAuthStatus.ConsecutiveSetFailures = nextESSFailureCount(current.ESSAuthStatus.ConsecutiveSetFailures, err)
+				next.ESSAuthStatus.LastAttempt = now
+				ver := curVersion
+				if ver == 0 {
+					ver = settings.version
+				}
+				return next, ver, true, nil
+			})
+			if dbErr != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status after set modes failure", slog.Any("error", dbErr))
-			} else {
-				settings.updatedAt = newUpdatedAt
 			}
 		}
 		return false, err
 	}
 
 	if changed && settings.ESSAuthStatus.ConsecutiveSetFailures > 0 {
-		settings.ESSAuthStatus.ConsecutiveSetFailures = 0
-		settings.ESSAuthStatus.LastAttempt = s.now().UTC()
-		if newUpdatedAt, dbErr := s.storage.SetSettings(ctx, siteID, settings.Settings, settings.version, settings.updatedAt); dbErr != nil {
+		now := s.now().UTC()
+		_, _, _, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+			if current.ESS != targetESS || current.ESSAuthStatus.ConsecutiveSetFailures == 0 {
+				return current, curVersion, false, nil
+			}
+			next := current
+			next.ESSAuthStatus.ConsecutiveSetFailures = 0
+			next.ESSAuthStatus.LastAttempt = now
+			ver := curVersion
+			if ver == 0 {
+				ver = settings.version
+			}
+			return next, ver, true, nil
+		})
+		if dbErr != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to update settings auth status after set modes success", slog.Any("error", dbErr))
-		} else {
-			settings.updatedAt = newUpdatedAt
 		}
 	}
 	return changed, nil
 }
 
 func resolveStatusLocation(settings settingsWithVersion, status types.SystemStatus) *time.Location {
-	if status.TimeLocation != "" {
-		if l, err := time.LoadLocation(status.TimeLocation); err == nil {
+	if status.TimeLocation != "" && status.TimeLocation != "UTC" {
+		if l, err := common.LoadLocation(status.TimeLocation); err == nil {
 			return l
 		}
 	}
 	if !status.Timestamp.IsZero() && status.Timestamp.Location() != nil && status.Timestamp.Location() != time.UTC {
 		return status.Timestamp.Location()
 	}
-	if settings.Location != nil && settings.Location.TimeZone != "" {
-		if l, err := time.LoadLocation(settings.Location.TimeZone); err == nil {
-			return l
-		}
+	if settings.ESSTimeZone != "" {
+		return settings.TimeLocation()
+	}
+	if status.TimeLocation == "UTC" {
+		return time.UTC
 	}
 	if !status.Timestamp.IsZero() && status.Timestamp.Location() != nil {
 		return status.Timestamp.Location()
@@ -1505,21 +1681,11 @@ func summaryMonthKey(sm types.HistorySummary, fallbackLoc *time.Location) string
 		fallbackLoc = time.UTC
 	}
 	if len(sm.Energy) > 0 && !sm.Energy[0].TSDayStart.IsZero() {
-		loc := fallbackLoc
-		if sm.Energy[0].TimeLocation != "" {
-			if l, err := time.LoadLocation(sm.Energy[0].TimeLocation); err == nil {
-				loc = l
-			}
-		}
+		loc := common.LoadLocationOr(sm.Energy[0].TimeLocation, fallbackLoc)
 		return sm.Energy[0].TSDayStart.In(loc).Format("2006-01")
 	}
 	if len(sm.Weather) > 0 && !sm.Weather[0].TSDayStart.IsZero() {
-		loc := fallbackLoc
-		if sm.Weather[0].TimeLocation != "" {
-			if l, err := time.LoadLocation(sm.Weather[0].TimeLocation); err == nil {
-				loc = l
-			}
-		}
+		loc := common.LoadLocationOr(sm.Weather[0].TimeLocation, fallbackLoc)
 		return sm.Weather[0].TSDayStart.In(loc).Format("2006-01")
 	}
 	return ""
@@ -1554,27 +1720,12 @@ func (s *Server) getCombinedHistory(
 	historyStart, now time.Time,
 	summaries []types.HistorySummary,
 ) ([]types.DailyEnergyStats, []types.Weather, error) {
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	siteLoc := now.Location()
 	if siteLoc == nil {
 		siteLoc = time.UTC
 	}
-	if siteLoc == time.UTC && settings.Location != nil && settings.Location.TimeZone != "" {
-		siteLoc = getLocation(settings.Location.TimeZone, siteLoc)
+	if siteLoc == time.UTC && settings.ESSTimeZone != "" {
+		siteLoc = settings.TimeLocation()
 	}
 
 	nowInSite := now.In(siteLoc)
@@ -1590,11 +1741,11 @@ func (s *Server) getCombinedHistory(
 		}
 	}
 
-	if siteLoc == time.UTC {
+	if siteLoc == time.UTC && settings.ESSTimeZone == "" {
 		for _, summary := range summaries {
 			for _, day := range summary.Energy {
 				if day.TimeLocation != "" {
-					if l := getLocation(day.TimeLocation, time.UTC); l != time.UTC {
+					if l := common.LoadLocationOr(day.TimeLocation, time.UTC); l != time.UTC {
 						siteLoc = l
 						break
 					}
@@ -1636,7 +1787,7 @@ func (s *Server) getCombinedHistory(
 		return time.Time{}
 	}
 	normalizeDay := func(ts time.Time, tz string) time.Time {
-		dLoc := getLocation(tz, siteLoc)
+		dLoc := common.LoadLocationOr(tz, siteLoc)
 		d := ts.In(dLoc)
 		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, siteLoc)
 	}
@@ -1794,7 +1945,7 @@ func (s *Server) getCombinedHistory(
 		seen := make(map[string]int)
 		var deduped []types.DailyEnergyStats
 		for _, day := range combinedEnergy {
-			dLoc := getLocation(day.TimeLocation, siteLoc)
+			dLoc := common.LoadLocationOr(day.TimeLocation, siteLoc)
 			dateStr := energyDayStart(day).In(dLoc).Format("2006-01-02")
 			if idx, ok := seen[dateStr]; ok {
 				if len(day.Hourly) >= len(deduped[idx].Hourly) {
@@ -1813,7 +1964,7 @@ func (s *Server) getCombinedHistory(
 		seen := make(map[string]int)
 		var deduped []types.Weather
 		for _, w := range combinedWeather {
-			wLoc := getLocation(w.TimeLocation, siteLoc)
+			wLoc := common.LoadLocationOr(w.TimeLocation, siteLoc)
 			dateStr := weatherDayStart(w).In(wLoc).Format("2006-01-02")
 			if idx, ok := seen[dateStr]; ok {
 				if len(w.ForecastHours) >= len(deduped[idx].ForecastHours) {
@@ -1836,17 +1987,8 @@ func getSummaryLatestDates(summaries []types.HistorySummary, loc *time.Location)
 	if loc == nil {
 		loc = time.UTC
 	}
-	locCache := make(map[string]*time.Location)
 	normalize := func(ts time.Time, tz string) time.Time {
-		dLoc := loc
-		if tz != "" {
-			if cached, ok := locCache[tz]; ok && cached != nil {
-				dLoc = cached
-			} else if loaded, err := time.LoadLocation(tz); err == nil {
-				locCache[tz] = loaded
-				dLoc = loaded
-			}
-		}
+		dLoc := common.LoadLocationOr(tz, loc)
 		d := ts.In(dLoc)
 		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc)
 	}
@@ -1957,21 +2099,6 @@ func (s *Server) syncHistorySummaryWindow(
 		}
 	}
 
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	archivedEnergyHours := make(map[string]int)
 	archivedEnergyDates := make(map[string]bool)
 	archivedWeatherDates := make(map[string]bool)
@@ -1980,7 +2107,7 @@ func (s *Server) syncHistorySummaryWindow(
 			if e.TSDayStart.IsZero() {
 				continue
 			}
-			eLoc := getLocation(e.TimeLocation, loc)
+			eLoc := common.LoadLocationOr(e.TimeLocation, loc)
 			key := e.TSDayStart.In(eLoc).Format("2006-01-02")
 			archivedEnergyDates[key] = true
 			if len(e.Hourly) > archivedEnergyHours[key] {
@@ -1991,7 +2118,7 @@ func (s *Server) syncHistorySummaryWindow(
 			if w.TSDayStart.IsZero() {
 				continue
 			}
-			wLoc := getLocation(w.TimeLocation, loc)
+			wLoc := common.LoadLocationOr(w.TimeLocation, loc)
 			key := w.TSDayStart.In(wLoc).Format("2006-01-02")
 			archivedWeatherDates[key] = true
 		}
@@ -1999,13 +2126,13 @@ func (s *Server) syncHistorySummaryWindow(
 
 	weatherStatsByDate := make(map[string]types.Weather)
 	for _, stat := range weatherStats {
-		wLoc := getLocation(stat.TimeLocation, loc)
+		wLoc := common.LoadLocationOr(stat.TimeLocation, loc)
 		weatherStatsByDate[stat.TSDayStart.In(wLoc).Format("2006-01-02")] = stat
 	}
 
 	energyStatsByDate := make(map[string]types.DailyEnergyStats)
 	for _, stat := range energyStats {
-		sLoc := getLocation(stat.TimeLocation, loc)
+		sLoc := common.LoadLocationOr(stat.TimeLocation, loc)
 		energyStatsByDate[stat.TSDayStart.In(sLoc).Format("2006-01-02")] = stat
 	}
 
@@ -2018,10 +2145,10 @@ func (s *Server) syncHistorySummaryWindow(
 		// check to see if the 23:00 hour for this day is recorded
 		var hasLastHour bool
 		if hasData {
-			dLoc := getLocation(dailyStat.TimeLocation, loc)
+			dLoc := common.LoadLocationOr(dailyStat.TimeLocation, loc)
 			targetHour := time.Date(d.Year(), d.Month(), d.Day(), 23, 0, 0, 0, dLoc)
 			for _, h := range dailyStat.Hourly {
-				hLoc := getLocation(h.TimeLocation, dLoc)
+				hLoc := common.LoadLocationOr(h.TimeLocation, dLoc)
 				if h.TSHourStart.In(hLoc).Equal(targetHour) {
 					hasLastHour = true
 					break
@@ -2032,7 +2159,7 @@ func (s *Server) syncHistorySummaryWindow(
 		weather, hasWeather := weatherStatsByDate[dateStr]
 		var weatherBeforeDayEnd bool
 		if hasWeather && !weather.TSUpdated.IsZero() {
-			wLoc := getLocation(weather.TimeLocation, loc)
+			wLoc := common.LoadLocationOr(weather.TimeLocation, loc)
 			weatherDayEnd := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, wLoc).AddDate(0, 0, 1)
 			weatherBeforeDayEnd = weather.TSUpdated.Before(weatherDayEnd)
 		}
@@ -2228,7 +2355,7 @@ func getCronGroups(nowTime time.Time, kind string, idx int, total int) ([]int, e
 		seed1 := binary.BigEndian.Uint64(h[0:8])
 		seed2 := binary.BigEndian.Uint64(h[8:16])
 		pcg := rand.NewPCG(seed1, seed2)
-		r := rand.New(pcg)
+		r := rand.New(pcg) //nolint:gosec // deterministic non-cryptographic shuffle for update group ordering
 
 		r.Shuffle(len(groups), func(i, j int) {
 			groups[i], groups[j] = groups[j], groups[i]

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -995,6 +996,78 @@ describe('App & Settings', () => {
         });
     });
 
+    it('holds opaque stageToken from submitESSStage across resend and passes it to updateSettings on OTP completion', async () => {
+        const user = userEvent.setup();
+        (api.fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            ess: 'enphase',
+            hasCredentials: { enphase: false }
+        });
+        (api.fetchESSList as any).mockResolvedValue([
+            {
+                id: 'enphase',
+                name: 'Enphase',
+                credentials: [
+                    { field: 'username', name: 'Email', type: 'string', required: true, stage: 0 },
+                    { field: 'code', name: 'Email Code', type: 'string', required: false, stage: 1, oneTime: true }
+                ]
+            }
+        ]);
+        (api.submitESSStage as any)
+            .mockResolvedValueOnce({ success: true, stageToken: 'mock-stage-blob-1' })
+            .mockResolvedValueOnce({ success: true, stageToken: 'mock-stage-blob-2' });
+
+        await navigateToSettings();
+
+        const emailInput = await screen.findByLabelText('Email');
+        await user.type(emailInput, 'owner@example.com');
+        await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+        expect(api.submitESSStage).toHaveBeenNthCalledWith(1, 'enphase', { username: 'owner@example.com' }, expect.any(String));
+
+        // Resend refreshes the opaque stageToken
+        const resendBtn = await screen.findByRole('button', { name: /Resend Code/i });
+        await user.click(resendBtn);
+        expect(api.submitESSStage).toHaveBeenNthCalledWith(2, 'enphase', { username: 'owner@example.com' }, expect.any(String));
+
+        const codeInput = await screen.findByLabelText(/Email Code/i);
+        await user.type(codeInput, '654321');
+
+        // Expired stageToken resets back to stage 0 so the user can request a fresh token
+        (updateSettings as any).mockRejectedValueOnce(
+            new Error('ESS verification session expired. Please start verification again.')
+        );
+        await user.click(screen.getByRole('button', { name: 'Save Settings' }));
+
+        await waitFor(() => {
+            expect(updateSettings).toHaveBeenCalledWith(
+                expect.objectContaining({ ess: 'enphase' }),
+                expect.any(String),
+                { enphase: { username: 'owner@example.com', code: '654321' } },
+                'mock-stage-blob-2'
+            );
+        });
+        expect(await screen.findByRole('button', { name: 'Continue' })).toBeInTheDocument();
+
+        // Start stage 0 again and complete save cleanly
+        (api.submitESSStage as any).mockResolvedValueOnce({ success: true, stageToken: 'mock-stage-blob-3' });
+        await user.click(screen.getByRole('button', { name: 'Continue' }));
+
+        const freshCodeInput = await screen.findByLabelText(/Email Code/i);
+        await user.type(freshCodeInput, '112233');
+        (updateSettings as any).mockResolvedValueOnce(undefined);
+        await user.click(screen.getByRole('button', { name: 'Save Settings' }));
+
+        await waitFor(() => {
+            expect(updateSettings).toHaveBeenLastCalledWith(
+                expect.objectContaining({ ess: 'enphase' }),
+                expect.any(String),
+                { enphase: { username: 'owner@example.com', code: '112233' } },
+                'mock-stage-blob-3'
+            );
+        });
+    });
+
     it('can request a new utility rate/option via the dialog', async () => {
         const user = userEvent.setup();
         (api.fetchSettings as any).mockResolvedValue({
@@ -1858,6 +1931,8 @@ describe('App & Settings', () => {
 
             // Automatically redirected to settings onboarding wizard Step 1
             await screen.findByRole('heading', { name: /Step 1: Set Location/i }, { timeout: 5000 });
+            const openMeteoLink = screen.getByRole('link', { name: 'Open-Meteo' });
+            expect(openMeteoLink).toHaveAttribute('href', 'https://open-meteo.com/');
 
             // Fill Location
             const zipInput = screen.getByLabelText(/Zip\/Postal Code/i);
@@ -1985,6 +2060,8 @@ describe('App & Settings', () => {
 
             // Automatically redirected to settings onboarding wizard Step 1
             await screen.findByRole('heading', { name: /Step 1: Set Location/i }, { timeout: 5000 });
+            const openMeteoLink = screen.getByRole('link', { name: 'Open-Meteo' });
+            expect(openMeteoLink).toHaveAttribute('href', 'https://open-meteo.com/');
 
             // Fill Location
             const zipInput = screen.getByLabelText(/Zip\/Postal Code/i);
@@ -3942,6 +4019,77 @@ describe('App & Settings', () => {
                         generationRate: 'sdcp_power_on',
                         netMeteringScheme: 'sbp',
                         applicationYear: '2026',
+                    }),
+                }), expect.any(String), undefined);
+            });
+        });
+
+        it('replaces legacy APS netMeteringScheme "rcp" with default "rcp_2026" on display and save via ?tariff=1', async () => {
+            (api.fetchUtilities as any).mockResolvedValue([
+                {
+                    id: 'aps',
+                    name: 'Arizona Public Service (APS)',
+                    rates: [
+                        {
+                            id: 'aps_tou_e',
+                            name: 'Schedule TOU-E (Time-of-Use 4pm-7pm Weekdays)',
+                            options: [
+                                {
+                                    field: 'netMeteringScheme',
+                                    name: 'Net Metering / Export Scheme',
+                                    type: 'select',
+                                    choices: [
+                                        { value: 'rcp_2026', name: 'Rate Rider RCP Tranche 2026: Sep 2026 - Aug 2027 ($0.05554/kWh)' },
+                                        { value: 'rcp_2025', name: 'Rate Rider RCP Tranche 2025: Sep 2025 - Aug 2026 ($0.06171/kWh)' },
+                                        { value: 'net', name: 'Net Energy Metering (Legacy EPR-6 1:1 Retail Credits)' },
+                                    ],
+                                    default: 'rcp_2026',
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ] as any);
+            (api.fetchSettings as any).mockResolvedValue({
+                ...defaultSettings,
+                utilityProvider: 'aps',
+                utilityRate: 'aps_tou_e',
+                utilityRateOptions: {
+                    netMeteringScheme: 'rcp',
+                },
+                ess: 'tesla',
+                hasCredentials: { tesla: true },
+                release: 'production',
+            });
+            (fetchAuthStatus as any).mockResolvedValue({ ...defaultAuthStatus, loggedIn: true });
+            (updateSettings as any).mockResolvedValue(undefined);
+
+            const scrollIntoViewMock = vi.fn();
+            window.HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+            window.history.pushState(null, '', '/settings?tariff=1');
+            render(<App />);
+
+            await screen.findByRole('heading', { name: /^Settings$/i });
+
+            const schemeTrigger = await waitFor(() => {
+                const el = document.getElementById('opt-netMeteringScheme');
+                expect(el).toBeInTheDocument();
+                return el!;
+            });
+
+            expect(screen.getByTestId('utility-section')).toHaveClass('highlighted-section');
+            expect(schemeTrigger).toHaveTextContent('Rate Rider RCP Tranche 2026: Sep 2026 - Aug 2027 ($0.05554/kWh)');
+
+            fireEvent.click(screen.getByText('Save Settings'));
+
+            await waitFor(() => {
+                expect(screen.getByText('Settings saved successfully')).toBeInTheDocument();
+                expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+                    utilityProvider: 'aps',
+                    utilityRate: 'aps_tou_e',
+                    utilityRateOptions: expect.objectContaining({
+                        netMeteringScheme: 'rcp_2026',
                     }),
                 }), expect.any(String), undefined);
             });
