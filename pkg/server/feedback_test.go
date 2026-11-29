@@ -229,15 +229,15 @@ func TestHandleSubmitFeedback(t *testing.T) {
 		}, nil).Once()
 
 		// Site exists, but user lacks permission
-		mockDB.On("GetSite", mock.Anything, "forbiddenSite").Return(types.Site{
-			ID: "forbiddenSite",
+		mockDB.On("GetSite", mock.Anything, "fake-forbidden-site").Return(types.Site{
+			ID: "fake-forbidden-site",
 			Permissions: []types.SitePermissions{
 				{UserID: "other-user"},
 			},
 		}, nil).Once()
 
 		payload := map[string]any{
-			"siteID":    "forbiddenSite",
+			"siteID":    "fake-forbidden-site",
 			"sentiment": "sad",
 			"comment":   "I do not own this site",
 		}

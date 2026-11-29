@@ -27,7 +27,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -236,7 +236,7 @@ func TestFranklin(t *testing.T) {
 		t.Run("Direct Solar Export", func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 					return
 				}
 				if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -295,7 +295,7 @@ func TestFranklin(t *testing.T) {
 		t.Run("Customer Utility Plan", func(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 					return
 				}
 				if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -355,7 +355,7 @@ func TestFranklin(t *testing.T) {
 	t.Run("GetStatus Invalid", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -528,7 +528,7 @@ func TestFranklin(t *testing.T) {
 		compositeAttempts := 0
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -584,7 +584,7 @@ func TestFranklin(t *testing.T) {
 		compositeAttempts := 0
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -932,7 +932,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -1025,7 +1025,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -1134,7 +1134,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -1237,7 +1237,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -1325,7 +1325,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1416,7 +1416,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1489,7 +1489,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1582,7 +1582,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1668,7 +1668,7 @@ func TestFranklin(t *testing.T) {
 	t.Run("SetModes NoChange", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			http.Error(w, "should not be called: "+r.URL.Path+" "+r.Method, 500)
@@ -1689,7 +1689,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1763,7 +1763,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1846,7 +1846,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -1919,7 +1919,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2002,7 +2002,7 @@ func TestFranklin(t *testing.T) {
 	t.Run("SetModes Storm Hedge Grid Charge", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2054,7 +2054,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2156,7 +2156,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2293,7 +2293,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2448,7 +2448,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2623,7 +2623,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -2953,7 +2953,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/device/getDeviceInfoV2" {
@@ -3068,7 +3068,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -3186,7 +3186,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -3306,7 +3306,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -3410,7 +3410,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -3493,7 +3493,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -3816,7 +3816,7 @@ func TestFranklin(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{
 						"code":    200,
 						"success": true,
-						"result":  map[string]any{"token": "brand-new-token"},
+						"result":  map[string]any{"token": "mock-brand-new-token"},
 					})
 					return
 				}
@@ -3857,9 +3857,9 @@ func TestFranklin(t *testing.T) {
 			newCreds, changed, err := f.Authenticate(context.Background(), creds)
 			require.NoError(t, err)
 			assert.True(t, changed, "changed should be true because a new token was obtained")
-			assert.Equal(t, "brand-new-token", newCreds.Franklin.Token, "token should be written back into credentials")
+			assert.Equal(t, "mock-brand-new-token", newCreds.Franklin.Token, "token should be written back into credentials")
 			assert.Equal(t, 1, loginCalls, "login should be called exactly once")
-			assert.Equal(t, "brand-new-token", f.tokenStr, "in-memory token should match")
+			assert.Equal(t, "mock-brand-new-token", f.tokenStr, "in-memory token should match")
 		})
 
 		t.Run("UsesStoredTokenSkipsLogin", func(t *testing.T) {
@@ -3871,7 +3871,7 @@ func TestFranklin(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{
 						"code":    200,
 						"success": true,
-						"result":  map[string]any{"token": "should-not-be-called"},
+						"result":  map[string]any{"token": "mock-should-not-be-called"},
 					})
 					return
 				}
@@ -3926,7 +3926,7 @@ func TestFranklin(t *testing.T) {
 					json.NewEncoder(w).Encode(map[string]any{
 						"code":    200,
 						"success": true,
-						"result":  map[string]any{"token": "new-token"},
+						"result":  map[string]any{"token": "mock-new-token"},
 					})
 					return
 				}
@@ -3940,7 +3940,7 @@ func TestFranklin(t *testing.T) {
 						})
 						return
 					}
-					if token == "new-token" {
+					if token == "mock-new-token" {
 						json.NewEncoder(w).Encode(map[string]any{
 							"code":    200,
 							"success": true,
@@ -3952,7 +3952,7 @@ func TestFranklin(t *testing.T) {
 					return
 				}
 				if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
-					assert.Equal(t, "new-token", r.Header.Get("logintoken"))
+					assert.Equal(t, "mock-new-token", r.Header.Get("logintoken"))
 					json.NewEncoder(w).Encode(map[string]any{
 						"code":    200,
 						"success": true,
@@ -3982,8 +3982,8 @@ func TestFranklin(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, changed, "changed should be true because credentials changed and a new token was obtained")
 			assert.Equal(t, 1, loginCalls, "login should be called when credentials have changed")
-			assert.Equal(t, "new-token", newCreds.Franklin.Token, "new token should be written back into credentials")
-			assert.Equal(t, "new-token", f.tokenStr)
+			assert.Equal(t, "mock-new-token", newCreds.Franklin.Token, "new token should be written back into credentials")
+			assert.Equal(t, "mock-new-token", f.tokenStr)
 		})
 
 		t.Run("MultiRoleAccountFallbackToHomeowner", func(t *testing.T) {
@@ -4006,7 +4006,7 @@ func TestFranklin(t *testing.T) {
 						"code":    200,
 						"success": true,
 						"result": map[string]any{
-							"token": "token-homeowner",
+							"token": "mock-token-homeowner",
 						},
 					})
 					return
@@ -4052,7 +4052,7 @@ func TestFranklin(t *testing.T) {
 			assert.Equal(t, 2, loginCalls, "Should retry login after code 1001")
 			assert.Equal(t, "1", newCreds.Franklin.UserType, "UserType should be saved to credentials as homeowner")
 			assert.Equal(t, "1", f.userType, "Internal userType state should be set")
-			assert.Equal(t, "token-homeowner", newCreds.Franklin.Token)
+			assert.Equal(t, "mock-token-homeowner", newCreds.Franklin.Token)
 		})
 
 		t.Run("ExistingUserTypeSkips1001", func(t *testing.T) {
@@ -4066,7 +4066,7 @@ func TestFranklin(t *testing.T) {
 						"code":    200,
 						"success": true,
 						"result": map[string]any{
-							"token": "token-direct-homeowner",
+							"token": "mock-token-direct-homeowner",
 						},
 					})
 					return
@@ -4112,7 +4112,7 @@ func TestFranklin(t *testing.T) {
 			assert.True(t, changed)
 			assert.Equal(t, 1, loginCalls, "Should succeed on first attempt without retry")
 			assert.Equal(t, "1", newCreds.Franklin.UserType)
-			assert.Equal(t, "token-direct-homeowner", newCreds.Franklin.Token)
+			assert.Equal(t, "mock-token-direct-homeowner", newCreds.Franklin.Token)
 		})
 
 		t.Run("MultiRoleAccountFallbackFails", func(t *testing.T) {
@@ -4203,7 +4203,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "tok"},
+					"result":  map[string]any{"token": "mock-tok"},
 				})
 				return
 			}
@@ -4305,7 +4305,7 @@ func TestFranklin(t *testing.T) {
 	t.Run("GetStatus Backup Mode EmergencyMode Flag", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -4372,7 +4372,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4441,7 +4441,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4527,7 +4527,7 @@ func TestFranklin(t *testing.T) {
 		var callOrder []string
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4616,7 +4616,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4741,7 +4741,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4837,7 +4837,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
@@ -4940,7 +4940,7 @@ func TestFranklin(t *testing.T) {
 		dayCalls := map[string]int{}
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -5097,7 +5097,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -5202,7 +5202,7 @@ func TestFranklin(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
@@ -5614,7 +5614,7 @@ func TestFranklin(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/initialize/appUserOrInstallerLogin":
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
@@ -5800,7 +5800,7 @@ func TestFranklin(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/initialize/appUserOrInstallerLogin":
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "tok"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
@@ -6046,7 +6046,7 @@ func TestFranklin(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"token": "refreshed-tok"},
+					"result":  map[string]any{"token": "mock-refreshed-tok"},
 				})
 			case "/hes-gateway/terminal/getDeviceInfoV2":
 				json.NewEncoder(w).Encode(map[string]any{

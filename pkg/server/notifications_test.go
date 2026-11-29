@@ -2061,14 +2061,14 @@ func TestHandleUpdateNotificationSettings(t *testing.T) {
 			ID:            "admin-user",
 			Email:         "admin@example.com",
 			SessionSecret: "MOCK_ADMIN_SECRET",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Site"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Site"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "victim-site").Return(types.Site{
-			ID:          "victim-site",
+		mockS.On("GetSite", mock.Anything, "fake-victim-site").Return(types.Site{
+			ID:          "fake-victim-site",
 			Permissions: []types.SitePermissions{{UserID: "victim-user"}},
 		}, nil).Once()
 
-		notifBody := []byte(`{"siteID":"victim-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
+		notifBody := []byte(`{"siteID":"fake-victim-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/settings/notifications", bytes.NewReader(notifBody))
 		req.AddCookie(&http.Cookie{Name: "session_token", Value: adminSessionToken})
 		rec := httptest.NewRecorder()
@@ -2095,15 +2095,15 @@ func TestHandleUpdateNotificationSettings(t *testing.T) {
 			ID:            "admin-user",
 			Email:         "admin@example.com",
 			SessionSecret: "MOCK_ADMIN_SECRET",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Site"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Site"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "admin-site").Return(types.Site{
-			ID:          "admin-site",
+		mockS.On("GetSite", mock.Anything, "fake-admin-site").Return(types.Site{
+			ID:          "fake-admin-site",
 			Permissions: []types.SitePermissions{{UserID: "admin-user"}},
 		}, nil).Once()
-		mockS.On("UpdateSiteNotificationSettings", mock.Anything, "admin-site", "admin-user", mock.Anything).Return(nil).Once()
+		mockS.On("UpdateSiteNotificationSettings", mock.Anything, "fake-admin-site", "admin-user", mock.Anything).Return(nil).Once()
 
-		notifBody := []byte(`{"siteID":"admin-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
+		notifBody := []byte(`{"siteID":"fake-admin-site","settings":{"gridOutageAlert":true,"morningSummaryEnabled":true,"morningSummaryHour":8,"morningSummaryFlavor":"home_planner"}}`)
 		req := httptest.NewRequest(http.MethodPost, "/api/settings/notifications", bytes.NewReader(notifBody))
 		req.AddCookie(&http.Cookie{Name: "session_token", Value: adminSessionToken})
 		rec := httptest.NewRecorder()

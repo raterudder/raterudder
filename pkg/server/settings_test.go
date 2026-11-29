@@ -4976,7 +4976,7 @@ func TestHandleESSStage(t *testing.T) {
 			"ess": "franklin",
 			"credentials": map[string]any{
 				"franklin": map[string]any{
-					"password": "123",
+					"password": "fake-password",
 				},
 			},
 		}

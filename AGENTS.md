@@ -100,11 +100,12 @@
 - **Install Pre-Commit Hook**: Configure Git to run the versioned pre-commit secret and PII check (`gitleaks git --pre-commit --staged --config .gitleaks.toml --redact --no-banner --log-level warn --verbose`):
   `./scripts/setup-hooks.sh`
 - **Local Gitleaks Scans**:
-  - Scan full git commit history of current HEAD (matches CI `secret-scan` job):
-    `gitleaks git --log-opts="HEAD" --config .gitleaks.toml --redact`
-  - Scan working tree files (including untracked files not ignored by `.gitignore`):
+  - Scan branch commits ahead of `origin/main` or the latest commit (matches CI `secret-scan` job):
+    `gitleaks git --log-opts="--no-merges origin/main..HEAD" --config .gitleaks.toml --redact`
+    `gitleaks git --log-opts="-1 HEAD" --config .gitleaks.toml --redact`
+  - Scan working tree files (including untracked files not ignored by `.gitignore`; also run unconditionally by CI):
     `gitleaks dir --config .gitleaks.toml --redact`
-  - Scan staged changes manually before committing:
+  - Scan staged changes manually before committing (matches `.githooks/pre-commit`):
     `gitleaks git --pre-commit --staged --config .gitleaks.toml --redact`
 
 ### Frontend Tests

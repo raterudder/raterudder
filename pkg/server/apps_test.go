@@ -83,13 +83,13 @@ func TestHandleListApps(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps: []types.UserApp{
 				{
 					ID:        "site1-active",
 					Name:      "Claude MCP",
 					Type:      types.AppTypeAPIKey,
-					SiteID:    "site-1",
+					SiteID:    "site1",
 					TSCreated: now,
 				},
 				{
@@ -103,20 +103,20 @@ func TestHandleListApps(t *testing.T) {
 					ID:               "pending-oauth-app",
 					Name:             "Pending OAuth",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					TSCreated:        now,
 					PendingCodeHash:  "hash123",
 					PendingExpiresAt: now.Add(time.Minute),
 				},
 			},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 
 		handler := srv.setupHandler()
-		reqList := httptest.NewRequest(http.MethodGet, "/api/apps?siteID=site-1", nil)
+		reqList := httptest.NewRequest(http.MethodGet, "/api/apps?siteID=site1", nil)
 		reqList.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wList := httptest.NewRecorder()
 		handler.ServeHTTP(wList, reqList)
@@ -144,20 +144,20 @@ func TestHandleListApps(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps: []types.UserApp{
 				{
 					ID:        "site1-active",
 					Name:      "Claude MCP",
 					Type:      types.AppTypeAPIKey,
-					SiteID:    "site-1",
+					SiteID:    "site1",
 					TSCreated: now,
 				},
 				{
 					ID:               "expired-1",
 					Name:             "Expired 1",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					TSCreated:        now.Add(-5 * time.Minute),
 					PendingCodeHash:  "hash1",
 					PendingExpiresAt: now.Add(-1 * time.Minute),
@@ -175,7 +175,7 @@ func TestHandleListApps(t *testing.T) {
 					ID:               "expired-3",
 					Name:             "Expired 3",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					TSCreated:        now.Add(-5 * time.Minute),
 					PendingCodeHash:  "hash3",
 					PendingExpiresAt: now, // exactly at now -> expired
@@ -184,24 +184,24 @@ func TestHandleListApps(t *testing.T) {
 					ID:               "expired-4-skipped",
 					Name:             "Expired 4",
 					Type:             types.AppTypeOAuth,
-					SiteID:           "site-1",
+					SiteID:           "site1",
 					TSCreated:        now.Add(-5 * time.Minute),
 					PendingCodeHash:  "hash4",
 					PendingExpiresAt: now.Add(-1 * time.Minute),
 				},
 			},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "expired-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "expired-1").Return(nil).Once()
 		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-2", "expired-2").Return(nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "expired-3").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "expired-3").Return(nil).Once()
 
 		handler := srv.setupHandler()
-		reqList := httptest.NewRequest(http.MethodGet, "/api/apps?siteID=site-1", nil)
+		reqList := httptest.NewRequest(http.MethodGet, "/api/apps?siteID=site1", nil)
 		reqList.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wList := httptest.NewRecorder()
 		handler.ServeHTTP(wList, reqList)
@@ -244,20 +244,20 @@ func TestHandleNewApp(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
 		var storedTokenHash string
 		mockS.On("AddUserApp", mock.Anything, "user-1", mock.MatchedBy(func(app types.UserApp) bool {
 			storedTokenHash = app.TokenHash
-			return app.Name == "Claude MCP" && app.SiteID == "site-1" && app.Type == types.AppTypeAPIKey && app.ID != "" && app.TokenHash != ""
+			return app.Name == "Claude MCP" && app.SiteID == "site1" && app.Type == types.AppTypeAPIKey && app.ID != "" && app.TokenHash != ""
 		})).Return(nil).Once()
 
 		handler := srv.setupHandler()
-		body := `{"siteID":"site-1","name":"  Claude MCP  "}`
+		body := `{"siteID":"site1","name":"  Claude MCP  "}`
 		reqNew := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(body))
 		reqNew.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wNew := httptest.NewRecorder()
@@ -271,13 +271,13 @@ func TestHandleNewApp(t *testing.T) {
 		require.NoError(t, json.NewDecoder(wNew.Body).Decode(&createRes))
 		assert.Equal(t, "Claude MCP", createRes.App.Name)
 		assert.Equal(t, types.AppTypeAPIKey, createRes.App.Type)
-		assert.Equal(t, "site-1", createRes.App.SiteID)
+		assert.Equal(t, "site1", createRes.App.SiteID)
 		assert.True(t, strings.HasPrefix(createRes.Token, appTokenPrefix))
 
 		tokenData, err := srv.verifyAppToken(createRes.Token)
 		require.NoError(t, err)
 		assert.Equal(t, "user-1", tokenData.UserID)
-		assert.Equal(t, "site-1", tokenData.SiteID)
+		assert.Equal(t, "site1", tokenData.SiteID)
 		assert.Equal(t, createRes.App.ID, tokenData.AppID)
 		assert.Equal(t, storedTokenHash, sha256Hex(tokenData.Secret))
 		mockS.AssertExpectations(t)
@@ -295,15 +295,15 @@ func TestHandleNewApp(t *testing.T) {
 			ID:            "admin-1",
 			Email:         "admin@example.com",
 			SessionSecret: "sec-admin",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Home"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "customer-site").Return(types.Site{
-			ID:          "customer-site",
+		mockS.On("GetSite", mock.Anything, "fake-customer-site").Return(types.Site{
+			ID:          "fake-customer-site",
 			Permissions: []types.SitePermissions{{UserID: "customer-1"}},
 		}, nil).Once()
 
 		handler := srv.setupHandler()
-		body := `{"siteID":"customer-site","name":"Confused Deputy Key"}`
+		body := `{"siteID":"fake-customer-site","name":"Confused Deputy Key"}`
 		reqNew := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(body))
 		reqNew.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wNew := httptest.NewRecorder()
@@ -324,18 +324,18 @@ func TestHandleNewApp(t *testing.T) {
 			ID:            "admin-1",
 			Email:         "admin@example.com",
 			SessionSecret: "sec-admin",
-			Sites:         []types.UserSite{{ID: "admin-site", Name: "Admin Home"}},
+			Sites:         []types.UserSite{{ID: "fake-admin-site", Name: "Admin Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "admin-site").Return(types.Site{
-			ID:          "admin-site",
+		mockS.On("GetSite", mock.Anything, "fake-admin-site").Return(types.Site{
+			ID:          "fake-admin-site",
 			Permissions: []types.SitePermissions{{UserID: "admin-1"}},
 		}, nil).Once()
 		mockS.On("AddUserApp", mock.Anything, "admin-1", mock.MatchedBy(func(app types.UserApp) bool {
-			return app.Name == "Admin Key" && app.SiteID == "admin-site" && app.Type == types.AppTypeAPIKey
+			return app.Name == "Admin Key" && app.SiteID == "fake-admin-site" && app.Type == types.AppTypeAPIKey
 		})).Return(nil).Once()
 
 		handler := srv.setupHandler()
-		body := `{"siteID":"admin-site","name":"Admin Key"}`
+		body := `{"siteID":"fake-admin-site","name":"Admin Key"}`
 		reqNew := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(body))
 		reqNew.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wNew := httptest.NewRecorder()
@@ -357,7 +357,7 @@ func TestHandleNewApp(t *testing.T) {
 				ID:        "app-" + string(rune('a'+i)),
 				Name:      "Existing App",
 				Type:      types.AppTypeAPIKey,
-				SiteID:    "site-1",
+				SiteID:    "site1",
 				TSCreated: now,
 			}
 		}
@@ -366,32 +366,32 @@ func TestHandleNewApp(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 			Apps:          maxedApps,
 		}, nil).Times(3)
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Times(3)
 
 		handler := srv.setupHandler()
 
 		// 1. Invalid JSON field type for handleNewApp decoder
-		reqBadJSON := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site-1","name":123}`))
+		reqBadJSON := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site1","name":123}`))
 		reqBadJSON.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wBadJSON := httptest.NewRecorder()
 		handler.ServeHTTP(wBadJSON, reqBadJSON)
 		assert.Equal(t, http.StatusBadRequest, wBadJSON.Code)
 
 		// 2. Empty / whitespace app name
-		reqEmptyName := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site-1","name":"   "}`))
+		reqEmptyName := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site1","name":"   "}`))
 		reqEmptyName.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wEmptyName := httptest.NewRecorder()
 		handler.ServeHTTP(wEmptyName, reqEmptyName)
 		assert.Equal(t, http.StatusBadRequest, wEmptyName.Code)
 
 		// 3. Max apps limit reached
-		reqMax := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site-1","name":"One Too Many"}`))
+		reqMax := httptest.NewRequest(http.MethodPost, "/api/apps/new", strings.NewReader(`{"siteID":"site1","name":"One Too Many"}`))
 		reqMax.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wMax := httptest.NewRecorder()
 		handler.ServeHTTP(wMax, reqMax)
@@ -416,17 +416,17 @@ func TestHandleRevokeApp(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "app-1").Return(nil).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "app-1").Return(nil).Once()
 
 		handler := srv.setupHandler()
 		revokeBody, err := json.Marshal(map[string]string{
-			"siteID": "site-1",
+			"siteID": "site1",
 			"id":     "app-1",
 		})
 		require.NoError(t, err)
@@ -449,16 +449,16 @@ func TestHandleRevokeApp(t *testing.T) {
 			ID:            "user-1",
 			Email:         "user1@example.com",
 			SessionSecret: "sec-1",
-			Sites:         []types.UserSite{{ID: "site-1", Name: "Home"}},
+			Sites:         []types.UserSite{{ID: "site1", Name: "Home"}},
 		}, nil).Once()
-		mockS.On("GetSite", mock.Anything, "site-1").Return(types.Site{
-			ID:          "site-1",
+		mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{
+			ID:          "site1",
 			Permissions: []types.SitePermissions{{UserID: "user-1"}},
 		}, nil).Once()
-		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site-1", "missing-id").Return(storage.ErrAppNotFound).Once()
+		mockS.On("RemoveUserApp", mock.Anything, "user-1", "site1", "missing-id").Return(storage.ErrAppNotFound).Once()
 
 		handler := srv.setupHandler()
-		reqRevokeMissing := httptest.NewRequest(http.MethodPost, "/api/apps/revoke", strings.NewReader(`{"siteID":"site-1","id":"missing-id"}`))
+		reqRevokeMissing := httptest.NewRequest(http.MethodPost, "/api/apps/revoke", strings.NewReader(`{"siteID":"site1","id":"missing-id"}`))
 		reqRevokeMissing.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
 		wRevokeMissing := httptest.NewRecorder()
 		handler.ServeHTTP(wRevokeMissing, reqRevokeMissing)
@@ -472,7 +472,7 @@ func TestVerifyAppToken(t *testing.T) {
 	srv := newTestAppsServer(&mockStorage{}, now)
 
 	t.Run("ValidRoundTrip", func(t *testing.T) {
-		token, tokenHash, err := srv.createAppToken("user-1", "site-1", "app-1")
+		token, tokenHash, err := srv.createAppToken("user-1", "site1", "app-1")
 		require.NoError(t, err)
 		assert.True(t, strings.HasPrefix(token, appTokenPrefix))
 		assert.NotEmpty(t, tokenHash)
@@ -480,20 +480,20 @@ func TestVerifyAppToken(t *testing.T) {
 		data, err := srv.verifyAppToken(token)
 		require.NoError(t, err)
 		assert.Equal(t, "user-1", data.UserID)
-		assert.Equal(t, "site-1", data.SiteID)
+		assert.Equal(t, "site1", data.SiteID)
 		assert.Equal(t, "app-1", data.AppID)
 		assert.Equal(t, tokenHash, sha256Hex(data.Secret))
 	})
 
 	t.Run("MissingRequiredFields", func(t *testing.T) {
-		_, _, err := srv.createAppToken("", "site-1", "app-1")
+		_, _, err := srv.createAppToken("", "site1", "app-1")
 		assert.ErrorContains(t, err, "userID, siteID, and appID are required")
 	})
 
 	t.Run("AppsKeyNotConfigured", func(t *testing.T) {
 		unconfiguredSrv := newTestAppsServer(&mockStorage{}, now)
 		unconfiguredSrv.appsEncryptionKey = ""
-		_, _, err := unconfiguredSrv.createAppToken("user-1", "site-1", "app-1")
+		_, _, err := unconfiguredSrv.createAppToken("user-1", "site1", "app-1")
 		assert.ErrorContains(t, err, "apps encryption key not configured")
 
 		_, err = unconfiguredSrv.verifyAppToken("rr_something")
@@ -514,7 +514,7 @@ func TestVerifyAppToken(t *testing.T) {
 	t.Run("IncompleteDecryptedPayload", func(t *testing.T) {
 		incompleteToken, err := srv.encryptAppPayload(appTokenPrefix, appTokenData{
 			UserID: "user-1",
-			SiteID: "site-1",
+			SiteID: "site1",
 			AppID:  "app-1",
 		})
 		require.NoError(t, err)
@@ -525,7 +525,7 @@ func TestVerifyAppToken(t *testing.T) {
 	t.Run("RejectsCrossPrefixTokenSubstitution", func(t *testing.T) {
 		oauthCode, err := srv.encryptAppPayload(oauthCodePrefix, oauthCodeData{
 			UserID:    "user-1",
-			SiteID:    "site-1",
+			SiteID:    "site1",
 			AppID:     "app-1",
 			Secret:    "sec-123",
 			ExpiresAt: now.Add(oauthCodeDuration).Unix(),
