@@ -94,6 +94,7 @@ var planBaselines = map[string]float64{
 	"site16_late-september.json": 3.066,
 	"site5_mid-october.json":     1.789,
 	"site19_nov-cold.json":       2.600,
+	"site20_nov-nem2.json":       13.381,
 }
 
 // TestPlanHistory evaluates the Plan engine against real-world recorded site history datasets.
@@ -278,6 +279,13 @@ func TestPlanHistory(t *testing.T) {
 				settings.ManageTOUSchedules = true
 			case "site19":
 				settings.MinBatterySOC = 25
+			case "site20":
+				settings.UtilityRateOptions.NetMeteringScheme = "nem2"
+				settings.MinBatterySOC = 20
+				settings.GridChargeBatteries = true
+				settings.GridExportSolar = true
+				settings.GridExportBatteries = false
+				settings.ManageTOUSchedules = true
 			}
 
 			// Adjust simStart to the hour of the first action to align the evaluation window
@@ -674,6 +682,12 @@ func TestPlanHistory(t *testing.T) {
 
 			if dataset.SiteID == "site19" {
 				assert.True(t, sawLearnedHeater, "cold-weather heater dataset must trigger LearnHeaterModel")
+			}
+			if dataset.SiteID == "site20" {
+				assert.GreaterOrEqual(t, modeCounts[types.BatteryModeStandby], 80,
+					"NEM 2.0 EV2-A dataset must hold in Standby during Off-Peak instead of cycling battery")
+				assert.Equal(t, 0, modeCounts[types.BatteryModeChargeAny],
+					"NEM 2.0 EV2-A dataset with ample carry-over SOC and solar must not unnecessarily grid-charge")
 			}
 
 			if hasBaseline {

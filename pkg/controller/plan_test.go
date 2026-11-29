@@ -2579,6 +2579,95 @@ func TestCalculateTerminalValuation(t *testing.T) {
 		assert.InDelta(t, -(2.0 * 0.1168 * math.Sqrt(roundTripEff) * terminalTier1DiscountFactor), valBatOnly, 1e-6,
 			"Battery-only BuyAllSellAll site without solar uses standard postHorizonSlices valuation")
 	})
+
+	t.Run("NEM2_SolarSiteValuesRetainedEnergyAtSolarExportFloor", func(t *testing.T) {
+		t.Parallel()
+		targetEnergy := capacityKWH * 0.20 // 2.7 kWh
+		nem2Price := types.Price{
+			DollarsPerKWH:                 0.22558,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.21328,
+		}
+		sunnyTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, solarKWH: 3.0, minSOC: 20.0},
+		}
+		offPeakPostHorizon := postHorizonValuation{
+			knownPostHorizonRate:       0.22558,
+			postHorizonSolarSurplusKWH: 4.0,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 2.0, importRate: 0.22558},
+			},
+		}
+		nem2Settings := settings
+		nem2Settings.GridExportSolar = true
+
+		// 6.0 kWh above reserve exceeds Tier 1 slice (2.0 kWh) and spills into Tier 2.
+		// Under NEM 2.0 (0.21328 > 0.22558 * 0.90 = 0.2030), floor rate is min(0.21328/sqrt(0.90), 0.22558) = 0.22482,
+		// beating Off-Peak discharge (0.22558 * sqrt(0.90) = 0.2140) while staying below grid-charge cost.
+		stateLargeDelta := planState{
+			energyKWH: targetEnergy + 6.0,
+			soc:       ((targetEnergy + 6.0) / capacityKWH) * 100.0,
+		}
+		expectedFloor := min(0.21328/math.Sqrt(roundTripEff), 0.22558)
+		valNEM2 := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, sunnyTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, -(6.0 * expectedFloor), valNEM2, 1e-6,
+			"NEM 2.0 solar site must apply solar-export replacement floor across both Tier 1 and Tier 2")
+
+		// When post-horizon slices include a higher Peak rate ($0.411), Tier 1 must preserve the higher Peak credit.
+		peakPostHorizon := postHorizonValuation{
+			knownPostHorizonRate: 0.22558,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 2.0, importRate: 0.41099},
+			},
+		}
+		oneWay := math.Sqrt(roundTripEff)
+		tier1DC := 2.0 / oneWay
+		expectedPeakPlusFloor := -(tier1DC*0.41099*oneWay*terminalTier1DiscountFactor + (6.0-tier1DC)*expectedFloor)
+		valPeakSlice := calculateTerminalValuation(stateLargeDelta, peakPostHorizon, nem2Settings, sunnyTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, expectedPeakPlusFloor, valPeakSlice, 1e-6,
+			"NEM 2.0 solar floor must not cap higher post-horizon Peak slice valuation")
+
+		// NEM 3.0 / low-export ($0.02 export << $0.22558 * 0.90) falls through to standard Tier 1 / Tier 2 valuation.
+		nem3TL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.02, solarKWH: 3.0, minSOC: 20.0},
+		}
+		valNEM3 := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, nem3TL, capacityKWH, roundTripEff)
+		assert.Greater(t, valNEM3, valNEM2,
+			"Low-export NEM 3.0 site must not receive NEM 2.0 solar-export terminal floor")
+
+		// Battery-only NEM 2.0 site (zero solar) also falls through to standard Tier 1 / Tier 2 valuation.
+		darkTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, solarKWH: 0.0, minSOC: 20.0},
+		}
+		valBatOnly := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, darkTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, valNEM3, valBatOnly, 1e-6,
+			"Battery-only NEM 2.0 site without solar must use standard Tier 1 / Tier 2 valuation")
+
+		// Cloudy/high-load NEM 2.0 day where solar never exceeds home load (zero solar surplus) must NOT trigger NEM floor.
+		cloudyNoSurplusTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, loadKWH: 1.5, solarKWH: 0.5, minSOC: 20.0},
+		}
+		valCloudy := calculateTerminalValuation(stateLargeDelta, offPeakPostHorizon, nem2Settings, cloudyNoSurplusTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, valNEM3, valCloudy, 1e-6,
+			"Cloudy NEM 2.0 day with zero solar surplus (solarKWH <= loadKWH) must not apply NEM solar-export floor")
+
+		// Learned ChargeEff > 1.0 (e.g. 1.05) on a 34h horizon must cap nemSolarFloorRate at
+		// replacementRate * df(34h) / chargeEff so it stays strictly below discounted grid-charge cost.
+		tl34h := []planInterval{
+			{durationHours: 34.0, price: nem2Price, importRate: 0.40, exportRate: 0.42, loadKWH: 1.0, solarKWH: 5.0, minSOC: 20.0},
+		}
+		stateHighChgEff := stateLargeDelta
+		stateHighChgEff.batteryModel = BatteryModel{
+			EffectiveCapacityKWH: capacityKWH,
+			ChargeEff:            1.05,
+			DischargeEff:         0.90,
+		}
+		postHigh := postHorizonValuation{knownPostHorizonRate: 0.40}
+		valHighChgEff := calculateTerminalValuation(stateHighChgEff, postHigh, nem2Settings, tl34h, capacityKWH, roundTripEff)
+		maxSafeGridCharge := 0.40 * horizonDiscountFactor(34.0) / 1.05
+		assert.GreaterOrEqual(t, valHighChgEff, -(6.0*maxSafeGridCharge)-1e-6,
+			"NEM terminal floor with ChargeEff > 1.0 on 34h horizon must never exceed discounted grid-charge cost")
+	})
 }
 
 // TestFinalizeDecisionAndPlan tests the synthesis of Decision and types.Plan from a winning path.
@@ -5931,6 +6020,184 @@ func TestPlanScenarios(t *testing.T) {
 			}
 		}
 		assert.True(t, sawOnPeakLoad, "Battery should discharge to cover home load during On-Peak 15:00-18:00 ($0.15788)")
+	})
+
+	t.Run("NEM2_EV2A_HoldsOffPeakAndDischargesPeak", func(t *testing.T) {
+		t.Parallel()
+		ptLoc, err := time.LoadLocation("America/Los_Angeles")
+		require.NoError(t, err)
+		// Midnight PST on a winter day under PG&E EV2-A NEM 2.0
+		tNow := time.Date(2026, 11, 28, 0, 0, 0, 0, ptLoc)
+
+		mkEV2A := func(ts time.Time, nem3 bool) types.Price {
+			h := ts.Hour()
+			imp := 0.22558 // Off-Peak (00:00-15:00)
+			if h >= 16 && h < 21 {
+				imp = 0.41099 // On-Peak (16:00-21:00)
+			} else if h == 15 || h >= 21 {
+				imp = 0.39428 // Partial Peak (15:00-16:00, 21:00-24:00)
+			}
+			exp := imp - 0.01230 // NEM 2.0 NBC
+			if nem3 {
+				exp = 0.02
+			}
+			return types.Price{
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(time.Hour),
+				DollarsPerKWH:                 imp,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: exp,
+			}
+		}
+
+		var futNEM2, futNEM3 []types.Price
+		for h := 1; h <= 36; h++ {
+			futNEM2 = append(futNEM2, mkEV2A(tNow.Add(time.Duration(h)*time.Hour), false))
+			futNEM3 = append(futNEM3, mkEV2A(tNow.Add(time.Duration(h)*time.Hour), true))
+		}
+
+		// Winter solar (~4.5 kWh net surplus) and moderate evening load (~5.5 kWh across 15:00-24:00)
+		var hist []types.EnergyStats
+		for d := 1; d <= 5; d++ {
+			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ptLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				sol := 0.0
+				switch h {
+				case 9:
+					sol = 1.2
+				case 10:
+					sol = 2.0
+				case 11:
+					sol = 2.8
+				case 12:
+					sol = 2.7
+				case 13:
+					sol = 2.6
+				case 14:
+					sol = 2.0
+				case 15:
+					sol = 0.9
+				}
+				load := 0.6
+				if h >= 10 && h < 15 {
+					load = 1.2
+				}
+				hist = append(hist, types.EnergyStats{
+					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
+					HomeKWH:      load,
+					SolarKWH:     sol,
+					TimeLocation: "America/Los_Angeles",
+				})
+			}
+		}
+
+		cfg := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			GridExportBatteries: false,
+			ManageTOUSchedules:  true,
+		}
+
+		// 1. Partial-solar winter day starting at 62% SOC at midnight:
+		// Must hold in Standby through Off-Peak (no overnight drain, no unnecessary grid-charge) and discharge at Peak.
+		st62 := types.SystemStatus{
+			Timestamp:             tNow,
+			TimeLocation:          "America/Los_Angeles",
+			BatteryCapacityKWH:    15.0,
+			BatterySOC:            62.0,
+			BatteryAboveMinSOC:    true,
+			MaxBatteryChargeKW:    5.0,
+			MaxBatteryDischargeKW: 5.0,
+			HomeKW:                0.6,
+			SolarKW:               0.0,
+		}
+		dec62, plan62, err := c.Plan(ctx, st62, mkEV2A(tNow, false), futNEM2, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, dec62.Action.BatteryMode,
+			"NEM 2.0 EV2-A at midnight (62%% SOC) must hold in Standby instead of draining during Off-Peak")
+		for _, p := range plan62.Periods {
+			lt := p.TSStart.In(ptLoc)
+			if lt.Day() == tNow.Day() && lt.Hour() < 9 {
+				assert.Equal(t, types.BatteryModeStandby, p.BatteryMode,
+					"Dark Off-Peak period %s must hold in Standby on NEM 2.0", lt.Format("15:04"))
+			}
+			if lt.Day() == tNow.Day() && lt.Hour() < 15 {
+				assert.NotEqual(t, types.BatteryModeChargeAny, p.BatteryMode,
+					"Off-Peak period %s must not unnecessarily grid-charge on NEM 2.0", lt.Format("15:04"))
+				assert.GreaterOrEqual(t, p.EndSOC, p.StartSOC-0.01,
+					"Off-Peak period %s must not discharge battery on NEM 2.0", lt.Format("15:04"))
+			}
+			if lt.Day() == tNow.Day() && lt.Hour() >= 15 {
+				assert.Equal(t, types.BatteryModeLoad, p.BatteryMode,
+					"Partial/On-Peak period %s must discharge battery on NEM 2.0", lt.Format("15:04"))
+			}
+		}
+
+		// 2. Starting at 100% SOC at midnight on a sunny NEM 2.0 day:
+		// Must still hold in Standby through Off-Peak so daytime solar exports directly instead of cycling the battery.
+		st100 := st62
+		st100.BatterySOC = 100.0
+		dec100, _, err := c.Plan(ctx, st100, mkEV2A(tNow, false), futNEM2, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, dec100.Action.BatteryMode,
+			"NEM 2.0 EV2-A at 100%% SOC must hold in Standby overnight rather than cycling battery for Off-Peak solar")
+
+		// 3. Low SOC (20%) on a heavy-peak winter day where solar won't cover Peak:
+		// Must still grid-charge during Off-Peak to cover On-Peak.
+		var heavyHist []types.EnergyStats
+		for _, h := range hist {
+			if h.TSHourStart.In(ptLoc).Hour() >= 15 {
+				h.HomeKWH = 1.8
+			}
+			if h.TSHourStart.In(ptLoc).Hour() >= 9 && h.TSHourStart.In(ptLoc).Hour() <= 15 {
+				h.SolarKWH *= 0.25
+			}
+			heavyHist = append(heavyHist, h)
+		}
+		st20 := st62
+		st20.BatterySOC = 20.0
+		st20.BatteryAboveMinSOC = false
+		_, planLow, err := c.Plan(ctx, st20, mkEV2A(tNow, false), futNEM2, heavyHist, nil, cfg, nil)
+		require.NoError(t, err)
+		hasGridCharge := false
+		for _, p := range planLow.Periods {
+			if p.BatteryMode == types.BatteryModeChargeAny {
+				hasGridCharge = true
+				break
+			}
+		}
+		assert.True(t, hasGridCharge,
+			"NEM 2.0 EV2-A with low SOC and insufficient winter solar must still grid-charge during Off-Peak for Peak")
+
+		// 4. Control check: identical 62% SOC scenario under NEM 3.0 ($0.02 export) should NOT be forced into Standby all night.
+		decNEM3, _, err := c.Plan(ctx, st62, mkEV2A(tNow, true), futNEM3, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeLoad, decNEM3.Action.BatteryMode,
+			"NEM 3.0 ($0.02 export) with surplus carry-over SOC should still allow Off-Peak self-consumption")
+
+		// 5. Flat-rate 1:1 NEM solar site (e.g., PG&E E-1 NEM 2.0: $0.40 import / $0.388 export all day):
+		// Must hold in Standby overnight and report ActionReasonHoldSimilarPrice.
+		mkFlatNEM2 := func(ts time.Time) types.Price {
+			return types.Price{
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(time.Hour),
+				DollarsPerKWH:                 0.40,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.388,
+			}
+		}
+		var futFlat []types.Price
+		for h := 1; h <= 36; h++ {
+			futFlat = append(futFlat, mkFlatNEM2(tNow.Add(time.Duration(h)*time.Hour)))
+		}
+		decFlat, _, err := c.Plan(ctx, st62, mkFlatNEM2(tNow), futFlat, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeStandby, decFlat.Action.BatteryMode,
+			"Flat-rate NEM 2.0 solar site must hold in Standby overnight instead of cycling at RTE loss")
+		assert.Equal(t, types.ActionReasonHoldSimilarPrice, decFlat.Action.Reason,
+			"Flat-rate NEM 2.0 Standby should report ActionReasonHoldSimilarPrice")
 	})
 
 	t.Run("GridExportLimit_WidensBatteryExportWindow", func(t *testing.T) {

@@ -1515,35 +1515,36 @@ func isBlockActionAllowed(
 		return false
 
 	case blockActionStandby:
-		// Under Buy-All / Sell-All tariffs with solar export enabled on a site with rooftop solar,
-		// discharging 1 AC kWh outside of peak hours saves block.minImportRate, whereas recharging
-		// that energy from solar at rate R_solar incurs R_solar / effRT in on-site consumption charges.
-		// Holding in Standby is only justified on non-peak blocks when R_solar > block.minImportRate * effRT
-		// (avoiding unconditional Standby during On-Peak or on battery-only sites without solar).
-		buyAllSolarAvoidance := false
-		if block.buyAllSellAll && settings.GridExportSolar && !block.isHighestPrice {
-			siteHasSolar := false
-			for k := range timeline {
-				if timeline[k].solarKWH > minSolarGenerationKW*timeline[k].durationHours {
-					siteHasSolar = true
-					break
-				}
-			}
-			if siteHasSolar {
-				if knownPostHorizonRate > block.minImportRate*effRT+priceEpsilonForEquality {
-					buyAllSolarAvoidance = true
-				}
-				for j := blockIdx + 1; j < len(blocks) && !buyAllSolarAvoidance; j++ {
-					if blocks[j].maxImportRate > block.minImportRate*effRT+priceEpsilonForEquality {
-						buyAllSolarAvoidance = true
+		// Under Buy-All / Sell-All or high-export Net Metering (e.g., NEM 1.0/2.0) with solar export
+		// enabled on a site with rooftop solar, discharging 1 AC kWh outside of peak hours saves
+		// block.minImportRate, whereas recharging that energy from solar incurs either R_solar / modelRTE
+		// in on-site consumption charges (Buy-All / Sell-All) or minSolarExportRate / modelRTE in forgone
+		// export credits (NEM). Holding in Standby is justified on non-peak blocks when solar recharge
+		// exceeds block.minImportRate * modelRTE (avoiding unconditional Standby during On-Peak or on
+		// battery-only sites without solar).
+		solarRechargeAvoidance := false
+		if settings.GridExportSolar && !block.isHighestPrice {
+			chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
+			modelRTE := chargeEff * dischargeEff
+			if block.buyAllSellAll {
+				if hasTimelineSolar(timeline) {
+					if knownPostHorizonRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
+						solarRechargeAvoidance = true
+					}
+					for j := blockIdx + 1; j < len(blocks) && !solarRechargeAvoidance; j++ {
+						if blocks[j].maxImportRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
+							solarRechargeAvoidance = true
+						}
 					}
 				}
+			} else if _, ok := solarExportBeatsBatteryCycle(timeline, settings, block.minImportRate, chargeEff, dischargeEff); ok {
+				solarRechargeAvoidance = true
 			}
 		}
 
 		// Disallow holding in Standby on any block when no VPP event, no higher import rate
 		// (in downstream blocks or post-horizon slices), no export rate exceeding this block's
-		// minimum import rate, no Buy-All/Sell-All solar recharge avoidance, and no downstream
+		// minimum import rate, no Buy-All/Sell-All or NEM solar recharge avoidance, and no downstream
 		// reserve floor step-up where recharging later would cost at least as much as importing now
 		// (or grid charging is disabled) lies ahead. (A much cheaper downstream block's minSOC
 		// step-up, such as On-Peak $0.31 -> Off-Peak $0.10 with minSOC 5% -> 20%, must not allow
@@ -1551,7 +1552,7 @@ func isBlockActionAllowed(
 		// after RTE and wear.) Using block.minImportRate (without gating on block.isHighestPrice)
 		// handles <$0.10 TOU spreads (such as Eversource CT Rate 7) as well as merged dynamic-tariff
 		// blocks safely.
-		if !hasVPPAhead && !buyAllSolarAvoidance {
+		if !hasVPPAhead && !solarRechargeAvoidance {
 			canGridRecharge := settings.GridChargeBatteries && !startState.chargingDisabled
 			hasReasonToHold := knownPostHorizonRate > block.minImportRate+priceEpsilonForEquality
 			for j := blockIdx + 1; j < len(blocks) && !hasReasonToHold; j++ {
@@ -1574,7 +1575,7 @@ func isBlockActionAllowed(
 			// block.netSolarKWH >= 0 can still hide dark overnight intervals where Load would drain the battery.)
 			if block.netSolarKWH >= 0 {
 				hasNetLoadStep := false
-				if buyAllSolarAvoidance {
+				if solarRechargeAvoidance {
 					for k := block.startIdx; k <= block.endIdx; k++ {
 						if timeline[k].loadKWH > timeline[k].solarKWH+1e-6 {
 							hasNetLoadStep = true
@@ -1590,9 +1591,9 @@ func isBlockActionAllowed(
 			//   (a) A more expensive block is ahead and intervening solar will not simply refill the battery
 			//       back to 100% SOC for free (cumNetKWH < 0),
 			//   (b) A sunny block is ahead with an export rate higher than the current import rate, or
-			//   (c) Buy-All / Sell-All solar recharge avoidance makes holding at 100% SOC cheaper than cycling.
+			//   (c) Buy-All / Sell-All or NEM solar recharge avoidance makes holding at 100% SOC cheaper than cycling.
 			hasUnrefilledPeakAhead := false
-			hasProfitableSolarOverflowAhead := buyAllSolarAvoidance
+			hasProfitableSolarOverflowAhead := solarRechargeAvoidance
 			var cumNetKWH float64
 			for j := 1; j < len(blocks); j++ {
 				cumNetKWH += blocks[j].netSolarKWH

@@ -1514,6 +1514,53 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			"BuyAllSellAll TOU On-Peak block must not allow Standby when no higher rate/VPP/minSOC lies ahead")
 	})
 
+	t.Run("Standby_NEM2_GatedOnSolarAndNonPeak", func(t *testing.T) {
+		t.Parallel()
+		nemSettings := types.Settings{
+			MinBatterySOC:   20.0,
+			GridExportSolar: true,
+		}
+		nemOffPeak := types.Price{
+			DollarsPerKWH:                 0.22558,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.21328,
+		}
+		nemOnPeak := types.Price{
+			DollarsPerKWH:                 0.41099,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.39869,
+		}
+		// Sunny Off-Peak block (netSolarKWH >= 0 overall, but contains a dark overnight net-load interval)
+		sunnyTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), durationHours: 1.0, price: nemOffPeak, importRate: 0.22558, exportRate: 0.21328, batteryExportRate: 0.21328, loadKWH: 1.0, solarKWH: 0.0, minSOC: 20.0},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), durationHours: 1.0, price: nemOffPeak, importRate: 0.22558, exportRate: 0.21328, batteryExportRate: 0.21328, loadKWH: 1.0, solarKWH: 4.0, minSOC: 20.0},
+			{startTime: now.Add(2 * time.Hour), endTime: now.Add(3 * time.Hour), durationHours: 1.0, price: nemOnPeak, importRate: 0.41099, exportRate: 0.39869, batteryExportRate: 0.39869, loadKWH: 1.5, solarKWH: 0.0, minSOC: 20.0},
+		}
+		touBlocks := []timelineBlock{
+			{startIdx: 0, endIdx: 1, durationHours: 2.0, minSOC: 20.0, minImportRate: 0.22558, avgImportRate: 0.22558, maxImportRate: 0.22558, minExportRate: 0.21328, maxExportRate: 0.21328, isLowestPrice: true, netSolarKWH: 2.0},
+			{startIdx: 2, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.41099, avgImportRate: 0.41099, maxImportRate: 0.41099, minExportRate: 0.39869, maxExportRate: 0.39869, isHighestPrice: true, netSolarKWH: -1.5},
+		}
+		state100 := planState{soc: 100.0, capacityKWH: 15.0, energyKWH: 15.0}
+
+		// 1. At 100% SOC on a sunny NEM 2.0 Off-Peak block with dark overnight load, Standby must be allowed.
+		assert.True(t, isBlockActionAllowed(0, touBlocks[0], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
+			"NEM 2.0 Off-Peak block at 100%% SOC with dark net-load step must allow Standby")
+
+		// 2. Under NEM 3.0 ($0.02 export) at 100% SOC with netSolarKWH >= 0, Standby is pruned (solar refills for free).
+		nem3Timeline := []planInterval{sunnyTimeline[0], sunnyTimeline[1], sunnyTimeline[2]}
+		nem3Timeline[0].exportRate = 0.02
+		nem3Timeline[1].exportRate = 0.02
+		nem3Blocks := []timelineBlock{touBlocks[0], touBlocks[1]}
+		nem3Blocks[0].minExportRate = 0.02
+		nem3Blocks[0].maxExportRate = 0.02
+		assert.False(t, isBlockActionAllowed(0, nem3Blocks[0], blockActionChoice{actionType: blockActionStandby}, nem3Blocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, nem3Timeline, nil),
+			"NEM 3.0 Off-Peak block at 100%% SOC with netSolarKWH >= 0 must prune Standby")
+
+		// 3. On-Peak block (isHighestPrice == true) must still disallow Standby.
+		assert.False(t, isBlockActionAllowed(1, touBlocks[1], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
+			"NEM 2.0 On-Peak block must not allow Standby when no higher rate lies ahead")
+	})
+
 	t.Run("DirectSolarExport_RequiredFloorSOCAndTrickleGuard", func(t *testing.T) {
 		t.Parallel()
 		sett := types.Settings{
@@ -3616,24 +3663,25 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		t.Parallel()
 
 		// Simulate an evening Off-Peak -> morning solar Off-Peak -> afternoon On-Peak TOU horizon
-		// (Eversource Rate 7: Off-Peak $0.20754 import / $0.20254 export, On-Peak $0.29984 import / $0.29484 export,
-		// MinSOC = 30.0%, MinBatteryExportDifference = $0.10/kWh > $0.0873/kWh spread).
+		// with low Off-Peak solar export (Off-Peak $0.20754 import / $0.04 export, On-Peak $0.29984 import / $0.29484 export,
+		// MinSOC = 30.0%, MinBatteryExportDifference = $0.10/kWh).
 		// Starting at 41.7% SOC at 20:00:
 		// - Block 0 (20:00-08:00, 36 intervals, dark Off-Peak): has enough overnight load to drain 41.7% -> 30.0%.
 		// - Block 1 (08:00-12:00, 12 intervals, sunny Off-Peak): morning solar adds +9.3% SOC.
 		// - Block 2 (12:00-20:00, 24 intervals, On-Peak): home load consumes -13.4% SOC (while sunny 12:00-17:00
 		//   intervals run DirectSolarExport).
-		// Because morning solar (+9.3%) is 4.1% short of On-Peak load (-13.4%), Block 0 only needs to hold ~34.1% SOC
-		// in Standby overnight. Optimizing Block 0's Standby floor SOC must discharge the excess 41.7% -> 34.1% in
-		// BatteryModeLoad during the early evening, hold ~34.1% in Standby overnight, and finish On-Peak at 30.0%
-		// reserve rather than holding all 41.7% overnight and stranding 37.6% SOC at the end of On-Peak.
+		// Because Off-Peak export ($0.04) is well below Off-Peak import * RTE ($0.187) and morning solar (+9.3%)
+		// is 4.1% short of On-Peak load (-13.4%), Block 0 only needs to hold ~34.1% SOC in Standby overnight.
+		// Optimizing Block 0's Standby floor SOC must discharge the excess 41.7% -> 34.1% in BatteryModeLoad
+		// during the early evening, hold ~34.1% in Standby overnight, and finish On-Peak at 30.0% reserve rather
+		// than holding all 41.7% overnight and stranding 37.6% SOC at the end of On-Peak.
 		c := NewController()
 		t2000 := time.Date(2026, 11, 8, 20, 0, 0, 0, time.UTC)
 		timelineStandby := make([]planInterval, 72)
 		for i := 0; i < 72; i++ {
 			ti := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
-			exp := 0.20254
+			exp := 0.04
 			var load float64
 			solar := 0.0
 			switch {
@@ -3796,6 +3844,100 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
 			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on BuyAllSellAll")
 		assert.InDelta(t, 60.0, path.states[1].soc, 0.01)
+	})
+
+	t.Run("NEM2_DoesNotShedStandbySOCToMakeRoomForSolar", func(t *testing.T) {
+		t.Parallel()
+		nem2Price := types.Price{
+			DollarsPerKWH:                 0.22558,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.21328,
+		}
+		tl := []planInterval{
+			// Dark Off-Peak block 0 (3h, 1 kWh/h load) followed by sunny Off-Peak block 1 (3h, 4 kWh/h solar, 1 kWh/h load)
+			{startTime: now, endTime: now.Add(3 * time.Hour), durationHours: 3.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, batteryExportRate: 0.21328, loadKWH: 3.0, solarKWH: 0.0, minSOC: 20.0},
+			{startTime: now.Add(3 * time.Hour), endTime: now.Add(6 * time.Hour), durationHours: 3.0, price: nem2Price, importRate: 0.22558, exportRate: 0.21328, batteryExportRate: 0.21328, loadKWH: 3.0, solarKWH: 12.0, minSOC: 20.0},
+		}
+		blks := []timelineBlock{
+			{startIdx: 0, endIdx: 0, durationHours: 3.0, minSOC: 20.0, minImportRate: 0.22558, avgImportRate: 0.22558, maxImportRate: 0.22558, minExportRate: 0.21328, maxExportRate: 0.21328, isLowestPrice: true, netSolarKWH: -3.0},
+			{startIdx: 1, endIdx: 1, durationHours: 3.0, minSOC: 20.0, minImportRate: 0.22558, avgImportRate: 0.22558, maxImportRate: 0.22558, minExportRate: 0.21328, maxExportRate: 0.21328, isLowestPrice: true, netSolarKWH: 9.0},
+		}
+		init60 := planState{time: now, soc: 60.0, energyKWH: 8.1, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		nem2Cfg := types.Settings{MinBatterySOC: 20.0, GridExportSolar: true}
+		postH := postHorizonValuation{knownPostHorizonRate: 0.22558}
+
+		choices := []blockActionChoice{
+			{actionType: blockActionStandby, targetSOC: 0},
+			{actionType: blockActionStandby, targetSOC: 0},
+		}
+		path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, nem2Cfg, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, path)
+		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
+			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on NEM 2.0")
+		assert.InDelta(t, 60.0, path.states[1].soc, 0.01)
+
+		// 3-tier TOU NEM 2.0 (Mid-Peak $0.30 -> On-Peak $0.55 -> dark Super Off-Peak $0.15):
+		// Starting at 100% SOC in Mid-Peak (not lowest-price), partial-Load Standby must STILL be allowed
+		// so excess SOC discharges during $0.30 Mid-Peak down to exact $0.55 On-Peak need rather than
+		// being stranded into $0.15 Super Off-Peak.
+		c3 := NewController()
+		t06 := time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
+		var tl3 []planInterval
+		for i := 0; i < 48; i++ { // 16 hours in 20-min steps (06:00-22:00)
+			ti := t06.Add(time.Duration(i*20) * time.Minute)
+			h := ti.Hour()
+			imp, exp, load, sol := 0.30, 0.29, 0.60, 0.0
+			if h == 12 { // brief midday solar surplus at $0.29 export (> $0.30 * 0.90 = $0.27)
+				sol = 0.75
+			}
+			if h >= 16 && h < 21 {
+				imp, exp, load, sol = 0.55, 0.54, 0.50, 0.0
+			} else if h >= 21 {
+				imp, exp, load, sol = 0.15, 0.14, 0.30, 0.0
+			}
+			tl3 = append(tl3, planInterval{
+				startTime:         ti,
+				endTime:           ti.Add(20 * time.Minute),
+				durationHours:     1.0 / 3.0,
+				importRate:        imp,
+				exportRate:        exp,
+				batteryExportRate: exp,
+				loadKWH:           load,
+				solarKWH:          sol,
+				minSOC:            20.0,
+				price: types.Price{
+					TSStart:                       ti,
+					TSEnd:                         ti.Add(20 * time.Minute),
+					DollarsPerKWH:                 imp,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: exp,
+				},
+			})
+		}
+		init100 := planState{time: t06, soc: 100.0, energyKWH: 15.0, capacityKWH: 15.0, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		st100 := types.SystemStatus{Timestamp: t06, BatteryCapacityKWH: 15.0, BatterySOC: 100.0, MaxBatteryChargeKW: 5.0, MaxBatteryDischargeKW: 5.0}
+		postSuperOff := postHorizonValuation{knownPostHorizonRate: 0.15}
+		path3 := c3.searchOptimalPlanBlocks(ctx, tl3, init100, nil, postSuperOff, nem2Cfg, st100, nil, nil)
+		require.NotNil(t, path3)
+		hasMidPeakLoad, hasMidPeakStandby := false, false
+		for idx := 0; idx < 30; idx++ {
+			if path3.actions[idx].batteryMode == types.BatteryModeLoad {
+				hasMidPeakLoad = true
+			}
+			if path3.actions[idx].batteryMode == types.BatteryModeStandby {
+				hasMidPeakStandby = true
+			}
+		}
+		assert.True(t, hasMidPeakLoad,
+			"3-tier NEM 2.0 Mid-Peak at 100%% SOC must discharge excess SOC during Mid-Peak rather than stranding into $0.15 Super Off-Peak")
+		assert.True(t, hasMidPeakStandby,
+			"3-tier NEM 2.0 Mid-Peak must hold enough SOC in Standby to protect 16:00-21:00 On-Peak")
+		assert.LessOrEqual(t, path3.states[45].soc, 25.0,
+			"Battery must finish On-Peak near 20%% reserve rather than stranding excess SOC into $0.15 Super Off-Peak")
+		for idx := 30; idx < 45; idx++ {
+			assert.InDelta(t, 0.0, path3.metrics[idx].gridImportKWH, 0.01,
+				"On-Peak interval %d must have zero grid import", idx)
+		}
 	})
 
 	t.Run("ChargeAndPartialStandby_PrePeakOffPeakExceedsFullCapacity", func(t *testing.T) {

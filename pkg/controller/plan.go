@@ -1776,21 +1776,32 @@ func calculateTerminalValuation(
 	//         solar or off-peak replenishment opportunity.
 	remainingKWH := energyDeltaKWH
 	var totalCredit float64
-	if len(timeline) > 0 && timeline[len(timeline)-1].price.BuyAllSellAll && settings.GridExportSolar {
-		hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0
-		for i := range timeline {
-			if timeline[i].solarKWH > minSolarGenerationKW*timeline[i].durationHours {
-				hasSolar = true
-				break
+	var solarExportFloorRate float64
+	if len(timeline) > 0 && settings.GridExportSolar {
+		if timeline[len(timeline)-1].price.BuyAllSellAll {
+			hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
+			if hasSolar {
+				// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
+				// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
+				// consumption charges. Valuing retained DC energy at replacementRate (1.0 * R) BEFORE
+				// postHorizonSlices avoids draining the battery on flat/uniform rates while remaining strictly
+				// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
+				return -(remainingKWH * replacementRate)
 			}
-		}
-		if hasSolar {
-			// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
-			// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
-			// consumption charges. Valuing retained DC energy at replacementRate (1.0 * R) BEFORE
-			// postHorizonSlices avoids draining the battery on flat/uniform rates while remaining strictly
-			// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
-			return -(remainingKWH * replacementRate)
+		} else if minSolarExportRate, ok := solarExportBeatsBatteryCycle(timeline, settings, replacementRate, chargeEff, dischargeEff); ok {
+			// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
+			// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
+			// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
+			// minSolarExportRate / chargeEff in export credits. Cap the floor at
+			// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
+			// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
+			// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
+			var horizonHours float64
+			for i := range timeline {
+				horizonHours += max(0.0, timeline[i].durationHours)
+			}
+			maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
+			solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
 		}
 	}
 	for _, slice := range postHorizon.postHorizonSlices {
@@ -1798,7 +1809,7 @@ func calculateTerminalValuation(
 			break
 		}
 		usedKWH := min(remainingKWH, slice.loadKWH/dischargeEff)
-		creditRate := max(0.0, slice.importRate) * dischargeEff * terminalTier1DiscountFactor
+		creditRate := max(max(0.0, slice.importRate)*dischargeEff*terminalTier1DiscountFactor, solarExportFloorRate)
 		totalCredit += usedKWH * creditRate
 		remainingKWH -= usedKWH
 	}
@@ -1806,10 +1817,65 @@ func calculateTerminalValuation(
 		usableCapacityKWH := max(0.0, capacityKWH-targetEnergyKWH)
 		unfilledBySolarKWH := max(0.0, usableCapacityKWH-postHorizon.postHorizonSolarSurplusKWH)
 		tier2KWH := min(remainingKWH, unfilledBySolarKWH)
-		tier2CreditRate := replacementRate * dischargeEff * terminalTier1DiscountFactor * terminalSurplusDiscountFactor
+		tier2CreditRate := max(replacementRate*dischargeEff*terminalTier1DiscountFactor*terminalSurplusDiscountFactor, solarExportFloorRate)
 		totalCredit += tier2KWH * tier2CreditRate
+		if solarExportFloorRate > 0 && remainingKWH > tier2KWH {
+			// When exporting solar beats cycling the battery, retained DC energy displaces solar
+			// charging into profitable exports even if post-horizon solar fills the battery.
+			totalCredit += (remainingKWH - tier2KWH) * solarExportFloorRate
+		}
 	}
 	return -totalCredit
+}
+
+// hasTimelineSolar returns true if any timeline interval has meaningful rooftop solar generation
+// (> minSolarGenerationKW), regardless of whether solar exceeds home load (used by Buy-All / Sell-All).
+func hasTimelineSolar(timeline []planInterval) bool {
+	for i := range timeline {
+		if timeline[i].solarKWH > minSolarGenerationKW*timeline[i].durationHours {
+			return true
+		}
+	}
+	return false
+}
+
+// minTimelineSolarSurplusExportRate returns the lowest export rate ($/kWh) across timeline intervals
+// that have actual net solar surplus above home load (solarKWH > loadKWH + minSolarGenerationKW*dur),
+// along with whether any such surplus interval exists. Under standard metering, solar only charges
+// the battery or exports when generation exceeds on-site load.
+func minTimelineSolarSurplusExportRate(timeline []planInterval) (minExportRate float64, hasSurplus bool) {
+	minExportRate = math.MaxFloat64
+	for i := range timeline {
+		if timeline[i].solarKWH > timeline[i].loadKWH+minSolarGenerationKW*timeline[i].durationHours {
+			hasSurplus = true
+			if timeline[i].exportRate < minExportRate {
+				minExportRate = timeline[i].exportRate
+			}
+		}
+	}
+	return minExportRate, hasSurplus
+}
+
+// solarExportBeatsBatteryCycle returns true when a non-Buy-All/Sell-All solar site with solar
+// export enabled has daytime net-solar-surplus export compensation high enough that exporting solar
+// and importing at importRate beats cycling energy through the battery (minSolarExportRate > importRate * modelRTE).
+func solarExportBeatsBatteryCycle(
+	timeline []planInterval,
+	settings types.Settings,
+	importRate float64,
+	chargeEff, dischargeEff float64,
+) (minSolarExportRate float64, ok bool) {
+	if !settings.GridExportSolar || importRate <= 0 {
+		return 0, false
+	}
+	minExp, hasSurplus := minTimelineSolarSurplusExportRate(timeline)
+	if !hasSurplus || minExp == math.MaxFloat64 {
+		return 0, false
+	}
+	if minExp > importRate*chargeEff*dischargeEff+priceEpsilonForEquality {
+		return minExp, true
+	}
+	return minExp, false
 }
 
 // resolvePlanActionReason inspects a winning step in the context of the full plan trajectory
@@ -1991,9 +2057,22 @@ func resolvePlanActionReason(
 			}
 		}
 
-		if interval.price.BuyAllSellAll && (peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality) {
-			return types.ActionReasonHoldSimilarPrice,
-				"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+		if peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality {
+			if interval.price.BuyAllSellAll {
+				return types.ActionReasonHoldSimilarPrice,
+					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+			}
+			var chargeEff, dischargeEff float64
+			if stepIdx < len(winningPath.states) {
+				chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(settings.GetOptimizationParams().RoundTripEfficiency)
+			} else {
+				oneWay := math.Sqrt(sanitizeRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency))
+				chargeEff, dischargeEff = oneWay, oneWay
+			}
+			if _, ok := solarExportBeatsBatteryCycle(timeline, settings, importRate, chargeEff, dischargeEff); ok {
+				return types.ActionReasonHoldSimilarPrice,
+					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
+			}
 		}
 
 		// 5. Fallback
