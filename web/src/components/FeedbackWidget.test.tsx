@@ -39,7 +39,7 @@ describe('FeedbackWidget Component', () => {
     });
 
     it('allows selecting sentiment and submitting feedback', async () => {
-        (api.submitFeedback as any).mockResolvedValue({ success: true });
+        vi.mocked(api.submitFeedback).mockResolvedValue(undefined);
 
         render(
             <Router>
@@ -71,7 +71,7 @@ describe('FeedbackWidget Component', () => {
     });
 
     it('allows typing a comment and submitting without sentiment', async () => {
-        (api.submitFeedback as any).mockResolvedValue({ success: true });
+        vi.mocked(api.submitFeedback).mockResolvedValue(undefined);
 
         render(
             <Router>
@@ -101,7 +101,7 @@ describe('FeedbackWidget Component', () => {
     });
 
     it('submits empty siteID when rendered in Overview mode (siteID=ALL)', async () => {
-        (api.submitFeedback as any).mockResolvedValue({ success: true });
+        vi.mocked(api.submitFeedback).mockResolvedValue(undefined);
 
         render(
             <Router>

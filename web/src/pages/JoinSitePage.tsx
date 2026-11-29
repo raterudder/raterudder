@@ -28,8 +28,8 @@ const JoinPage: React.FC<JoinPageProps> = ({ onJoinSuccess }) => {
         try {
             const joinedSiteID = await joinSite(siteID.trim(), inviteCode.trim(), name.trim());
             onJoinSuccess(joinedSiteID);
-        } catch (err: any) {
-            setError(err.message || 'Failed to join site');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to join site');
         } finally {
             setLoading(false);
         }

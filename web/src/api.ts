@@ -389,7 +389,7 @@ export const fetchUtilityPeriods = async (
     siteID?: string,
     utilityProvider?: string,
     utilityRate?: string,
-    utilityRateOptions?: Record<string, any>
+    utilityRateOptions?: Record<string, unknown>
 ): Promise<TimePeriod[] | null> => {
     const query = new URLSearchParams();
     if (siteID) {
@@ -424,7 +424,7 @@ export class UpdateSettingsError extends Error {
 }
 
 export const updateSettings = async (settings: Settings, siteID?: string, credentials?: CredentialsPayload): Promise<void> => {
-    const payload: any = {
+    const payload: Settings & { siteID?: string; credentials?: CredentialsPayload } = {
         ...settings,
         siteID: siteID,
     };
@@ -802,8 +802,8 @@ export const fetchHistoryEnergy = async (date: Date, siteID?: string): Promise<H
     return response.json();
 };
 
-export const submitESSStage = async (ess: string, credentials: Record<string, any>, siteID?: string): Promise<void> => {
-    const payload: any = {
+export const submitESSStage = async (ess: string, credentials: Record<string, unknown>, siteID?: string): Promise<void> => {
+    const payload: { ess: string; credentials: Record<string, Record<string, unknown>>; siteID?: string } = {
         ess,
         credentials: {
             [ess]: credentials,

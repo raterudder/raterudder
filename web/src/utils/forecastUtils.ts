@@ -167,12 +167,20 @@ export function reconstructFuturePricesFromPlan(periods: PlanPeriod[]): PriceHis
     return res;
 }
 
+export interface PlanSolarLoadPoint {
+    ts: string;
+    hour: number;
+    predictedSolarKWH: number;
+    avgHomeLoadKWH: number;
+    isHistory: boolean;
+}
+
 export function buildPlanSolarLoadSeries(
     periods: PlanPeriod[],
     energyHistory: EnergyHistoryRes[] = [],
     includeHistory: boolean = false,
     timeZone?: string
-): any[] {
+): PlanSolarLoadPoint[] {
     if (!periods || periods.length === 0) return [];
     const refTs = periods[0]?.tsStart;
 
@@ -206,7 +214,7 @@ export function buildPlanSolarLoadSeries(
     }
 
     const firstHourMs = buckets[0]?.hourMs ?? Infinity;
-    const series: any[] = [];
+    const series: PlanSolarLoadPoint[] = [];
 
     if (includeHistory && energyHistory && energyHistory.length > 0) {
         for (const h of energyHistory) {
@@ -238,13 +246,21 @@ export function buildPlanSolarLoadSeries(
     return series;
 }
 
+export interface PlanPricePoint {
+    ts: string;
+    hour: number;
+    gridChargeDollarsPerKWH: number;
+    gridExportDollarsPerKWH: number;
+    isHistory: boolean;
+}
+
 export function buildPlanPriceSeries(
     periods: PlanPeriod[],
     futurePrices?: PriceHistoryRes[],
     priceHistory: PriceHistoryRes[] = [],
     includeHistory: boolean = false,
     timeZone?: string
-): any[] {
+): PlanPricePoint[] {
     if (!periods || periods.length === 0) return [];
     const refTs = periods[0]?.tsStart;
 
@@ -258,7 +274,7 @@ export function buildPlanPriceSeries(
             ? new Date(resolvedFuture[0].tsHourStart).getTime()
             : new Date(periods[0].tsStart).getTime();
 
-    const series: any[] = [];
+    const series: PlanPricePoint[] = [];
 
     if (includeHistory && priceHistory && priceHistory.length > 0) {
         for (const p of priceHistory) {
@@ -571,9 +587,18 @@ interface TickTimestampIndex {
     isSorted: boolean;
 }
 
-const tickTimestampIndexCache = new WeakMap<readonly any[], TickTimestampIndex>();
+export interface TooltipTick {
+    value?: unknown;
+}
 
-function getTickTimestampIndex(tooltipTicks: readonly any[]): TickTimestampIndex {
+export interface SyncState {
+    activeLabel?: unknown;
+    activeTooltipIndex?: number | string | null;
+}
+
+const tickTimestampIndexCache = new WeakMap<readonly TooltipTick[], TickTimestampIndex>();
+
+function getTickTimestampIndex(tooltipTicks: readonly TooltipTick[]): TickTimestampIndex {
     let cached = tickTimestampIndexCache.get(tooltipTicks);
     if (!cached) {
         const valueToIndex = new Map<unknown, number>();
@@ -602,7 +627,7 @@ function getTickTimestampIndex(tooltipTicks: readonly any[]): TickTimestampIndex
     return cached;
 }
 
-export function syncByTimestamp(tooltipTicks: readonly any[], syncState: any): number {
+export function syncByTimestamp(tooltipTicks: readonly TooltipTick[], syncState: SyncState | null | undefined): number {
     if (!tooltipTicks || tooltipTicks.length === 0) return -1;
     const activeLabel = syncState?.activeLabel;
     if (activeLabel !== undefined && activeLabel !== null) {
@@ -639,6 +664,9 @@ export function syncByTimestamp(tooltipTicks: readonly any[], syncState: any): n
             return bestIdx;
         }
     }
-    return syncState?.activeTooltipIndex ?? -1;
+    const idx = syncState?.activeTooltipIndex;
+    if (typeof idx === 'number') return idx;
+    if (typeof idx === 'string' && idx !== '' && !isNaN(Number(idx))) return Number(idx);
+    return -1;
 }
 

@@ -149,8 +149,39 @@ const TOOLTIP_CONTAINER_STYLE_DESKTOP: React.CSSProperties = {
     fontSize: '0.85rem',
 };
 
+interface ForecastChartPoint {
+    ts: string;
+    hour: number;
+    plannedSOC?: number;
+    batteryReserveSOC?: number;
+    historySOC?: number;
+    predictedSolarKWH?: number;
+    avgHomeLoadKWH?: number;
+    gridChargeDollarsPerKWH?: number;
+    gridExportDollarsPerKWH?: number;
+    solarOppDollarsPerKWH?: number;
+    isHistory?: boolean;
+    period?: PlanPeriod;
+    zone?: string;
+    zoneColor?: string;
+}
+
+interface ForecastTooltipPayloadEntry {
+    payload?: ForecastChartPoint;
+    dataKey?: string | number | ((obj: unknown) => unknown);
+    value?: unknown;
+    color?: string;
+    name?: string | number;
+}
+
+interface ForecastTooltipProps {
+    active?: boolean;
+    payload?: readonly ForecastTooltipPayloadEntry[];
+    label?: string | number;
+}
+
 interface ForecastChartProps {
-    data: any[];
+    data: ForecastChartPoint[];
     config: ChartConfig;
     isMobile: boolean;
     showCurrentTime: boolean;
@@ -208,9 +239,10 @@ const ForecastChart = React.memo(function ForecastChart({
     );
 
     const renderTooltipContent = useCallback(
-        ({ active, payload, label }: any) => {
+        ({ active, payload, label }: ForecastTooltipProps) => {
             if (!active || !payload || !payload.length) return null;
-            const pt = payload[0].payload;
+            const pt = payload[0]?.payload;
+            if (!pt) return null;
             const timeStr = formatHour(String(label || pt.ts), firstTs, timeZone);
             const containerStyle = isMobile ? TOOLTIP_CONTAINER_STYLE_MOBILE : TOOLTIP_CONTAINER_STYLE_DESKTOP;
 
@@ -240,7 +272,7 @@ const ForecastChart = React.memo(function ForecastChart({
                     <div style={{ color: 'var(--text-muted)', marginBottom: '4px', fontWeight: 700 }}>
                         {timeStr}
                     </div>
-                    {payload.map((entry: any, i: number) => {
+                    {payload.map((entry: ForecastTooltipPayloadEntry, i: number) => {
                         let displayName = config.title;
                         if (entry.dataKey === 'batteryReserveSOC') {
                             displayName = 'Reserve SOC';
@@ -554,16 +586,23 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     const [includeHistory, setIncludeHistory] = useState(false);
 
     const [refreshTrigger, setRefreshTrigger] = useState(0);
-    const lastHiddenTimeRef = useRef<number | null>(
-        typeof document !== 'undefined' && document.visibilityState === 'hidden' ? Date.now() : null
-    );
-    const lastFetchTimeRef = useRef<number>(Date.now());
+    const lastHiddenTimeRef = useRef<number | null>(null);
+    const lastFetchTimeRef = useRef<number>(0);
     const isRefreshRef = useRef(false);
     const siteIDRef = useRef(siteID);
-    siteIDRef.current = siteID;
+
+    useEffect(() => {
+        siteIDRef.current = siteID;
+    }, [siteID]);
 
     useEffect(() => {
         if (typeof document === 'undefined') return;
+        if (lastFetchTimeRef.current === 0) {
+            lastFetchTimeRef.current = Date.now();
+        }
+        if (document.visibilityState === 'hidden' && lastHiddenTimeRef.current === null) {
+            lastHiddenTimeRef.current = Date.now();
+        }
 
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'hidden') {
@@ -683,7 +722,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
         const periods = rawModelingData.plan?.periods || [];
         const refTs = periods[0]?.tsStart || rawModelingData.energyHistory?.[0]?.tsHourStart;
 
-        let planData: any[] = [];
+        let planData: ForecastChartPoint[] = [];
         if (includeHistory && rawModelingData.energyHistory && rawModelingData.priceHistory) {
             const energyHist = rawModelingData.energyHistory || [];
             const priceHist = rawModelingData.priceHistory || [];
@@ -694,7 +733,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                     priceByHourMs.set(pTime, p);
                 }
             }
-            planData = energyHist.map((h: any) => {
+            planData = energyHist.map((h) => {
                 const hTime = new Date(h.tsHourStart).getTime();
                 const price = !isNaN(hTime) ? priceByHourMs.get(hTime) : undefined;
                 const exportPrice = price
@@ -805,7 +844,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
             const z = periodZones[idx];
             const rates = getInterpolatedRates(periodRates[idx].startTimeMs);
 
-            const pt: any = {
+            const pt: ForecastChartPoint & Record<string, unknown> = {
                 ts: p.tsStart,
                 hour: getHourInTimeZone(p.tsStart, refTs, siteTimeZone),
                 plannedSOC: p.startSoc,
@@ -836,7 +875,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
 
             if (idx === periods.length - 1) {
                 const endRates = getInterpolatedRates(periodRates[idx].endTimeMs);
-                const endPt: any = {
+                const endPt: ForecastChartPoint & Record<string, unknown> = {
                     ts: p.tsEnd,
                     hour: getHourInTimeZone(p.tsEnd, refTs, siteTimeZone),
                     plannedSOC: p.endSoc,

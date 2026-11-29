@@ -66,7 +66,7 @@ export interface ExtendableEvent extends Event {
 export interface PushMessageData {
   arrayBuffer(): ArrayBuffer;
   blob(): Blob;
-  json(): any;
+  json(): unknown;
   text(): string;
 }
 
@@ -102,10 +102,22 @@ export interface Clients {
   openWindow(url: string): Promise<WindowClient | null>;
 }
 
+export interface ServiceWorkerEventMap {
+  install: ExtendableEvent;
+  activate: ExtendableEvent;
+  push: PushEvent;
+  notificationclick: NotificationEvent;
+  pushsubscriptionchange: PushSubscriptionChangeEvent;
+}
+
 export interface ServiceWorkerGlobalScope {
   readonly registration: ServiceWorkerRegistration;
   readonly clients: Clients;
   readonly location: Location;
   skipWaiting(): Promise<void>;
-  addEventListener(type: string, listener: (event: any) => void): void;
+  addEventListener<K extends keyof ServiceWorkerEventMap>(
+    type: K,
+    listener: (event: ServiceWorkerEventMap[K]) => void
+  ): void;
+  addEventListener(type: string, listener: (event: Event) => void): void;
 }

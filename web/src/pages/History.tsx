@@ -119,7 +119,7 @@ const HistoryChart = React.memo(function HistoryChart({
     );
 
     const formatTooltipLabel = useCallback(
-        (label: any) => formatHour(String(label), firstTs, timeZone),
+        (label: unknown) => formatHour(String(label), firstTs, timeZone),
         [firstTs, timeZone]
     );
 

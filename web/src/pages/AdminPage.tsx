@@ -321,8 +321,8 @@ const AdminPage: React.FC = () => {
                     )
                 );
             }
-        } catch (err: any) {
-            alert(err.message || 'Failed to update feature flag');
+        } catch (err: unknown) {
+            alert((err instanceof Error && err.message) || 'Failed to update feature flag');
         } finally {
             setSavingFlag(null);
         }
@@ -418,12 +418,12 @@ const AdminPage: React.FC = () => {
                 prevSites.map((s) => (s.id === siteID ? { ...s, alias: editingAliasValue } : s))
             );
             setEditingSiteId(null);
-        } catch (err: any) {
-            alert(err.message || 'Failed to update alias');
+        } catch (err: unknown) {
+            alert((err instanceof Error && err.message) || 'Failed to update alias');
         }
     };
 
-    const nowMs = Date.now();
+    const [nowMs] = useState(() => Date.now());
     const recentFeedbackCount = feedbacks.filter(
         (fb) => nowMs - new Date(fb.timestamp).getTime() <= ONE_WEEK_MS
     ).length;

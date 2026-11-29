@@ -25,8 +25,8 @@ const NewSitePage = ({ onJoinSuccess }: NewSitePageProps) => {
         try {
             const newSiteID = await createSite(name.trim());
             onJoinSuccess(newSiteID);
-        } catch (err: any) {
-            setError(err.message || 'Failed to create site');
+        } catch (err: unknown) {
+            setError((err instanceof Error && err.message) || 'Failed to create site');
             setIsSubmitting(false);
         }
     };
