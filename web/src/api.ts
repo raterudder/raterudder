@@ -423,8 +423,8 @@ export class UpdateSettingsError extends Error {
     }
 }
 
-export const updateSettings = async (settings: Settings, siteID?: string, credentials?: CredentialsPayload): Promise<void> => {
-    const payload: Settings & { siteID?: string; credentials?: CredentialsPayload } = {
+export const updateSettings = async (settings: Settings, siteID?: string, credentials?: CredentialsPayload, stageToken?: string): Promise<void> => {
+    const payload: Settings & { siteID?: string; credentials?: CredentialsPayload; stageToken?: string } = {
         ...settings,
         siteID: siteID,
     };
@@ -435,6 +435,10 @@ export const updateSettings = async (settings: Settings, siteID?: string, creden
 
     if (credentials) {
         payload.credentials = credentials;
+    }
+
+    if (stageToken) {
+        payload.stageToken = stageToken;
     }
 
     const response = await fetch('/api/settings', {
@@ -802,8 +806,13 @@ export const fetchHistoryEnergy = async (date: Date, siteID?: string): Promise<H
     return response.json();
 };
 
-export const submitESSStage = async (ess: string, credentials: Record<string, unknown>, siteID?: string): Promise<void> => {
-    const payload: { ess: string; credentials: Record<string, Record<string, unknown>>; siteID?: string } = {
+export interface ESSStageResponse {
+    success: boolean;
+    stageToken?: string;
+}
+
+export const submitESSStage = async (ess: string, credentials: Record<string, unknown>, siteID?: string, stageToken?: string): Promise<ESSStageResponse> => {
+    const payload: { ess: string; credentials: Record<string, Record<string, unknown>>; siteID?: string; stageToken?: string } = {
         ess,
         credentials: {
             [ess]: credentials,
@@ -811,6 +820,9 @@ export const submitESSStage = async (ess: string, credentials: Record<string, un
     };
     if (siteID) {
         payload.siteID = siteID;
+    }
+    if (stageToken) {
+        payload.stageToken = stageToken;
     }
     const response = await fetch('/api/ess/stage', {
         method: 'POST',
@@ -822,6 +834,7 @@ export const submitESSStage = async (ess: string, credentials: Record<string, un
     if (!response.ok) {
         throw new Error(await extractError(response, 'Failed to trigger next stage'));
     }
+    return response.json();
 };
 
 interface SavingsPeriod {
