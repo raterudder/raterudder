@@ -11,13 +11,18 @@ import (
 	"github.com/raterudder/raterudder/pkg/types"
 )
 
+const (
+	MaxUserPushSubscriptions = 10
+)
+
 var (
-	ErrUserNotFound          = errors.New("user not found")
-	ErrSiteNotFound          = errors.New("site not found")
-	ErrAppNotFound           = errors.New("app not found")
-	ErrAppConflict           = errors.New("app conflict: cannot overwrite")
-	ErrSettingsConflict      = errors.New("settings conflict: cannot overwrite")
-	ErrFeatureConfigConflict = errors.New("feature config conflict: cannot overwrite")
+	ErrUserNotFound                 = errors.New("user not found")
+	ErrSiteNotFound                 = errors.New("site not found")
+	ErrAppNotFound                  = errors.New("app not found")
+	ErrAppConflict                  = errors.New("app conflict: cannot overwrite")
+	ErrSettingsConflict             = errors.New("settings conflict: cannot overwrite")
+	ErrFeatureConfigConflict        = errors.New("feature config conflict: cannot overwrite")
+	ErrMaxPushSubscriptionsExceeded = errors.New("maximum number of push subscriptions exceeded")
 )
 
 // Database defines the interface for persisting data and retrieving settings.
@@ -90,7 +95,7 @@ type Database interface {
 	ReplaceUserPushSubscription(ctx context.Context, prevEndpoint, prevAuth string, newSub *types.PushSubscription) error
 	UpdateSiteNotificationSettings(ctx context.Context, siteID string, userID string, settings types.UserNotificationSettings) error
 	GetNotificationLogs(ctx context.Context, siteID string, start, end time.Time) ([]types.NotificationLog, error)
-	AppendNotificationLog(ctx context.Context, siteID string, log types.NotificationLog) error
+	AppendNotificationLogs(ctx context.Context, siteID string, logs []types.NotificationLog) error
 	RecordNotificationClick(ctx context.Context, siteID string, month string, logID string, clickedAt time.Time) error
 
 	// Apps

@@ -2674,6 +2674,9 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 			}
 		}
 		if !found {
+			if len(user.Subscriptions) >= MaxUserPushSubscriptions {
+				return nil, ErrMaxPushSubscriptionsExceeded
+			}
 			user.Subscriptions = append(user.Subscriptions, sub)
 		}
 
@@ -2798,100 +2801,167 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 	prevHash := sha256.Sum256([]byte(prevEndpoint))
 	prevID := hex.EncodeToString(prevHash[:])
 
-	// Query users collection by subscriptionIDs containing prevID
+	// Do not use Limit(1): multiple user documents can share a subscriptionIDs entry,
+	// for example when two accounts subscribe from the same browser profile or from
+	// legacy client-supplied subscription IDs.
 	iter := f.client.Collection("users").
 		Where("subscriptionIDs", "array-contains", prevID).
-		Limit(1).
 		Documents(ctx)
 	defer iter.Stop()
 
-	doc, err := iter.Next()
-	if errors.Is(err, iterator.Done) {
-		return fmt.Errorf("%w: subscription %s", ErrUserNotFound, prevID)
+	type cleanupTarget struct {
+		userID string
+		sites  []types.UserSite
 	}
-	if err != nil {
-		return fmt.Errorf("failed to query subscription by ID: %w", err)
-	}
+	var candidateRefs []*firestore.DocumentRef
+	sawAuthMismatch := false
 
-	docRef := doc.Ref
-
-	var cleanupUserID string
-	var userSites []types.UserSite
-	noRemainingSubscriptions := false
-
-	_, err = f.readModifyWriteDoc(ctx, docRef, func(docSnap *firestore.DocumentSnapshot) (map[string]any, error) {
-		if docSnap == nil {
-			return nil, fmt.Errorf("%w: subscription %s", ErrUserNotFound, prevID)
+	for {
+		doc, err := iter.Next()
+		if errors.Is(err, iterator.Done) {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("failed to query subscription by ID: %w", err)
 		}
 
-		val, err := docSnap.DataAt("json")
+		val, err := doc.DataAt("json")
 		if err != nil {
-			return nil, fmt.Errorf("missing user json: %w", err)
+			continue
 		}
 		jsonStr, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf("user json is not a string")
+			continue
 		}
-
 		var user types.User
 		if err := json.Unmarshal([]byte(jsonStr), &user); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal user: %w", err)
+			continue
 		}
 
-		targetIndex := -1
-		for i, existing := range user.Subscriptions {
-			if existing.ID == prevID || existing.Endpoint == prevEndpoint {
-				if subtle.ConstantTimeCompare([]byte(existing.Keys.Auth), []byte(prevAuth)) != 1 {
-					return nil, fmt.Errorf("invalid subscription authentication secret")
+		matchedDoc := false
+		for _, existing := range user.Subscriptions {
+			if existing.Endpoint == prevEndpoint {
+				if subtle.ConstantTimeCompare([]byte(existing.Keys.Auth), []byte(prevAuth)) == 1 {
+					matchedDoc = true
+					break
 				}
-				targetIndex = i
-				break
+				sawAuthMismatch = true
 			}
 		}
-		if targetIndex == -1 {
-			return nil, fmt.Errorf("subscription not found on user")
+		if matchedDoc {
+			candidateRefs = append(candidateRefs, doc.Ref)
 		}
+	}
+	iter.Stop()
 
-		if newSub != nil && newSub.Endpoint != "" {
-			if newSub.ID == "" {
-				h := sha256.Sum256([]byte(newSub.Endpoint))
-				newSub.ID = hex.EncodeToString(h[:])
-			}
-			user.Subscriptions[targetIndex] = *newSub
-		} else {
-			user.Subscriptions = append(user.Subscriptions[:targetIndex], user.Subscriptions[targetIndex+1:]...)
-		}
+	var cleanups []cleanupTarget
+	updatedCount := 0
 
-		noRemainingSubscriptions = len(user.Subscriptions) == 0
-		if noRemainingSubscriptions {
-			cleanupUserID = user.ID
-			if cleanupUserID == "" {
-				cleanupUserID = docSnap.Ref.ID
-			}
-			userSites = slices.Clone(user.Sites)
-		} else {
+	for _, docRef := range candidateRefs {
+		var cleanupUserID string
+		var userSites []types.UserSite
+		noRemainingSubscriptions := false
+		docUpdated := false
+
+		_, err := f.readModifyWriteDoc(ctx, docRef, func(docSnap *firestore.DocumentSnapshot) (map[string]any, error) {
+			docUpdated = false
+			noRemainingSubscriptions = false
 			cleanupUserID = ""
 			userSites = nil
-		}
 
-		subIDs := buildSubscriptionIDs(user.Subscriptions)
+			if docSnap == nil {
+				return nil, nil
+			}
 
-		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
+			val, err := docSnap.DataAt("json")
+			if err != nil {
+				return nil, fmt.Errorf("missing user json: %w", err)
+			}
+			jsonStr, ok := val.(string)
+			if !ok {
+				return nil, fmt.Errorf("user json is not a string")
+			}
+
+			var user types.User
+			if err := json.Unmarshal([]byte(jsonStr), &user); err != nil {
+				return nil, fmt.Errorf("failed to unmarshal user: %w", err)
+			}
+
+			targetIndex := -1
+			for i, existing := range user.Subscriptions {
+				if existing.Endpoint == prevEndpoint {
+					if subtle.ConstantTimeCompare([]byte(existing.Keys.Auth), []byte(prevAuth)) == 1 {
+						targetIndex = i
+						break
+					}
+					sawAuthMismatch = true
+				}
+			}
+			if targetIndex == -1 {
+				return nil, nil
+			}
+
+			if newSub != nil && newSub.Endpoint != "" {
+				subCopy := *newSub
+				if subCopy.ID == "" {
+					h := sha256.Sum256([]byte(subCopy.Endpoint))
+					subCopy.ID = hex.EncodeToString(h[:])
+				}
+				user.Subscriptions[targetIndex] = subCopy
+				deduped := make([]types.PushSubscription, 0, len(user.Subscriptions))
+				for i, s := range user.Subscriptions {
+					if i != targetIndex && s.Endpoint == subCopy.Endpoint {
+						continue
+					}
+					deduped = append(deduped, s)
+				}
+				user.Subscriptions = deduped
+			} else {
+				user.Subscriptions = append(user.Subscriptions[:targetIndex], user.Subscriptions[targetIndex+1:]...)
+			}
+
+			docUpdated = true
+			noRemainingSubscriptions = len(user.Subscriptions) == 0
+			if noRemainingSubscriptions {
+				cleanupUserID = user.ID
+				if cleanupUserID == "" {
+					cleanupUserID = docSnap.Ref.ID
+				}
+				userSites = slices.Clone(user.Sites)
+			}
+
+			subIDs := buildSubscriptionIDs(user.Subscriptions)
+
+			userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
+			if err != nil {
+				return nil, fmt.Errorf("failed to marshal user: %w", err)
+			}
+
+			return map[string]any{
+				"json":            string(userJSON),
+				"subscriptionIDs": subIDs,
+			}, nil
+		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal user: %w", err)
+			return err
 		}
-
-		return map[string]any{
-			"json":            string(userJSON),
-			"subscriptionIDs": subIDs,
-		}, nil
-	})
-	if err != nil {
-		return err
+		if docUpdated {
+			updatedCount++
+			if noRemainingSubscriptions {
+				cleanups = append(cleanups, cleanupTarget{userID: cleanupUserID, sites: userSites})
+			}
+		}
 	}
 
-	if noRemainingSubscriptions {
-		f.cleanupUserSiteNotifications(ctx, cleanupUserID, userSites)
+	if updatedCount == 0 {
+		if sawAuthMismatch {
+			return errors.New("invalid subscription authentication secret")
+		}
+		return fmt.Errorf("%w: subscription %s", ErrUserNotFound, prevID)
+	}
+
+	for _, c := range cleanups {
+		f.cleanupUserSiteNotifications(ctx, c.userID, c.sites)
 	}
 
 	return nil
@@ -3291,96 +3361,122 @@ func (f *FirestoreProvider) GetNotificationLogs(ctx context.Context, siteID stri
 	return allLogs, nil
 }
 
-// AppendNotificationLog appends a notification log entry to the monthly log document with optimistic concurrency.
-func (f *FirestoreProvider) AppendNotificationLog(ctx context.Context, siteID string, logEntry types.NotificationLog) error {
+// AppendNotificationLogs appends notification log entries to the monthly log documents with optimistic concurrency.
+func (f *FirestoreProvider) AppendNotificationLogs(ctx context.Context, siteID string, logEntries []types.NotificationLog) error {
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
 	if siteID == "" {
 		return fmt.Errorf("siteID cannot be empty")
 	}
+	if len(logEntries) == 0 {
+		return nil
+	}
 	coll, err := f.getCollection(siteID, "notification_logs")
 	if err != nil {
 		return err
 	}
 
-	ts := logEntry.TSCreated.UTC()
-	if ts.IsZero() {
-		ts = time.Now().UTC()
-		logEntry.TSCreated = ts
+	nowUTC := time.Now().UTC()
+	byMonth := make(map[string][]types.NotificationLog)
+	monthStarts := make(map[string]time.Time)
+	for _, logEntry := range logEntries {
+		ts := logEntry.TSCreated.UTC()
+		if ts.IsZero() {
+			ts = nowUTC
+			logEntry.TSCreated = ts
+		}
+		month := ts.Format("2006-01")
+		byMonth[month] = append(byMonth[month], logEntry)
+		if _, ok := monthStarts[month]; !ok {
+			monthStarts[month] = time.Date(ts.Year(), ts.Month(), 1, 0, 0, 0, 0, time.UTC)
+		}
 	}
 
-	month := ts.Format("2006-01")
-	monthStart := time.Date(ts.Year(), ts.Month(), 1, 0, 0, 0, 0, time.UTC)
-	docRef := coll.Doc(month)
+	months := make([]string, 0, len(byMonth))
+	for month := range byMonth {
+		months = append(months, month)
+	}
+	slices.Sort(months)
 
-	_, err = f.readModifyWriteDoc(ctx, docRef, func(doc *firestore.DocumentSnapshot) (map[string]any, error) {
-		var monthlyLogs types.MonthlyNotificationLogs
-		if doc == nil {
-			monthlyLogs = types.MonthlyNotificationLogs{
-				TSMonthStart: monthStart,
-				Logs:         []types.NotificationLog{},
+	for _, month := range months {
+		incoming := byMonth[month]
+		monthStart := monthStarts[month]
+		docRef := coll.Doc(month)
+
+		_, err = f.readModifyWriteDoc(ctx, docRef, func(doc *firestore.DocumentSnapshot) (map[string]any, error) {
+			var monthlyLogs types.MonthlyNotificationLogs
+			if doc == nil {
+				monthlyLogs = types.MonthlyNotificationLogs{
+					TSMonthStart: monthStart,
+					Logs:         []types.NotificationLog{},
+				}
+			} else {
+				val, err := doc.DataAt("json")
+				if err != nil {
+					return nil, fmt.Errorf("notification logs doc missing json: %w", err)
+				}
+				jsonStr, ok := val.(string)
+				if !ok {
+					return nil, fmt.Errorf("notification logs doc json not string")
+				}
+				if err := json.Unmarshal([]byte(jsonStr), &monthlyLogs); err != nil {
+					return nil, fmt.Errorf("failed to unmarshal monthly notification logs: %w", err)
+				}
 			}
-		} else {
-			val, err := doc.DataAt("json")
+
+			for _, logEntry := range incoming {
+				found := false
+				if logEntry.ID != "" {
+					for i, existing := range monthlyLogs.Logs {
+						if existing.ID == logEntry.ID {
+							monthlyLogs.Logs[i] = logEntry
+							found = true
+							break
+						}
+					}
+				}
+				if !found {
+					monthlyLogs.Logs = append(monthlyLogs.Logs, logEntry)
+				}
+			}
+
+			var earliestDate, latestDate time.Time
+			if len(monthlyLogs.Logs) > 0 {
+				earliestDate = monthlyLogs.Logs[0].TSCreated.UTC()
+				latestDate = monthlyLogs.Logs[0].TSCreated.UTC()
+				for _, l := range monthlyLogs.Logs {
+					if l.TSCreated.Before(earliestDate) {
+						earliestDate = l.TSCreated.UTC()
+					}
+					if l.TSCreated.After(latestDate) {
+						latestDate = l.TSCreated.UTC()
+					}
+				}
+			}
+
+			jsonBytes, err := json.Marshal(monthlyLogs)
 			if err != nil {
-				return nil, fmt.Errorf("notification logs doc missing json: %w", err)
+				return nil, fmt.Errorf("failed to marshal monthly notification logs: %w", err)
 			}
-			jsonStr, ok := val.(string)
-			if !ok {
-				return nil, fmt.Errorf("notification logs doc json not string")
-			}
-			if err := json.Unmarshal([]byte(jsonStr), &monthlyLogs); err != nil {
-				return nil, fmt.Errorf("failed to unmarshal monthly notification logs: %w", err)
-			}
-		}
 
-		found := false
-		if logEntry.ID != "" {
-			for i, existing := range monthlyLogs.Logs {
-				if existing.ID == logEntry.ID {
-					monthlyLogs.Logs[i] = logEntry
-					found = true
-					break
-				}
+			data := map[string]any{
+				"json": string(jsonBytes),
 			}
-		}
-		if !found {
-			monthlyLogs.Logs = append(monthlyLogs.Logs, logEntry)
-		}
-
-		var earliestDate, latestDate time.Time
-		if len(monthlyLogs.Logs) > 0 {
-			earliestDate = monthlyLogs.Logs[0].TSCreated.UTC()
-			latestDate = monthlyLogs.Logs[0].TSCreated.UTC()
-			for _, l := range monthlyLogs.Logs {
-				if l.TSCreated.Before(earliestDate) {
-					earliestDate = l.TSCreated.UTC()
-				}
-				if l.TSCreated.After(latestDate) {
-					latestDate = l.TSCreated.UTC()
-				}
+			if !earliestDate.IsZero() {
+				data["earliestDate"] = earliestDate
 			}
-		}
+			if !latestDate.IsZero() {
+				data["latestDate"] = latestDate
+			}
 
-		jsonBytes, err := json.Marshal(monthlyLogs)
+			return data, nil
+		})
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal monthly notification logs: %w", err)
+			return err
 		}
-
-		data := map[string]any{
-			"json": string(jsonBytes),
-		}
-		if !earliestDate.IsZero() {
-			data["earliestDate"] = earliestDate
-		}
-		if !latestDate.IsZero() {
-			data["latestDate"] = latestDate
-		}
-
-		return data, nil
-	})
-	return err
+	}
+	return nil
 }
 
 // RecordNotificationClick marks a notification log entry as clicked with optimistic concurrency.

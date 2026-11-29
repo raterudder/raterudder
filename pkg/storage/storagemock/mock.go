@@ -345,8 +345,8 @@ func (m *MockDatabase) GetNotificationLogs(ctx context.Context, siteID string, s
 	return nil, nil
 }
 
-func (m *MockDatabase) AppendNotificationLog(ctx context.Context, siteID string, log types.NotificationLog) error {
-	args := m.Called(ctx, siteID, log)
+func (m *MockDatabase) AppendNotificationLogs(ctx context.Context, siteID string, logs []types.NotificationLog) error {
+	args := m.Called(ctx, siteID, logs)
 	return args.Error(0)
 }
 
