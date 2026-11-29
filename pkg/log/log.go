@@ -2,18 +2,38 @@ package log
 
 import (
 	"context"
+	"flag"
 	"log/slog"
 	"os"
+	"sync/atomic"
+	"testing"
 )
 
 var (
-	defaultLogLevel slog.LevelVar
-	defaultLogger   = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
+	isTesting    = testing.Testing
+	isFlagParsed = flag.Parsed
+	isVerbose    = testing.Verbose
+
+	defaultLogLevel    slog.LevelVar
+	defaultLogLevelSet atomic.Bool
+	defaultLogger      = slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		AddSource:   true,
-		Level:       &defaultLogLevel,
+		Level:       dynamicDefaultLevel{},
 		ReplaceAttr: defaultReplaceAttr,
 	}))
 )
+
+type dynamicDefaultLevel struct{}
+
+func (dynamicDefaultLevel) Level() slog.Level {
+	if defaultLogLevelSet.Load() {
+		return defaultLogLevel.Level()
+	}
+	if isTesting() && isFlagParsed() && !isVerbose() {
+		return slog.LevelWarn
+	}
+	return defaultLogLevel.Level()
+}
 
 func init() {
 	defaultLogLevel.Set(slog.LevelInfo)
@@ -38,6 +58,7 @@ func With(ctx context.Context, logger *slog.Logger) context.Context {
 
 func SetDefaultLogLevel(level slog.Level) {
 	defaultLogLevel.Set(level)
+	defaultLogLevelSet.Store(true)
 }
 
 // defaultReplaceAttr replaces attributes to match what GCP expects

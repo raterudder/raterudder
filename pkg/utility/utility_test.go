@@ -24,10 +24,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func init() {
-	log.SetDefaultLogLevel(slog.LevelError)
-}
-
 var liveAPIRetrySleep = time.Sleep
 
 func isTransientLiveAPIErr(err error) bool {
