@@ -1251,6 +1251,79 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		consCtx := c.buildPostHorizonValuation(timeline, nil, types.Settings{OptimizationProfile: "conservative"}, types.SystemStatus{}, model)
 		assert.Greater(t, aggCtx.postHorizonSolarSurplusKWH, consCtx.postHorizonSolarSurplusKWH, "conservative profile must cushion post-horizon solar surplus by SolarUncertaintyKWH")
 	})
+
+	t.Run("SymmetricTimeDecayedLiveHomeKWBlendingAndPhantomSolarGuard", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 6, 15, 12, 0, 0, 0, loc)
+
+		var hist []types.EnergyStats
+		for d := 10; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, loc)
+				hist = append(hist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: 2.0, SolarKWH: 3.0})
+			}
+		}
+		var prices []types.Price
+		for h := 0; h < 24; h++ {
+			ts := now.Add(time.Duration(h) * time.Hour)
+			prices = append(prices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.15})
+		}
+		baseSettings := types.Settings{ESSTimeZone: loc.String(), MinBatterySOC: 20}
+
+		// 1. Upward blend decays exponentially across [0, 2.0h) and stops at >= 2.0h.
+		statusHigh := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 5.0}
+		tlHigh, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusHigh, nil)
+		require.NoError(t, err)
+		require.True(t, len(tlHigh) >= 10)
+		rate0 := tlHigh[0].loadKWH / tlHigh[0].durationHours
+		rate1 := tlHigh[1].loadKWH / tlHigh[1].durationHours
+		rateLate := tlHigh[6].loadKWH / tlHigh[6].durationHours // 2.0h ahead
+		assert.Greater(t, rate0, rate1, "live HomeKW blend must decay over time")
+		assert.Greater(t, rate1, 2.2, "second 20m interval must still reflect decayed upward live load")
+		assert.InDelta(t, 2.0, rateLate, 0.15, "intervals >= 2.0h ahead must not be blended with live HomeKW")
+
+		// 2. Symmetric downward blend lowers default strategy, while conservative strategy preserves forecast floor.
+		statusLow := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 0.5}
+		tlLow, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusLow, nil)
+		require.NoError(t, err)
+		assert.Less(t, tlLow[0].loadKWH/tlLow[0].durationHours, 1.5, "default strategy must blend symmetrically downward when HomeKW < forecast")
+
+		consSettings := baseSettings
+		consSettings.HomeLoadPredictionStrategy = "conservative"
+		tlConsLow, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, consSettings, statusLow, nil)
+		require.NoError(t, err)
+		assert.InDelta(t, 2.0, tlConsLow[0].loadKWH/tlConsLow[0].durationHours, 0.15, "conservative strategy must not blend downward below forecast")
+
+		// 3. Phantom solar guard on idx==0: when HomeKW > SolarKW > 0, timeline[0].loadKWH >= timeline[0].solarKWH.
+		statusPhantom := types.SystemStatus{Timestamp: now, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 4.5, SolarKW: 4.0}
+		tlPhantom, _, _, err := c.buildPlanningTimeline(ctx, now, prices[0], prices[1:], hist, nil, baseSettings, statusPhantom, nil)
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, tlPhantom[0].loadKWH, tlPhantom[0].solarKWH, "idx==0 must not project phantom solar surplus when live HomeKW > SolarKW")
+
+		// 4. Nighttime EV standby active skips live blending across all intervals (including sub-30s boundary skip at 19:59:45 -> 20:00:00 across a tariff boundary).
+		evSettings := baseSettings
+		evSettings.EVChargingStandby = true
+		nowPreEV := time.Date(2026, 6, 15, 19, 59, 45, 0, loc)
+		var evPrices []types.Price
+		for h := 0; h < 24; h++ {
+			ts := time.Date(2026, 6, 15, 19+h, 0, 0, 0, loc)
+			rate := 0.10
+			if h == 0 {
+				rate = 0.25 // force tariff boundary at 20:00 so 15s remainder is skipped instead of merged
+			}
+			evPrices = append(evPrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: rate})
+		}
+		statusEV := types.SystemStatus{Timestamp: nowPreEV, TimeLocation: loc.String(), BatteryCapacityKWH: 13.5, HomeKW: 11.0}
+		tlEV, _, _, err := c.buildPlanningTimeline(ctx, nowPreEV, evPrices[0], evPrices[1:], hist, nil, evSettings, statusEV, nil)
+		require.NoError(t, err)
+		require.NotEmpty(t, tlEV)
+		assert.True(t, tlEV[0].stepZeroEVActive, "sub-30s skip into 20:00 must evaluate EV standby as active")
+		assert.InDelta(t, 2.0, tlEV[0].loadKWH/tlEV[0].durationHours, 0.25, "active EV standby must skip live HomeKW blending")
+	})
 }
 
 // TestExtractVPPAnchors tests the extraction of VPP events and prep deadlines across the horizon.

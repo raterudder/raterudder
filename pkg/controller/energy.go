@@ -234,18 +234,18 @@ const vacationVolatilityDropFraction = 0.25
 const calmMorningRatioThreshold = 0.90
 
 // Lightweight intraday Huber-EWMA AR(1) residual conditioning parameters:
-//   - Inspects the last 3 completed non-spike hours of today (requiring >= 2 valid hours).
+//   - Inspects the last 3 completed non-spike hours (crossing midnight when needed; requiring >= 2 valid hours).
 //   - Clips each residual (actual - Option-G-adjusted historical baseline) to +/-max(2.5 kWh, baseline)
 //     and weights by recency decay (0.6^lag) divided by (1 + |r|) so isolated 1-hour appliance spikes
 //     are smoothly down-weighted without hard statistical-test cliffs.
-//   - Projects the aggregated residual forward across today's remaining hours with damped AR(1) decay
-//     (0.50 * aggRes * exp(-(h - currentHour) / 2.5)), floored at standbyLoad.
+//   - Projects the aggregated residual forward with damped AR(1) decay
+//     (0.58 * aggRes * exp(-hDelta / 2.5)), floored at standbyLoad, whenever not in a downward shift.
 const (
 	intradayResidualLookbackHours = 3
 	intradayResidualMinHours      = 2
 	intradayResidualLambda        = 0.6
 	intradayResidualClipMinKWH    = 2.5
-	intradayResidualGain          = 0.50
+	intradayResidualGain          = 0.58
 	intradayResidualTauHours      = 2.5
 )
 
@@ -1455,56 +1455,95 @@ func (c *Controller) BuildHourlyEnergyModel(
 		}
 	}
 
-	// Lightweight intraday AR(1) residual conditioning: use a Huber-weighted EWMA of the last 3
-	// completed non-spike hours' residuals (actual - temperature/weekday-weighted baseline) to apply
-	// an exponentially decaying offset to remaining hours of today when no structural shift is active.
-	if detectedShift == "none" && currentHour >= intradayResidualMinHours {
-		if todayPts := dayMap[todayStr]; todayPts != nil {
-			startHr := max(0, currentHour-intradayResidualLookbackHours)
-			var obsByHr, targetTemp, sumTempMult [24]float64
-			var hasObs, hasTargetTemp [24]bool
-			var countTempMult [24]int
-			obsCount := 0
-			for _, pt := range todayPts.points {
-				hr := pt.TSHourStart.In(loc).Hour()
-				if pt.HomeKWH > 0 && hr >= startHr && hr < currentHour && !ignoredOutlierHours[dayHourKey{date: todayStr, hour: hr}] {
-					if !hasObs[hr] {
-						obsCount++
-					}
-					obsByHr[hr], hasObs[hr] = pt.HomeKWH, true
+	// Lightweight intraday AR(1) residual conditioning + zero-cost causal Q3 for recent hours (t1, t2):
+	// Gather temperature/weekday-weighted historical baselines for the last 3 completed hours (crossing
+	// midnight into yesterday's late-evening hours when needed). Populate same-day causal Q3 for t1/t2
+	// on TimeProfile (avoiding tomorrow-aliasing in calculateRecentUsageVsQ3 without extra model builds),
+	// and apply exponentially decaying Huber-EWMA residual conditioning on non-outlier hours when not in
+	// a downward vacation shift.
+	{
+		type recentResidualSlot struct {
+			obsTime       time.Time
+			dayStart      time.Time
+			dateStr       string
+			wd            time.Weekday
+			hr            int
+			obsVal        float64
+			hasObs        bool
+			isOutlier     bool
+			targetTemp    float64
+			hasTargetTemp bool
+			obsPeakC      float64
+			hasObsPeak    bool
+			sumTempMult   float64
+			countTempMult int
+			pts           []weightedPoint
+			ptHasTemp     []bool
+		}
+
+		nowLocal := now.In(loc)
+		nowHourLocal := localHourStart(nowLocal, loc)
+		var slots [intradayResidualLookbackHours]recentResidualSlot
+		needBaseline := false
+		for i := range slots {
+			obsTime := nowHourLocal.Add(-time.Duration(i+1) * time.Hour)
+			dStr := obsTime.Format("2006-01-02")
+			hr := obsTime.Hour()
+			slots[i] = recentResidualSlot{
+				obsTime:  obsTime,
+				dayStart: time.Date(obsTime.Year(), obsTime.Month(), obsTime.Day(), 0, 0, 0, 0, loc),
+				dateStr:  dStr,
+				wd:       obsTime.Weekday(),
+				hr:       hr,
+			}
+			dPts := dayMap[dStr]
+			if dPts == nil {
+				continue
+			}
+			outlier := ignoredOutlierHours[dayHourKey{date: dStr, hour: hr}]
+			if outlier && i >= 2 {
+				continue
+			}
+			for _, pt := range dPts.points {
+				if pt.HomeKWH > 0 && localHourStart(pt.TSHourStart, loc).Equal(obsTime) {
+					slots[i].obsVal = pt.HomeKWH
+					slots[i].hasObs = true
+					slots[i].isOutlier = outlier
+					needBaseline = true
+					slots[i].targetTemp, slots[i].hasTargetTemp = weatherByHour[obsTime.UTC()]
+					slots[i].obsPeakC, slots[i].hasObsPeak = getDayMaxTemp(dStr)
+					break
 				}
 			}
-			if obsCount >= intradayResidualMinHours {
-				nowLocal := now.In(loc)
-				todayWD := nowLocal.Weekday()
-				todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
-				todayPeakC, hasTodayPeak := getDayMaxTemp(todayStr)
-				for hr := startHr; hr < currentHour; hr++ {
-					if hasObs[hr] {
-						hrTS := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), hr, 0, 0, 0, loc).UTC()
-						targetTemp[hr], hasTargetTemp[hr] = weatherByHour[hrTS]
-					}
+		}
+		if needBaseline {
+			for dateStr, ok := range validDaysMap {
+				if !ok || dateStr == todayStr || historicalVacationDays[dateStr] {
+					continue
 				}
-				var ptsByHr [24][]weightedPoint
-				var ptHasTemp [24][]bool
-				for dateStr, ok := range validDaysMap {
-					if !ok || dateStr == todayStr || historicalVacationDays[dateStr] {
+				d := dayMap[dateStr]
+				if d == nil || d.dayTime.IsZero() {
+					continue
+				}
+				histPeakC, hasHistPeak := getDayMaxTemp(dateStr)
+				for _, pt := range d.points {
+					if pt.HomeKWH <= 0 {
 						continue
 					}
-					d := dayMap[dateStr]
-					if d == nil || d.dayTime.IsZero() {
+					ptLocalHour := localHourStart(pt.TSHourStart, loc)
+					hr := ptLocalHour.Hour()
+					if ignoredOutlierHours[dayHourKey{date: dateStr, hour: hr}] {
 						continue
 					}
-					ageDays := max(1, int(todayStart.Sub(d.dayTime).Hours()/24))
-					histPeakC, hasHistPeak := getDayMaxTemp(dateStr)
-					for _, pt := range d.points {
-						hr := pt.TSHourStart.In(loc).Hour()
-						if pt.HomeKWH <= 0 || hr < startHr || hr >= currentHour || !hasObs[hr] || ignoredOutlierHours[dayHourKey{date: dateStr, hour: hr}] {
+					for i := range slots {
+						s := &slots[i]
+						if !s.hasObs || s.hr != hr || dateStr == s.dateStr {
 							continue
 						}
-						isOutlierHr := dayOfWeekOutliers[todayWD].coversHour(hr)
+						ageDays := max(1, int(math.Round(s.dayStart.Sub(d.dayTime).Hours()/24)))
+						isOutlierHr := dayOfWeekOutliers[s.wd].coversHour(hr)
 						var w float64
-						if d.weekday == todayWD {
+						if d.weekday == s.wd {
 							mult := sameWeekdayWeightMultiplier
 							if isOutlierHr {
 								mult *= dayOfWeekOutlierWeightMultiplier
@@ -1517,83 +1556,102 @@ func (c *Controller) BuildHourlyEnergyModel(
 							}
 						}
 						hasTemp := false
-						if hasTargetTemp[hr] {
-							if histTemp, ok := weatherByHour[pt.TSHourStart.Truncate(time.Hour).UTC()]; ok {
-								tempDiff := tempSimilarityDiffC(targetTemp[hr], histTemp)
+						if s.hasTargetTemp {
+							if histTemp, ok := weatherByHour[ptLocalHour.UTC()]; ok {
+								tempDiff := tempSimilarityDiffC(s.targetTemp, histTemp)
 								if hr >= eveningThermalLagStartHour && hr <= eveningThermalLagEndHour {
-									tempDiff += eveningThermalLagDiffC(todayPeakC, hasTodayPeak, histPeakC, hasHistPeak)
+									tempDiff += eveningThermalLagDiffC(s.obsPeakC, s.hasObsPeak, histPeakC, hasHistPeak)
 								}
 								tm := math.Exp(-tempDiff / tempSimilarityScale)
 								w *= tm
 								hasTemp = true
-								sumTempMult[hr] += tm
-								countTempMult[hr]++
+								s.sumTempMult += tm
+								s.countTempMult++
 							}
 						}
-						ptsByHr[hr] = append(ptsByHr[hr], weightedPoint{Value: pt.HomeKWH, Weight: w})
-						ptHasTemp[hr] = append(ptHasTemp[hr], hasTemp)
+						s.pts = append(s.pts, weightedPoint{Value: pt.HomeKWH, Weight: w})
+						s.ptHasTemp = append(s.ptHasTemp, hasTemp)
 					}
 				}
-				pct := defaultStrategyPercentile
-				if settings.HomeLoadPredictionStrategy == "conservative" {
-					pct = conservativeStrategyPercentile
+			}
+			pct := defaultStrategyPercentile
+			if settings.HomeLoadPredictionStrategy == "conservative" {
+				pct = conservativeStrategyPercentile
+			}
+			var resNum, resDen float64
+			validCount := 0
+			for i := range slots {
+				s := &slots[i]
+				if !s.hasObs || len(s.pts) < 3 {
+					continue
 				}
-				var resNum, resDen float64
-				validCount := 0
-				for hr := startHr; hr < currentHour; hr++ {
-					if !hasObs[hr] || len(ptsByHr[hr]) < 3 {
+				if s.hasTargetTemp && s.countTempMult > 0 && s.countTempMult < len(s.pts) {
+					avgTM := s.sumTempMult / float64(s.countTempMult)
+					for j := range s.pts {
+						if !s.ptHasTemp[j] {
+							s.pts[j].Weight *= avgTM
+						}
+					}
+				}
+				rawBaseKWH := getWeightedPercentile(s.pts, pct)
+				shiftWeight := 1.0
+				if appliedShift > 0 && dayMeanActiveLoadA > 0.1 {
+					shiftWeight = min(1.5, max(0.0, rawBaseKWH-standbyLoad)/dayMeanActiveLoadA)
+				}
+				applyShift := func(loadKWH float64) float64 {
+					if appliedShift < 0 {
+						return standbyLoad + max(0.0, max(0.0, loadKWH-standbyLoad)+appliedShift)
+					}
+					if appliedShift > 0 {
+						return max(0.9*standbyLoad, loadKWH+appliedShift*shiftWeight)
+					}
+					return loadKWH
+				}
+				if i < 2 && result[s.hr].CausalRecentTSHourStart.IsZero() {
+					causalP75 := max(standbyLoad, applyShift(getWeightedPercentile(s.pts, 0.75)))
+					result[s.hr].CausalRecentTSHourStart = s.obsTime
+					result[s.hr].CausalRecentP75HomeLoadKWH = causalP75
+				}
+				if s.isOutlier {
+					continue
+				}
+				baseKWH := applyShift(rawBaseKWH)
+				clipKWH := max(intradayResidualClipMinKWH, baseKWH)
+				rKWH := max(-clipKWH, min(clipKWH, s.obsVal-baseKWH))
+				w := math.Pow(intradayResidualLambda, float64(i)) / (1.0 + math.Abs(rKWH))
+				resNum += w * rKWH
+				resDen += w
+				validCount++
+			}
+			if detectedShift != "down" && validCount >= intradayResidualMinHours && resDen > 0 {
+				aggResKWH := resNum / resDen
+				nowHourAnchor := nowLocal.Truncate(time.Hour)
+				for h := 0; h < 24; h++ {
+					if !hasHour[h] {
 						continue
 					}
-					if hasTargetTemp[hr] && countTempMult[hr] > 0 && countTempMult[hr] < len(ptsByHr[hr]) {
-						avgTM := sumTempMult[hr] / float64(countTempMult[hr])
-						for i := range ptsByHr[hr] {
-							if !ptHasTemp[hr][i] {
-								ptsByHr[hr][i].Weight *= avgTM
-							}
-						}
+					hDelta := targetTimes[h].Sub(nowHourAnchor).Hours()
+					if hDelta < 0 || (targetTimes[h].In(loc).Format("2006-01-02") != todayStr && hDelta > 6.0) {
+						continue
 					}
-					baseKWH := getWeightedPercentile(ptsByHr[hr], pct)
-					if appliedShift < 0 {
-						baseKWH = standbyLoad + max(0.0, max(0.0, baseKWH-standbyLoad)+appliedShift)
-					} else if appliedShift > 0 {
-						sw := 1.0
-						if dayMeanActiveLoadA > 0.1 {
-							sw = min(1.5, max(0.0, baseKWH-standbyLoad)/dayMeanActiveLoadA)
-						}
-						baseKWH = max(0.9*standbyLoad, baseKWH+appliedShift*sw)
+					offsetKWH := intradayResidualGain * aggResKWH * math.Exp(-hDelta/intradayResidualTauHours)
+					result[h].AvgHomeLoadKWH = max(standbyLoad, result[h].AvgHomeLoadKWH+offsetKWH)
+					result[h].ExpectedHomeLoadKWH = max(standbyLoad, result[h].ExpectedHomeLoadKWH+offsetKWH)
+					result[h].P75HomeLoadKWH = max(standbyLoad, result[h].P75HomeLoadKWH+offsetKWH)
+					if settings.HomeLoadPredictionStrategy == "conservative" {
+						result[h].ExpectedHomeLoadKWH = max(result[h].AvgHomeLoadKWH, result[h].ExpectedHomeLoadKWH)
 					}
-					clipKWH := max(intradayResidualClipMinKWH, baseKWH)
-					rKWH := max(-clipKWH, min(clipKWH, obsByHr[hr]-baseKWH))
-					w := math.Pow(intradayResidualLambda, float64(currentHour-1-hr)) / (1.0 + math.Abs(rKWH))
-					resNum += w * rKWH
-					resDen += w
-					validCount++
 				}
-				if validCount >= intradayResidualMinHours && resDen > 0 {
-					aggResKWH := resNum / resDen
-					for h := currentHour; h < 24; h++ {
-						if !hasHour[h] || targetTimes[h].In(loc).Format("2006-01-02") != todayStr {
-							continue
-						}
-						offsetKWH := intradayResidualGain * aggResKWH * math.Exp(-float64(h-currentHour)/intradayResidualTauHours)
-						result[h].AvgHomeLoadKWH = max(standbyLoad, result[h].AvgHomeLoadKWH+offsetKWH)
-						result[h].ExpectedHomeLoadKWH = max(standbyLoad, result[h].ExpectedHomeLoadKWH+offsetKWH)
-						result[h].P75HomeLoadKWH = max(standbyLoad, result[h].P75HomeLoadKWH+offsetKWH)
-						if settings.HomeLoadPredictionStrategy == "conservative" {
-							result[h].ExpectedHomeLoadKWH = max(result[h].AvgHomeLoadKWH, result[h].ExpectedHomeLoadKWH)
-						}
-					}
-					log.Ctx(ctx).DebugContext(
-						ctx,
-						"applied intraday AR(1) residual conditioning",
-						slog.String("date", todayStr),
-						slog.Int("currentHour", currentHour),
-						slog.Int("observedHoursCount", validCount),
-						slog.Float64("aggregatedResidualKWH", aggResKWH),
-						slog.Float64("appliedGain", intradayResidualGain),
-						slog.Float64("decayTauHours", intradayResidualTauHours),
-					)
-				}
+				log.Ctx(ctx).DebugContext(
+					ctx,
+					"applied intraday AR(1) residual conditioning",
+					slog.String("date", todayStr),
+					slog.Int("currentHour", currentHour),
+					slog.Int("observedHoursCount", validCount),
+					slog.Float64("aggregatedResidualKWH", aggResKWH),
+					slog.Float64("appliedGain", intradayResidualGain),
+					slog.Float64("decayTauHours", intradayResidualTauHours),
+				)
 			}
 		}
 	}
@@ -3137,13 +3195,46 @@ func applyOutlierDayCalmMorningDampening(
 
 // TimeProfile holds modeled average solar production and home load for an hour.
 type TimeProfile struct {
-	TSHourStart         time.Time
-	Hour                int
-	AvgSolarKWH         float64
-	SolarUncertaintyKWH float64
-	AvgHomeLoadKWH      float64
-	ExpectedHomeLoadKWH float64
-	P75HomeLoadKWH      float64
+	TSHourStart                time.Time
+	Hour                       int
+	AvgSolarKWH                float64
+	SolarUncertaintyKWH        float64
+	AvgHomeLoadKWH             float64
+	ExpectedHomeLoadKWH        float64
+	P75HomeLoadKWH             float64
+	CausalRecentTSHourStart    time.Time
+	CausalRecentP75HomeLoadKWH float64
+}
+
+// localHourStart floors t to the start of its local clock hour while preserving DST offset
+// (unlike time.Date which loses the second repeated hour on fall-back, and unlike time.Truncate
+// which floors relative to UTC and breaks half-hour offset timezones).
+func localHourStart(t time.Time, loc *time.Location) time.Time {
+	if loc == nil {
+		loc = time.UTC
+	}
+	tLoc := t.In(loc)
+	if tLoc.Minute() == 0 && tLoc.Second() == 0 && tLoc.Nanosecond() == 0 {
+		return tLoc
+	}
+	return tLoc.Add(
+		-time.Duration(tLoc.Minute())*time.Minute -
+			time.Duration(tLoc.Second())*time.Second -
+			time.Duration(tLoc.Nanosecond())*time.Nanosecond,
+	)
+}
+
+// findCausalRecentP75KWH returns the causal same-day P75 baseline for recent hour t (e.g. t1 or t2)
+// without aliasing onto tomorrow's TimeProfile. Falls back to findTimeProfile when no causal recent
+// baseline was recorded (such as synthetic unit-test models).
+func findCausalRecentP75KWH(model []TimeProfile, t time.Time) float64 {
+	truncT := localHourStart(t, t.Location())
+	for _, p := range model {
+		if !p.CausalRecentTSHourStart.IsZero() && p.CausalRecentTSHourStart.Equal(truncT) && p.CausalRecentP75HomeLoadKWH > 0 {
+			return p.CausalRecentP75HomeLoadKWH
+		}
+	}
+	return findTimeProfile(model, t).P75HomeLoadKWH
 }
 
 func findTimeProfile(model []TimeProfile, t time.Time) TimeProfile {

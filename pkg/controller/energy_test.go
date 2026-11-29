@@ -3075,6 +3075,111 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				"conservative strategy must suppress positive Option G shift")
 		}
 	})
+
+	t.Run("CrossMidnightIntradayResidualAndCausalRecentQ3", func(t *testing.T) {
+		t.Parallel()
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+
+		// Saturday 00:20 local: t2 = Friday 22:00, t1 = Friday 23:00.
+		// Historical Fridays are calm (1.2 kWh); historical Saturdays are heavy (4.0 kWh).
+		// Yesterday (Friday) 21:00..23:00 had a sustained +1.5 kWh surge (2.7 kWh).
+		now := time.Date(2026, 6, 13, 0, 20, 0, 0, loc)
+		startDay := time.Date(2026, 5, 15, 0, 0, 0, 0, loc)
+		var calmHist, surgeHist []types.EnergyStats
+		for d := 0; d < 29; d++ {
+			dayTime := startDay.AddDate(0, 0, d)
+			isYesterday := dayTime.Format("2006-01-02") == "2026-06-12"
+			for h := 0; h < 24; h++ {
+				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, loc)
+				baseLoad := 1.2
+				if dayTime.Weekday() == time.Saturday {
+					baseLoad = 4.0
+				}
+				calmHist = append(calmHist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: baseLoad})
+				surgeLoad := baseLoad
+				if isYesterday && h >= 21 {
+					surgeLoad = 2.7
+				}
+				surgeHist = append(surgeHist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: surgeLoad})
+			}
+		}
+
+		c := NewController()
+		calmModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, calmHist, nil, types.Settings{ESSTimeZone: loc.String()})
+		model, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, surgeHist, nil, types.Settings{ESSTimeZone: loc.String()})
+		require.Len(t, model, 24)
+
+		// Cross-midnight AR(1) should lift Saturday 00:00 above its calm baseline via yesterday's positive residual.
+		assert.Greater(t, model[0].AvgHomeLoadKWH, calmModel[0].AvgHomeLoadKWH+0.15, "cross-midnight AR(1) should lift 00:00 from yesterday 21:00-23:00 surge")
+
+		// Causal recent Q3 for Friday 22:00 and 23:00 must reflect Friday (~1.2), not Saturday (~4.0) and not self-contaminate (2.7).
+		t1 := time.Date(2026, 6, 12, 23, 0, 0, 0, loc)
+		t2 := time.Date(2026, 6, 12, 22, 0, 0, 0, loc)
+		assert.InDelta(t, 1.2, findCausalRecentP75KWH(model, t1), 0.2, "t1 causal Q3 must reflect Friday baseline")
+		assert.InDelta(t, 1.2, findCausalRecentP75KWH(model, t2), 0.2, "t2 causal Q3 must reflect Friday baseline")
+
+		// Fallback for synthetic models without CausalRecentTSHourStart must still return P75HomeLoadKWH.
+		synthetic := []TimeProfile{{Hour: 23, P75HomeLoadKWH: 3.3}}
+		assert.InDelta(t, 3.3, findCausalRecentP75KWH(synthetic, t1), 1e-6)
+	})
+
+	t.Run("HalfHourTimezoneAndDSTFallbackCausalQ3", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+
+		// 1. Half-hour timezone (Australia/Adelaide UTC+9:30): verify intraday AR(1) applies to current hour.
+		adelaide, err := time.LoadLocation("Australia/Adelaide")
+		require.NoError(t, err)
+		nowAdl := time.Date(2026, 6, 15, 14, 20, 0, 0, adelaide)
+		var adlBase, adlSurge []types.EnergyStats
+		for d := 14; d >= 0; d-- {
+			day := nowAdl.AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, adelaide)
+				if !ts.Before(localHourStart(nowAdl, adelaide)) {
+					continue
+				}
+				adlBase = append(adlBase, types.EnergyStats{TSHourStart: ts, TimeLocation: adelaide.String(), HomeKWH: 1.5})
+				v := 1.5
+				if d == 0 && h >= 11 && h <= 13 {
+					v = 3.0
+				}
+				adlSurge = append(adlSurge, types.EnergyStats{TSHourStart: ts, TimeLocation: adelaide.String(), HomeKWH: v})
+			}
+		}
+		mBase, _, _, _ := c.BuildHourlyEnergyModel(ctx, nowAdl, adlBase, nil, types.Settings{ESSTimeZone: adelaide.String()})
+		mSurge, _, _, _ := c.BuildHourlyEnergyModel(ctx, nowAdl, adlSurge, nil, types.Settings{ESSTimeZone: adelaide.String()})
+		assert.Greater(t, mSurge[14].AvgHomeLoadKWH, mBase[14].AvgHomeLoadKWH+0.15, "half-hour timezone current hour must receive intraday AR(1) offset")
+
+		// 2. DST fall-back repeated hour (America/Chicago 2026-11-01 02:20 CST):
+		// t1 is 01:00 CST (UTC-6), t2 is 01:00 CDT (UTC-5). t1 must not be overwritten by t2 in result[1].
+		chi, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		nowDST := time.Date(2026, 11, 1, 2, 20, 0, 0, chi) // 08:20 UTC
+		t1CST := localHourStart(nowDST, chi).Add(-1 * time.Hour)
+		t2CDT := localHourStart(nowDST, chi).Add(-2 * time.Hour)
+		require.Equal(t, 1, t1CST.Hour())
+		require.Equal(t, 1, t2CDT.Hour())
+		require.False(t, t1CST.Equal(t2CDT))
+
+		var dstHist []types.EnergyStats
+		for d := 10; d >= 1; d-- {
+			day := time.Date(2026, 11, 1-d, 0, 0, 0, 0, chi)
+			for h := 0; h < 24; h++ {
+				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, chi)
+				dstHist = append(dstHist, types.EnergyStats{TSHourStart: ts, TimeLocation: chi.String(), HomeKWH: 1.4})
+			}
+		}
+		dstHist = append(dstHist,
+			types.EnergyStats{TSHourStart: t2CDT.Add(-1 * time.Hour), TimeLocation: chi.String(), HomeKWH: 1.4},
+			types.EnergyStats{TSHourStart: t2CDT, TimeLocation: chi.String(), HomeKWH: 1.4},
+			types.EnergyStats{TSHourStart: t1CST, TimeLocation: chi.String(), HomeKWH: 2.8},
+		)
+		mDST, _, _, _ := c.BuildHourlyEnergyModel(ctx, nowDST, dstHist, nil, types.Settings{ESSTimeZone: chi.String()})
+		assert.True(t, mDST[1].CausalRecentTSHourStart.Equal(t1CST), "t1 (01:00 CST) must not be clobbered by t2 (01:00 CDT) on DST fall-back")
+		assert.InDelta(t, 1.4, findCausalRecentP75KWH(mDST, t1CST), 0.15)
+	})
 }
 
 func TestTempSimilarityDiffC(t *testing.T) {

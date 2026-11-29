@@ -161,6 +161,12 @@ const (
 	// DC-coupled solar+battery systems (such as Tesla Powerwall 3 with solar_powerwall), where PV strings
 	// feed the battery DC bus via MPPT and discharge through a high-efficiency SiC inverter.
 	defaultDCCoupledRoundTripEfficiency = 0.96
+
+	// liveHomeLoadBlendW0, liveHomeLoadBlendTauHours, and liveHomeLoadBlendMaxHours control
+	// symmetric exponential time-decayed blending of live non-EV HomeKW with the hourly load forecast.
+	liveHomeLoadBlendW0       = 0.60
+	liveHomeLoadBlendTauHours = 0.60
+	liveHomeLoadBlendMaxHours = 2.0
 )
 
 // resolveBatteryPowerKW returns the given battery charge/discharge rate in kW, falling back
@@ -824,6 +830,7 @@ func (c *Controller) buildPlanningTimeline(
 	currentPrice := nowPrice
 	idx := 0
 	var step0SolarDepressed bool
+	var hasStepZeroEVEval, stepZeroEVActive bool
 	// SolarUncertaintyCushionFactor scales per-hour solar forecast uncertainty strictly inside the planner:
 	//   Aggressive (0.0)   -> no cushion
 	//   Balanced (0.5)     -> 0.5x uncertainty (moderate cushion on high-spread/high-DHI hours)
@@ -1061,14 +1068,32 @@ func (c *Controller) buildPlanningTimeline(
 			}
 		}
 
+		if idx == 0 && IsEVStandbyEligible(settings, currentTime) {
+			isEV, _ := detectEVChargingWithThresholds(ctx, currentStatus.HomeKW, completedHistory, settings, siteEVMinThresholdKW, siteEVMinStepKW)
+			hasStepZeroEVEval = true
+			stepZeroEVActive = isEV
+		}
+
 		// Projected home load energy for this interval (kWh), interpolating from near-term
 		// calibrated AvgHomeLoadKWH toward unbiased ExpectedHomeLoadKWH across multi-hour horizons
 		// to avoid multi-hour quantile summation bias.
 		hoursAhead := currentTime.Sub(now).Hours()
 		hourlyLoadKWH := interpolateHorizonLoadKWH(profile, hoursAhead)
 		loadKWH := hourlyLoadKWH * durationHrs
-		if (len(history) == 0 || loadKWH <= 0) && currentStatus.HomeKW > 0 {
-			loadKWH = currentStatus.HomeKW * durationHrs
+		if !stepZeroEVActive && !math.IsNaN(currentStatus.HomeKW) && !math.IsInf(currentStatus.HomeKW, 0) && currentStatus.HomeKW > 0 {
+			liveLoadKWH := currentStatus.HomeKW * durationHrs
+			if len(history) == 0 || loadKWH <= 0 {
+				loadKWH = liveLoadKWH
+			} else if hoursAhead < liveHomeLoadBlendMaxHours &&
+				(settings.HomeLoadPredictionStrategy != "conservative" || liveLoadKWH > loadKWH) {
+				midHours := hoursAhead + durationHrs/2.0
+				w := liveHomeLoadBlendW0 * math.Exp(-midHours/liveHomeLoadBlendTauHours)
+				loadKWH = w*liveLoadKWH + (1.0-w)*loadKWH
+			}
+			// Guard immediate step against phantom solar-charging surplus when live load exceeds live solar.
+			if idx == 0 && currentStatus.SolarKW > 0 && currentStatus.HomeKW > currentStatus.SolarKW {
+				loadKWH = max(loadKWH, planningSolarKWH)
+			}
 		}
 
 		importRate := currentPrice.ImportRateDollars()
@@ -1101,6 +1126,8 @@ func (c *Controller) buildPlanningTimeline(
 			minSOC:              minSOC,
 			tempC:               tempC,
 			hasTemp:             hasTemp,
+			hasStepZeroEVEval:   idx == 0 && hasStepZeroEVEval,
+			stepZeroEVActive:    idx == 0 && stepZeroEVActive,
 		}
 
 		timeline = append(timeline, interval)
@@ -1129,12 +1156,6 @@ func (c *Controller) buildPlanningTimeline(
 			slog.Float64("totalSolarCushionKWH", totalSolarCushionKWH),
 			slog.Int("cushionedIntervals", cushionedIntervals),
 		)
-	}
-
-	if len(timeline) > 0 && IsEVStandbyEligible(settings, timeline[0].startTime) {
-		isEV, _ := detectEVChargingWithThresholds(ctx, currentStatus.HomeKW, completedHistory, settings, siteEVMinThresholdKW, siteEVMinStepKW)
-		timeline[0].hasStepZeroEVEval = true
-		timeline[0].stepZeroEVActive = isEV
 	}
 
 	totalHorizonDuration := time.Duration(0)
@@ -2484,12 +2505,12 @@ func calculateRecentUsageVsQ3(
 	hoursCounted := 0
 	if s1.HomeKWH > 0 {
 		recentKWH += s1.HomeKWH
-		q3KWH += findTimeProfile(model, t1).P75HomeLoadKWH
+		q3KWH += findCausalRecentP75KWH(model, t1)
 		hoursCounted++
 	}
 	if s2.HomeKWH > 0 {
 		recentKWH += s2.HomeKWH
-		q3KWH += findTimeProfile(model, t2).P75HomeLoadKWH
+		q3KWH += findCausalRecentP75KWH(model, t2)
 		hoursCounted++
 	}
 
