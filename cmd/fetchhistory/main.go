@@ -133,12 +133,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0750); err != nil {
 		fmt.Printf("Failed to create directories: %v\n", err)
 		os.Exit(1)
 	}
 
-	if err := os.WriteFile(outputPath, jsonBytes, 0644); err != nil {
+	if err := os.WriteFile(outputPath, jsonBytes, 0600); err != nil {
 		fmt.Printf("Failed to write output file: %v\n", err)
 		os.Exit(1)
 	}
@@ -289,12 +289,12 @@ func fetchAndSaveEnergyDataset(ctx context.Context, db storage.Database, sID str
 		os.Exit(1)
 	}
 
-	if err := os.MkdirAll(filepath.Dir(outputPath), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(outputPath), 0750); err != nil {
 		fmt.Printf("Failed to create directories: %v\n", err)
 		os.Exit(1)
 	}
 
-	if err := os.WriteFile(outputPath, jsonBytes, 0644); err != nil {
+	if err := os.WriteFile(outputPath, jsonBytes, 0600); err != nil {
 		fmt.Printf("Failed to write output file: %v\n", err)
 		os.Exit(1)
 	}
