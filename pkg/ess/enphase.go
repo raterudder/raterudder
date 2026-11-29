@@ -372,7 +372,7 @@ func (e *Enphase) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load location, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC
@@ -572,7 +572,7 @@ func resolveEnphaseTimezone(tz string) (string, *time.Location) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		loc = time.UTC
 	}
@@ -1516,7 +1516,7 @@ func (e *Enphase) ensureDTGSchedule(ctx context.Context, tz string, loc *time.Lo
 
 	targetTZ := tz
 	if len(activeDTG) > 0 && activeDTG[0].Timezone != "" {
-		if loadedLoc, err := time.LoadLocation(activeDTG[0].Timezone); err == nil && loadedLoc.String() == loc.String() {
+		if loadedLoc, err := common.LoadLocation(activeDTG[0].Timezone); err == nil && loadedLoc.String() == loc.String() {
 			targetTZ = activeDTG[0].Timezone
 		}
 	}
@@ -3080,7 +3080,7 @@ func (e *Enphase) GetEnergyHistory(ctx context.Context, start, end time.Time) ([
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load enphase timezone, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC

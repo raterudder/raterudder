@@ -713,8 +713,8 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
     };
 
     const siteTimeZone =
-        rawModelingData?.latestAction?.systemStatus?.timeLocation ||
-        settings?.location?.timeZone;
+        settings?.essTimeZone ||
+        rawModelingData?.latestAction?.systemStatus?.timeLocation;
 
     const data = useMemo(() => {
         if (!rawModelingData) return [];

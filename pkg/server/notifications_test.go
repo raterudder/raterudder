@@ -8432,11 +8432,10 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		})
 	})
 
-	t.Run("EVChargingStandby_PrefersESSTimezoneOverConflictingSettingsLocation", func(t *testing.T) {
-		// ESS timestamp is 22:15 CDT (within 20:00-06:59 nighttime window), while settings.Location
-		// points to America/Los_Angeles (20:15? use Pacific/Honolulu where 22:15 CDT = 17:15 HST, daytime).
-		// Must trust the ESS Timestamp.Location() even when TimeLocation is empty rather than
-		// overriding it with the zip-code-derived settings timezone.
+	t.Run("EVChargingStandby_PrefersLiveESSTimeLocationOverSavedSettingsESSTimeZone", func(t *testing.T) {
+		// Live ESS status reports America/Chicago (22:15 CDT, within 20:00-06:59 nighttime window),
+		// while saved settings.ESSTimeZone has Pacific/Honolulu (17:15 HST, daytime).
+		// Must trust live status.TimeLocation over stale saved settings.ESSTimeZone.
 		nowNight := time.Date(2026, 9, 19, 22, 15, 0, 0, loc) // 22:15 CDT = 17:15 HST
 		mockS := &storagemock.MockDatabase{}
 		srv := createTestNotificationServer(t, mockS, nowNight)
@@ -8448,6 +8447,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		data := &dataForNotifications{
 			status: types.SystemStatus{
 				Timestamp:          nowNight,
+				TimeLocation:       loc.String(),
 				HomeKW:             9.6,
 				BatterySOC:         39.0,
 				BatteryKW:          9.6,
@@ -8456,7 +8456,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			settings: types.Settings{
 				MinBatterySOC:     20.0,
 				EVChargingStandby: true,
-				Location:          &types.SiteLocation{TimeZone: "Pacific/Honolulu"},
+				ESSTimeZone:       "Pacific/Honolulu",
 			},
 			energyHistory: baseHistory,
 		}

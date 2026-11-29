@@ -16,7 +16,7 @@ func TestResolveLocation(t *testing.T) {
 	require.NoError(t, err)
 
 	settingsLA := types.Settings{
-		Location: &types.SiteLocation{TimeZone: "America/Los_Angeles"},
+		ESSTimeZone: "America/Los_Angeles",
 	}
 
 	t.Run("PrefersStatusTimeLocation", func(t *testing.T) {
@@ -123,7 +123,7 @@ func TestNormalizeActionLocation(t *testing.T) {
 			},
 		}
 		settings := types.Settings{
-			Location: &types.SiteLocation{TimeZone: "America/Chicago"},
+			ESSTimeZone: "America/Chicago",
 		}
 
 		norm, loc := NormalizeActionLocation(action, settings)

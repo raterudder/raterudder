@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/raterudder/raterudder/internal/sitedebug"
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/server"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/raterudder/raterudder/pkg/utility"
@@ -60,10 +61,7 @@ func knownPriceCutoff(settings types.Settings, pollTime time.Time, loc *time.Loc
 	switch provider {
 	case "comed":
 		if rate != "comed_bes" && rate != "comed_best" {
-			etLoc := types.LoadLocation("America/New_York")
-			if etLoc == nil {
-				etLoc = loc
-			}
+			etLoc := common.LoadLocationOr("America/New_York", loc)
 			tET := pollTime.In(etLoc)
 			if tET.Hour() > 13 || (tET.Hour() == 13 && tET.Minute() >= 30) {
 				return tomorrowEnd
@@ -82,10 +80,7 @@ func knownPriceCutoff(settings types.Settings, pollTime time.Time, loc *time.Loc
 		}
 	case "octopus":
 		if strings.Contains(rate, "agile") {
-			lonLoc := types.LoadLocation("Europe/London")
-			if lonLoc == nil {
-				lonLoc = loc
-			}
+			lonLoc := common.LoadLocationOr("Europe/London", loc)
 			tLon := pollTime.In(lonLoc)
 			todayLon := sitedebug.TruncateDay(tLon)
 			if tLon.Hour() >= 16 {
@@ -95,10 +90,7 @@ func knownPriceCutoff(settings types.Settings, pollTime time.Time, loc *time.Loc
 			return time.Date(todayLon.Year(), todayLon.Month(), todayLon.Day(), 23, 0, 0, 0, lonLoc).In(loc)
 		}
 	case "ercot":
-		ctLoc := types.LoadLocation("America/Chicago")
-		if ctLoc == nil {
-			ctLoc = loc
-		}
+		ctLoc := common.LoadLocationOr("America/Chicago", loc)
 		tCT := pollTime.In(ctLoc)
 		if tCT.Hour() > 13 || (tCT.Hour() == 13 && tCT.Minute() >= 30) {
 			return tomorrowEnd

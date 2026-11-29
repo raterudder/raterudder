@@ -278,7 +278,6 @@ func TestOpenMeteoService(t *testing.T) {
 						Latitude    float64 `json:"latitude"`
 						Longitude   float64 `json:"longitude"`
 						CountryCode string  `json:"country_code"`
-						Timezone    string  `json:"timezone"`
 						Elevation   float64 `json:"elevation"`
 						Population  int     `json:"population"`
 					}{
@@ -292,7 +291,6 @@ func TestOpenMeteoService(t *testing.T) {
 							CountryCode: "US",
 							Latitude:    34.0736,
 							Longitude:   -118.4004,
-							Timezone:    "America/Los_Angeles",
 							Elevation:   79,
 							Population:  34000,
 						},
@@ -305,7 +303,6 @@ func TestOpenMeteoService(t *testing.T) {
 					Latitude:    34.0736,
 					Longitude:   -118.4004,
 					City:        "Beverly Hills",
-					TimeZone:    "America/Los_Angeles",
 					Elevation:   79,
 				},
 			},
@@ -355,10 +352,10 @@ func TestOpenMeteoService(t *testing.T) {
 		startDay := targetDay.AddDate(0, 0, -1)
 		endDay := targetDay.AddDate(0, 0, 1)
 
-		t.Run("invalid timezone", func(t *testing.T) {
+		t.Run("missing coordinates", func(t *testing.T) {
 			s := &OpenMeteo{}
-			_, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "Invalid/Zone"}, startDay, endDay)
-			assert.Error(t, err)
+			_, err := s.Forecast(context.Background(), types.SiteLocation{}, startDay, endDay)
+			assert.ErrorContains(t, err, "latitude and longitude are required")
 		})
 
 		t.Run("api error", func(t *testing.T) {
@@ -370,7 +367,7 @@ func TestOpenMeteoService(t *testing.T) {
 			forecastURL, parseErr := url.Parse(ts.URL + "/v1/forecast")
 			require.NoError(t, parseErr)
 			s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: ts.Client()}
-			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			assert.Error(t, err)
 		})
 
@@ -423,7 +420,7 @@ func TestOpenMeteoService(t *testing.T) {
 			forecastURL, parseErr := url.Parse(ts.URL + "/v1/forecast")
 			require.NoError(t, parseErr)
 			s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: ts.Client()}
-			res, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			res, err := s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 
 			require.NoError(t, err)
 			assert.Len(t, res, 3)
@@ -503,7 +500,6 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "US",
 				Latitude:    35.26,
 				Longitude:   -81.18,
-				TimeZone:    timezone,
 			}, startDay, targetDay)
 
 			require.NoError(t, err)
@@ -596,7 +592,6 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "AU",
 				Latitude:    -27.47,
 				Longitude:   153.02,
-				TimeZone:    nyTZ,
 			}, oct31, nov1)
 
 			require.NoError(t, err)
@@ -671,8 +666,7 @@ func TestOpenMeteoService(t *testing.T) {
 			res, err := s.Forecast(context.Background(), types.SiteLocation{
 				Latitude:  34.0,
 				Longitude: -118.0,
-				TimeZone:  laTZ,
-			}, startUTC, endUTC)
+			}, startUTC.In(laLoc), endUTC)
 
 			require.NoError(t, err)
 			if assert.Len(t, res, 2) {
@@ -742,8 +736,7 @@ func TestOpenMeteoService(t *testing.T) {
 				CountryCode: "AU",
 				Latitude:    -27.47,
 				Longitude:   153.02,
-				TimeZone:    brisTZ,
-			}, startUTC, endUTC)
+			}, startUTC.In(brisLoc), endUTC)
 
 			require.NoError(t, err)
 			if assert.Len(t, res, 1) {
@@ -766,7 +759,6 @@ func TestOpenMeteoService(t *testing.T) {
 						Latitude    float64 `json:"latitude"`
 						Longitude   float64 `json:"longitude"`
 						CountryCode string  `json:"country_code"`
-						Timezone    string  `json:"timezone"`
 						Elevation   float64 `json:"elevation"`
 						Population  int     `json:"population"`
 					}{
@@ -775,7 +767,6 @@ func TestOpenMeteoService(t *testing.T) {
 							CountryCode: "US",
 							Latitude:    34.0736,
 							Longitude:   -118.4004,
-							Timezone:    "America/Los_Angeles",
 							Elevation:   79,
 							Population:  34000,
 						},
@@ -821,7 +812,7 @@ func TestOpenMeteoService(t *testing.T) {
 			startDay := targetDay.AddDate(0, 0, -1)
 			endDay := targetDay.AddDate(0, 0, 1)
 
-			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			require.NoError(t, err)
 		})
 
@@ -878,7 +869,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 			defer cancel()
 
-			_, err = s.Forecast(ctx, types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: timezone}, startDay, endDay)
+			_, err = s.Forecast(ctx, types.SiteLocation{Latitude: 34.0, Longitude: -118.0}, startDay, endDay)
 			require.Error(t, err)
 			assert.NotContains(t, err.Error(), secretKey)
 			assert.Contains(t, err.Error(), "apikey=REDACTED")
@@ -911,7 +902,6 @@ func TestOpenMeteoService(t *testing.T) {
 		assert.Equal(t, "90210", loc.PostalCode)
 		assert.InDelta(t, 34.07, loc.Latitude, 0.1)
 		assert.InDelta(t, -118.40, loc.Longitude, 0.1)
-		assert.Equal(t, "America/Los_Angeles", loc.TimeZone)
 	})
 
 	t.Run("Integration_RealAPI_FetchWeatherForecast", func(t *testing.T) {
@@ -936,7 +926,7 @@ func TestOpenMeteoService(t *testing.T) {
 		}
 
 		weathers, err := retryOpenMeteoIntegration(t, func() ([]types.Weather, error) {
-			return s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.07, Longitude: -118.40, TimeZone: "America/Los_Angeles"}, startDay, endDay)
+			return s.Forecast(context.Background(), types.SiteLocation{Latitude: 34.07, Longitude: -118.40}, startDay, endDay)
 		})
 
 		require.NoError(t, err)

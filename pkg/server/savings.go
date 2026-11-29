@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -272,25 +273,10 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 	var combinedEnergy []types.DailyEnergyStats
 	var latestSummaryEnergyDay time.Time
 
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	// determine if we can get all of the energy data we need from the history summaries
 	for _, summary := range summaries {
 		for _, day := range summary.Energy {
-			dLoc := getLocation(day.TimeLocation, historyStart.Location())
+			dLoc := common.LoadLocationOr(day.TimeLocation, historyStart.Location())
 			if day.TSDayStart.In(dLoc).Before(todayStart) {
 				combinedEnergy = append(combinedEnergy, day)
 				if latestSummaryEnergyDay.IsZero() || day.TSDayStart.In(dLoc).After(latestSummaryEnergyDay) {
@@ -323,7 +309,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 		seen := make(map[string]int)
 		var deduped []types.DailyEnergyStats
 		for _, day := range combinedEnergy {
-			dLoc := getLocation(day.TimeLocation, baseLoc)
+			dLoc := common.LoadLocationOr(day.TimeLocation, baseLoc)
 			dateStr := day.TSDayStart.In(dLoc).Format("2006-01-02")
 			if idx, ok := seen[dateStr]; ok {
 				if len(day.Hourly) >= len(deduped[idx].Hourly) {
@@ -704,15 +690,7 @@ func (s *Server) getSiteSavingsWithSettings(
 	rtEff := inferRoundTripEfficiency(energyStats, capacityKWH, optParams.RoundTripEfficiency)
 	oneWayEff := math.Sqrt(rtEff)
 
-	siteLoc := minStart.Location()
-	for _, day := range energyStatsDaily {
-		if day.TimeLocation != "" {
-			if l, err := time.LoadLocation(day.TimeLocation); err == nil {
-				siteLoc = l
-				break
-			}
-		}
-	}
+	siteLoc := common.LoadLocationOr(settings.ESSTimeZone, minStart.Location())
 
 	baselineReserveForTime := inferDailyBaselineReserve(
 		lookbackStart,

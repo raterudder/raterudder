@@ -187,7 +187,7 @@ func TestPlanHistory(t *testing.T) {
 			require.NoError(t, err)
 
 			// Site-specific settings overrides
-			settings.Location = &types.SiteLocation{TimeZone: fileLoc.String()}
+			settings.ESSTimeZone = fileLoc.String()
 			settings.GridChargeBatteries = true
 			settings.GridExportSolar = true
 
@@ -435,7 +435,7 @@ func TestPlanHistory(t *testing.T) {
 					mockWeather = []types.Weather{
 						{
 							TSDayStart:    tCurrent.In(fileLoc).Truncate(24 * time.Hour),
-							TimeLocation:  settings.Location.TimeZone,
+							TimeLocation:  settings.ESSTimeZone,
 							TSSunrise:     firstSolarTime,
 							TSSunset:      lastSolarTime,
 							ForecastHours: forecastHours,

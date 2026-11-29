@@ -465,7 +465,7 @@ func (b *Tesla) now(siteInfo teslaSiteInfoResponse) time.Time {
 		now = b.nowFunc()
 	}
 	if siteInfo.InstallationTimeZone != "" {
-		if loc, err := time.LoadLocation(siteInfo.InstallationTimeZone); err == nil {
+		if loc, err := common.LoadLocation(siteInfo.InstallationTimeZone); err == nil {
 			return now.In(loc)
 		}
 	}
@@ -917,7 +917,7 @@ func (b *Tesla) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load installation time zone", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC
@@ -2191,7 +2191,7 @@ func (b *Tesla) GetEnergyHistory(ctx context.Context, start, end time.Time) ([]t
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := common.LoadLocation(tz)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load timezone, defaulting to UTC", slog.String("tz", tz), slog.Any("error", err))
 		loc = time.UTC

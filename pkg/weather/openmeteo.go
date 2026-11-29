@@ -29,7 +29,6 @@ type geocodingResponse struct {
 		Latitude    float64 `json:"latitude"`
 		Longitude   float64 `json:"longitude"`
 		CountryCode string  `json:"country_code"`
-		Timezone    string  `json:"timezone"`
 		Elevation   float64 `json:"elevation"`
 		Population  int     `json:"population"`
 	} `json:"results"`
@@ -93,7 +92,6 @@ func (s *OpenMeteo) Location(ctx context.Context, countryCode, postalCode string
 				Latitude:    result.Latitude,
 				Longitude:   result.Longitude,
 				City:        result.Name,
-				TimeZone:    result.Timezone,
 				Elevation:   result.Elevation,
 			}
 		}
@@ -113,9 +111,6 @@ var (
 
 func isCONUSSite(loc types.SiteLocation) bool {
 	if loc.CountryCode != "" && !strings.EqualFold(loc.CountryCode, "US") && !strings.EqualFold(loc.CountryCode, "USA") {
-		return false
-	}
-	if loc.TimeZone != "" && !strings.HasPrefix(loc.TimeZone, "America/") && !strings.HasPrefix(loc.TimeZone, "US/") {
 		return false
 	}
 	return loc.Latitude >= 24.0 && loc.Latitude <= 50.0 && loc.Longitude >= -125.0 && loc.Longitude <= -66.0
@@ -290,11 +285,11 @@ func (s *OpenMeteo) Forecast(
 		return nil, fmt.Errorf("latitude and longitude are required")
 	}
 
-	timezone := loc.TimeZone
-	tLoc, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, fmt.Errorf("invalid timezone: %w", err)
+	tLoc := startDate.Location()
+	if tLoc == nil || tLoc.String() == "" || tLoc.String() == "Local" {
+		tLoc = time.UTC
 	}
+	timezone := tLoc.String()
 
 	startDate = startDate.In(tLoc)
 	endDate = endDate.In(tLoc)

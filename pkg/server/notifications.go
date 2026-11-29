@@ -1762,10 +1762,7 @@ func (s *Server) handleNotifications(
 	}
 	notifications := data.settings.Notifications
 
-	siteLoc := data.status.Timestamp.Location()
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, data.status.Timestamp)
 	nowLocal := s.now().In(siteLoc)
 
 	wg := new(sync.WaitGroup)
@@ -2262,6 +2259,26 @@ func (s *Server) handleGridOutageNotifications(
 	}
 }
 
+func resolveNotificationLocation(data *dataForNotifications, nowLocal time.Time) *time.Location {
+	if data.status.TimeLocation != "" && data.status.TimeLocation != "UTC" {
+		if loc, err := common.LoadLocation(data.status.TimeLocation); err == nil {
+			return loc
+		}
+	}
+	if data.settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(data.settings.ESSTimeZone); err == nil {
+			return loc
+		}
+	}
+	if data.status.TimeLocation == "UTC" {
+		return time.UTC
+	}
+	if !nowLocal.IsZero() && nowLocal.Location() != nil {
+		return nowLocal.Location()
+	}
+	return time.UTC
+}
+
 // handlePriceSpikeNotifications evaluates incoming current and forecasted electricity prices against
 // historical baselines to send price spike push notifications to subscribed users.
 //
@@ -2315,30 +2332,7 @@ func (s *Server) handlePriceSpikeNotifications(
 	}
 
 	// Determine site location / timezone for day-of-week and hour-of-day evaluations
-	var siteLoc *time.Location
-	if data.status.TimeLocation != "" {
-		if loc, err := time.LoadLocation(data.status.TimeLocation); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		if !data.currentPrice.TSStart.IsZero() {
-			siteLoc = data.currentPrice.TSStart.Location()
-		} else if len(data.futurePrices) > 0 && !data.futurePrices[0].TSStart.IsZero() {
-			siteLoc = data.futurePrices[0].TSStart.Location()
-		} else if !nowLocal.IsZero() {
-			siteLoc = nowLocal.Location()
-		}
-	}
-	if (siteLoc == nil || siteLoc == time.UTC || siteLoc.String() == "" || siteLoc.String() == "UTC") &&
-		data.settings.Location != nil && data.settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(data.settings.Location.TimeZone); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, nowLocal)
 	if nowLocal.IsZero() {
 		nowLocal = s.now().In(siteLoc)
 	} else {
@@ -3247,22 +3241,7 @@ func (s *Server) handleHighHomeLoadNotifications(
 		return
 	}
 
-	siteLoc := data.status.Timestamp.Location()
-	if data.status.TimeLocation != "" {
-		if siteLoc == nil || siteLoc.String() != data.status.TimeLocation {
-			if loc, err := time.LoadLocation(data.status.TimeLocation); err == nil {
-				siteLoc = loc
-			}
-		}
-	} else if (siteLoc == nil || siteLoc == time.UTC || siteLoc.String() == "" || siteLoc.String() == "UTC") &&
-		data.settings.Location != nil && data.settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(data.settings.Location.TimeZone); err == nil {
-			siteLoc = loc
-		}
-	}
-	if siteLoc == nil {
-		siteLoc = time.UTC
-	}
+	siteLoc := resolveNotificationLocation(data, nowLocal)
 	if nowLocal.IsZero() {
 		nowLocal = s.now().In(siteLoc)
 	} else {

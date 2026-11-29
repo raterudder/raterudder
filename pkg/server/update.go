@@ -382,10 +382,14 @@ func (s *Server) performSiteUpdate(
 				log.Ctx(ctx).WarnContext(ctx, "failed to update price history", slog.Any("error", err))
 			}
 		})
-		if settings.Location != nil {
+		// Weather sync intentionally requires ESSTimeZone so Open-Meteo always receives an IANA zone.
+		// New sites populate ESSTimeZone and backfill weather during handleUpdateSettings; legacy
+		// sites backfill ESSTimeZone after GetStatus below and sync weather on the next poll.
+		if settings.Location != nil && settings.ESSTimeZone != "" {
 			loc := *settings.Location
+			timeLoc := settings.TimeLocation()
 			syncWG.Go(func() {
-				if err := s.updateWeatherHistory(syncCtx, siteID, loc); err != nil {
+				if err := s.updateWeatherHistory(syncCtx, siteID, loc, timeLoc); err != nil {
 					log.Ctx(ctx).WarnContext(ctx, "failed to update weather history", slog.Any("error", err))
 				}
 			})
@@ -400,6 +404,49 @@ func (s *Server) performSiteUpdate(
 	status, err := essSystem.GetStatus(ctx)
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get ess status: %w", err)
+	}
+
+	// Backfill ESSTimeZone on settings if unset, or warn and update if the ESS-reported
+	// timezone ever changes (ignoring transient "UTC" fallbacks when a non-UTC zone is saved).
+	if status.TimeLocation != "" && status.TimeLocation != settings.ESSTimeZone {
+		if _, tzErr := common.LoadLocation(status.TimeLocation); tzErr == nil {
+			if settings.ESSTimeZone == "" || status.TimeLocation != "UTC" {
+				if settings.ESSTimeZone == "" {
+					log.Ctx(ctx).InfoContext(ctx, "backfilling ESS timezone on settings",
+						slog.String("siteID", siteID),
+						slog.String("essTimeZone", status.TimeLocation),
+					)
+				} else {
+					log.Ctx(ctx).WarnContext(ctx, "ESS reported timezone differs from saved settings",
+						slog.String("siteID", siteID),
+						slog.String("savedTimeZone", settings.ESSTimeZone),
+						slog.String("essTimeZone", status.TimeLocation),
+					)
+				}
+				saved, savedVer, newUpdatedAt, dbErr := s.storage.UpdateSettings(ctx, siteID, func(current types.Settings, curVersion int) (types.Settings, int, bool, error) {
+					if current.ESSTimeZone == status.TimeLocation {
+						return current, curVersion, false, nil
+					}
+					if current.ESSTimeZone != "" && status.TimeLocation == "UTC" {
+						return current, curVersion, false, nil
+					}
+					current.ESSTimeZone = status.TimeLocation
+					return current, curVersion, true, nil
+				})
+				if dbErr != nil {
+					log.Ctx(ctx).WarnContext(ctx, "failed to save ESS timezone on settings", slog.Any("error", dbErr))
+					settings.ESSTimeZone = status.TimeLocation
+					notifData.settings = settings.Settings
+				} else {
+					settings = settingsWithVersion{
+						Settings:  saved,
+						version:   savedVer,
+						updatedAt: newUpdatedAt,
+					}
+					notifData.settings = settings.Settings
+				}
+			}
+		}
 	}
 
 	log.Ctx(ctx).DebugContext(ctx, "update: ess status fetched", slog.Any("status", status))
@@ -423,7 +470,11 @@ func (s *Server) performSiteUpdate(
 	notifData.vppInfo = vppInfo
 
 	// get History for Controller (Last 35 days from monthly summaries + today's/tomorrow's unsummarized data)
-	now := s.now().In(status.Timestamp.Location())
+	siteLoc := status.Timestamp.Location()
+	if (status.TimeLocation == "" || status.TimeLocation == "UTC") && settings.ESSTimeZone != "" {
+		siteLoc = settings.TimeLocation()
+	}
+	now := s.now().In(siteLoc)
 	historyStart := truncateDay(now).AddDate(0, 0, -forecastHistoryDays)
 
 	// Fetch existing summaries in-memory first to determine if backfill/update is needed
@@ -1070,7 +1121,7 @@ func (s *Server) getLatestAction(ctx context.Context, siteID string) *types.Acti
 		return nil
 	}
 	if latestAction != nil && latestAction.SystemStatus.TimeLocation != "" {
-		if loc, err := time.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
+		if loc, err := common.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
 			latestAction.Timestamp = latestAction.Timestamp.In(loc)
 			latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
 			latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
@@ -1247,10 +1298,8 @@ func siteStaggerOffset(siteID string, localDay time.Time) time.Duration {
 	return time.Duration(binary.BigEndian.Uint64(sum[:8])%3) * 20 * time.Minute
 }
 
-func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc types.SiteLocation) error {
-	timeLoc, err := time.LoadLocation(loc.TimeZone)
-	if err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to load timezone for location", slog.Any("error", err), slog.String("timezone", loc.TimeZone))
+func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc types.SiteLocation, timeLoc *time.Location) error {
+	if timeLoc == nil {
 		timeLoc = time.UTC
 	}
 
@@ -1632,21 +1681,6 @@ func (s *Server) getCombinedHistory(
 	var latestSummaryEnergyDay time.Time
 	var latestSummaryWeatherDay time.Time
 
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	for _, summary := range summaries {
 		// Filter and append energy stats from the summaries
 		for _, day := range summary.Energy {
@@ -1654,7 +1688,7 @@ func (s *Server) getCombinedHistory(
 			// We explicitly ignore filtering by historyStart (the request range's lower bound)
 			// because the entire monthly summary document was already loaded from Firestore.
 			// Filtering out the early days of the month would discard data we have already paid to read.
-			dLoc := getLocation(day.TimeLocation, now.Location())
+			dLoc := common.LoadLocationOr(day.TimeLocation, now.Location())
 			dDay := day.TSDayStart.In(dLoc)
 			dDayNorm := time.Date(dDay.Year(), dDay.Month(), dDay.Day(), 0, 0, 0, 0, now.Location())
 			if dDayNorm.Before(todayStart) {
@@ -1669,7 +1703,7 @@ func (s *Server) getCombinedHistory(
 		for _, w := range summary.Weather {
 			// Explicitly ignore filtering by historyStart because the monthly summary document
 			// was already fetched. Keeping all days ensures we use all available loaded history.
-			wLoc := getLocation(w.TimeLocation, now.Location())
+			wLoc := common.LoadLocationOr(w.TimeLocation, now.Location())
 			wDay := w.TSDayStart.In(wLoc)
 			wDayNorm := time.Date(wDay.Year(), wDay.Month(), wDay.Day(), 0, 0, 0, 0, now.Location())
 			if wDayNorm.Before(todayStart) {
@@ -1917,30 +1951,15 @@ func (s *Server) syncHistorySummaryRange(
 		return nil, fmt.Errorf("failed to get weather for %s: %w", errContext, err)
 	}
 
-	locCache := make(map[string]*time.Location)
-	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
-	}
-
 	weatherStatsByDate := make(map[string]types.Weather)
 	for _, stat := range weatherStats {
-		wLoc := getLocation(stat.TimeLocation, stat.TSDayStart.Location())
+		wLoc := common.LoadLocationOr(stat.TimeLocation, stat.TSDayStart.Location())
 		weatherStatsByDate[stat.TSDayStart.In(wLoc).Format("2006-01-02")] = stat
 	}
 
 	energyStatsByDate := make(map[string]types.DailyEnergyStats)
 	for _, stat := range energyStats {
-		sLoc := getLocation(stat.TimeLocation, loc)
+		sLoc := common.LoadLocationOr(stat.TimeLocation, loc)
 		energyStatsByDate[stat.TSDayStart.In(sLoc).Format("2006-01-02")] = stat
 	}
 
@@ -1953,10 +1972,10 @@ func (s *Server) syncHistorySummaryRange(
 		// check to see if the 23:00 hour for this day is recorded
 		var hasLastHour bool
 		if hasData {
-			dLoc := getLocation(dailyStat.TimeLocation, loc)
+			dLoc := common.LoadLocationOr(dailyStat.TimeLocation, loc)
 			targetHour := time.Date(d.Year(), d.Month(), d.Day(), 23, 0, 0, 0, dLoc)
 			for _, h := range dailyStat.Hourly {
-				hLoc := getLocation(h.TimeLocation, dLoc)
+				hLoc := common.LoadLocationOr(h.TimeLocation, dLoc)
 				if h.TSHourStart.In(hLoc).Equal(targetHour) {
 					hasLastHour = true
 					break
@@ -1967,7 +1986,7 @@ func (s *Server) syncHistorySummaryRange(
 		weather, hasWeather := weatherStatsByDate[dateStr]
 		var weatherBeforeDayEnd bool
 		if hasWeather && !weather.TSUpdated.IsZero() {
-			wLoc := getLocation(weather.TimeLocation, loc)
+			wLoc := common.LoadLocationOr(weather.TimeLocation, loc)
 			weatherDayEnd := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, wLoc).AddDate(0, 0, 1)
 			weatherBeforeDayEnd = weather.TSUpdated.Before(weatherDayEnd)
 		}

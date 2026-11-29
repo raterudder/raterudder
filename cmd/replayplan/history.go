@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/raterudder/raterudder/internal/sitedebug"
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -154,13 +155,8 @@ func (h combinedHistory) sliceForPoll(pollTime time.Time, loc *time.Location) ([
 }
 
 func resolveRecordLocation(tz string, fallback *time.Location) *time.Location {
-	if tz != "" {
-		if l := types.LoadLocation(tz); l != nil {
-			return l
-		}
+	if fallback == nil {
+		fallback = time.UTC
 	}
-	if fallback != nil {
-		return fallback
-	}
-	return time.UTC
+	return common.LoadLocationOr(tz, fallback)
 }

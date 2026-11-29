@@ -445,7 +445,7 @@ describe('Forecast Page', () => {
         globalThis.Date = DateProxy as DateConstructor;
 
         try {
-            renderForecast({ settings: { location: { timeZone: 'America/Chicago' } } });
+            renderForecast({ settings: { essTimeZone: 'America/Chicago' } });
 
             await waitFor(() => {
                 expect(screen.getByText('24-Hour Energy Plan')).toBeInTheDocument();

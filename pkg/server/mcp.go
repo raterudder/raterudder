@@ -526,35 +526,6 @@ func (s *Server) newMCPServer() *mcp.Server {
 	return srv
 }
 
-// resolveActionLocation determines the site's time.Location using a consistent
-// precedence across endpoints: ESS-reported SystemStatus.TimeLocation first,
-// then configured settings.Location.TimeZone, then the restored location on
-// Action.SystemTimestamp, and finally time.UTC.
-func resolveActionLocation(settings settingsWithVersion, latestAction *types.Action) *time.Location {
-	if latestAction != nil && latestAction.SystemStatus.TimeLocation != "" {
-		if l, err := time.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
-			return l
-		}
-	}
-	if settings.Location != nil && settings.Location.TimeZone != "" {
-		if l, err := time.LoadLocation(settings.Location.TimeZone); err == nil {
-			return l
-		}
-	}
-	if latestAction != nil && !latestAction.SystemTimestamp.IsZero() && latestAction.SystemTimestamp.Location() != nil {
-		return latestAction.SystemTimestamp.Location()
-	}
-	return time.UTC
-}
-
-func (s *Server) resolveSiteLocation(ctx context.Context, siteID string, settings settingsWithVersion) *time.Location {
-	var latestAction *types.Action
-	if a, err := s.storage.GetLatestAction(ctx, siteID); err == nil {
-		latestAction = a
-	}
-	return resolveActionLocation(settings, latestAction)
-}
-
 // callMCPEnergySummary returns domain failures as plain errors so the SDK reports them as
 // isError tool results.
 func (s *Server) callMCPEnergySummary(ctx context.Context, siteID string) (AgentSummaryRes, error) {
@@ -579,7 +550,7 @@ func (s *Server) callMCPRecentSavings(ctx context.Context, siteID string, days i
 		return MCPRecentSavingsRes{}, errors.New("failed to load site settings")
 	}
 
-	loc := s.resolveSiteLocation(ctx, siteID, settings)
+	loc := settings.TimeLocation()
 	now := s.now().In(loc)
 	todayStart := truncateDay(now)
 	end := todayStart.AddDate(0, 0, 1)
@@ -661,7 +632,7 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 		return MCPDailyHistoryRes{}, errors.New("failed to load site settings")
 	}
 
-	loc := s.resolveSiteLocation(ctx, siteID, settings)
+	loc := settings.TimeLocation()
 	nowLocal := s.now().In(loc)
 	todayStart := truncateDay(nowLocal)
 

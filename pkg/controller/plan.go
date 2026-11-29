@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -442,16 +443,16 @@ func (c *Controller) Plan(
 	if now.IsZero() {
 		now = time.Now()
 	}
-	if currentStatus.TimeLocation != "" {
+	if currentStatus.TimeLocation != "" && currentStatus.TimeLocation != "UTC" {
 		if now.Location() != nil && now.Location().String() == currentStatus.TimeLocation {
 			// Already in target timezone
 		} else if currentStatus.Timestamp.Location() != nil && currentStatus.Timestamp.Location().String() == currentStatus.TimeLocation {
 			now = now.In(currentStatus.Timestamp.Location())
-		} else if loc, err := time.LoadLocation(currentStatus.TimeLocation); err == nil {
+		} else if loc, err := common.LoadLocation(currentStatus.TimeLocation); err == nil {
 			now = now.In(loc)
 		}
-	} else if isUTCLikeLocation(currentStatus.Timestamp.Location()) && settings.Location != nil && settings.Location.TimeZone != "" {
-		if loc, err := time.LoadLocation(settings.Location.TimeZone); err == nil {
+	} else if (currentStatus.TimeLocation == "UTC" || isUTCLikeLocation(currentStatus.Timestamp.Location())) && settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(settings.ESSTimeZone); err == nil {
 			now = now.In(loc)
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -327,15 +328,14 @@ func (c *Controller) BuildHourlyEnergyModel(
 	weather []types.Weather,
 	settings types.Settings,
 ) ([]TimeProfile, types.SimulationParams, float64, float64) {
-	locCache := make(map[string]*time.Location)
 	getLocation := func(tz string, fallback *time.Location) *time.Location {
 		if tz != "" && now.Location() != nil && now.Location().String() == tz {
 			return now.Location()
 		}
-		return resolveEnergyStatsLocation(tz, fallback, locCache)
+		return resolveEnergyStatsLocation(tz, fallback)
 	}
 
-	dayMap, standbyLoad, overallAvgLoad, loc := buildHistoryDayMapAndStandby(ctx, history, now.Location(), locCache)
+	dayMap, standbyLoad, overallAvgLoad, loc := buildHistoryDayMapAndStandby(ctx, history, now.Location())
 
 	todayStr := now.In(loc).Format("2006-01-02")
 	yesterdayStr := now.In(loc).AddDate(0, 0, -1).Format("2006-01-02")
@@ -649,7 +649,6 @@ func (c *Controller) BuildHourlyEnergyModel(
 			locInfo := types.SiteLocation{
 				Latitude:  weather[0].Latitude,
 				Longitude: weather[0].Longitude,
-				TimeZone:  weather[0].TimeLocation,
 			}
 			optParams := settings.GetOptimizationParams()
 			weatherSolar, params = CalculateWeatherSolar(ctx, now, history, weather, locInfo, optParams.CloudCoverDeratePercent)
@@ -2197,22 +2196,11 @@ func detectLoadShift(
 		return "none"
 	}
 
-	locCache := make(map[string]*time.Location)
 	getLocation := func(tz string, fallback *time.Location) *time.Location {
-		if tz == "" {
-			return fallback
-		}
-		if now.Location() != nil && now.Location().String() == tz {
+		if tz != "" && now.Location() != nil && now.Location().String() == tz {
 			return now.Location()
 		}
-		if l, ok := locCache[tz]; ok && l != nil {
-			return l
-		}
-		if l, err := time.LoadLocation(tz); err == nil {
-			locCache[tz] = l
-			return l
-		}
-		return fallback
+		return common.LoadLocationOr(tz, fallback)
 	}
 
 	// Calculate Q1 of standard deviations across baseline normal days for site-adaptive volatility checks

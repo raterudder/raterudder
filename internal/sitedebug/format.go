@@ -121,7 +121,9 @@ func FormatSettings(
 	}
 	if s.Location != nil {
 		_, _ = fmt.Fprintf(w, "Location:        TZ=%s, Country=%s, Postal=%s, Lat=%.2f, Lon=%.2f\n",
-			s.Location.TimeZone, s.Location.CountryCode, s.Location.PostalCode, s.Location.Latitude, s.Location.Longitude)
+			s.ESSTimeZone, s.Location.CountryCode, s.Location.PostalCode, s.Location.Latitude, s.Location.Longitude)
+	} else if s.ESSTimeZone != "" {
+		_, _ = fmt.Fprintf(w, "ESS TimeZone:    %s\n", s.ESSTimeZone)
 	}
 
 	_, _ = fmt.Fprintf(w, "Grid Settings:   Custom=%v, ChargeBatteries=%v, ExportBatteries=%v, ExportSolar=%v, ManageTOU=%v\n",

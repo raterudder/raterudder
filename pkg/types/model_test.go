@@ -488,19 +488,7 @@ func TestActionStorageCompaction(t *testing.T) {
 	})
 }
 
-func TestLoadLocation(t *testing.T) {
-	t.Run("CachesValidLocationPointer", func(t *testing.T) {
-		loc1 := LoadLocation("America/Chicago")
-		require.NotNil(t, loc1)
-		loc2 := LoadLocation("America/Chicago")
-		assert.Same(t, loc1, loc2)
-	})
-
-	t.Run("EmptyAndInvalidReturnNil", func(t *testing.T) {
-		assert.Nil(t, LoadLocation(""))
-		assert.Nil(t, LoadLocation("Invalid/Not_A_Timezone"))
-	})
-
+func TestExpandFromStorageLocationCache(t *testing.T) {
 	t.Run("ExpandFromStorageReusesCachedLocation", func(t *testing.T) {
 		loc, err := time.LoadLocation("America/Chicago")
 		require.NoError(t, err)

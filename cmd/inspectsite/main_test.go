@@ -20,7 +20,7 @@ func TestPrintActionHistory(t *testing.T) {
 		utcTS := time.Date(2026, 7, 15, 19, 20, 0, 0, time.UTC)
 
 		settings := types.Settings{
-			Location: &types.SiteLocation{TimeZone: "America/Chicago"},
+			ESSTimeZone: "America/Chicago",
 		}
 		actions := []types.Action{
 			{

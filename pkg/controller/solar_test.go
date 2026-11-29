@@ -21,7 +21,6 @@ func TestCalculateWeatherSolar(t *testing.T) {
 	loc := types.SiteLocation{
 		Latitude:  41.8781,
 		Longitude: -87.6298,
-		TimeZone:  "America/Chicago",
 	}
 
 	t.Run("basic projection", func(t *testing.T) {
@@ -287,12 +286,13 @@ func TestCalculateWeatherSolar(t *testing.T) {
 	})
 
 	t.Run("invalid timezone falls back to UTC", func(t *testing.T) {
-		badLoc := types.SiteLocation{TimeZone: "Invalid/Timezone"}
+		badLoc := types.SiteLocation{}
 		history := []types.EnergyStats{
 			{TSHourStart: time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC), SolarKWH: 10.0, GridExportKWH: 5.0},
 		}
 		weather := []types.Weather{
 			{
+				TimeLocation: "Invalid/Timezone",
 				ForecastHours: []types.HourlyWeather{
 					{TSHourStart: time.Date(2024, 1, 1, 12, 0, 0, 0, time.UTC), GTI: 800, TemperatureC: 25},
 				},
@@ -1178,7 +1178,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 	})
 
 	t.Run("intraday recalibration with prior-day orientation lock and current-hour exclusion", func(t *testing.T) {
-		timeLoc, err := time.LoadLocation(loc.TimeZone)
+		timeLoc, err := time.LoadLocation("America/Chicago")
 		require.NoError(t, err)
 
 		baseLocal := time.Date(2024, 6, 10, 0, 0, 0, 0, timeLoc)
@@ -1358,7 +1358,6 @@ func TestSolarCalculations(t *testing.T) {
 		loc := types.SiteLocation{
 			Latitude:  41.8781,
 			Longitude: -87.6298,
-			TimeZone:  "America/Chicago",
 		}
 
 		res1h, _ := CalculateWeatherSolar(ctx, time.Time{}, history, weather, loc, 0.0)
@@ -1398,7 +1397,7 @@ func TestInterpolateHourlyEfficiencies(t *testing.T) {
 
 func TestHourlyScaleFactorCalibration(t *testing.T) {
 	ctx := context.Background()
-	loc := types.SiteLocation{TimeZone: "America/Chicago"}
+	loc := types.SiteLocation{}
 
 	t.Run("hourly shading learned and interpolated", func(t *testing.T) {
 		// We provide 5 days of history for hours 10, 11, 12, 13, 14, 15
@@ -1697,7 +1696,7 @@ func TestIsSolarCurtailed(t *testing.T) {
 
 func TestTemperatureEffects(t *testing.T) {
 	ctx := context.Background()
-	loc := types.SiteLocation{TimeZone: "America/Chicago"}
+	loc := types.SiteLocation{}
 
 	t.Run("hot temperature reduces output", func(t *testing.T) {
 		// Create calibration history at 25°C
@@ -2089,13 +2088,12 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 func TestCalibrateSolarScaleFactor(t *testing.T) {
 	ctx := context.Background()
-	loc := types.SiteLocation{TimeZone: "America/Chicago"}
 	getIrr := func(hw types.HourlyWeather) float64 {
 		return hw.GTI
 	}
 	baseTime := time.Date(2024, 6, 1, 12, 0, 0, 0, time.UTC)
 	evalTime := baseTime.AddDate(0, 0, 10) // 10 days later, so no currentHour is hit
-	timeLoc, err := time.LoadLocation(loc.TimeZone)
+	timeLoc, err := time.LoadLocation("America/Chicago")
 	if err != nil {
 		t.Fatalf("failed to load timezone: %v", err)
 	}
@@ -2933,7 +2931,6 @@ func BenchmarkCalculateWeatherSolar(b *testing.B) {
 	locInfo := types.SiteLocation{
 		Latitude:  weatherSlice[0].Latitude,
 		Longitude: weatherSlice[0].Longitude,
-		TimeZone:  weatherSlice[0].TimeLocation,
 	}
 
 	b.ReportAllocs()

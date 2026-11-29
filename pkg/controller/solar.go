@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 )
@@ -897,12 +898,10 @@ func CalculateWeatherSolar(
 	cloudDeratePercent float64,
 ) (map[int64]WeatherSolar, types.SimulationParams) {
 	timeLoc := time.UTC
-	if locInfo.TimeZone != "" && locInfo.TimeZone != "UTC" {
-		if now.Location() != nil && now.Location().String() == locInfo.TimeZone {
-			timeLoc = now.Location()
-		} else if l, err := time.LoadLocation(locInfo.TimeZone); err == nil {
-			timeLoc = l
-		}
+	if now.Location() != nil && !isUTCLikeLocation(now.Location()) && now.Location().String() != "Local" {
+		timeLoc = now.Location()
+	} else if len(weather) > 0 && weather[0].TimeLocation != "" {
+		timeLoc = common.LoadLocationOr(weather[0].TimeLocation, time.UTC)
 	}
 
 	clippingCap := calculateSolarClippingCap(ctx, history, timeLoc)

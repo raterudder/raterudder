@@ -18,6 +18,7 @@ import (
 
 	"cloud.google.com/go/firestore"
 	"github.com/levenlabs/go-lflag"
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
@@ -1057,10 +1058,8 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 		// timezone name, so AddDate(0, 0, 1) on a Fall-Back DST day would only advance 24h instead of 25h.
 		// Re-attaching w.TimeLocation (and checking the last forecast hour) ensures dayEnd covers all 25 hours.
 		dayStart := w.TSDayStart
-		if w.TimeLocation != "" {
-			if loc, err := time.LoadLocation(w.TimeLocation); err == nil {
-				dayStart = dayStart.In(loc)
-			}
+		if loc := common.LoadLocationOr(w.TimeLocation, nil); loc != nil {
+			dayStart = dayStart.In(loc)
 		}
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		if len(w.ForecastHours) > 0 {
@@ -1135,10 +1134,8 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 		// timezone name, so AddDate(0, 0, 1) on a Fall-Back DST day would only advance 24h instead of 25h.
 		// Re-attaching s.TimeLocation (and checking the last hourly entry) ensures dayEnd covers all 25 hours.
 		dayStart := s.TSDayStart
-		if s.TimeLocation != "" {
-			if loc, err := time.LoadLocation(s.TimeLocation); err == nil {
-				dayStart = dayStart.In(loc)
-			}
+		if loc := common.LoadLocationOr(s.TimeLocation, nil); loc != nil {
+			dayStart = dayStart.In(loc)
 		}
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		if len(s.Hourly) > 0 {
@@ -1204,10 +1201,8 @@ func (f *FirestoreProvider) GetLatestEnergyHistoryTime(ctx context.Context, site
 					return latest, version, nil
 				}
 				if !s.TSDayStart.IsZero() {
-					if s.TimeLocation != "" {
-						if loc, err := time.LoadLocation(s.TimeLocation); err == nil {
-							return s.TSDayStart.In(loc), version, nil
-						}
+					if loc := common.LoadLocationOr(s.TimeLocation, nil); loc != nil {
+						return s.TSDayStart.In(loc), version, nil
 					}
 					return s.TSDayStart, version, nil
 				}

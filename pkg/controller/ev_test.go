@@ -317,13 +317,13 @@ func TestDetectEVCharging(t *testing.T) {
 			}
 		}
 
-		// Even when settings.Location disagrees (America/Los_Angeles, making 20:00-21:00 EDT look like
+		// Even when settings.ESSTimeZone disagrees (America/Los_Angeles, making 20:00-21:00 EDT look like
 		// daytime 17:00-18:00 PDT), ESS TimeLocation must win so the slow-night guard keeps 4.8 / 3.5 kW.
 		settings := types.Settings{
-			Location: &types.SiteLocation{TimeZone: "America/Los_Angeles"},
+			ESSTimeZone: "America/Los_Angeles",
 		}
 		isEV, _ := DetectEVCharging(ctx, 5.5, history, settings)
-		assert.True(t, isEV, "ESS history TimeLocation must trigger slow-night guard over conflicting settings.Location")
+		assert.True(t, isEV, "ESS history TimeLocation must trigger slow-night guard over conflicting settings.ESSTimeZone")
 	})
 }
 

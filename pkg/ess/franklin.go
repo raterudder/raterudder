@@ -716,7 +716,7 @@ func (f *Franklin) getDeviceInfo(ctx context.Context) (franklinDeviceInfoV2Resul
 		return franklinDeviceInfoV2Result{}, err
 	}
 
-	loc, err := time.LoadLocation(res.TimeZone)
+	loc, err := common.LoadLocation(res.TimeZone)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to load location, defaulting to UTC", slog.String("tz", res.TimeZone), slog.Any("error", err))
 		loc = time.UTC

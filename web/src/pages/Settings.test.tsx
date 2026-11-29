@@ -1931,6 +1931,8 @@ describe('App & Settings', () => {
 
             // Automatically redirected to settings onboarding wizard Step 1
             await screen.findByRole('heading', { name: /Step 1: Set Location/i }, { timeout: 5000 });
+            const openMeteoLink = screen.getByRole('link', { name: 'Open-Meteo' });
+            expect(openMeteoLink).toHaveAttribute('href', 'https://open-meteo.com/');
 
             // Fill Location
             const zipInput = screen.getByLabelText(/Zip\/Postal Code/i);
@@ -2058,6 +2060,8 @@ describe('App & Settings', () => {
 
             // Automatically redirected to settings onboarding wizard Step 1
             await screen.findByRole('heading', { name: /Step 1: Set Location/i }, { timeout: 5000 });
+            const openMeteoLink = screen.getByRole('link', { name: 'Open-Meteo' });
+            expect(openMeteoLink).toHaveAttribute('href', 'https://open-meteo.com/');
 
             // Fill Location
             const zipInput = screen.getByLabelText(/Zip\/Postal Code/i);

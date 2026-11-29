@@ -2,8 +2,9 @@ package types
 
 import (
 	"math"
-	"sync"
 	"time"
+
+	"github.com/raterudder/raterudder/pkg/common"
 )
 
 const (
@@ -342,7 +343,6 @@ type SiteLocation struct {
 	Longitude   float64 `json:"longitude"`
 	City        string  `json:"city"`
 	CountryCode string  `json:"countryCode"`
-	TimeZone    string  `json:"timeZone"`
 	Elevation   float64 `json:"elevation"`
 }
 
@@ -630,25 +630,6 @@ func (a Action) CompactForStorage() Action {
 	return a
 }
 
-var locationCache sync.Map // map[string]*time.Location
-
-// LoadLocation resolves tz to a *time.Location, caching valid locations
-// process-wide so repeated storage reads do not re-parse tzdata on every record.
-func LoadLocation(tz string) *time.Location {
-	if tz == "" {
-		return nil
-	}
-	if cached, ok := locationCache.Load(tz); ok {
-		return cached.(*time.Location)
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return nil
-	}
-	actual, _ := locationCache.LoadOrStore(tz, loc)
-	return actual.(*time.Location)
-}
-
 func inLoc(t time.Time, loc *time.Location) time.Time {
 	if t.IsZero() || loc == nil {
 		return t
@@ -661,7 +642,7 @@ func inLoc(t time.Time, loc *time.Location) time.Time {
 func (a *Action) ExpandFromStorage() {
 	var loc *time.Location
 	if a.Location != "" {
-		loc = LoadLocation(a.Location)
+		loc = common.LoadLocationOr(a.Location, nil)
 		a.Location = ""
 	}
 	a.SystemTimestamp = inLoc(a.SystemTimestamp, loc)

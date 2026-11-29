@@ -209,8 +209,8 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
     };
 
     const siteTimeZone =
-        (actions.length > 0 ? actions[actions.length - 1]?.systemStatus?.timeLocation : undefined) ||
-        settings?.location?.timeZone;
+        settings?.essTimeZone ||
+        (actions.length > 0 ? actions[actions.length - 1]?.systemStatus?.timeLocation : undefined);
 
     const todayDate = useMemo(() => {
         void refreshTrigger;

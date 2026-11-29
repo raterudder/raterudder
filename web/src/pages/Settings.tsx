@@ -104,6 +104,14 @@ const LocationForm = ({ settings, onChange }: LocationFormProps) => {
                     placeholder="e.g. 90210"
                 />
             </Field.Root>
+
+            <div className="weather-attribution">
+                Weather data provided by{' '}
+                <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
+                    Open-Meteo
+                </a>{' '}
+                to improve solar prediction.
+            </div>
         </>
     );
 };
@@ -3503,10 +3511,6 @@ const Settings = ({
                     <div className="grid-strategy-grid">
                         <LocationForm settings={settings} onChange={handleChange} />
                     </div>
-
-                <div className="weather-attribution">
-                    Weather data provided by <a href="https://open-meteo.com" target="_blank" rel="noopener noreferrer">Open-Meteo</a> to improve solar prediction
-                </div>
                 </div>
 
                 {/* Utility Service Section */}

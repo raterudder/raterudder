@@ -1293,8 +1293,8 @@ func TestHandleHistoryEnergy(t *testing.T) {
 		require.NoError(t, err)
 
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{
+			ESSTimeZone: "UTC",
 			Location: &types.SiteLocation{
-				TimeZone:  "UTC",
 				Latitude:  41.8781,
 				Longitude: -87.6298,
 			},
@@ -1358,8 +1358,8 @@ func TestHandleHistoryEnergy(t *testing.T) {
 		today := truncateDay(now)
 
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{
+			ESSTimeZone: "UTC",
 			Location: &types.SiteLocation{
-				TimeZone:  "UTC",
 				Latitude:  41.8781,
 				Longitude: -87.6298,
 			},
@@ -1407,8 +1407,8 @@ func TestHandleHistoryEnergy(t *testing.T) {
 		dUTC := d.UTC()
 
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{
+			ESSTimeZone: "UTC",
 			Location: &types.SiteLocation{
-				TimeZone:  "UTC",
 				Latitude:  41.8781,
 				Longitude: -87.6298,
 			},
@@ -1451,8 +1451,8 @@ func TestHandleHistoryEnergy(t *testing.T) {
 		require.NoError(t, err)
 
 		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(types.Settings{
+			ESSTimeZone: "UTC",
 			Location: &types.SiteLocation{
-				TimeZone:  "UTC",
 				Latitude:  41.8781,
 				Longitude: -87.6298,
 			},

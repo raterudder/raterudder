@@ -282,9 +282,9 @@ func TestHandleForecast(t *testing.T) {
 			Location: &types.SiteLocation{
 				Latitude:  1,
 				Longitude: 1,
-				TimeZone:  "UTC",
 			},
-			ESS: "mock",
+			ESS:         "mock",
+			ESSTimeZone: "UTC",
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{
 			{Hourly: []types.EnergyStats{

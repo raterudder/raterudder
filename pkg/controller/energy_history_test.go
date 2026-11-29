@@ -181,7 +181,7 @@ func TestEnergyHistory(t *testing.T) {
 			}
 			settings, _, err = types.MigrateSettings(settings, 0, "production")
 			require.NoError(t, err)
-			settings.Location = &types.SiteLocation{TimeZone: fileLoc.String()}
+			settings.ESSTimeZone = fileLoc.String()
 
 			var allHours []types.EnergyStats
 			dayHourlyMap := make(map[string]map[int]float64)

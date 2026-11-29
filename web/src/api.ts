@@ -315,7 +315,6 @@ export interface SiteLocation {
     longitude?: number;
     city?: string;
     countryCode?: string;
-    timeZone?: string;
     elevation?: number;
 }
 
@@ -351,6 +350,7 @@ export interface Settings {
     utilityRate: string;
     utilityRateOptions: UtilityRateOptions;
     ess: string;
+    essTimeZone?: string;
     hasCredentials: {
         [key: string]: boolean;
     };

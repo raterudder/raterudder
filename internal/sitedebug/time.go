@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/types"
 )
 
@@ -12,19 +13,19 @@ import (
 // order as pkg/controller/plan.go and pkg/server/update.go:
 //  1. statusTimeLoc (SystemStatus.TimeLocation)
 //  2. statusTS.Location() if non-nil and non-UTC-like
-//  3. settings.Location.TimeZone
+//  3. settings.ESSTimeZone
 //  4. time.UTC
 func ResolveLocation(statusTimeLoc string, statusTS time.Time, settings types.Settings) *time.Location {
 	if statusTimeLoc != "" {
-		if loc := types.LoadLocation(statusTimeLoc); loc != nil {
+		if loc, err := common.LoadLocation(statusTimeLoc); err == nil {
 			return loc
 		}
 	}
 	if !statusTS.IsZero() && statusTS.Location() != nil && !isUTCLike(statusTS.Location()) {
 		return statusTS.Location()
 	}
-	if settings.Location != nil && settings.Location.TimeZone != "" {
-		if loc := types.LoadLocation(settings.Location.TimeZone); loc != nil {
+	if settings.ESSTimeZone != "" {
+		if loc, err := common.LoadLocation(settings.ESSTimeZone); err == nil {
 			return loc
 		}
 	}

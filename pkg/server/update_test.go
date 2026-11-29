@@ -640,6 +640,7 @@ func TestHandleUpdate(t *testing.T) {
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			Pause:           true,
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -984,6 +985,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -1070,6 +1072,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
@@ -1301,12 +1304,12 @@ func TestHandleUpdate(t *testing.T) {
 
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
 			DryRun:          true,
+			ESSTimeZone:     timeLoc,
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 			Location: &types.SiteLocation{
 				Latitude:    41.8781,
 				Longitude:   -87.6298,
-				TimeZone:    timeLoc,
 				PostalCode:  "60601",
 				CountryCode: "US",
 			},
@@ -1397,6 +1400,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:     "UTC",
 			UtilityProvider: "test",
 			MinBatterySOC:   20.0,
 			Release:         "production",
@@ -1486,6 +1490,7 @@ func TestHandleUpdate(t *testing.T) {
 			},
 		}, nil)
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
+			ESSTimeZone:         "UTC",
 			UtilityProvider:     "test",
 			MinBatterySOC:       20.0,
 			GridChargeBatteries: true,
@@ -1986,9 +1991,10 @@ func TestHandleUpdate(t *testing.T) {
 			action, status, err := srv.performSiteUpdate(siteCtx, "site-budget-tight", settingsWithVersion{
 				Settings: types.Settings{
 					ESS:             "tesla",
+					ESSTimeZone:     "UTC",
 					MinBatterySOC:   10.0,
 					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "UTC"},
+					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
 				},
 				version: types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
@@ -2085,9 +2091,10 @@ func TestHandleUpdate(t *testing.T) {
 			action, _, err := srv.performSiteUpdate(siteCtx, "site-budget-skip", settingsWithVersion{
 				Settings: types.Settings{
 					ESS:             "tesla",
+					ESSTimeZone:     "UTC",
 					MinBatterySOC:   10.0,
 					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0, TimeZone: "UTC"},
+					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
 				},
 				version: types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
@@ -2266,6 +2273,7 @@ func TestHandleUpdate(t *testing.T) {
 			}
 			mockU := &mockUtility{}
 			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
 			mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.15, TSStart: now, TSEnd: now.Add(time.Hour)}, nil).Once()
 			mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Once()
 			mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
@@ -2288,13 +2296,14 @@ func TestHandleUpdate(t *testing.T) {
 
 			settings := types.Settings{
 				ESS:             essName,
+				ESSTimeZone:     "UTC",
 				Pause:           true,
 				DryRun:          true,
 				MinBatterySOC:   20.0,
 				UtilityProvider: "test",
 			}
 			if failWeather {
-				settings.Location = &types.SiteLocation{Latitude: 34.07, Longitude: -118.40, CountryCode: "US", TimeZone: "UTC"}
+				settings.Location = &types.SiteLocation{Latitude: 34.07, Longitude: -118.40, CountryCode: "US"}
 			}
 
 			_, _, runErr := srv.performSiteUpdate(ctx, "site-log-check", settingsWithVersion{
@@ -2354,6 +2363,112 @@ func TestHandleUpdate(t *testing.T) {
 		runSingleSyncFailureCheck("franklin", franklinCreds, true, "failed to update weather history")
 		weatherStatus, weatherBody = http.StatusOK, `{"hourly":{bad`
 		runSingleSyncFailureCheck("franklin", franklinCreds, true, "failed to update weather history")
+	})
+
+	t.Run("ESSTimeZoneBackfillAndMismatchWarning", func(t *testing.T) {
+		runCase := func(t *testing.T, savedTZ, statusTZ string, expectSave bool, expectWarn bool) {
+			t.Helper()
+			now := time.Date(2026, 7, 20, 15, 0, 0, 0, time.UTC)
+			statusLoc, err := time.LoadLocation(statusTZ)
+			require.NoError(t, err)
+			nowInStatus := now.In(statusLoc)
+
+			mockS := &mockStorage{}
+			mockS.On("GetLatestAction", mock.Anything, "site-tz").Return((*types.Action)(nil), nil).Maybe()
+			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
+			mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
+			mockS.On("GetHistorySummaries", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.HistorySummary{
+				{Energy: []types.DailyEnergyStats{{TSDayStart: truncateDay(nowInStatus).AddDate(0, 0, -1), TimeLocation: statusTZ}}},
+			}, nil).Maybe()
+			mockS.On("GetEnergyHistory", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+			mockS.On("GetWeather", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+			mockS.On("GetPriceHistory", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+			mockS.On("InsertAction", mock.Anything, "site-tz", mock.Anything).Return(nil).Once()
+
+			if expectSave {
+				initialSettings := types.Settings{
+					ESS:             "tesla",
+					ESSTimeZone:     savedTZ,
+					Pause:           true,
+					UtilityProvider: "test",
+					MinBatterySOC:   20.0,
+				}
+				expectUpdateSettings(mockS, mock.Anything, "site-tz", initialSettings, types.CurrentSettingsVersion, func(s types.Settings) bool {
+					return s.ESSTimeZone == statusTZ
+				}, types.CurrentSettingsVersion, now, nil).Once()
+			}
+
+			mockES := &mockESS{MockName: "tesla"}
+			mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil).Once()
+			mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+				BatterySOC:         60,
+				BatteryCapacityKWH: 13.5,
+				Timestamp:          nowInStatus,
+				TimeLocation:       statusTZ,
+			}, nil).Once()
+			mockP := ess.NewMap()
+			mockP.SetSystem("site-tz", mockES)
+
+			var futurePrices []types.Price
+			for h := 1; h <= 6; h++ {
+				futurePrices = append(futurePrices, types.Price{
+					DollarsPerKWH: 0.15,
+					TSStart:       now.Add(time.Duration(h) * time.Hour),
+					TSEnd:         now.Add(time.Duration(h+1) * time.Hour),
+				})
+			}
+			mockU := &mockUtility{}
+			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+			mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+			mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.15, TSStart: now, TSEnd: now.Add(time.Hour)}, nil).Once()
+			mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Maybe()
+			mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+			mockUMap := utility.NewMap(mockS)
+			mockUMap.SetProvider("site-tz", mockU)
+
+			srv := &Server{
+				utilities:  mockUMap,
+				ess:        mockP,
+				storage:    mockS,
+				weather:    &mockWeather{},
+				controller: controller.NewController(),
+				nowFunc:    func() time.Time { return now },
+			}
+
+			var logBuf bytes.Buffer
+			ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			_, _, err = srv.performSiteUpdate(ctx, "site-tz", settingsWithVersion{
+				Settings: types.Settings{
+					ESS:             "tesla",
+					ESSTimeZone:     savedTZ,
+					Pause:           true,
+					UtilityProvider: "test",
+					MinBatterySOC:   20.0,
+				},
+				version: types.CurrentSettingsVersion,
+			}, types.Credentials{}, false)
+			require.NoError(t, err)
+			mockS.AssertExpectations(t)
+			if !expectSave {
+				mockS.AssertNotCalled(t, "UpdateSettings", mock.Anything, mock.Anything, mock.Anything)
+			}
+			if expectWarn {
+				assert.Contains(t, logBuf.String(), "ESS reported timezone differs from saved settings")
+			} else {
+				assert.NotContains(t, logBuf.String(), "ESS reported timezone differs from saved settings")
+			}
+		}
+
+		t.Run("BackfillsWhenEmpty", func(t *testing.T) {
+			runCase(t, "", "America/Chicago", true, false)
+		})
+		t.Run("WarnsAndUpdatesOnNonUTCMismatch", func(t *testing.T) {
+			runCase(t, "America/Chicago", "America/New_York", true, true)
+		})
+		t.Run("IgnoresTransientUTCFallbackWhenNonUTCSaved", func(t *testing.T) {
+			runCase(t, "America/Chicago", "UTC", false, false)
+		})
 	})
 }
 
@@ -4016,7 +4131,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		CountryCode: "US",
 		Latitude:    34.09,
 		Longitude:   -118.4,
-		TimeZone:    loc.String(),
 	}
 
 	// Fixed test time: 2026-06-05 10:00:00 UTC (3:00 AM PDT)
@@ -4050,7 +4164,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4089,7 +4203,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 	})
@@ -4111,7 +4225,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockW.AssertNotCalled(t, "Forecast")
 	})
@@ -4146,7 +4260,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return testTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4168,7 +4282,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weather: mockW,
 			nowFunc: func() time.Time { return testTime },
 		}
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockW.AssertNotCalled(t, "Forecast")
 	})
@@ -4201,7 +4315,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return normalTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4214,7 +4328,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 		utcLoc := time.UTC
 		utcSl := sl
-		utcSl.TimeZone = utcLoc.String()
 
 		// 22:15 local time is 10:00pm local slot.
 		tenPMTime := time.Date(2026, 6, 5, 22, 15, 0, 0, utcLoc)
@@ -4239,7 +4352,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return tenPMTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", utcSl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", utcSl, utcLoc)
 		assert.NoError(t, err)
 		mockS.AssertNotCalled(t, "GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4255,7 +4368,6 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		require.NoError(t, err)
 
 		cstSl := sl
-		cstSl.TimeZone = cstLoc.String()
 
 		// 11:00pm CST June 4th
 		elevenPMTime := time.Date(2026, 6, 4, 23, 0, 0, 0, cstLoc)
@@ -4280,7 +4392,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return elevenPMTime },
 		}
 
-		err = srv.updateWeatherHistory(context.Background(), "test-site", cstSl)
+		err = srv.updateWeatherHistory(context.Background(), "test-site", cstSl, cstLoc)
 		assert.NoError(t, err)
 		mockS.AssertNotCalled(t, "GetWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4317,7 +4429,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return midnightSlotTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4353,7 +4465,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			nowFunc: func() time.Time { return twoAMTime },
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		assert.NoError(t, err)
 		mockS.AssertExpectations(t)
 		mockW.AssertExpectations(t)
@@ -4386,7 +4498,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-		err := srv.updateWeatherHistory(ctx, "test-site", sl)
+		err := srv.updateWeatherHistory(ctx, "test-site", sl, loc)
 		require.NoError(t, err)
 
 		lines := strings.Split(strings.TrimSpace(warnBuf.String()), "\n")
@@ -4417,7 +4529,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weatherRetryDelay: time.Millisecond,
 		}
 
-		err := srv.updateWeatherHistory(context.Background(), "test-site", sl)
+		err := srv.updateWeatherHistory(context.Background(), "test-site", sl, loc)
 		require.ErrorContains(t, err, "weather api returned status 503")
 		mockS.AssertNotCalled(t, "UpsertWeather", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockS.AssertExpectations(t)
@@ -4447,7 +4559,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		defer cancel()
 
 		start := time.Now()
-		err := srv.updateWeatherHistory(ctx, "test-site", sl)
+		err := srv.updateWeatherHistory(ctx, "test-site", sl, loc)
 		elapsed := time.Since(start)
 
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
@@ -4488,7 +4600,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weather: mockWBefore,
 			nowFunc: func() time.Time { return beforeSlot },
 		}
-		require.NoError(t, srvBefore.updateWeatherHistory(context.Background(), siteID, sl))
+		require.NoError(t, srvBefore.updateWeatherHistory(context.Background(), siteID, sl, loc))
 		mockWBefore.AssertNotCalled(t, "Forecast", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
 		mockSBefore.AssertExpectations(t)
 
@@ -4509,7 +4621,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 			weather: mockWAfter,
 			nowFunc: func() time.Time { return atSlot },
 		}
-		require.NoError(t, srvAfter.updateWeatherHistory(context.Background(), siteID, sl))
+		require.NoError(t, srvAfter.updateWeatherHistory(context.Background(), siteID, sl, loc))
 		mockSAfter.AssertExpectations(t)
 		mockWAfter.AssertExpectations(t)
 	})
@@ -6196,9 +6308,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		settings := settingsWithVersion{
 			Settings: types.Settings{
-				Location: &types.SiteLocation{
-					TimeZone: nyLoc.String(),
-				},
+				ESSTimeZone: nyLoc.String(),
+				Location:    &types.SiteLocation{},
 			},
 		}
 
@@ -6247,9 +6358,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		settings := settingsWithVersion{
 			Settings: types.Settings{
-				Location: &types.SiteLocation{
-					TimeZone: "UTC",
-				},
+				ESSTimeZone: "UTC",
+				Location:    &types.SiteLocation{},
 			},
 		}
 
@@ -6283,7 +6393,7 @@ func TestGetCombinedHistory(t *testing.T) {
 		mockS.On("GetWeather", mock.Anything, "site1", yesterdayStart, todayStart.AddDate(0, 0, 2)).Return([]types.Weather{}, nil).Once()
 
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
-		settings := settingsWithVersion{Settings: types.Settings{Location: &types.SiteLocation{TimeZone: chicagoLoc.String()}}}
+		settings := settingsWithVersion{Settings: types.Settings{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}}
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -6316,7 +6426,7 @@ func TestGetCombinedHistory(t *testing.T) {
 		mockS.On("GetWeather", mock.Anything, "site1", twoDaysAgo, todayStart.AddDate(0, 0, 2)).Return([]types.Weather{}, nil).Once()
 
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
-		settings := settingsWithVersion{Settings: types.Settings{Location: &types.SiteLocation{TimeZone: chicagoLoc.String()}}}
+		settings := settingsWithVersion{Settings: types.Settings{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}}
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
@@ -6350,7 +6460,7 @@ func TestGetCombinedHistory(t *testing.T) {
 		mockS.On("GetWeather", mock.Anything, "site1", yesterdayStart, todayStart.AddDate(0, 0, 2)).Return([]types.Weather{}, nil).Once()
 
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
-		settings := settingsWithVersion{Settings: types.Settings{Location: &types.SiteLocation{TimeZone: chicagoLoc.String()}}}
+		settings := settingsWithVersion{Settings: types.Settings{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}}
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))

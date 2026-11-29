@@ -632,10 +632,8 @@ func TestHandleMCP(t *testing.T) {
 
 		// 2. Domain error: No latest action available
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
-			ESS: "tesla",
-			Location: &types.SiteLocation{
-				TimeZone: "America/Chicago",
-			},
+			ESS:         "tesla",
+			ESSTimeZone: "America/Chicago",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return((*types.Action)(nil), nil).Once()
 
@@ -681,10 +679,8 @@ func TestHandleMCP(t *testing.T) {
 
 		// 4. Success case (with explicit power directions + usable kWh)
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
-			ESS: "tesla",
-			Location: &types.SiteLocation{
-				TimeZone: "America/Chicago",
-			},
+			ESS:         "tesla",
+			ESSTimeZone: "America/Chicago",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
 
 		actionTS := time.Date(2026, 6, 15, 14, 20, 0, 0, loc)
@@ -811,9 +807,7 @@ func TestHandleMCP(t *testing.T) {
 
 		// 2. Success with default 7 days including daily breakdown
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
-			Location: &types.SiteLocation{
-				TimeZone: "America/Chicago",
-			},
+			ESSTimeZone:   "America/Chicago",
 			MinBatterySOC: 10,
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Maybe()
 		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return((*types.Action)(nil), nil).Maybe()
@@ -928,7 +922,7 @@ func TestHandleMCP(t *testing.T) {
 		// 3. Failed action history read returns isError tool result instead of $0.00 savings
 		_, errHandler, errToken, errStore := setupMCPTestServer(t)
 		errStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
-			Location:      &types.SiteLocation{TimeZone: "America/Chicago"},
+			ESSTimeZone:   "America/Chicago",
 			MinBatterySOC: 10,
 		}, types.CurrentSettingsVersion, time.Time{}, nil)
 		errStore.On("GetLatestAction", mock.Anything, "site-1").Return((*types.Action)(nil), nil).Maybe()
@@ -982,9 +976,7 @@ func TestHandleMCP(t *testing.T) {
 		_, handler, rawToken, mockStore := setupMCPTestServer(t)
 
 		mockStore.On("GetSettings", mock.Anything, "site-1").Return(types.Settings{
-			Location: &types.SiteLocation{
-				TimeZone: "America/Chicago",
-			},
+			ESSTimeZone:     "America/Chicago",
 			GridExportSolar: true,
 			MinBatterySOC:   15.0,
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Maybe()
@@ -1435,75 +1427,6 @@ func TestHandleMCP(t *testing.T) {
 
 			assert.Equal(t, http.StatusUnauthorized, w.Code)
 		})
-	})
-}
-
-func TestResolveSiteLocation(t *testing.T) {
-	nyLoc, err := time.LoadLocation("America/New_York")
-	require.NoError(t, err)
-	laLoc, err := time.LoadLocation("America/Los_Angeles")
-	require.NoError(t, err)
-
-	t.Run("PrefersSystemStatusTimeLocationOverSettingsTimeZone", func(t *testing.T) {
-		mockStore := &mockStorage{}
-		srv := &Server{storage: mockStore}
-		settings := settingsWithVersion{
-			Settings: types.Settings{
-				Location: &types.SiteLocation{TimeZone: "America/Los_Angeles"},
-			},
-		}
-		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return(&types.Action{
-			Timestamp:       time.Date(2026, 6, 15, 19, 0, 0, 0, time.UTC),
-			SystemTimestamp: time.Date(2026, 6, 15, 12, 0, 0, 0, laLoc),
-			SystemStatus: types.SystemStatus{
-				TimeLocation: "America/New_York",
-			},
-		}, nil).Once()
-
-		got := srv.resolveSiteLocation(context.Background(), "site-1", settings)
-		assert.Equal(t, "America/New_York", got.String())
-		mockStore.AssertExpectations(t)
-	})
-
-	t.Run("FallsBackToSettingsTimeZoneWhenStatusTimeLocationEmpty", func(t *testing.T) {
-		mockStore := &mockStorage{}
-		srv := &Server{storage: mockStore}
-		settings := settingsWithVersion{
-			Settings: types.Settings{
-				Location: &types.SiteLocation{TimeZone: "America/Los_Angeles"},
-			},
-		}
-		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return(&types.Action{
-			Timestamp:       time.Date(2026, 6, 15, 19, 0, 0, 0, time.UTC),
-			SystemTimestamp: time.Date(2026, 6, 15, 15, 0, 0, 0, nyLoc),
-		}, nil).Once()
-
-		got := srv.resolveSiteLocation(context.Background(), "site-1", settings)
-		assert.Equal(t, "America/Los_Angeles", got.String())
-		mockStore.AssertExpectations(t)
-	})
-
-	t.Run("FallsBackToSystemTimestampLocationNotUTCTimestamp", func(t *testing.T) {
-		mockStore := &mockStorage{}
-		srv := &Server{storage: mockStore}
-		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return(&types.Action{
-			Timestamp:       time.Date(2026, 6, 15, 19, 0, 0, 0, time.UTC),
-			SystemTimestamp: time.Date(2026, 6, 15, 15, 0, 0, 0, nyLoc),
-		}, nil).Once()
-
-		got := srv.resolveSiteLocation(context.Background(), "site-1", settingsWithVersion{})
-		assert.Equal(t, "America/New_York", got.String())
-		mockStore.AssertExpectations(t)
-	})
-
-	t.Run("FallsBackToUTCWhenNoLocationAvailable", func(t *testing.T) {
-		mockStore := &mockStorage{}
-		srv := &Server{storage: mockStore}
-		mockStore.On("GetLatestAction", mock.Anything, "site-1").Return((*types.Action)(nil), nil).Once()
-
-		got := srv.resolveSiteLocation(context.Background(), "site-1", settingsWithVersion{})
-		assert.Equal(t, time.UTC, got)
-		mockStore.AssertExpectations(t)
 	})
 }
 

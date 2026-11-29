@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
@@ -489,11 +490,15 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	existing := existingSV.Settings
 
-	// Preserve existing auth status, encrypted credentials, notifications, and update group by default
+	// Preserve existing auth status, ESS timezone, encrypted credentials, notifications, and update group by default
 	newSettings.ESSAuthStatus = existing.ESSAuthStatus
+	newSettings.ESSTimeZone = existing.ESSTimeZone
 	newSettings.EncryptedCredentials = existing.EncryptedCredentials
 	newSettings.Notifications = existing.Notifications
 	newSettings.UpdateGroup = existing.UpdateGroup
+	if newSettings.ESS == "" || existing.ESS != newSettings.ESS {
+		newSettings.ESSTimeZone = ""
+	}
 
 	// Update Location if zip/country changed
 	var fetchedNewLocation bool
@@ -513,16 +518,6 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			}
 			newSettings.Location = &loc
 			fetchedNewLocation = true
-
-			updatedWeather = true
-			wg.Go(func() {
-				log.Ctx(ctx).InfoContext(ctx, "fetching initial weather for new location")
-				ctx, done := context.WithTimeout(context.WithoutCancel(ctx), s.getSettingsSyncTimeout())
-				defer done()
-				if err := s.updateWeatherHistory(ctx, siteID, loc); err != nil {
-					log.Ctx(ctx).WarnContext(ctx, "failed to sync weather history after settings update", slog.Any("error", err))
-				}
-			})
 		} else {
 			newSettings.Location = existing.Location
 		}
@@ -669,6 +664,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 
+			// Populate ESS timezone from status (best-effort; Authenticate already caches status data
+			// for Tesla/Franklin, and updateSite will backfill if this call fails).
+			// Ignore transient "UTC" fallbacks if a valid non-UTC timezone is already saved.
+			if status, statusErr := essSystem.GetStatus(ctx); statusErr != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to get ESS status for timezone during settings update", slog.Any("error", statusErr))
+			} else if status.TimeLocation != "" && (newSettings.ESSTimeZone == "" || status.TimeLocation != "UTC") {
+				if _, tzErr := common.LoadLocation(status.TimeLocation); tzErr == nil {
+					newSettings.ESSTimeZone = status.TimeLocation
+				}
+			}
 			// If grid settings have not been manually customized, pull them from the ESS
 			if !newSettings.CustomGridSettings {
 				if gridSettings, err := essSystem.GridSettings(ctx); err != nil {
@@ -717,6 +722,22 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, "failed to encrypt credentials", http.StatusInternalServerError)
 			return
 		}
+	}
+
+	// Defer weather backfill until after ESS verification so we use the newly resolved ESSTimeZone
+	// and avoid writing weather data if ESS auth or credential encryption fails.
+	if (fetchedNewLocation || newSettings.ESSTimeZone != existing.ESSTimeZone) && newSettings.ESSTimeZone != "" && newSettings.Location != nil {
+		updatedWeather = true
+		loc := *newSettings.Location
+		timeLoc := newSettings.TimeLocation()
+		wg.Go(func() {
+			log.Ctx(ctx).InfoContext(ctx, "fetching weather for updated location or ESS timezone")
+			ctx, done := context.WithTimeout(context.WithoutCancel(ctx), s.getSettingsSyncTimeout())
+			defer done()
+			if err := s.updateWeatherHistory(ctx, siteID, loc, timeLoc); err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to sync weather history after settings update", slog.Any("error", err))
+			}
+		})
 	}
 
 	// we want this to be low down at the bottom because it will re-fetch prices
@@ -839,7 +860,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		log.Ctx(ctx).InfoContext(ctx, "triggering history summary update after settings backfill")
 		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer done()
-		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now()); err != nil {
+		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now().In(newSettings.TimeLocation())); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to backfill history summaries after settings update", slog.Any("error", err))
 		}
 	}
@@ -877,10 +898,18 @@ func mergeAdminSettingsUpdate(
 	merged.Notifications = current.Notifications
 	merged.EncryptedCredentials = current.EncryptedCredentials
 	merged.ESSAuthStatus = current.ESSAuthStatus
+	merged.ESSTimeZone = current.ESSTimeZone
 	merged.UpdateGroup = current.UpdateGroup
+
+	if merged.ESS == "" || current.ESS != merged.ESS {
+		merged.ESSTimeZone = ""
+	}
 
 	if credsChanged {
 		merged.EncryptedCredentials = encryptedCreds
+		if edited.ESSTimeZone != "" && (merged.ESSTimeZone == "" || edited.ESSTimeZone != "UTC") {
+			merged.ESSTimeZone = edited.ESSTimeZone
+		}
 		checkInteractiveESSRateLimit(&merged.ESSAuthStatus, authCheckNow)
 		if merged.ESSAuthStatus.ConsecutiveFailures > 0 || merged.ESSAuthStatus.ConsecutiveSetFailures > 0 || merged.ESSAuthStatus.ConsecutiveUserFailures > 0 {
 			if merged.ESS != "mock" || current.ESS == "" || current.ESS == "mock" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 )
 
@@ -32,6 +33,8 @@ type Settings struct {
 
 	// ESS Provider
 	ESS string `json:"ess"`
+	// ESSTimeZone is the authoritative IANA timezone reported by the ESS (e.g. "America/Chicago").
+	ESSTimeZone string `json:"essTimeZone,omitempty"`
 
 	// Price Settings
 
@@ -102,6 +105,14 @@ type Settings struct {
 
 	// Notifications maps userID to notification preferences for this site.
 	Notifications map[string]UserNotificationSettings `json:"notifications,omitempty"`
+}
+
+// TimeLocation returns the site's *time.Location from ESSTimeZone, falling back to time.UTC.
+// ESSTimeZone is the single authoritative site timezone (populated on ESS connect and backfilled
+// on the first site update poll); callers intentionally rely on this rather than scanning actions
+// or energy history.
+func (s Settings) TimeLocation() *time.Location {
+	return common.LoadLocationOr(s.ESSTimeZone, time.UTC)
 }
 
 // LogValue implements slog.LogValuer to omit sensitive fields like EncryptedCredentials when logging.

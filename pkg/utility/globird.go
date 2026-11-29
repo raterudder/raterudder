@@ -20,13 +20,7 @@ import (
 	"github.com/raterudder/raterudder/pkg/types"
 )
 
-var adlLocation = func() *time.Location {
-	loc, err := time.LoadLocation("Australia/Adelaide")
-	if err != nil {
-		panic(fmt.Errorf("failed to load Adelaide time location: %w", err))
-	}
-	return loc
-}()
+var adlLocation = mustLoadLocation("Australia/Adelaide", "Adelaide")
 
 type globirdRateConfig struct {
 	Timezone                    *time.Location

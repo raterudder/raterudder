@@ -215,7 +215,7 @@ const History: React.FC<{ siteID?: string; settings?: SettingsType | null }> = (
     const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
 
     const effectiveSettings = settingsProp ?? settings;
-    const siteTimeZone = data[0]?.timeLocation || effectiveSettings?.location?.timeZone;
+    const siteTimeZone = effectiveSettings?.essTimeZone || data[0]?.timeLocation;
 
     const todayDate = useMemo(() => getSiteTodayDate(siteTimeZone), [siteTimeZone]);
 

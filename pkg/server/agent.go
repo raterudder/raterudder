@@ -155,7 +155,7 @@ func (s *Server) buildAgentSummary(ctx context.Context, siteID string) (AgentSum
 		return AgentSummaryRes{}, errNoStatusAvailable
 	}
 
-	loc := resolveActionLocation(settings, latestAction)
+	loc := settings.TimeLocation()
 
 	latestAction.Timestamp = latestAction.Timestamp.In(loc)
 	latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)

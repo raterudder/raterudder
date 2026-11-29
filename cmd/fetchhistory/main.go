@@ -224,10 +224,7 @@ func fetchAndSaveEnergyDataset(ctx context.Context, db storage.Database, sID str
 		return a.TSDayStart.Compare(b.TSDayStart)
 	})
 
-	tz := ""
-	if settings.Location != nil && settings.Location.TimeZone != "" {
-		tz = settings.Location.TimeZone
-	}
+	tz := settings.ESSTimeZone
 
 	var dedupEnergy []types.DailyEnergyStats
 	seenE := make(map[string]int)
