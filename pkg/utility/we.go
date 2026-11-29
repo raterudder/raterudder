@@ -3,7 +3,7 @@ package utility
 // Tariff Audit Metadata
 // - Provider(s): we (WE Energies (WE))
 // - Official Sources:
-//   - https://www.we-energies.com/pdfs/etariffs/wisconsin/elecrateswi.pdf (WE Energies Electric Rates Volume 19: Sheets 19-27 Fuel Cost Plan & Adjustment, Sheet 138 Rg-1, Sheets 201.4-201.14 CGS-NP / CGS-NM / CGS-CU, Sheet 221 Rg-2, and Sheets 225.1-225.2 EV-R)
+//   - https://www.we-energies.com/pdfs/etariffs/wisconsin/elecrateswi.pdf (WE Energies Electric Rates Volume 19: Sheets 19-20.2 Cost of Fuel Adjustment / Reconciliation Refund / Act 141 / Environmental Control Charge, Sheet 21 Rg-1, Sheets 23-24 Rg-2, Sheets 25-27 Rg-1/Rg-2 Conditions of Delivery, Sheet 138 CGS Conditions of Purchase, Sheets 201.4-201.14 CGS-NP / CGS-NM / CGS-CU, Sheet 221 COEV-R holiday-shift wording, and Sheets 225.1-225.2 EV-R)
 //   - https://www.we-energies.com/services/pdf/net-metering.pdf (WE Energies Understanding Bidirectional Net Metering guide for CGS-NM 1:1 monthly kWh netting)
 //   - https://apps.psc.wi.gov/ERF/ERFview/viewdoc.aspx?docid=589882 (PSCW Docket 6630-TE-2026 Approval Letter and Amendment 813 approving $0.04440/kWh CGS-CU On-Peak capacity credits effective June 1, 2026)
 //   - https://apps.psc.wi.gov/ERF/ERFview/viewdoc.aspx?docid=607128 (PSCW Docket 6630-FR-2025 Final Decision ordering -$0.02065/kWh October 2026 fuel cost refund)
@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	// Volume 19 Sheet 138 (Rg-1) & Sheet 221 (Rg-2) base energy charges and volumetric riders.
+	// Volume 19 Sheet 21 (Rg-1) & Sheets 23-24 (Rg-2) base energy charges, plus Sheet 19 (Cost of Fuel Adjustment) & Sheet 20.2 (Environmental Control Charge) volumetric riders.
 	weRG1BaseDollarsPerKWH        = 0.19342
 	weRG2OnPeakBaseDollarsPerKWH  = 0.30084
 	weRG2OffPeakBaseDollarsPerKWH = 0.10028
