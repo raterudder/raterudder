@@ -704,7 +704,7 @@ func prepareEVOutlierContext(
 				// daytime HVAC hours or confirmed cold-heating/hot-cooling hours (excluding overnight hours
 				// already anchored down for frequent/configured EV charging so EV sessions do not mask each other).
 				allowElevatedTempRef := isDaytimeHVACHour ||
-					((isColdHeatingHour || isHotCoolingHour) && !(isNighttimeEVHour(hr) && anchoredOvernightEV[hr]))
+					((isColdHeatingHour || isHotCoolingHour) && (!isNighttimeEVHour(hr) || !anchoredOvernightEV[hr]))
 				if tempRef > refLoad && (allowElevatedTempRef || tempRef < EVMinThresholdKW) {
 					refLoad = tempRef
 				}

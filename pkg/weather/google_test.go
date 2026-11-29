@@ -194,7 +194,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 			resp := googleGeocodingResponse{
 				Results: nil,
 			}
-			json.NewEncoder(rw).Encode(resp)
+			_ = json.NewEncoder(rw).Encode(resp)
 		}))
 		defer ts.Close()
 
@@ -214,7 +214,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 	t.Run("GeocodingStatusNotOK", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 			rw.WriteHeader(http.StatusBadRequest)
-			rw.Write([]byte(`{
+			_, _ = rw.Write([]byte(`{
 				"error": {
 					"code": 400,
 					"message": "API key not valid. Please pass a valid API key.",
@@ -251,7 +251,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 						},
 					},
 				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 			if r.URL.Path == "/timezone" {
@@ -290,14 +290,14 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 						},
 					},
 				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 			if r.URL.Path == "/timezone" {
 				resp := googleTimezoneResponse{
 					Status: "OVER_QUERY_LIMIT",
 				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 		}))
@@ -341,7 +341,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 						},
 					},
 				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 			if r.URL.Path == "/timezone" {
@@ -354,7 +354,7 @@ func TestGoogleGeocodingWrapper(t *testing.T) {
 					Status:     "OK",
 					TimeZoneID: "America/Los_Angeles",
 				}
-				json.NewEncoder(rw).Encode(resp)
+				_ = json.NewEncoder(rw).Encode(resp)
 				return
 			}
 		}))

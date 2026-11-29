@@ -156,9 +156,9 @@ func TestOpenMeteoService(t *testing.T) {
 
 						w.WriteHeader(tc.mockStatus)
 						if s, ok := tc.mockBody.(string); ok {
-							w.Write([]byte(s))
+							_, _ = w.Write([]byte(s))
 						} else {
-							json.NewEncoder(w).Encode(tc.mockBody)
+							_ = json.NewEncoder(w).Encode(tc.mockBody)
 						}
 					}))
 					defer ts.Close()
@@ -250,7 +250,7 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Empty(t, query.Get("azimuth"))
 				assert.Equal(t, "ncep_nbm_conus,ecmwf_ifs025,icon_seamless", query.Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -326,7 +326,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "ncep_nbm_conus,ecmwf_ifs025,icon_seamless", r.URL.Query().Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -419,7 +419,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "best_match,ecmwf_ifs025,icon_seamless", r.URL.Query().Get("models"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -495,7 +495,7 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Equal(t, "2026-06-02", query.Get("end_date"))
 				assert.Equal(t, laTZ, query.Get("timezone"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -565,7 +565,7 @@ func TestOpenMeteoService(t *testing.T) {
 				assert.Equal(t, "2026-06-03", query.Get("end_date"))
 				assert.Equal(t, brisTZ, query.Get("timezone"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(mockBody)
+				_ = json.NewEncoder(w).Encode(mockBody)
 			}))
 			defer ts.Close()
 
@@ -594,7 +594,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, apiKey, r.URL.Query().Get("apikey"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(geocodingResponse{
+				_ = json.NewEncoder(w).Encode(geocodingResponse{
 					Results: []struct {
 						Name        string  `json:"name"`
 						Latitude    float64 `json:"latitude"`
@@ -635,7 +635,7 @@ func TestOpenMeteoService(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, apiKey, r.URL.Query().Get("apikey"))
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(weatherForecastResponse{})
+				_ = json.NewEncoder(w).Encode(weatherForecastResponse{})
 			}))
 			defer ts.Close()
 

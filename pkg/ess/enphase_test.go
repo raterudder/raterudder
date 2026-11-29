@@ -71,6 +71,7 @@ func (r *enphaseLogRecorder) reset() {
 	r.mu.Unlock()
 }
 
+//nolint:errcheck // mock HTTP test server responses
 func TestEnphase(t *testing.T) {
 	t.Run("Authenticate successful login", func(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -179,12 +180,12 @@ func TestEnphase(t *testing.T) {
 			if r.URL.Path == "/app-api/123456789/data.json" {
 				if calls == 1 {
 					w.WriteHeader(http.StatusUnauthorized)
-					w.Write([]byte("unauthorized"))
+					_, _ = w.Write([]byte("unauthorized"))
 					return
 				}
 				res := enphaseDataResult{State: enphaseState{SiteID: 123}}
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(res)
+				_ = json.NewEncoder(w).Encode(res)
 				return
 			}
 			if r.URL.Path == "/login/login.json" {
@@ -195,7 +196,7 @@ func TestEnphase(t *testing.T) {
 					SystemID:     123456789,
 				}
 				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(res)
+				_ = json.NewEncoder(w).Encode(res)
 				return
 			}
 		}))
@@ -263,7 +264,7 @@ func TestEnphase(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/app-api/123456789/data.json" {
 				w.WriteHeader(http.StatusUnauthorized)
-				w.Write([]byte("unauthorized"))
+				_, _ = w.Write([]byte("unauthorized"))
 				return
 			}
 			if r.URL.Path == "/login/login.json" {
@@ -1108,10 +1109,10 @@ func TestEnphase(t *testing.T) {
 		var settingsChargeFromGrid bool
 		var settingsScheduleEnabled bool
 		var useRequestedConfig bool
-		var settingsProfile string = "self-consumption"
-		var requestedProfile string = "self-consumption"
-		var settingsMessage string = "success"
-		var profileMessage string = "success"
+		settingsProfile := "self-consumption"
+		requestedProfile := "self-consumption"
+		settingsMessage := "success"
+		profileMessage := "success"
 		var putCalled bool
 		var lastSettingsPut *struct {
 			ChargeFromGrid                bool   `json:"chargeFromGrid"`
@@ -1589,7 +1590,7 @@ func TestEnphase(t *testing.T) {
 			if r.URL.Path == "/pv/systems/123/today" {
 				calls++
 				w.WriteHeader(http.StatusOK)
-				fmt.Fprintf(w, `{
+				_, _ = fmt.Fprintf(w, `{
 					"start_date": "2026-07-01",
 					"stats": [{
 						"production": [1000, 2000, 3000],
@@ -1907,8 +1908,8 @@ func TestEnphase(t *testing.T) {
 	})
 
 	t.Run("GetStatus PowerExportLimit", func(t *testing.T) {
-		var pelStatus int = http.StatusOK
-		var pelBody string = `{"pel_type": "Not Configured", "export_limit": null}`
+		pelStatus := http.StatusOK
+		pelBody := `{"pel_type": "Not Configured", "export_limit": null}`
 		var pelCalls int
 		var lastAuthHeader string
 

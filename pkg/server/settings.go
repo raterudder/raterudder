@@ -118,10 +118,10 @@ func (s *Server) migrateAndDecryptSettings(ctx context.Context, siteID string, s
 
 	var creds types.Credentials
 	var credsMigrated bool
-	if len(sv.Settings.EncryptedCredentials) > 0 {
+	if len(sv.EncryptedCredentials) > 0 {
 		var needsUpgrade bool
 		var err error
-		creds, needsUpgrade, err = s.decryptCredentials(ctx, siteID, sv.Settings.EncryptedCredentials)
+		creds, needsUpgrade, err = s.decryptCredentials(ctx, siteID, sv.EncryptedCredentials)
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to decrypt credentials", slog.Any("error", err))
 			return settingsWithVersion{}, types.Credentials{}, err
@@ -132,7 +132,7 @@ func (s *Server) migrateAndDecryptSettings(ctx context.Context, siteID string, s
 				log.Ctx(ctx).ErrorContext(ctx, "failed to re-encrypt credentials during migration", slog.Any("error", err))
 			} else {
 				log.Ctx(ctx).InfoContext(ctx, "migrating encrypted credentials to v2")
-				sv.Settings.EncryptedCredentials = encrypted
+				sv.EncryptedCredentials = encrypted
 				credsMigrated = true
 			}
 		}
@@ -620,9 +620,9 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	if eligible {
 		isComEd := isComEdHourly(newSettings.UtilityProvider, newSettings.UtilityRate)
 		if isComEd && (newSettings.UpdateGroup < 13 || newSettings.UpdateGroup > 16) {
-			newSettings.UpdateGroup = rand.IntN(4) + 13
+			newSettings.UpdateGroup = rand.IntN(4) + 13 //nolint:gosec // non-cryptographic update group bucketing
 		} else if !isComEd && (newSettings.UpdateGroup < 1 || newSettings.UpdateGroup > 12) {
-			newSettings.UpdateGroup = rand.IntN(12) + 1
+			newSettings.UpdateGroup = rand.IntN(12) + 1 //nolint:gosec // non-cryptographic update group bucketing
 		}
 	}
 

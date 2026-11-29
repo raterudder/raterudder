@@ -65,7 +65,7 @@ func (s *OpenMeteo) Location(ctx context.Context, countryCode, postalCode string
 	if err != nil {
 		return types.SiteLocation{}, fmt.Errorf("geocoding request failed: %w", redactRequestError(err, s.APIKey))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return types.SiteLocation{}, fmt.Errorf("geocoding api returned status %d", resp.StatusCode)
@@ -333,7 +333,7 @@ func (s *OpenMeteo) Forecast(
 	if err != nil {
 		return nil, fmt.Errorf("weather request failed: %w", redactRequestError(err, s.APIKey))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		var errData map[string]interface{}

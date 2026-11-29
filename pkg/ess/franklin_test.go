@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+//nolint:errcheck // mock HTTP test server responses
 func TestFranklin(t *testing.T) {
 	t.Run("GetStatus", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3675,7 +3676,7 @@ func TestFranklin(t *testing.T) {
 			assert.True(t, changed)
 			assert.Equal(t, randomStr, newCreds.Franklin.Token)
 			assert.Equal(t, "myrawpassword", newCreds.Franklin.Password, "Raw password should not be cleared")
-			assert.Empty(t, newCreds.Franklin.MD5Password, "MD5 hash should not be set")
+			assert.Empty(t, newCreds.Franklin.MD5Password, "MD5 hash should not be set") //nolint:staticcheck // verify legacy MD5Password compatibility
 			assert.Equal(t, "270f69c4e37e60424744310f20018ff2", f.md5Password, "Internal MD5 hash state should be set")
 		})
 
@@ -3739,7 +3740,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					// Empty GatewayID
 				},
 			}
@@ -3793,7 +3794,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   existingID,
 				},
 			}
@@ -3847,7 +3848,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 					// No Token — first call, must login
 				},
@@ -3902,7 +3903,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 					Token:       "stored-token-abc",
 				},
@@ -3971,7 +3972,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 					Token:       "expired-token",
 				},
@@ -4040,7 +4041,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 				},
 			}
@@ -4100,7 +4101,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 					UserType:    "1",
 				},
@@ -4149,7 +4150,7 @@ func TestFranklin(t *testing.T) {
 			creds := types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:    "user@example.com",
-					MD5Password: "pass",
+					MD5Password: "pass", //nolint:staticcheck // verify legacy MD5Password compatibility
 					GatewayID:   "gw1",
 				},
 			}
@@ -4186,7 +4187,7 @@ func TestFranklin(t *testing.T) {
 		creds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "user",
-				MD5Password: "wrongpass",
+				MD5Password: "wrongpass", //nolint:staticcheck // verify legacy MD5Password compatibility
 			},
 		}
 
@@ -5261,7 +5262,7 @@ func TestFranklin(t *testing.T) {
 	})
 
 	t.Run("GetAvailableModes Current Tou ID Not Found", func(t *testing.T) {
-		var currendID float64 = 9322.0
+		currendID := 9322.0
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/tou/getGatewayTouListV2" {
 				list := []map[string]any{
@@ -5466,12 +5467,12 @@ func TestFranklin(t *testing.T) {
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/hes-gateway/terminal/tou/getTouDispatchDetail" {
 					getDetailCalled = true
-					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
 					return
 				}
 				if r.URL.Path == "/hes-gateway/terminal/tou/saveTouDispatch" {
-					json.NewDecoder(r.Body).Decode(&saveDispatchPayload)
-					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
+					_ = json.NewDecoder(r.Body).Decode(&saveDispatchPayload)
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
 					return
 				}
 				http.Error(w, "not found: "+r.URL.Path, 404)
@@ -5543,8 +5544,8 @@ func TestFranklin(t *testing.T) {
 
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/hes-gateway/terminal/tou/saveTouDispatch" {
-					json.NewDecoder(r.Body).Decode(&saveDispatchPayload)
-					json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
+					_ = json.NewDecoder(r.Body).Decode(&saveDispatchPayload)
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
 					return
 				}
 				http.Error(w, "not found: "+r.URL.Path, 404)
@@ -6102,7 +6103,7 @@ func TestFranklin(t *testing.T) {
 		creds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "user@example.com",
-				MD5Password: "passhash",
+				MD5Password: "passhash", //nolint:staticcheck // verify legacy MD5Password compatibility
 				GatewayID:   "gw1",
 				Token:       "valid-tok",
 			},
@@ -6161,7 +6162,7 @@ func TestFranklin(t *testing.T) {
 		creds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "user@example.com",
-				MD5Password: "badhash",
+				MD5Password: "badhash", //nolint:staticcheck // verify legacy MD5Password compatibility
 				GatewayID:   "gw1",
 			},
 		}

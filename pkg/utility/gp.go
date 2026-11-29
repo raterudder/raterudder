@@ -138,11 +138,12 @@ func intersectMonths(months []time.Month, allowed []time.Month) []time.Month {
 
 func gpPeriods(plan string, options types.UtilityRateOptions, years []int) []types.UtilityFeesPeriod {
 	// Handle backwards compatibility for old plan IDs (excluding utility info)
-	if plan == "gp_tou_oa_14" {
+	switch plan {
+	case "gp_tou_oa_14":
 		plan = "gp_tou_oa"
-	} else if plan == "gp_tou_rd_11" {
+	case "gp_tou_rd_11":
 		plan = "gp_tou_rd"
-	} else if plan == "gp_tou_reo_18" {
+	case "gp_tou_reo_18":
 		plan = "gp_tou_reo"
 	}
 
@@ -417,11 +418,12 @@ func gpPeriods(plan string, options types.UtilityRateOptions, years []int) []typ
 
 func gpFCRPeriods(plan string, year int, months []time.Month, versionDiff int, holidays []string) []types.UtilityFeesPeriod {
 	// Handle backwards compatibility for old plan IDs
-	if plan == "gp_tou_oa_14" {
+	switch plan {
+	case "gp_tou_oa_14":
 		plan = "gp_tou_oa"
-	} else if plan == "gp_tou_rd_11" {
+	case "gp_tou_rd_11":
 		plan = "gp_tou_rd"
-	} else if plan == "gp_tou_reo_18" {
+	case "gp_tou_reo_18":
 		plan = "gp_tou_reo"
 	}
 

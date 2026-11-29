@@ -706,8 +706,8 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		fixedZone := time.FixedZone("", -5*60*60)
 		db24 := make([]types.PriceState, len(upserted))
 		for i, ps := range upserted {
-			ps.Price.TSStart = ps.Price.TSStart.In(fixedZone)
-			ps.Price.TSEnd = ps.Price.TSEnd.In(fixedZone)
+			ps.TSStart = ps.TSStart.In(fixedZone)
+			ps.TSEnd = ps.TSEnd.In(fixedZone)
 			db24[i] = ps
 		}
 

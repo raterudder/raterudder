@@ -19,7 +19,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"math/big"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -188,13 +187,9 @@ func parseVAPIDPrivateKey(privateKeyStr string) (*ecdsa.PrivateKey, string, erro
 	pubBytes := ecdhKey.PublicKey().Bytes()
 	publicKeyStr := base64.RawURLEncoding.EncodeToString(pubBytes)
 
-	priv := &ecdsa.PrivateKey{
-		PublicKey: ecdsa.PublicKey{
-			Curve: elliptic.P256(),
-			X:     new(big.Int).SetBytes(pubBytes[1:33]),
-			Y:     new(big.Int).SetBytes(pubBytes[33:65]),
-		},
-		D: new(big.Int).SetBytes(privBytes),
+	priv, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), privBytes)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to parse ecdsa private key: %w", err)
 	}
 
 	return priv, publicKeyStr, nil
@@ -593,9 +588,12 @@ func encryptWebPushPayload(plaintext []byte, peerPublicKeyBase64, peerAuthBase64
 	const recordSize uint32 = 4096
 	var buf bytes.Buffer
 	buf.Write(salt)
+	if len(localPubBytes) > math.MaxUint8 {
+		return nil, "", fmt.Errorf("invalid local public key length: %d", len(localPubBytes))
+	}
 	// binary.Write to an in-memory bytes.Buffer never returns an error, so ignoring error is safe.
 	_ = binary.Write(&buf, binary.BigEndian, recordSize)
-	buf.WriteByte(byte(len(localPubBytes)))
+	buf.WriteByte(byte(len(localPubBytes))) //nolint:gosec // length bounds checked above against math.MaxUint8
 	buf.Write(localPubBytes)
 	buf.Write(ciphertext)
 
@@ -842,7 +840,7 @@ func (s *Server) sendWebPush(
 	if err != nil {
 		return 0, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	return res.StatusCode, nil
 }
 
@@ -1504,8 +1502,8 @@ func (h notificationPlanHelper) overnightPlanOutcome(
 
 	// 4. Lasts through sunrise
 	outcome.lastsUntilSunrise = true
-	var minOvernightSOC float64 = currentSOC
-	var sunriseSOC float64 = currentSOC
+	minOvernightSOC := currentSOC
+	sunriseSOC := currentSOC
 	if len(overnightPeriods) > 0 {
 		sunriseSOC = overnightPeriods[len(overnightPeriods)-1].EndSOC
 		for _, p := range overnightPeriods {
@@ -1634,8 +1632,8 @@ func (h notificationPlanHelper) priceSpikeGuidance(
 	}
 
 	outcome.lastsEntireSpike = true
-	var minSpikeSOC float64 = currentSOC
-	var finalSOC float64 = currentSOC
+	minSpikeSOC := currentSOC
+	finalSOC := currentSOC
 	if len(spikePeriods) > 0 {
 		finalSOC = spikePeriods[len(spikePeriods)-1].EndSOC
 		for _, p := range spikePeriods {

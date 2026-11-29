@@ -43,7 +43,7 @@ func TestCredentials(t *testing.T) {
 		originalCreds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "test@example.com",
-				MD5Password: "password123",
+				MD5Password: "password123", //nolint:staticcheck // verify legacy credential round-trip
 			},
 		}
 
@@ -69,7 +69,7 @@ func TestCredentials(t *testing.T) {
 		originalCreds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "test@example.com",
-				MD5Password: "password123",
+				MD5Password: "password123", //nolint:staticcheck // verify legacy credential round-trip
 			},
 		}
 
@@ -88,7 +88,7 @@ func TestCredentials(t *testing.T) {
 		originalCreds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "legacy@example.com",
-				MD5Password: "legacy123",
+				MD5Password: "legacy123", //nolint:staticcheck // verify legacy credential round-trip
 			},
 		}
 

@@ -155,7 +155,8 @@ func CalculateSmoothedSolar(
 	mu := float64(startSolarHour) + float64(daylightDuration)/2.0
 
 	bellCurveFactor := func(x float64) float64 {
-		return math.Exp(-math.Pow(x-mu, 2) / (2 * math.Pow(sigma, 2)))
+		dx := x - mu
+		return math.Exp(-(dx * dx) / (2 * sigma * sigma))
 	}
 
 	maxEstimatedPeak := 0.0
@@ -661,7 +662,8 @@ func calibrateFromHistoricalCache(
 
 		var sumSqDiff float64
 		for _, r := range daylightRatios {
-			sumSqDiff += math.Pow(r-meanRatio, 2)
+			diff := r - meanRatio
+			sumSqDiff += diff * diff
 		}
 		stdDevRatio = math.Sqrt(sumSqDiff / float64(len(daylightRatios)))
 	}

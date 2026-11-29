@@ -2129,7 +2129,7 @@ func TestHandleUpdate(t *testing.T) {
 		franklinHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/getDeviceInfoV2":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2139,7 +2139,7 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2154,7 +2154,7 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/tou/getGatewayTouListV2":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -2163,13 +2163,13 @@ func TestHandleUpdate(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/tou/getPowerControlSetting":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result":  map[string]any{"gridMaxFlag": 2, "gridFeedMaxFlag": 1},
 				})
 			case "/hes-gateway/common/getPowerCapConfigList":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": []map[string]any{
@@ -2178,7 +2178,7 @@ func TestHandleUpdate(t *testing.T) {
 				})
 			case "/api-energy/power/getFhpPowerByDay":
 				w.WriteHeader(franklinHistStatus)
-				w.Write([]byte(franklinHistBody))
+				_, _ = w.Write([]byte(franklinHistBody))
 			default:
 				http.Error(w, "not found", http.StatusNotFound)
 			}
@@ -2187,21 +2187,21 @@ func TestHandleUpdate(t *testing.T) {
 		enphaseHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/app-api/123/data.json":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"app":   map[string]any{"timezone": "UTC", "user_id": 555},
 					"state": map[string]any{"site_id": 123, "battery_config": map[string]any{"usage": "self-consumption", "battery_backup_percentage": 20}},
 				})
 			case "/pv/systems/123/today":
-				w.Write([]byte(`{"start_date":"2026-07-20","battery_details":{"aggregate_soc":70},"stats":[]}`))
+				_, _ = w.Write([]byte(`{"start_date":"2026-07-20","battery_details":{"aggregate_soc":70},"stats":[]}`))
 			case "/pv/settings/123/battery_status.json":
-				w.Write([]byte(`{"max_capacity":10,"available_power":7.68}`))
+				_, _ = w.Write([]byte(`{"max_capacity":10,"available_power":7.68}`))
 			case "/app-api/123/grid_control_check.json":
-				w.Write([]byte(`{"gridOutageCheck":false}`))
+				_, _ = w.Write([]byte(`{"gridOutageCheck":false}`))
 			case "/app-api/123/get_pel_details":
-				w.Write([]byte(`{"pel_type":"Not Configured","export_limit":null}`))
+				_, _ = w.Write([]byte(`{"pel_type":"Not Configured","export_limit":null}`))
 			case "/pv/systems/123/daily_energy":
 				w.WriteHeader(enphaseHistStatus)
-				w.Write([]byte(enphaseHistBody))
+				_, _ = w.Write([]byte(enphaseHistBody))
 			default:
 				http.Error(w, "not found", http.StatusNotFound)
 			}
@@ -2209,7 +2209,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		weatherTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(weatherStatus)
-			w.Write([]byte(weatherBody))
+			_, _ = w.Write([]byte(weatherBody))
 		}))
 		defer weatherTS.Close()
 
@@ -2316,7 +2316,7 @@ func TestHandleUpdate(t *testing.T) {
 		franklinCreds := types.Credentials{
 			Franklin: &types.FranklinCredentials{
 				Username:    "u@example.com",
-				MD5Password: "md5",
+				MD5Password: "md5", //nolint:staticcheck // test fixture with legacy field
 				GatewayID:   "gw-1",
 				Token:       "valid-tok",
 			},
@@ -5009,13 +5009,14 @@ func TestGetFuturePrices(t *testing.T) {
 				rate := 0.10 + float64(h)*0.005 + float64(day)*0.01
 				grid := 0.03
 				if h == 14 {
-					if day == 1 {
+					switch day {
+					case 1:
 						rate = 0.14
 						grid = 0.06
-					} else if day == 2 {
+					case 2:
 						rate = 0.12
 						grid = 0.04
-					} else {
+					default:
 						rate = 0.10
 						grid = 0.02
 					}

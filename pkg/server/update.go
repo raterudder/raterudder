@@ -519,7 +519,7 @@ func (s *Server) performSiteUpdate(
 	}
 	notifData.energyHistory = energyHistory
 	notifData.weatherHistory = weatherHistory
-	configuredReserveSOC := settings.Settings.GetMinBatterySOC(ctx, s.now(), status.Timestamp.Location(), currentPrice)
+	configuredReserveSOC := settings.GetMinBatterySOC(ctx, s.now(), status.Timestamp.Location(), currentPrice)
 
 	// don't update if we're in emergency mode
 	if status.EmergencyMode {
@@ -759,7 +759,24 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		}
 	}
 
-	nowTime := s.now()
+	return FillMissingFuturePrices(ctx, s.now(), futurePrices, func(start, end time.Time) ([]types.Price, error) {
+		return s.storage.GetPriceHistory(ctx, siteID, start, end)
+	})
+}
+
+// FillMissingFuturePrices verifies that futurePrices contiguously cover through
+// the end of tomorrow (in the price or nowTime location). When coverage is
+// incomplete, it invokes fetchHistory(nowTime-168h, nowTime) and synthesizes
+// median-profile estimates for missing intervals, preserving sub-hour cadence,
+// DST transitions, and separate generation credits.
+func FillMissingFuturePrices(
+	ctx context.Context,
+	nowTime time.Time,
+	futurePrices []types.Price,
+	fetchHistory func(start, end time.Time) ([]types.Price, error),
+) ([]types.Price, error) {
+	futurePrices = slices.Clone(futurePrices)
+
 	loc := nowTime.Location()
 	if len(futurePrices) > 0 && futurePrices[0].TSStart.Location() != nil {
 		loc = futurePrices[0].TSStart.Location()
@@ -817,7 +834,7 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		}
 	}
 
-	if !hasAllTomorrow {
+	if !hasAllTomorrow && fetchHistory != nil {
 		log.Ctx(ctx).InfoContext(ctx, "less than all tomorrow prices available, estimating missing hours using 168h history",
 			slog.Int("existingFuturePricesCount", len(futurePrices)),
 			slog.Time("missingCoverage", missingCoverage),
@@ -827,7 +844,7 @@ func (s *Server) getFuturePrices(ctx context.Context, siteID string, utility uti
 		// (e.g. before PJM publishes tomorrow's Day-Ahead prices around 1:30 PM ET,
 		// or before Octopus publishes tomorrow's Agile rates around 4:00 PM UK time).
 		histStart := nowTime.Add(-168 * time.Hour)
-		histPrices, histErr := s.storage.GetPriceHistory(ctx, siteID, histStart, nowTime)
+		histPrices, histErr := fetchHistory(histStart, nowTime)
 		if histErr != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to get historical prices", slog.Any("error", histErr))
 		} else if len(histPrices) == 0 {
@@ -2095,7 +2112,7 @@ func getCronGroups(nowTime time.Time, kind string, idx int, total int) ([]int, e
 		seed1 := binary.BigEndian.Uint64(h[0:8])
 		seed2 := binary.BigEndian.Uint64(h[8:16])
 		pcg := rand.NewPCG(seed1, seed2)
-		r := rand.New(pcg)
+		r := rand.New(pcg) //nolint:gosec // deterministic non-cryptographic shuffle for update group ordering
 
 		r.Shuffle(len(groups), func(i, j int) {
 			groups[i], groups[j] = groups[j], groups[i]

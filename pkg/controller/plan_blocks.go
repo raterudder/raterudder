@@ -1892,7 +1892,7 @@ func validateTrajectoryStates(
 				if deficitStartIdx == 0 {
 					waitOffset = initialDeficitWait
 				}
-				if !(deficitStartIdx == 0 && waitOffset >= chargeCompletionBufferDuration) {
+				if deficitStartIdx != 0 || waitOffset < chargeCompletionBufferDuration {
 					deficitStartTime := timeline[deficitStartIdx].startTime
 					if isDeficitRecoveredInBuffer(i, 0, actions, states, timeline, deficitStartTime, waitOffset) {
 						continue
@@ -2282,7 +2282,7 @@ func critiqueBlockPlan(
 						peekWait = initialDeficitWait
 					}
 					peekStartTime := timeline[blockDeficitStartIdx].startTime
-					if !(blockDeficitStartIdx == 0 && peekWait >= chargeCompletionBufferDuration) &&
+					if (blockDeficitStartIdx != 0 || peekWait < chargeCompletionBufferDuration) &&
 						timeline[blocks[k].endIdx+1].startTime.Sub(peekStartTime)+peekWait <= chargeCompletionBufferDuration+time.Minute {
 						checkActs = append(scratch.peekActs[:0], expanded...)
 						checkStates = append(scratch.peekStates[:0], stepStates...)

@@ -3634,7 +3634,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			ti := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
 			exp := 0.20254
-			load := 0.22
+			var load float64
 			solar := 0.0
 			switch {
 			case i < 36: // 20:00 - 08:00 Off-Peak

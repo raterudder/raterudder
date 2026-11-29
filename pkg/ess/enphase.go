@@ -3449,7 +3449,7 @@ func (e *Enphase) doRequest(req *http.Request, dest any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	csrfToken := resp.Header.Get("X-Csrf-Token")
 	if csrfToken != "" {
@@ -3509,6 +3509,7 @@ func (e *Enphase) doRequest(req *http.Request, dest any) error {
 	return nil
 }
 
+//nolint:gosec // client-side cookie jar, not server Set-Cookie responses
 func (e *Enphase) syncCookies() {
 	if e.sessionID == "" || e.client.Jar == nil {
 		return

@@ -187,10 +187,7 @@ func hawaiiPeriods(providerID string, plan string, options types.UtilityRateOpti
 	}
 
 	// Resolve the base plan ID to determine if it is R or ARD TOU R
-	isTOU := false
-	if plan == "heco_ard_tou_r" || plan == "helco_ard_tou_r" || plan == "meco_ard_tou_r" {
-		isTOU = true
-	}
+	isTOU := plan == "heco_ard_tou_r" || plan == "helco_ard_tou_r" || plan == "meco_ard_tou_r"
 
 	for _, year := range years {
 		// 1. Consumption/Import Periods

@@ -154,9 +154,10 @@ func TestERCOT(t *testing.T) {
 			}
 			var entries []ercotDAMEntry
 			priceMWh := 40.0 // $0.040/kWh
-			if date == todayStr {
+			switch date {
+			case todayStr:
 				priceMWh = 40.0
-			} else if date == tomorrowStr {
+			case tomorrowStr:
 				priceMWh = 60.0 // $0.060/kWh
 			}
 			for h := 1; h <= 24; h++ {
@@ -995,7 +996,7 @@ func TestERCOT(t *testing.T) {
 		// For hours ending before 10:30 AM (hours 0..9, ending up to 10:00 AM), Confirmed must be true.
 		// For hours ending after 10:30 AM (hour 10 ending 11:00 AM, and forward), Confirmed must be false.
 		for _, ps := range capturedUpsert {
-			if ps.Price.TSEnd.Before(nowCT) || ps.Price.TSEnd.Equal(nowCT) {
+			if ps.TSEnd.Before(nowCT) || ps.TSEnd.Equal(nowCT) {
 				assert.True(t, ps.Confirmed, "elapsed interval must be confirmed")
 			} else {
 				assert.False(t, ps.Confirmed, "future/in-progress interval must not be confirmed")

@@ -4100,7 +4100,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			switch r.URL.Path {
 			case "/api/1/energy_sites/1234/site_info":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
 						"default_real_mode":      "self_consumption",
 						"backup_reserve_percent": 20.0,
@@ -4109,7 +4109,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					},
 				})
 			case "/api/1/energy_sites/1234/live_status":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
 						"percentage_charged": 80.0,
 						"grid_status":        "Active",
@@ -4133,7 +4133,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					if ts.After(now) {
 						ts = parsedStart
 					}
-					json.NewEncoder(w).Encode(map[string]any{
+					_ = json.NewEncoder(w).Encode(map[string]any{
 						"response": map[string]any{
 							"time_series": []map[string]any{
 								{
@@ -4146,7 +4146,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					})
 					return
 				}
-				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"time_series": []any{}}})
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
@@ -4155,7 +4155,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		franklinHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/hes-gateway/terminal/getDeviceCompositeInfo":
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -4167,7 +4167,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					},
 				})
 			case "/hes-gateway/terminal/getDeviceInfoV2":
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"zoneInfo": "UTC"}})
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"zoneInfo": "UTC"}})
 			case "/api-energy/power/getFhpPowerByDay":
 				// 220ms per Franklin call + rate.Limit(4) burst 4: Window 1 (6 calls) finishes in ~1.32s (< 2.6s), while 15 days (17 calls > 3.7s) times out.
 				select {
@@ -4182,7 +4182,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 					return
 				}
 				nextDay := dayParsed.AddDate(0, 0, 1).Format("2006-01-02")
-				json.NewEncoder(w).Encode(map[string]any{
+				_ = json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
@@ -4335,7 +4335,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 				Credentials: &types.Credentials{
 					Franklin: &types.FranklinCredentials{
 						Username:    "owner@example.com",
-						MD5Password: "md5password",
+						MD5Password: "md5password", //nolint:staticcheck // test fixture with legacy field
 						GatewayID:   "gw-1",
 						Token:       "valid-franklin-token",
 					},
@@ -4685,7 +4685,7 @@ func TestGetSettingsWithMigration(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Equal(t, types.CurrentSettingsVersion, sv.version)
-		assert.Equal(t, "test-utility", sv.Settings.UtilityProvider)
+		assert.Equal(t, "test-utility", sv.UtilityProvider)
 		assert.Equal(t, "test-strategy", returnedCreds.Mock.Strategy)
 		assert.True(t, mockS.AssertExpectations(t))
 	})
@@ -4723,7 +4723,7 @@ func TestGetSettingsWithMigration(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, types.CurrentSettingsVersion, sv.version)
 		assert.Equal(t, upgradedTime, sv.updatedAt)
-		assert.True(t, bytes.HasPrefix(sv.Settings.EncryptedCredentials, []byte(credsEncryptionPrefixV2)))
+		assert.True(t, bytes.HasPrefix(sv.EncryptedCredentials, []byte(credsEncryptionPrefixV2)))
 		assert.Equal(t, "legacy-strategy", returnedCreds.Mock.Strategy)
 		assert.True(t, mockS.AssertExpectations(t))
 	})

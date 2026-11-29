@@ -253,7 +253,7 @@ func MigrateSettings(s Settings, currentVersion int, release string) (Settings, 
 		case 9:
 			// version 9: set UpdateGroup if it is unset (i.e. 0) if and only if both the ess is configured and a utility is configured.
 			if s.UpdateGroup == 0 && s.ESS != "" && s.UtilityProvider != "" {
-				s.UpdateGroup = rand.IntN(16) + 1
+				s.UpdateGroup = rand.IntN(16) + 1 //nolint:gosec // non-cryptographic update group bucketing
 				migrated = true
 			}
 		case 10:
@@ -297,12 +297,12 @@ func MigrateSettings(s Settings, currentVersion int, release string) (Settings, 
 			} else {
 				if isComEdHourly(s.UtilityProvider, s.UtilityRate) {
 					if s.UpdateGroup < 13 || s.UpdateGroup > 16 {
-						s.UpdateGroup = rand.IntN(4) + 13
+						s.UpdateGroup = rand.IntN(4) + 13 //nolint:gosec // non-cryptographic update group bucketing
 						migrated = true
 					}
 				} else {
 					if s.UpdateGroup < 1 || s.UpdateGroup > 12 {
-						s.UpdateGroup = rand.IntN(12) + 1
+						s.UpdateGroup = rand.IntN(12) + 1 //nolint:gosec // non-cryptographic update group bucketing
 						migrated = true
 					}
 				}

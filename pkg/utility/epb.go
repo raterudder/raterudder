@@ -57,7 +57,8 @@ func getEPBHolidays(year int) []string {
 func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 	var simplified []touSimplifiedPeriod
 	for _, year := range years {
-		if year == 2025 {
+		switch year {
+		case 2025:
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:       2025,
 				MonthStart: time.January,
@@ -69,7 +70,7 @@ func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 					},
 				},
 			})
-		} else if year == 2026 {
+		case 2026:
 			simplified = append(simplified, []touSimplifiedPeriod{
 				{
 					Year:       2026,
@@ -149,7 +150,7 @@ func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 					},
 				},
 			}...)
-		} else {
+		default:
 			// 2027 and later (assumes the latest rate from November 2026)
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:       year,
@@ -331,7 +332,8 @@ func epbDPPAPeriods(years []int) []types.UtilityFeesPeriod {
 	}
 
 	for _, year := range years {
-		if year == 2025 {
+		switch year {
+		case 2025:
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:                               2025,
 				MonthStart:                         time.January,
@@ -340,7 +342,7 @@ func epbDPPAPeriods(years []int) []types.UtilityFeesPeriod {
 				OnlySeparateGenerationCredit:       true,
 				OtherDescription:                   "EPB DPP Part A Export Credit",
 			})
-		} else if year == 2026 {
+		case 2026:
 			simplified = append(simplified, []touSimplifiedPeriod{
 				{
 					Year:                               2026,
@@ -399,7 +401,7 @@ func epbDPPAPeriods(years []int) []types.UtilityFeesPeriod {
 					OtherDescription:                   "EPB DPP Part A Export Credit",
 				},
 			}...)
-		} else {
+		default:
 			// 2027 and later (assumes the latest rate from November 2026)
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:                               year,
@@ -456,7 +458,8 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 	for _, year := range years {
 		holidays := getEPBDPPHolidays(year)
 
-		if year == 2025 {
+		switch year {
+		case 2025:
 			// fallback to May 2026
 			simplified = append(simplified, buildEPBDPPBPeriod(
 				year, time.January, time.December, holidays,
@@ -468,7 +471,7 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 				[]types.UtilityHourPeriod{{HourStart: 9, HourEnd: 22}},
 				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 9}, {HourStart: 22, HourEnd: 24}},
 			)...)
-		} else if year == 2026 {
+		case 2026:
 			// Jan - May (fallback to May 2026)
 			simplified = append(simplified, buildEPBDPPBPeriod(
 				year, time.January, time.May, holidays,
@@ -546,7 +549,7 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 12}, {HourStart: 16, HourEnd: 22}},
 				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 24}},
 			)...)
-		} else {
+		default:
 			// 2027 and later: seasonal winter (November - March, from Nov 2026 CSPP)
 			// and summer (April - October, from Oct 2026 CSPP) Central Time windows.
 			simplified = append(simplified, buildEPBDPPBPeriod(
@@ -580,7 +583,8 @@ func epbPeriods(plan string, opts types.UtilityRateOptions, years []int) []types
 	for _, year := range years {
 		holidays := getEPBHolidays(year)
 
-		if plan == "epb_base" {
+		switch plan {
+		case "epb_base":
 			simplified := []touSimplifiedPeriod{
 				{
 					Year:       year,
@@ -595,7 +599,7 @@ func epbPeriods(plan string, opts types.UtilityRateOptions, years []int) []types
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "epb_time_shift" {
+		case "epb_time_shift":
 			simplified := []touSimplifiedPeriod{
 				// Summer (April - October) - Weekdays (except holidays)
 				{
@@ -661,7 +665,7 @@ func epbPeriods(plan string, opts types.UtilityRateOptions, years []int) []types
 				},
 			}
 			periods = append(periods, buildPeriods(etLocation, simplified)...)
-		} else if plan == "epb_night_shift" {
+		case "epb_night_shift":
 			simplified := []touSimplifiedPeriod{
 				{
 					Year:       year,
@@ -687,9 +691,10 @@ func epbPeriods(plan string, opts types.UtilityRateOptions, years []int) []types
 	periods = append(periods, epbFCAPeriods(years)...)
 
 	// Solar Export Credits
-	if opts.NetMeteringScheme == "dpp_a" || opts.NetMeteringScheme == "" {
+	switch opts.NetMeteringScheme {
+	case "dpp_a", "":
 		periods = append(periods, epbDPPAPeriods(years)...)
-	} else if opts.NetMeteringScheme == "dpp_b" {
+	case "dpp_b":
 		periods = append(periods, epbDPPBPeriods(years)...)
 	}
 

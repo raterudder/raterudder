@@ -326,11 +326,12 @@ var (
 )
 
 func getUtilityRateFees(rate string, options types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
-	if rate == "gp_tou_oa_14" {
+	switch rate {
+	case "gp_tou_oa_14":
 		rate = "gp_tou_oa"
-	} else if rate == "gp_tou_rd_11" {
+	case "gp_tou_rd_11":
 		rate = "gp_tou_rd"
-	} else if rate == "gp_tou_reo_18" {
+	case "gp_tou_reo_18":
 		rate = "gp_tou_reo"
 	}
 
@@ -346,11 +347,12 @@ func getUtilityRateFees(rate string, options types.UtilityRateOptions) ([]types.
 }
 
 func getUtilityVPPInfo(rate string, options types.UtilityRateOptions) (types.UtilityVPPInfo, error) {
-	if rate == "gp_tou_oa_14" {
+	switch rate {
+	case "gp_tou_oa_14":
 		rate = "gp_tou_oa"
-	} else if rate == "gp_tou_rd_11" {
+	case "gp_tou_rd_11":
 		rate = "gp_tou_rd"
-	} else if rate == "gp_tou_reo_18" {
+	case "gp_tou_reo_18":
 		rate = "gp_tou_reo"
 	}
 

@@ -115,7 +115,7 @@ func (w *GoogleGeocodingWrapper) geocode(ctx context.Context, countryCode, posta
 	if err != nil {
 		return 0, 0, "", fmt.Errorf("geocoding request failed: %w", redactRequestError(err, w.APIKey))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		var errData struct {
@@ -192,7 +192,7 @@ func (w *GoogleGeocodingWrapper) fetchTimezone(ctx context.Context, lat, lng flo
 	if err != nil {
 		return "", fmt.Errorf("timezone request failed: %w", redactRequestError(err, w.APIKey))
 	}
-	defer tzResp.Body.Close()
+	defer func() { _ = tzResp.Body.Close() }()
 
 	if tzResp.StatusCode != http.StatusOK {
 		log.Ctx(ctx).Error("timezone api returned non-ok status",

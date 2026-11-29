@@ -936,18 +936,20 @@ func TestRatesCoverAllTime(t *testing.T) {
 								assert.Fail(t, "missing named import period", "Hour %v should match a named import period (found %v)", ts, applicableNames)
 							}
 							expectBase := 1
-							if rate.ID == "comed_besh" {
+							switch rate.ID {
+							case "comed_besh":
 								expectBase = 0
-							} else if rate.ID == "ameren_psp" || rate.ID == "ameren_bgs" {
+							case "ameren_psp", "ameren_bgs":
 								// Rider TS and Rider RTP (ameren_psp) or BGS-1 Supply (ameren_bgs) are GridAdditional: false per Rider NMOS.
 								expectBase = 2
 							}
 							isMatch := len(applicableNames) == expectBase
-							if rate.ID == "comed_bes" || rate.ID == "comed_besh" {
+							switch rate.ID {
+							case "comed_bes", "comed_besh":
 								// PSC, PEC/MPCC, and PEA/HPEA are GridAdditional: false.
 								// PEA/HPEA fallback ends Jan 1, 2027, so it has 3 before Jan 1 2027 and 2 after.
 								isMatch = len(applicableNames) == 2 || len(applicableNames) == 3
-							} else if rate.ID == "comed_best" {
+							case "comed_best":
 								// PJM Component, TPEA, and BEST TOU charge are GridAdditional: false
 								isMatch = len(applicableNames) == 3
 							}

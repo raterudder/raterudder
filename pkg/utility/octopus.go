@@ -1384,7 +1384,7 @@ func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, 
 			return nil, fmt.Errorf("failed to request octopus unit rates: %w", err)
 		}
 		bodyBytes, readErr := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("failed to read octopus unit rates response: %w", readErr)
 		}

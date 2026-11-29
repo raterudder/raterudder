@@ -81,7 +81,7 @@ func configuredFirestore() *FirestoreProvider {
 
 		// set this because that's how firestore client expects it
 		if *emulator != "" {
-			os.Setenv("FIRESTORE_EMULATOR_HOST", *emulator)
+			_ = os.Setenv("FIRESTORE_EMULATOR_HOST", *emulator)
 		}
 	})
 
@@ -291,7 +291,7 @@ func (f *FirestoreProvider) readModifyWriteDoc(
 				slog.Int("attempt", attempt+1),
 				slog.Any("error", err),
 			)
-			sleep := backoff/2 + rand.N(backoff)
+			sleep := backoff/2 + rand.N(backoff) //nolint:gosec // non-cryptographic retry backoff jitter
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
@@ -1728,7 +1728,7 @@ func (f *FirestoreProvider) CreateUser(ctx context.Context, user types.User) err
 	if user.ID == "" {
 		return errors.New("userID cannot be empty")
 	}
-	userJSON, err := json.Marshal(user)
+	userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 	if err != nil {
 		return fmt.Errorf("failed to marshal user %s: %w", user.ID, err)
 	}
@@ -1758,7 +1758,7 @@ func (f *FirestoreProvider) UpdateUser(ctx context.Context, user types.User) err
 	}
 	subIDs := buildSubscriptionIDs(user.Subscriptions)
 
-	userJSON, err := json.Marshal(user)
+	userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 	if err != nil {
 		return fmt.Errorf("failed to marshal user %s: %w", user.ID, err)
 	}
@@ -2679,7 +2679,7 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}
@@ -2739,7 +2739,7 @@ func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, user
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}
@@ -2876,7 +2876,7 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user: %w", err)
 		}
@@ -2944,7 +2944,7 @@ func (f *FirestoreProvider) AddUserApp(ctx context.Context, userID string, app t
 			user.Apps = append(user.Apps, app)
 		}
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}
@@ -2999,7 +2999,7 @@ func (f *FirestoreProvider) RemoveUserApp(ctx context.Context, userID string, si
 			return nil, fmt.Errorf("%w: %s", ErrAppNotFound, appID)
 		}
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}
@@ -3068,7 +3068,7 @@ func (f *FirestoreProvider) ReplaceUserApp(ctx context.Context, userID string, n
 
 		user.Apps[targetIdx] = newApp
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}
@@ -3137,7 +3137,7 @@ func (f *FirestoreProvider) RevokeUserSession(ctx context.Context, userID string
 		}
 		user.RevokedSessions = filtered
 
-		userJSON, err := json.Marshal(user)
+		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal user %s: %w", userID, err)
 		}

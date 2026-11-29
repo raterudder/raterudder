@@ -412,7 +412,7 @@ func (s *Server) listMCPTools(ctx context.Context) ([]*mcp.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer serverSession.Close()
+	defer func() { _ = serverSession.Close() }()
 
 	client := mcp.NewClient(&mcp.Implementation{
 		Name:    "raterudder-help",
@@ -422,7 +422,7 @@ func (s *Server) listMCPTools(ctx context.Context) ([]*mcp.Tool, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer clientSession.Close()
+	defer func() { _ = clientSession.Close() }()
 
 	res, err := clientSession.ListTools(ctx, nil)
 	if err != nil {

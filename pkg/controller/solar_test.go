@@ -1948,12 +1948,13 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 			peaks := []float64{5.0, 5.8, 5.2, 5.5, 6.0}
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
-				val := 0.0
-				if h == 12 {
+				var val float64
+				switch h {
+				case 12:
 					val = peaks[d]
-				} else if h == 11 || h == 13 {
+				case 11, 13:
 					val = peaks[d] * 0.7
-				} else {
+				default:
 					val = peaks[d] * 0.3
 				}
 				history = append(history, types.EnergyStats{
@@ -1975,9 +1976,10 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
 				val := 2.0
-				if h == 11 || h == 12 || h == 13 {
+				switch h {
+				case 11, 12, 13:
 					val = 5.0 // plateau at 5.0
-				} else if h == 10 || h == 14 {
+				case 10, 14:
 					val = 4.0
 				}
 				history = append(history, types.EnergyStats{
@@ -1997,9 +1999,10 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
 				val := 1.0
-				if h == 12 || h == 13 {
+				switch h {
+				case 12, 13:
 					val = 6.0 // 2-hour plateau at 6.0
-				} else if h == 11 || h == 14 {
+				case 11, 14:
 					val = 4.0
 				}
 				history = append(history, types.EnergyStats{
@@ -2276,9 +2279,9 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 					TemperatureC: 25.0,
 				})
 
-				var export float64 = 1.0
-				var battery float64 = 50.0
-				var val float64 = 1.0 // scaled down
+				export := 1.0
+				battery := 50.0
+				val := 1.0 // scaled down
 				if h == 12 {
 					export = 0.0
 					battery = 100.0

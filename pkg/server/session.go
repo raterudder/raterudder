@@ -45,7 +45,7 @@ func (s *Server) createSessionToken(userID, email, sessionSecret string, duratio
 		Email:         email,
 	}
 
-	jsonBytes, err := json.Marshal(session)
+	jsonBytes, err := json.Marshal(session) //nolint:gosec // marshaled solely for AEAD encryption
 	if err != nil {
 		return "", fmt.Errorf("failed to marshal session data: %w", err)
 	}

@@ -709,14 +709,14 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 						slog.Float64("price", p.DollarsPerKWH),
 					)
 				} else {
-					priceToStore.DollarsPerKWH = predictWholeHourPrice(p.Price.DollarsPerKWH, p.subDollarsPerKWH, origEst)
-					deltaDollarsPerKWH := priceToStore.DollarsPerKWH - p.Price.DollarsPerKWH
+					priceToStore.DollarsPerKWH = predictWholeHourPrice(p.DollarsPerKWH, p.subDollarsPerKWH, origEst)
+					deltaDollarsPerKWH := priceToStore.DollarsPerKWH - p.DollarsPerKWH
 					if math.Abs(deltaDollarsPerKWH) >= 0.01 {
 						log.Ctx(ctx).DebugContext(
 							ctx,
 							"adjusted comed in-progress hourly price",
 							slog.Time("tsStart", p.TSStart),
-							slog.Float64("rawMeanDollarsPerKWH", p.Price.DollarsPerKWH),
+							slog.Float64("rawMeanDollarsPerKWH", p.DollarsPerKWH),
 							slog.Float64("origEstDollarsPerKWH", origEst),
 							slog.Float64("adjustedDollarsPerKWH", priceToStore.DollarsPerKWH),
 							slog.Float64("deltaDollarsPerKWH", deltaDollarsPerKWH),
@@ -841,7 +841,7 @@ func (c *baseComEdHourly) fetchPricesRange(ctx context.Context, start, end time.
 		log.Ctx(ctx).ErrorContext(ctx, "failed to fetch prices", "error", err)
 		return nil, fmt.Errorf("failed to fetch prices: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("comed api returned status: %d", resp.StatusCode)
@@ -1072,14 +1072,14 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 						slog.Time("ts", p.TSStart),
 					)
 				} else {
-					priceToUse.DollarsPerKWH = predictWholeHourPrice(p.Price.DollarsPerKWH, p.subDollarsPerKWH, origEst)
-					deltaDollarsPerKWH := priceToUse.DollarsPerKWH - p.Price.DollarsPerKWH
+					priceToUse.DollarsPerKWH = predictWholeHourPrice(p.DollarsPerKWH, p.subDollarsPerKWH, origEst)
+					deltaDollarsPerKWH := priceToUse.DollarsPerKWH - p.DollarsPerKWH
 					if math.Abs(deltaDollarsPerKWH) >= 0.01 {
 						log.Ctx(ctx).DebugContext(
 							ctx,
 							"adjusted comed current hourly price",
 							slog.Time("tsStart", p.TSStart),
-							slog.Float64("rawMeanDollarsPerKWH", p.Price.DollarsPerKWH),
+							slog.Float64("rawMeanDollarsPerKWH", p.DollarsPerKWH),
 							slog.Float64("origEstDollarsPerKWH", origEst),
 							slog.Float64("adjustedDollarsPerKWH", priceToUse.DollarsPerKWH),
 							slog.Float64("deltaDollarsPerKWH", deltaDollarsPerKWH),
@@ -1363,7 +1363,7 @@ func (c *baseComEdHourly) fetchPJMDayAhead(ctx context.Context, pnodeID string) 
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("pjm api status: %d", resp.StatusCode)

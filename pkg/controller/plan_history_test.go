@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -151,10 +150,10 @@ func TestPlanHistory(t *testing.T) {
 			simStart := dataset.SimStart.In(fileLoc)
 			simEnd := dataset.SimEnd.In(fileLoc)
 
-			var initialSOC float64 = 50.0
-			var capacityKWH float64 = 13.6
-			var maxChargeKW float64 = 5.0
-			var maxDischargeKW float64 = 5.0
+			initialSOC := 50.0
+			capacityKWH := 13.6
+			maxChargeKW := 5.0
+			maxDischargeKW := 5.0
 			var firstActionFound bool
 			var firstActionTime time.Time
 
@@ -192,18 +191,15 @@ func TestPlanHistory(t *testing.T) {
 			settings.GridChargeBatteries = true
 			settings.GridExportSolar = true
 
-			if strings.HasSuffix(fileName, "_september.json") {
-				//settings.ManageTOUSchedules = true
-			}
-
 			var dcCoupled bool
-			if dataset.SiteID == "site1" {
+			switch dataset.SiteID {
+			case "site1":
 				settings.UtilityRateOptions.NetMeteringCredits = true
-			} else if dataset.SiteID == "site2" {
+			case "site2":
 				if fileName == "site2_march.json" || fileName == "site2_april.json" || fileName == "site2_may.json" {
 					settings.GridExportSolar = false
 				}
-			} else if dataset.SiteID == "site4" {
+			case "site4":
 				settings.MinBatterySOC = 5
 				if fileName == "site4_october.json" {
 					settings.GridExportBatteries = true
@@ -215,7 +211,7 @@ func TestPlanHistory(t *testing.T) {
 						{UtilityPeriodName: "Super Off-Peak", MinBatterySOC: 40},
 					}
 				}
-			} else if dataset.SiteID == "site5" {
+			case "site5":
 				settings.UtilityRateOptions.VPPProgram = "ess-passive"
 				settings.MinBatterySOC = 5
 				if fileName == "site5_october.json" || fileName == "site5_mid-october.json" {
@@ -228,34 +224,34 @@ func TestPlanHistory(t *testing.T) {
 						{UtilityPeriodName: "Off-Peak", MinBatterySOC: 25},
 					}
 				}
-			} else if dataset.SiteID == "site7" {
+			case "site7":
 				settings.GridChargeBatteries = false
 				dcCoupled = true
-			} else if dataset.SiteID == "site8" {
+			case "site8":
 				settings.GridChargeBatteries = false
 				settings.GridExportBatteries = true
 				dcCoupled = true
-			} else if dataset.SiteID == "site9" {
+			case "site9":
 				settings.UtilityRateOptions.NetMeteringScheme = "nem2"
 				settings.UtilityRateOptions.GenerationRate = "sdcp_power_on"
 				settings.UtilityRateOptions.Location = "san_diego"
 				settings.MinBatterySOC = 5
-			} else if dataset.SiteID == "site10" {
+			case "site10":
 				settings.UtilityRateOptions.NetMeteringScheme = "sbp"
 				settings.MinBatterySOC = 20
 				settings.GridChargeBatteries = false
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
-			} else if dataset.SiteID == "site11" {
+			case "site11":
 				settings.MinBatterySOC = 20
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
-			} else if dataset.SiteID == "site13" {
+			case "site13":
 				settings.MinBatterySOC = 10
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
 				dcCoupled = true
-			} else if dataset.SiteID == "site14" {
+			case "site14":
 				settings.MinBatterySOC = 30
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
@@ -264,7 +260,7 @@ func TestPlanHistory(t *testing.T) {
 					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}}, MinBatterySOC: 50},
 					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}}, MinBatterySOC: 30},
 				}
-			} else if dataset.SiteID == "site15" {
+			case "site15":
 				settings.MinBatterySOC = 20
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
@@ -275,12 +271,12 @@ func TestPlanHistory(t *testing.T) {
 					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}}}, MinBatterySOC: 80},
 				}
 				dcCoupled = true
-			} else if dataset.SiteID == "site16" {
+			case "site16":
 				settings.MinBatterySOC = 10
 				settings.GridExportSolar = false
 				settings.GridExportBatteries = false
 				settings.ManageTOUSchedules = true
-			} else if dataset.SiteID == "site19" {
+			case "site19":
 				settings.MinBatterySOC = 25
 			}
 
@@ -320,7 +316,7 @@ func TestPlanHistory(t *testing.T) {
 			simSOC := initialSOC
 			simCost := 0.0
 			simCredit := 0.0
-			var lastGridImportPrice float64 = 0.10
+			lastGridImportPrice := 0.10
 			var lastAction *types.Action
 			var planModes []types.BatteryMode
 			var planReasons []types.ActionReason

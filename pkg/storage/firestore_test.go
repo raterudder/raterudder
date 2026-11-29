@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +30,7 @@ func ctxWithCapturedWarnLogger(buf *bytes.Buffer) context.Context {
 func TestFirestoreProvider(t *testing.T) {
 	// Check if emulator is running or configured
 	// We assume it is running on localhost:8087 as per task
-	os.Setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8087")
+	t.Setenv("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8087")
 
 	// Use a test project ID
 	projectID := "test-project-id"
@@ -45,7 +44,7 @@ func TestFirestoreProvider(t *testing.T) {
 
 	ctx := context.Background()
 	require.NoError(t, f.Init(ctx))
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	require.NoError(t, f.Ping(ctx))
 
 	t.Run("Validate", func(t *testing.T) {

@@ -43,6 +43,7 @@ func generateTestECDSAKeyPEM(t *testing.T) string {
 	return string(pem.EncodeToMemory(pemBlock))
 }
 
+//nolint:errcheck // mock HTTP test server responses
 func TestTesla(t *testing.T) {
 	keyPEM := generateTestECDSAKeyPEM(t)
 	pubPEM, err := publicKeyPEMFromPrivate(keyPEM)
@@ -1348,19 +1349,19 @@ func TestTesla(t *testing.T) {
 					})
 				case "/api/1/energy_sites/1234/operation":
 					modeCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/backup":
 					backupCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/grid_import_export":
 					gridCalled = true
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				case "/api/1/energy_sites/1234/time_of_use_settings":
-					json.NewDecoder(r.Body).Decode(&lastReq)
-					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+					_ = json.NewDecoder(r.Body).Decode(&lastReq)
+					_ = json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}

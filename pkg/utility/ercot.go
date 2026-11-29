@@ -24,7 +24,7 @@ import (
 
 const (
 	defaultERCOTClientID = "fec253ea-0d06-4272-a5e6-b478baeecd70"
-	defaultERCOTTokenURL = "https://ercotb2c.b2clogin.com/ercotb2c.onmicrosoft.com/B2C_1_PUBAPI-ROPC-FLOW/oauth2/v2.0/token"
+	defaultERCOTTokenURL = "https://ercotb2c.b2clogin.com/ercotb2c.onmicrosoft.com/B2C_1_PUBAPI-ROPC-FLOW/oauth2/v2.0/token" //nolint:gosec // public OAuth token endpoint URL, not a credential
 )
 
 // baseERCOT implements the wholesale pricing provider for ERCOT Settlement Point Prices (SPP).
@@ -166,7 +166,7 @@ func (c *baseERCOT) getToken(ctx context.Context) (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("failed to request ercot token: %w", err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
@@ -737,7 +737,7 @@ func (c *baseERCOT) fetchERCOTRTM(ctx context.Context, date time.Time) (map[stri
 	if err != nil {
 		return nil, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusUnauthorized {
 		body, _ := io.ReadAll(resp.Body)
@@ -1136,7 +1136,7 @@ func (c *baseERCOT) fetchERCOTDAM(ctx context.Context, date time.Time) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("dam prices not yet published for %s", dateFormatted)

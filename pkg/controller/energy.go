@@ -1200,14 +1200,14 @@ func (c *Controller) BuildHourlyEnergyModel(
 			var prevDayPoints *dayPoints
 			if h == 0 {
 				prevDateStr := dTime.AddDate(0, 0, -1).Format("2006-01-02")
-				if !(detectedShift == "none" && historicalVacationDays[prevDateStr]) {
+				if detectedShift != "none" || !historicalVacationDays[prevDateStr] {
 					prevDayPoints = dayMap[prevDateStr]
 				}
 			}
 			var nextDayPoints *dayPoints
 			if h == 23 {
 				nextDateStr := dTime.AddDate(0, 0, 1).Format("2006-01-02")
-				if nextDateStr != todayStr && !(detectedShift == "none" && historicalVacationDays[nextDateStr]) {
+				if nextDateStr != todayStr && (detectedShift != "none" || !historicalVacationDays[nextDateStr]) {
 					nextDayPoints = dayMap[nextDateStr]
 				}
 			}

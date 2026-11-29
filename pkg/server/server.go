@@ -584,7 +584,7 @@ func (s *Server) webHandler(dir fs.FS, h http.Handler) http.HandlerFunc {
 			f, err := dir.Open(cleanedPath)
 			if err == nil {
 				stat, statErr := f.Stat()
-				f.Close()
+				_ = f.Close()
 				if statErr == nil && stat.IsDir() && (isWellKnownPath || isAssetsPath) {
 					http.Error(w, "not found", http.StatusNotFound)
 					return
@@ -601,7 +601,7 @@ func (s *Server) webHandler(dir fs.FS, h http.Handler) http.HandlerFunc {
 				}
 				// Try serving a matching .html file for top-level public pages (e.g. /how-it-works -> /how-it-works.html)
 				if htmlFile, htmlErr := dir.Open(cleanedPath + ".html"); htmlErr == nil {
-					htmlFile.Close()
+					_ = htmlFile.Close()
 					r.URL.Path = "/" + cleanedPath + ".html"
 				} else {
 					// If file doesn't exist, serve index.html

@@ -283,7 +283,7 @@ func (c *baseAmerenSmart) fetchMISODayAhead(ctx context.Context, date time.Time,
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		// if today fails, try yesterday + 1 da? For now just return error

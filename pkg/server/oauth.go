@@ -616,19 +616,19 @@ func (s *Server) fetchCIMDClient(ctx context.Context, clientID string) (*resolve
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cimdFetchTimeout)
 		defer cancel()
 
-		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, clientID, nil)
+		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, clientID, nil) //nolint:gosec // SSRF-hardened CIMD HTTP client validates dial targets
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "oauth cimd request build failed", slog.String("clientID", clientID), slog.Any("error", err))
 			return nil, errors.New("invalid client_id metadata URL")
 		}
 		req.Header.Set("Accept", "application/json")
 
-		resp, err := s.getCIMDHTTPClient().Do(req)
+		resp, err := s.getCIMDHTTPClient().Do(req) //nolint:gosec // SSRF-hardened CIMD HTTP client blocks private/loopback IPs
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to fetch oauth client metadata document", slog.String("clientID", clientID), slog.Any("error", err))
 			return nil, errors.New("failed to fetch client metadata document")
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 
 		if resp.StatusCode != http.StatusOK {
 			log.Ctx(ctx).WarnContext(ctx, "oauth client metadata document returned non-200 status", slog.String("clientID", clientID), slog.Int("statusCode", resp.StatusCode))
@@ -1369,7 +1369,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
-	err = json.NewEncoder(w).Encode(struct {
+	err = json.NewEncoder(w).Encode(struct { //nolint:gosec // OAuth token endpoint intentionally returns access_token
 		AccessToken string `json:"access_token"`
 		TokenType   string `json:"token_type"`
 	}{

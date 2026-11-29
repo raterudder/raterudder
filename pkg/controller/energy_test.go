@@ -1054,7 +1054,8 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for h := 0; h < 24; h++ {
 			solar := 0.0
 			if h >= 6 && h <= 20 {
-				solar = peak * math.Exp(-math.Pow(float64(h)-mu, 2)/(2*math.Pow(sigma, 2)))
+				dx := float64(h) - mu
+				solar = peak * math.Exp(-(dx*dx)/(2*sigma*sigma))
 			}
 
 			batterySOC := 50.0
@@ -1156,7 +1157,8 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		for h := 0; h < 24; h++ {
 			solar := 0.0
-			hourFactor := math.Exp(-math.Pow(float64(h)-mu, 2) / (2 * math.Pow(sigma, 2)))
+			dx := float64(h) - mu
+			hourFactor := math.Exp(-(dx * dx) / (2 * sigma * sigma))
 
 			if h >= 8 && h <= 18 {
 				solar = 2.0 * hourFactor
@@ -1202,7 +1204,8 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			for h := 0; h < 24; h++ {
 				solar := 0.0
 				if h >= 6 && h <= 20 {
-					solar = peak * math.Exp(-math.Pow(float64(h)-mu, 2)/(2*math.Pow(sigma, 2)))
+					dx := float64(h) - mu
+					solar = peak * math.Exp(-(dx*dx)/(2*sigma*sigma))
 				}
 
 				history = append(history, types.EnergyStats{
@@ -2096,17 +2099,19 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				load := 1.0
 				switch dateStr {
 				case "2025-06-26":
-					if h == 0 {
+					switch h {
+					case 0:
 						load = 4.5
-					} else if h == 23 {
+					case 23:
 						load = 1.5
 					}
 				case "2025-06-27":
-					if h == 0 {
+					switch h {
+					case 0:
 						load = 2.0
-					} else if h == 22 {
+					case 22:
 						load = 2.5
-					} else if h == 23 {
+					case 23:
 						load = 3.0
 					}
 				case "2025-06-28":

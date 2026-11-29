@@ -62,7 +62,7 @@ func configuredBaseTesla() *baseTesla {
 	}
 	lflag.JSON(&teslaBaseURLs, "tesla-base-urls", teslaBaseURLs, "JSON map of Region to Base URL for the Tesla API")
 
-	b := baseTesla{
+	b := baseTesla{ //nolint:gosec // public OAuth token endpoint URL, not a credential
 		baseURLs: teslaBaseURLs,
 		tokenURL: "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
 		authURL:  "https://auth.tesla.com/oauth2/v3/authorize",
@@ -294,7 +294,7 @@ func (b *baseTesla) doRequest(req *http.Request, dest any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -594,7 +594,6 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 			creds.Tesla.Expiry = time.Now().Add(time.Duration(res.ExpiresIn) * time.Second)
 			b.token = res.AccessToken
 			changed = true
-			refreshed = true
 			err = validateSiteAccess()
 		}
 		if err != nil {

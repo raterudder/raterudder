@@ -489,8 +489,8 @@ func TestHandleHistoryActions(t *testing.T) {
 		if assert.Len(t, actions, 1) {
 			assert.Equal(t, expectedActions[0].BatteryMode, actions[0].BatteryMode)
 			assert.Equal(t, expectedActions[0].SolarMode, actions[0].SolarMode)
-			assert.Equal(t, expectedActions[0].TargetBatteryMode, actions[0].TargetBatteryMode)
-			assert.Equal(t, expectedActions[0].TargetSolarMode, actions[0].TargetSolarMode)
+			assert.Equal(t, expectedActions[0].TargetBatteryMode, actions[0].TargetBatteryMode) //nolint:staticcheck // verify deprecated field compatibility
+			assert.Equal(t, expectedActions[0].TargetSolarMode, actions[0].TargetSolarMode)     //nolint:staticcheck // verify deprecated field compatibility
 			assert.Equal(t, expectedActions[0].Reason, actions[0].Reason)
 			assert.Equal(t, expectedActions[0].Description, actions[0].Description)
 			assert.Equal(t, expectedActions[0].DryRun, actions[0].DryRun)

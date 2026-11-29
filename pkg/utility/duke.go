@@ -434,9 +434,10 @@ func dukeCarolinasSCPeriods(plan string, options types.UtilityRateOptions, years
 	}
 
 	// Solar Export Credits
-	if options.NetMeteringScheme == "rsc" || options.NetMeteringScheme == "" {
+	switch options.NetMeteringScheme {
+	case "rsc", "":
 		periods = append(periods, buildExportCreditPeriod(years, dukeRSCSCCredit, "Solar Choice Net Excess Credit")...)
-	} else if options.NetMeteringScheme == "rnm" {
+	case "rnm":
 		periods = append(periods, buildExportCreditPeriod(years, dukeRNMSCCredit, "Renewable Net Metering Credit")...)
 	}
 
@@ -532,9 +533,10 @@ func dukeProgressSCPeriods(plan string, options types.UtilityRateOptions, years 
 	}
 
 	// Solar Export Credits
-	if options.NetMeteringScheme == "rsc" || options.NetMeteringScheme == "" {
+	switch options.NetMeteringScheme {
+	case "rsc", "":
 		periods = append(periods, buildExportCreditPeriod(years, dukeRSCSCCredit, "Solar Choice Net Excess Credit")...)
-	} else if options.NetMeteringScheme == "scg" {
+	case "scg":
 		// DEP SC Schedule PP Variable Avoided Cost Export Rates (reduced by Solar Integration charge)
 		for _, year := range years {
 			holidays := getDukeHolidays(year)

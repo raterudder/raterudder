@@ -4516,7 +4516,7 @@ func TestPlanScenarios(t *testing.T) {
 
 		var futurePrices []types.Price
 		for h := 11; h < 24; h++ {
-			rate := 0.18
+			var rate float64
 			switch h {
 			case 11:
 				rate = 0.18 // 11:00 - 12:00: $0.18
