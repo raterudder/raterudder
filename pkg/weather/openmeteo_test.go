@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +21,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var openMeteoRetrySleep = time.Sleep
 
 func isTransientOpenMeteoErr(err error) bool {
 	if err == nil {
@@ -35,7 +39,7 @@ func isTransientOpenMeteoErr(err error) bool {
 	return strings.Contains(msg, "returned status 429") || strings.Contains(msg, "returned status 5")
 }
 
-func retryOpenMeteoIntegration[T any](t *testing.T, fn func() (T, error)) (T, error) {
+func retryOpenMeteoIntegration[T any](t testing.TB, fn func() (T, error)) (T, error) {
 	t.Helper()
 	const maxAttempts = 5
 	backoff := time.Second
@@ -53,12 +57,174 @@ func retryOpenMeteoIntegration[T any](t *testing.T, fn func() (T, error)) (T, er
 		}
 		t.Logf("open-meteo integration attempt %d/%d failed with transient error: %v", attempt+1, maxAttempts, err)
 		if attempt < maxAttempts-1 {
-			time.Sleep(backoff)
+			openMeteoRetrySleep(backoff)
 			backoff *= 2
 		}
 	}
-	t.Skipf("open-meteo API transiently unavailable after %d attempts: %v", maxAttempts, lastErr)
+	t.Fatalf("open-meteo API unavailable after %d attempts: %v", maxAttempts, lastErr)
 	return zero, lastErr
+}
+
+type recordingOpenMeteoTB struct {
+	testing.TB
+	logs   []string
+	skips  []string
+	fatals []string
+}
+
+func (r *recordingOpenMeteoTB) Helper() {}
+
+func (r *recordingOpenMeteoTB) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingOpenMeteoTB) Skipf(format string, args ...any) {
+	r.skips = append(r.skips, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingOpenMeteoTB) Fatalf(format string, args ...any) {
+	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func TestRetryOpenMeteoIntegration(t *testing.T) {
+	runExpectingFatal := func(t *testing.T, fn func() (types.SiteLocation, error)) (*recordingOpenMeteoTB, []time.Duration) {
+		t.Helper()
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		rec := &recordingOpenMeteoTB{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = retryOpenMeteoIntegration(rec, fn)
+		}()
+		<-done
+		return rec, sleeps
+	}
+
+	t.Run("HTTP 429 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 429")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 429")
+		}
+	})
+
+	t.Run("HTTP 502 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("geocoding api returned status 502")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 502")
+		}
+	})
+
+	t.Run("HTTP 503 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 503")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "returned status 503")
+		}
+	})
+
+	t.Run("Connection error fails after 5 attempts", func(t *testing.T) {
+		closedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedURL := closedTS.URL
+		closedClient := closedTS.Client()
+		closedTS.Close()
+
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, func() (types.SiteLocation, error) {
+			attempts++
+			_, err := closedClient.Get(closedURL)
+			return types.SiteLocation{}, err
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "open-meteo API unavailable after 5 attempts")
+		}
+	})
+
+	t.Run("Transient error recovers before max attempts", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingOpenMeteoTB{}
+		loc, err := retryOpenMeteoIntegration(rec, func() (types.SiteLocation, error) {
+			attempts++
+			if attempts < 3 {
+				return types.SiteLocation{}, fmt.Errorf("weather api returned status 502")
+			}
+			return types.SiteLocation{City: "Beverly Hills"}, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, sleeps)
+		assert.Equal(t, "Beverly Hills", loc.City)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
+
+	t.Run("Non-transient error returns immediately without retry", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := openMeteoRetrySleep
+		openMeteoRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			openMeteoRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingOpenMeteoTB{}
+		_, err := retryOpenMeteoIntegration(rec, func() (types.SiteLocation, error) {
+			attempts++
+			return types.SiteLocation{}, fmt.Errorf("weather api returned status 400")
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "returned status 400")
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, sleeps)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
 }
 
 func TestOpenMeteoService(t *testing.T) {

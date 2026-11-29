@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +27,8 @@ import (
 func init() {
 	log.SetDefaultLogLevel(slog.LevelError)
 }
+
+var liveAPIRetrySleep = time.Sleep
 
 func isTransientLiveAPIErr(err error) bool {
 	if err == nil {
@@ -39,10 +45,12 @@ func isTransientLiveAPIErr(err error) bool {
 	return strings.Contains(msg, "status 429") ||
 		strings.Contains(msg, "status 5") ||
 		strings.Contains(msg, "status: 429") ||
-		strings.Contains(msg, "status: 5")
+		strings.Contains(msg, "status: 5") ||
+		strings.Contains(msg, "status code 429") ||
+		strings.Contains(msg, "status code 5")
 }
 
-func retryLiveAPIIntegration[T any](t *testing.T, provider string, fn func() (T, error)) (T, error) {
+func retryLiveAPIIntegration[T any](t testing.TB, provider string, fn func() (T, error)) (T, error) {
 	t.Helper()
 	const maxAttempts = 5
 	backoff := time.Second
@@ -60,12 +68,174 @@ func retryLiveAPIIntegration[T any](t *testing.T, provider string, fn func() (T,
 		}
 		t.Logf("%s integration attempt %d/%d failed with transient error: %v", provider, attempt+1, maxAttempts, err)
 		if attempt < maxAttempts-1 {
-			time.Sleep(backoff)
+			liveAPIRetrySleep(backoff)
 			backoff *= 2
 		}
 	}
-	t.Skipf("%s API transiently unavailable after %d attempts: %v", provider, maxAttempts, lastErr)
+	t.Fatalf("%s API unavailable after %d attempts: %v", provider, maxAttempts, lastErr)
 	return zero, lastErr
+}
+
+type recordingUtilityTB struct {
+	testing.TB
+	logs   []string
+	skips  []string
+	fatals []string
+}
+
+func (r *recordingUtilityTB) Helper() {}
+
+func (r *recordingUtilityTB) Logf(format string, args ...any) {
+	r.logs = append(r.logs, fmt.Sprintf(format, args...))
+}
+
+func (r *recordingUtilityTB) Skipf(format string, args ...any) {
+	r.skips = append(r.skips, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (r *recordingUtilityTB) Fatalf(format string, args ...any) {
+	r.fatals = append(r.fatals, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func TestRetryLiveAPIIntegration(t *testing.T) {
+	runExpectingFatal := func(t *testing.T, provider string, fn func() (types.Price, error)) (*recordingUtilityTB, []time.Duration) {
+		t.Helper()
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		rec := &recordingUtilityTB{}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = retryLiveAPIIntegration(rec, provider, fn)
+		}()
+		<-done
+		return rec, sleeps
+	}
+
+	t.Run("HTTP 429 fails after 5 attempts including Eversource status code format", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "eversource_vpp", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("eversource vpp history returned status code 429")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "eversource_vpp API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status code 429")
+		}
+	})
+
+	t.Run("HTTP 502 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "eversource_vpp", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("eversource vpp history returned status code 502")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "eversource_vpp API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status code 502")
+		}
+	})
+
+	t.Run("HTTP 503 fails after 5 attempts", func(t *testing.T) {
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "comed", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("comed api returned status: 503")
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "comed API unavailable after 5 attempts")
+			assert.Contains(t, rec.fatals[0], "status: 503")
+		}
+	})
+
+	t.Run("Connection error fails after 5 attempts", func(t *testing.T) {
+		closedTS := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		closedURL := closedTS.URL
+		closedClient := closedTS.Client()
+		closedTS.Close()
+
+		attempts := 0
+		rec, sleeps := runExpectingFatal(t, "octopus", func() (types.Price, error) {
+			attempts++
+			_, err := closedClient.Get(closedURL)
+			return types.Price{}, err
+		})
+		assert.Equal(t, 5, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}, sleeps)
+		assert.Empty(t, rec.skips)
+		if assert.Len(t, rec.fatals, 1) {
+			assert.Contains(t, rec.fatals[0], "octopus API unavailable after 5 attempts")
+		}
+	})
+
+	t.Run("Transient error recovers before max attempts", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingUtilityTB{}
+		price, err := retryLiveAPIIntegration(rec, "ameren", func() (types.Price, error) {
+			attempts++
+			if attempts < 3 {
+				return types.Price{}, fmt.Errorf("miso da api status: 503")
+			}
+			return types.Price{DollarsPerKWH: 0.12}, nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 3, attempts)
+		assert.Equal(t, []time.Duration{time.Second, 2 * time.Second}, sleeps)
+		assert.InDelta(t, 0.12, price.DollarsPerKWH, 1e-6)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
+
+	t.Run("Non-transient error returns immediately without retry", func(t *testing.T) {
+		var sleeps []time.Duration
+		origSleep := liveAPIRetrySleep
+		liveAPIRetrySleep = func(d time.Duration) {
+			sleeps = append(sleeps, d)
+		}
+		t.Cleanup(func() {
+			liveAPIRetrySleep = origSleep
+		})
+
+		attempts := 0
+		rec := &recordingUtilityTB{}
+		_, err := retryLiveAPIIntegration(rec, "octopus", func() (types.Price, error) {
+			attempts++
+			return types.Price{}, fmt.Errorf("octopus api error status 400: bad request")
+		})
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "status 400")
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, sleeps)
+		assert.Empty(t, rec.fatals)
+		assert.Empty(t, rec.skips)
+	})
 }
 
 func TestListUtilities(t *testing.T) {
