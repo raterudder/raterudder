@@ -1385,6 +1385,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		eversourceUtilityInfo(),
 		pecoUtilityInfo(),
 		metedUtilityInfo(),
+		pplUtilityInfo(),
 		sawneeUtilityInfo(),
 		waltonUtilityInfo(),
 		carteretCravenUtilityInfo(),
