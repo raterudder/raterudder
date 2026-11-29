@@ -1,9 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Router } from 'wouter';
-import Forecast, { STALE_FORECAST_TIMEOUT_MS } from './Forecast';
+import Forecast, { STALE_FORECAST_TIMEOUT_MS, SHOW_HISTORY_STORAGE_KEY } from './Forecast';
 import { syncByTimestamp } from '../utils/forecastUtils';
 import * as api from '../api';
 import { setupDefaultApiMocks } from '../test/apiMocks';
@@ -53,7 +53,12 @@ const renderForecast = (props?: { siteID?: string; settings?: any }) =>
 describe('Forecast Page', () => {
     beforeEach(() => {
         vi.resetAllMocks();
+        localStorage.removeItem(SHOW_HISTORY_STORAGE_KEY);
         setupDefaultApiMocks(api);
+    });
+
+    afterEach(() => {
+        localStorage.removeItem(SHOW_HISTORY_STORAGE_KEY);
     });
 
     it('shows loading state initially', () => {
@@ -368,20 +373,25 @@ describe('Forecast Page', () => {
             weather: [],
         });
 
-        renderForecast();
+        const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(base.getTime());
+        try {
+            renderForecast();
 
-        await waitFor(() => {
-            expect(screen.getByText('24-Hour Energy Plan')).toBeInTheDocument();
-        });
+            await waitFor(() => {
+                expect(screen.getByText('24-Hour Energy Plan')).toBeInTheDocument();
+            });
 
-        const toggle = screen.getByRole('switch', { name: /Show Previous 24 Hours/i });
-        await user.click(toggle);
-        expect(toggle).toBeChecked();
-        expect(screen.getByText('History')).toBeInTheDocument();
-        expect(screen.getAllByText('Now')).toHaveLength(3);
-        expect(firstMatchReads).toBe(1);
-        expect(duplicateMatchReads).toBe(0);
-        expect(invalidPriceReads).toBe(0);
+            const toggle = screen.getByRole('switch', { name: /Show Previous 24 Hours/i });
+            await user.click(toggle);
+            expect(toggle).toBeChecked();
+            expect(screen.getByText('History')).toBeInTheDocument();
+            expect(screen.getAllByText('Now')).toHaveLength(3);
+            expect(firstMatchReads).toBe(1);
+            expect(duplicateMatchReads).toBe(0);
+            expect(invalidPriceReads).toBe(0);
+        } finally {
+            nowSpy.mockRestore();
+        }
     });
 
     it('skips ForecastChart timestamp parsing when Show Previous 24 Hours is off and computes Now when enabled', async () => {
@@ -429,6 +439,7 @@ describe('Forecast Page', () => {
             weather: [],
         });
 
+        const planStartMs = new Date('2026-02-11T14:00:00Z').getTime();
         const OriginalDate = globalThis.Date;
         let sentinelParseCount = 0;
         const DateProxy = new Proxy(OriginalDate, {
@@ -440,6 +451,10 @@ describe('Forecast Page', () => {
             },
             apply(target, thisArg, args) {
                 return Reflect.apply(target, thisArg, args);
+            },
+            get(target, prop, receiver) {
+                if (prop === 'now') return () => planStartMs;
+                return Reflect.get(target, prop, receiver);
             },
         });
         globalThis.Date = DateProxy as DateConstructor;
@@ -461,7 +476,7 @@ describe('Forecast Page', () => {
 
             expect(toggle).toBeChecked();
             expect(screen.getAllByText('Now')).toHaveLength(3);
-            expect(sentinelParseCount).toBe(3);
+            expect(sentinelParseCount).toBe(2);
         } finally {
             globalThis.Date = OriginalDate;
         }
@@ -943,6 +958,36 @@ describe('Forecast Page', () => {
         expect(screen.getByText('Charging before peak')).toBeInTheDocument();
         expect(screen.getByTestId('rate-low-badge')).toHaveTextContent('Low: $0.09/kWh');
         expect(screen.getByTestId('rate-peak-badge')).toHaveTextContent('Peak: $0.38/kWh');
+    });
+
+    it('persists Show Previous 24 Hours toggle state in localStorage across mounts', async () => {
+        const user = userEvent.setup();
+        (fetchModeling as any).mockResolvedValue({
+            plan: makeTestPlan(),
+            energyHistory: [],
+            priceHistory: [],
+            weather: [],
+        });
+
+        const { unmount } = renderForecast();
+
+        await waitFor(() => {
+            expect(screen.getByRole('switch', { name: /Show Previous 24 Hours/i })).toBeInTheDocument();
+        });
+
+        const toggle = screen.getByRole('switch', { name: /Show Previous 24 Hours/i });
+        expect(toggle).not.toBeChecked();
+
+        await user.click(toggle);
+        expect(toggle).toBeChecked();
+        expect(localStorage.getItem(SHOW_HISTORY_STORAGE_KEY)).toBe('true');
+
+        unmount();
+
+        renderForecast();
+        await waitFor(() => {
+            expect(screen.getByRole('switch', { name: /Show Previous 24 Hours/i })).toBeChecked();
+        });
     });
 });
 

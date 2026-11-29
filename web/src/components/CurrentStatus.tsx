@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Meter } from '@base-ui/react/meter';
 import { type Action, BatteryMode, SolarMode, ActionReason } from '../api';
-import { getBatteryModeLabel, isZeroTime, getPlanStatusSubvalue, getActionLoadSubType } from '../utils/dashboardUtils';
+import { getBatteryModeLabel, isZeroTime, getPlanStatusSubvalue, getActionLoadSubType, formatTime } from '../utils/dashboardUtils';
 
 interface CurrentStatusProps {
     action: Action;
@@ -9,12 +9,81 @@ interface CurrentStatusProps {
     timeZone?: string;
 }
 
+function getValidTimestamp(ts: string | undefined): string | undefined {
+    if (!ts || isZeroTime(ts)) return undefined;
+    return Number.isFinite(Date.parse(ts)) ? ts : undefined;
+}
+
+function formatUpdatedAgo(ts: string | undefined, nowMs: number): string | null {
+    if (!ts || isZeroTime(ts)) return null;
+    const tsMs = Date.parse(ts);
+    if (!Number.isFinite(tsMs)) return null;
+    const diffMin = Math.floor((nowMs - tsMs) / 60000);
+    if (diffMin < 1) return 'Updated just now';
+    if (diffMin < 60) return `Updated ${diffMin} min ago`;
+    if (diffMin < 24 * 60) {
+        const hours = Math.floor(diffMin / 60);
+        return `Updated ${hours} hr${hours === 1 ? '' : 's'} ago`;
+    }
+    const days = Math.floor(diffMin / (24 * 60));
+    return `Updated ${days} day${days === 1 ? '' : 's'} ago`;
+}
+
+function formatUpdatedTitle(ts: string, nowMs: number, timeZone?: string): string {
+    const tsMs = Date.parse(ts);
+    if (Number.isFinite(tsMs) && nowMs - tsMs >= 24 * 60 * 60 * 1000) {
+        try {
+            const formatted = new Date(tsMs).toLocaleString(undefined, {
+                month: 'short',
+                day: 'numeric',
+                hour: 'numeric',
+                minute: '2-digit',
+                ...(timeZone ? { timeZone } : {}),
+            });
+            return `Last updated ${formatted}`;
+        } catch {
+            // Fall through to time-only format if timeZone is invalid
+        }
+    }
+    return `Last updated at ${formatTime(ts, ts, timeZone)}`;
+}
+
 const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = '$', timeZone }) => {
+    const updatedTs = getValidTimestamp(action.systemStatus?.timestamp) ?? getValidTimestamp(action.timestamp);
+    const [nowMs, setNowMs] = useState(() => Date.now());
+
+    useEffect(() => {
+        const tick = () => setNowMs(Date.now());
+        const id = window.setInterval(tick, 60_000);
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'visible') {
+                tick();
+            }
+        };
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            window.clearInterval(id);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+        };
+    }, []);
+
     const hasSOC = action.systemStatus?.batterySOC !== undefined && action.systemStatus?.batterySOC !== null;
     const soc = hasSOC ? action.systemStatus!.batterySOC! : 0;
     const isUninitializedPrice = Boolean(action.currentPrice?.tsStart?.startsWith('0001-01-01') || action.currentPrice?.tsEnd?.startsWith('0001-01-01'));
     const hasPrice = action.currentPrice !== undefined && !isUninitializedPrice;
     const price = hasPrice ? (action.currentPrice!.dollarsPerKWH + (action.currentPrice!.gridUseDollarsPerKWH || 0)) : 0;
+
+    const updatedAgoText = formatUpdatedAgo(updatedTs, nowMs);
+    const updatedTitle = updatedTs ? formatUpdatedTitle(updatedTs, nowMs, timeZone) : undefined;
+
+    const renderUpdatedTimestamp = () => {
+        if (!updatedAgoText || !updatedTs) return null;
+        return (
+            <time className="status-updated" dateTime={updatedTs} title={updatedTitle}>
+                {updatedAgoText}
+            </time>
+        );
+    };
 
     const renderBatteryMetric = () => (
         <div className="metric">
@@ -37,6 +106,7 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
     if (action.paused) {
         return (
             <div className="current-status-card paused">
+                {renderUpdatedTimestamp()}
                 <div className="status-main">
                     <div className="status-icon">
                         <span className="icon" aria-hidden="true">⏸️</span>
@@ -62,6 +132,7 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
     if (action.systemStatus?.gridUnavailable) {
         return (
             <div className="current-status-card grid-unavailable">
+                {renderUpdatedTimestamp()}
                 <div className="status-main">
                     <div className="status-icon">
                         <span className="icon" aria-hidden="true">⚠️</span>
@@ -82,6 +153,7 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
         const vppKW = action.systemStatus?.vppKW || 0;
         return (
             <div className="current-status-card vpp">
+                {renderUpdatedTimestamp()}
                 <div className="status-main">
                     <div className="status-icon">
                         <span className="icon" aria-hidden="true">🔌</span>
@@ -218,6 +290,7 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
 
     return (
         <div className={`current-status-card ${state}${isSolarCharging ? ' solar-charging' : ''}${isEVChargingStandby ? ' ev-charging' : ''}`}>
+            {renderUpdatedTimestamp()}
             <div className="status-main">
                 <div className="status-icon">
                     {isDirectBatteryExport ? (
