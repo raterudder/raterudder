@@ -93,7 +93,7 @@ var planBaselines = map[string]float64{
 	"site15_september.json":      3.369,
 	"site16_late-september.json": 3.066,
 	"site5_mid-october.json":     1.789,
-	"site19_nov-cold.json":       2.561,
+	"site19_nov-cold.json":       2.600,
 }
 
 // TestPlanHistory evaluates the Plan engine against real-world recorded site history datasets.

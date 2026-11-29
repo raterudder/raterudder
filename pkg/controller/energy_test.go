@@ -2731,6 +2731,350 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				"cold target day (<= 10°C) must expand selectedDatesMap to include temperature-matched other-weekday days even without heatingHours")
 		}
 	})
+
+	t.Run("IntradayResidualSustainedSurgeDecaysAcrossTodayAndLeavesTomorrowUntouched", func(t *testing.T) {
+		// 28 days of baseline history: 0.30 kWh sleeping (22:00..05:59), ~1.30 kWh waking (06:00..21:59).
+		// Today (Wednesday 14:00): normal morning, then sustained +1.0 kWh surge across the last 3 completed hours (11:00..13:59).
+		now := time.Date(2026, 7, 15, 14, 0, 0, 0, time.UTC)
+		today := now.Truncate(24 * time.Hour)
+		var baseHistory []types.EnergyStats
+		for d := 28; d >= 1; d-- {
+			dt := today.AddDate(0, 0, -d)
+			dayWakingKWH := 1.10 + 0.10*float64(d%5)
+			for h := 0; h < 24; h++ {
+				loadKWH := 0.30
+				if h >= 6 && h <= 21 {
+					loadKWH = dayWakingKWH
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+			}
+		}
+
+		normalHist := append([]types.EnergyStats(nil), baseHistory...)
+		surgeHist := append([]types.EnergyStats(nil), baseHistory...)
+		for h := 0; h < 14; h++ {
+			normalLoadKWH := 0.30
+			if h >= 6 {
+				normalLoadKWH = 1.30
+			}
+			surgeLoadKWH := normalLoadKWH
+			if h >= 11 {
+				surgeLoadKWH = 2.30
+			}
+			normalHist = append(normalHist, types.EnergyStats{
+				TSHourStart: today.Add(time.Duration(h) * time.Hour),
+				HomeKWH:     normalLoadKWH,
+			})
+			surgeHist = append(surgeHist, types.EnergyStats{
+				TSHourStart: today.Add(time.Duration(h) * time.Hour),
+				HomeKWH:     surgeLoadKWH,
+			})
+		}
+
+		modelNormal, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, normalHist, nil, types.Settings{})
+		modelSurge, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, surgeHist, nil, types.Settings{})
+		if assert.Len(t, modelNormal, 24) && assert.Len(t, modelSurge, 24) {
+			lift14 := modelSurge[14].AvgHomeLoadKWH - modelNormal[14].AvgHomeLoadKWH
+			lift16 := modelSurge[16].AvgHomeLoadKWH - modelNormal[16].AvgHomeLoadKWH
+			lift19 := modelSurge[19].AvgHomeLoadKWH - modelNormal[19].AvgHomeLoadKWH
+			lift23 := modelSurge[23].AvgHomeLoadKWH - modelNormal[23].AvgHomeLoadKWH
+
+			assert.Greater(t, lift14, 0.40, "sustained 3-hour surge must lift near-term 14:00 AvgHomeLoadKWH by ~0.50 * residual")
+			assert.Greater(t, modelSurge[14].ExpectedHomeLoadKWH-modelNormal[14].ExpectedHomeLoadKWH, 0.40,
+				"ExpectedHomeLoadKWH must also receive the positive intraday offset")
+			assert.Greater(t, modelSurge[14].P75HomeLoadKWH-modelNormal[14].P75HomeLoadKWH, 0.40,
+				"P75HomeLoadKWH must also receive the positive intraday offset")
+			assert.Greater(t, lift14, lift16, "exponential AR(1) decay must reduce offset from 14:00 to 16:00")
+			assert.Greater(t, lift16, lift19, "exponential AR(1) decay must reduce offset from 16:00 to 19:00")
+			assert.Greater(t, lift19, lift23, "exponential AR(1) decay must continue reducing offset into late evening")
+			assert.Less(t, lift23, 0.05, "late-night hour 23:00 (+9h) must decay near zero")
+
+			// Tomorrow hours (00:00..13:00 of 2026-07-16) must not receive intraday AR(1) offset.
+			for h := 0; h < 10; h++ {
+				assert.InDelta(t, modelNormal[h].AvgHomeLoadKWH, modelSurge[h].AvgHomeLoadKWH, 0.05,
+					"tomorrow hour %d AvgHomeLoadKWH must stay unaffected by intraday offset", h)
+			}
+		}
+	})
+
+	t.Run("IntradayResidualNegativeShiftClampsAtStandbyFloor", func(t *testing.T) {
+		now := time.Date(2026, 7, 15, 11, 0, 0, 0, time.UTC)
+		today := now.Truncate(24 * time.Hour)
+		var baseHistory []types.EnergyStats
+		for d := 28; d >= 1; d-- {
+			dt := today.AddDate(0, 0, -d)
+			baseWaking := 2.00 + 0.15*float64(d%5)
+			for h := 0; h < 24; h++ {
+				loadKWH := 0.50
+				if h >= 6 && h <= 21 {
+					loadKWH = baseWaking
+					if h == 18 {
+						loadKWH += 0.60
+					}
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+			}
+		}
+
+		normalHist := append([]types.EnergyStats(nil), baseHistory...)
+		quietHist := append([]types.EnergyStats(nil), baseHistory...)
+		for h := 0; h < 11; h++ {
+			normalLoad := 0.50
+			quietLoad := 0.50
+			if h >= 6 {
+				normalLoad = 2.30
+				quietLoad = 1.10
+			}
+			normalHist = append(normalHist, types.EnergyStats{
+				TSHourStart: today.Add(time.Duration(h) * time.Hour),
+				HomeKWH:     normalLoad,
+			})
+			quietHist = append(quietHist, types.EnergyStats{
+				TSHourStart: today.Add(time.Duration(h) * time.Hour),
+				HomeKWH:     quietLoad,
+			})
+		}
+
+		modelNormal, paramsNormal, _, _ := c.BuildHourlyEnergyModel(ctx, now, normalHist, nil, types.Settings{})
+		modelQuiet, paramsQuiet, _, _ := c.BuildHourlyEnergyModel(ctx, now, quietHist, nil, types.Settings{})
+		require.Equal(t, "none", paramsNormal.DetectedShift)
+		require.Equal(t, "none", paramsQuiet.DetectedShift)
+
+		if assert.Len(t, modelNormal, 24) && assert.Len(t, modelQuiet, 24) {
+			drop11 := modelNormal[11].AvgHomeLoadKWH - modelQuiet[11].AvgHomeLoadKWH
+			drop14 := modelNormal[14].AvgHomeLoadKWH - modelQuiet[14].AvgHomeLoadKWH
+			assert.Greater(t, drop11, 0.45, "consistent negative residuals across 08:00..10:00 must lower 11:00 AvgHomeLoadKWH")
+			assert.Greater(t, modelNormal[11].ExpectedHomeLoadKWH-modelQuiet[11].ExpectedHomeLoadKWH, 0.45,
+				"ExpectedHomeLoadKWH must also shift downward")
+			assert.Greater(t, modelNormal[11].P75HomeLoadKWH-modelQuiet[11].P75HomeLoadKWH, 0.45,
+				"P75HomeLoadKWH must also shift downward")
+			assert.Greater(t, drop11, drop14, "negative intraday shift must decay exponentially across the afternoon")
+
+			// Every remaining hour today must clamp strictly >= standbyLoad (0.50 kWh).
+			for h := 11; h < 24; h++ {
+				assert.GreaterOrEqual(t, modelQuiet[h].AvgHomeLoadKWH, 0.50-1e-6, "hour %d AvgHomeLoadKWH must clamp >= standbyLoad", h)
+				assert.GreaterOrEqual(t, modelQuiet[h].ExpectedHomeLoadKWH, 0.50-1e-6, "hour %d ExpectedHomeLoadKWH must clamp >= standbyLoad", h)
+				assert.GreaterOrEqual(t, modelQuiet[h].P75HomeLoadKWH, 0.50-1e-6, "hour %d P75HomeLoadKWH must clamp >= standbyLoad", h)
+			}
+		}
+	})
+
+	t.Run("IntradayResidualHuberWeightingAndRecencyDampenSpikesAndIgnoreStaleMorning", func(t *testing.T) {
+		now := time.Date(2026, 7, 15, 14, 0, 0, 0, time.UTC)
+		today := now.Truncate(24 * time.Hour)
+		var baseHistory []types.EnergyStats
+		for d := 28; d >= 1; d-- {
+			dt := today.AddDate(0, 0, -d)
+			dayWakingKWH := 1.10 + 0.10*float64(d%5)
+			for h := 0; h < 24; h++ {
+				loadKWH := 0.30
+				if h >= 6 && h <= 21 {
+					loadKWH = dayWakingKWH
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+			}
+		}
+
+		buildToday := func(overrides map[int]float64) []types.EnergyStats {
+			hist := append([]types.EnergyStats(nil), baseHistory...)
+			for h := 0; h < 14; h++ {
+				loadKWH := 0.30
+				if h >= 6 {
+					loadKWH = 1.30
+				}
+				if v, ok := overrides[h]; ok {
+					loadKWH = v
+				}
+				hist = append(hist, types.EnergyStats{
+					TSHourStart: today.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+			}
+			return hist
+		}
+
+		// 1. Stale morning surge (06:00..09:00 = 2.80 kWh) followed by normal 10:00..13:00 (1.30 kWh)
+		// must fall outside the 3-hour lookback window [11:00..13:00] and leave 14:00+ virtually unchanged.
+		normalModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(nil), nil, types.Settings{})
+		staleMorningModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(map[int]float64{
+			6: 2.80, 7: 2.80, 8: 2.80, 9: 2.80,
+		}), nil, types.Settings{})
+		if assert.Len(t, normalModel, 24) && assert.Len(t, staleMorningModel, 24) {
+			assert.InDelta(t, normalModel[14].AvgHomeLoadKWH, staleMorningModel[14].AvgHomeLoadKWH, 0.05,
+				"stale morning surge outside the 3-hour lookback must not inflate 14:00 forecast")
+		}
+
+		// 2. Single-hour appliance spike (3.80 kWh at 12:00, below EV threshold) with normal 11:00 and 13:00
+		// must be damped by Huber weighting + clipping far below a sustained 3-hour 2.80 kWh surge.
+		singleSpikeModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(map[int]float64{
+			12: 3.80,
+		}), nil, types.Settings{})
+		sustainedModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(map[int]float64{
+			11: 2.80, 12: 2.80, 13: 2.80,
+		}), nil, types.Settings{})
+		if assert.Len(t, singleSpikeModel, 24) && assert.Len(t, sustainedModel, 24) {
+			spikeLift := singleSpikeModel[15].AvgHomeLoadKWH - normalModel[15].AvgHomeLoadKWH
+			sustainedLift := sustainedModel[15].AvgHomeLoadKWH - normalModel[15].AvgHomeLoadKWH
+			assert.Less(t, spikeLift, 0.25, "Huber weighting must strongly damp an isolated 1-hour appliance spike")
+			assert.Greater(t, sustainedLift, spikeLift*2.5, "sustained 3-hour surge must produce a much larger lift than a 1-hour spike")
+		}
+
+		// 3. Recency weighting (lambda=0.6): an elevated hour at 13:00 (lag 0) must lift 15:00 strictly more
+		// than the exact same elevated hour at 11:00 (lag 2).
+		recentBumpModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(map[int]float64{13: 2.30}), nil, types.Settings{})
+		olderBumpModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, buildToday(map[int]float64{11: 2.30}), nil, types.Settings{})
+		if assert.Len(t, recentBumpModel, 24) && assert.Len(t, olderBumpModel, 24) {
+			assert.Greater(t, recentBumpModel[15].AvgHomeLoadKWH, olderBumpModel[15].AvgHomeLoadKWH,
+				"EWMA recency decay must weight lag-0 residual (13:00) more heavily than lag-2 residual (11:00)")
+		}
+	})
+
+	t.Run("IntradayResidualSkipsIgnoredEVHoursVacationShiftAndMidnightAndPreservesConservative", func(t *testing.T) {
+		laLoc, err := time.LoadLocation("America/Los_Angeles")
+		require.NoError(t, err)
+		today := time.Date(2026, 7, 15, 0, 0, 0, 0, laLoc)
+		var baseHistory []types.EnergyStats
+		for d := 28; d >= 1; d-- {
+			dt := today.AddDate(0, 0, -d)
+			dayWakingKWH := 1.10 + 0.10*float64(d%5)
+			for h := 0; h < 24; h++ {
+				loadKWH := 0.30
+				if h >= 6 && h <= 21 {
+					loadKWH = dayWakingKWH
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+			}
+		}
+
+		// 1. Daytime EV charging session (9.6 kWh at 10:00..12:00, flagged in ignoredOutlierHours)
+		// must be skipped from the 3-hour lookback and not inflate 14:00 load.
+		now13 := today.Add(13 * time.Hour)
+		evHist := append([]types.EnergyStats(nil), baseHistory...)
+		normalHist := append([]types.EnergyStats(nil), baseHistory...)
+		for h := 0; h < 13; h++ {
+			baseLoad := 0.30
+			if h >= 6 {
+				baseLoad = 1.30
+			}
+			evLoad := baseLoad
+			if h >= 10 && h <= 12 {
+				evLoad = 9.60
+			}
+			normalHist = append(normalHist, types.EnergyStats{TSHourStart: today.Add(time.Duration(h) * time.Hour), HomeKWH: baseLoad})
+			evHist = append(evHist, types.EnergyStats{TSHourStart: today.Add(time.Duration(h) * time.Hour), HomeKWH: evLoad})
+		}
+		evModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now13, evHist, nil, types.Settings{})
+		normalModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now13, normalHist, nil, types.Settings{})
+		if assert.Len(t, evModel, 24) && assert.Len(t, normalModel, 24) {
+			assert.InDelta(t, normalModel[14].AvgHomeLoadKWH, evModel[14].AvgHomeLoadKWH, 0.05,
+				"EV spike hours in ignoredOutlierHours must be excluded from intraday lookback")
+		}
+
+		// 2. Active vacation shift (detectedShift == "down") must skip intraday conditioning.
+		vacHist := make([]types.EnergyStats, 0, len(baseHistory)+13)
+		yesterdayStr := today.AddDate(0, 0, -1).Format("2006-01-02")
+		for _, pt := range baseHistory {
+			if pt.TSHourStart.In(laLoc).Format("2006-01-02") == yesterdayStr {
+				pt.HomeKWH = 0.30
+			}
+			vacHist = append(vacHist, pt)
+		}
+		for h := 0; h < 13; h++ {
+			vacHist = append(vacHist, types.EnergyStats{TSHourStart: today.Add(time.Duration(h) * time.Hour), HomeKWH: 0.30})
+		}
+		vacModel, vacParams, _, _ := c.BuildHourlyEnergyModel(ctx, now13, vacHist, nil, types.Settings{})
+		require.Equal(t, "down", vacParams.DetectedShift)
+		if assert.Len(t, vacModel, 24) {
+			assert.GreaterOrEqual(t, vacModel[14].AvgHomeLoadKWH, 0.25)
+		}
+
+		// 3. Midnight 00:00 and 01:00 calls (< intradayResidualMinHours) must not panic or distort forecasts.
+		midModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, today, baseHistory, nil, types.Settings{})
+		if assert.Len(t, midModel, 24) {
+			assert.InDelta(t, 1.30, midModel[14].AvgHomeLoadKWH, 0.15)
+		}
+
+		// 4. Conservative strategy with a negative intraday shift must still preserve ExpectedHomeLoadKWH >= AvgHomeLoadKWH.
+		consQuietHist := append([]types.EnergyStats(nil), baseHistory...)
+		for h := 0; h < 13; h++ {
+			loadKWH := 0.30
+			if h >= 6 {
+				loadKWH = 0.60
+			}
+			consQuietHist = append(consQuietHist, types.EnergyStats{TSHourStart: today.Add(time.Duration(h) * time.Hour), HomeKWH: loadKWH})
+		}
+		consModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now13, consQuietHist, nil, types.Settings{
+			HomeLoadPredictionStrategy: "conservative",
+		})
+		if assert.Len(t, consModel, 24) {
+			for h := 13; h < 24; h++ {
+				assert.GreaterOrEqual(t, consModel[h].ExpectedHomeLoadKWH, consModel[h].AvgHomeLoadKWH-1e-9,
+					"conservative strategy hour %d must preserve ExpectedHomeLoadKWH >= AvgHomeLoadKWH", h)
+			}
+		}
+	})
+
+	t.Run("OptionGEmpiricalBayesShrinkageSmoothlyCapturesMildMultiDayDrift", func(t *testing.T) {
+		// 24 days of baseline history (~1.50 kWh waking) followed by 4 recent days with mild +0.60 kWh
+		// upward drift and realistic day-to-day noise so |zScoreG| sits around ~0.9..1.1 (below the
+		// legacy hard 1.2 cutoff, where EB shrinkage z^2/(z^2+3.0) applies a gentle ~20-30% shift).
+		now := time.Date(2026, 7, 15, 4, 0, 0, 0, time.UTC)
+		today := now.Truncate(24 * time.Hour)
+		var baseHistory []types.EnergyStats
+		var driftHistory []types.EnergyStats
+		recentDrifts := []float64{0.10, 1.10, 0.20, 1.00} // mean +0.60, stddev ~0.52 -> z ~ 1.15
+		for d := 28; d >= 1; d-- {
+			dt := today.AddDate(0, 0, -d)
+			dayWaking := 1.30 + 0.10*float64(d%5)
+			for h := 0; h < 24; h++ {
+				loadKWH := 0.40
+				if h >= 6 && h <= 21 {
+					loadKWH = dayWaking
+				}
+				baseHistory = append(baseHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     loadKWH,
+				})
+				driftLoad := loadKWH
+				if d <= 7 && h >= 6 && h <= 21 {
+					driftLoad += recentDrifts[(d-1)%len(recentDrifts)]
+				}
+				driftHistory = append(driftHistory, types.EnergyStats{
+					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
+					HomeKWH:     driftLoad,
+				})
+			}
+		}
+
+		baseModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, baseHistory, nil, types.Settings{})
+		driftModel, driftParams, _, _ := c.BuildHourlyEnergyModel(ctx, now, driftHistory, nil, types.Settings{})
+		require.Equal(t, "none", driftParams.DetectedShift)
+		if assert.Len(t, baseModel, 24) && assert.Len(t, driftModel, 24) {
+			lift14 := driftModel[14].AvgHomeLoadKWH - baseModel[14].AvgHomeLoadKWH
+			assert.Greater(t, lift14, 0.10, "EB shrinkage z^2/(z^2+3) must capture mild multi-day drift smoothly (base=%.4f drift=%.4f)", baseModel[14].AvgHomeLoadKWH, driftModel[14].AvgHomeLoadKWH)
+			assert.Less(t, lift14, 0.60, "EB shrinkage must damp noisy multi-day drift below full raw meanDiff")
+		}
+
+		// Conservative strategy must still zero out positive Option G shifts.
+		consBase, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, baseHistory, nil, types.Settings{HomeLoadPredictionStrategy: "conservative"})
+		consDrift, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, driftHistory, nil, types.Settings{HomeLoadPredictionStrategy: "conservative"})
+		if assert.Len(t, consBase, 24) && assert.Len(t, consDrift, 24) {
+			assert.Less(t, consDrift[14].AvgHomeLoadKWH-consBase[14].AvgHomeLoadKWH, 0.35,
+				"conservative strategy must suppress positive Option G shift")
+		}
+	})
 }
 
 func TestTempSimilarityDiffC(t *testing.T) {

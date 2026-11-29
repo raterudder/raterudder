@@ -33,29 +33,29 @@ type energyHistoryBaseline struct {
 
 var energyHistoryBaselines = map[string]energyHistoryBaseline{
 	// site2 (America/Chicago): mid-summer central AC evenings (11.0..36.0°C) coexisting with 48A EVChargingStandby
-	"site2_mid-summer.json": {maeKWH: 1.114, underPredictKWH: 1447.0, overPredictKWH: 896.4},
+	"site2_mid-summer.json": {maeKWH: 1.112, underPredictKWH: 1458.5, overPredictKWH: 880.5},
 	// site2 (America/Chicago): autumn transition (-1.0..33.6°C), high-standby vacation, Friday laundry surges, 48A EVChargingStandby, and fall-back DST
-	"site2_oct-nov.json": {maeKWH: 0.675, underPredictKWH: 1071.3, overPredictKWH: 234.8},
+	"site2_oct-nov.json": {maeKWH: 0.669, underPredictKWH: 1061.9, overPredictKWH: 232.4},
 	// site3 (America/Chicago): 13 vacation days + post-vacation recovery across varying temps (13.5..30.8°C)
-	"site3_late-summer.json": {maeKWH: 0.938, underPredictKWH: 1472.6, overPredictKWH: 878.9},
+	"site3_late-summer.json": {maeKWH: 0.932, underPredictKWH: 1447.9, overPredictKWH: 889.0},
 	// site4 (America/New_York): November cold snaps (-0.6..30.0°C) with sharp morning electric auxiliary heating surges and daytime solar/AC transition
-	"site4_nov-cold.json": {maeKWH: 1.102, underPredictKWH: 208.2, overPredictKWH: 131.2},
+	"site4_nov-cold.json": {maeKWH: 1.083, underPredictKWH: 200.9, overPredictKWH: 132.7},
 	// site5 (America/New_York): configured EVChargingStandby, 4 vacation days, and 1.67x heavy weekends
-	"site5_late-summer.json": {maeKWH: 0.758, underPredictKWH: 1431.3, overPredictKWH: 468.8},
+	"site5_late-summer.json": {maeKWH: 0.751, underPredictKWH: 1404.8, overPredictKWH: 478.8},
 	// site5 (America/New_York): autumn cold snaps (-3.9..28.2°C, 96 hrs <= 3°C) with morning/overnight electric heating surges and EVChargingStandby
-	"site5_oct-nov.json": {maeKWH: 0.466, underPredictKWH: 499.5, overPredictKWH: 116.2},
+	"site5_oct-nov.json": {maeKWH: 0.466, underPredictKWH: 491.3, overPredictKWH: 124.4},
 	// site6 (America/Los_Angeles): steady coastal temperatures (13.8..26.9°C) and tight daily load distribution
-	"site6_late-summer.json": {maeKWH: 0.361, underPredictKWH: 496.5, overPredictKWH: 408.6},
+	"site6_late-summer.json": {maeKWH: 0.360, underPredictKWH: 489.2, overPredictKWH: 413.1},
 	// site11 (America/Chicago): wide late-summer temperature swings / heatwaves (13.7..31.0°C) driving large AC loads
-	"site11_late-summer.json": {maeKWH: 0.960, underPredictKWH: 1128.1, overPredictKWH: 1280.8},
+	"site11_late-summer.json": {maeKWH: 0.945, underPredictKWH: 1140.9, overPredictKWH: 1230.1},
 	// site12 (America/Los_Angeles): strong day-of-week / weekend load surges (1.71x weekend-to-weekday ratio) + unconfigured EV spikes
-	"site12_late-summer.json": {maeKWH: 0.689, underPredictKWH: 1554.7, overPredictKWH: 173.7},
+	"site12_late-summer.json": {maeKWH: 0.688, underPredictKWH: 1549.0, overPredictKWH: 175.9},
 	// site16 (America/New_York): sustained November cold-snap electric heating (0.3..31.0°C) coexisting with configured EVChargingStandby
-	"site16_nov-cold.json": {maeKWH: 0.559, underPredictKWH: 205.8, overPredictKWH: 162.9},
+	"site16_nov-cold.json": {maeKWH: 0.554, underPredictKWH: 202.4, overPredictKWH: 163.6},
 	// site17 (America/Los_Angeles): mixed slow (5-7.7 kW multi-hour overnight) + fast Level 2 EV sessions with EVChargingStandby across warm autumn (11.5..38.0°C)
-	"site17_oct-nov.json": {maeKWH: 0.487, underPredictKWH: 555.9, overPredictKWH: 387.5},
+	"site17_oct-nov.json": {maeKWH: 0.486, underPredictKWH: 558.2, overPredictKWH: 383.4},
 	// site18 (America/Chicago): gas-heated home during November cold snaps (-3.4..29.1°C) with frequent >=5 kW overnight EV charging and EVChargingStandby
-	"site18_nov-cold.json": {maeKWH: 0.292, underPredictKWH: 122.8, overPredictKWH: 70.1},
+	"site18_nov-cold.json": {maeKWH: 0.291, underPredictKWH: 120.9, overPredictKWH: 71.2},
 }
 
 type energyEvalMetrics struct {

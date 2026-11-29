@@ -28,6 +28,11 @@ const sameWeekdayWeeklyDecay = 0.90
 // sufficient voting weight in the prediction pool without being overwhelmed by recent non-matching days.
 const sameWeekdayWeightMultiplier = 2.5
 
+// optionGShrinkageK controls the smooth Empirical-Bayes shrinkage factor z^2 / (z^2 + K) used by
+// Option G's multi-day adaptive load shift. Replacing the hard z=1.2..2.2 ramp with continuous shrinkage
+// captures mild 2-4 day drift without threshold jitter while still damping noisy single-day spikes.
+const optionGShrinkageK = 3.0
+
 // neighborHourWeightMultiplier blends adjacent hours (h-1 and h+1) into the target hour h's prediction pool.
 // We tried 0.25 (which reduced cost regression slightly more on normal days) and 0.00 (which completely disabled
 // adjacent blending). We chose 0.50 because some blending is necessary to handle time-shifted household loads
@@ -226,6 +231,22 @@ const vacationVolatilityDropFraction = 0.25
 // below which remaining hours today are capped down to the unboosted all-days percentile rather than keeping the 3x
 // same-weekday surge boost.
 const calmMorningRatioThreshold = 0.90
+
+// Lightweight intraday Huber-EWMA AR(1) residual conditioning parameters:
+//   - Inspects the last 3 completed non-spike hours of today (requiring >= 2 valid hours).
+//   - Clips each residual (actual - Option-G-adjusted historical baseline) to +/-max(2.5 kWh, baseline)
+//     and weights by recency decay (0.6^lag) divided by (1 + |r|) so isolated 1-hour appliance spikes
+//     are smoothly down-weighted without hard statistical-test cliffs.
+//   - Projects the aggregated residual forward across today's remaining hours with damped AR(1) decay
+//     (0.50 * aggRes * exp(-(h - currentHour) / 2.5)), floored at standbyLoad.
+const (
+	intradayResidualLookbackHours = 3
+	intradayResidualMinHours      = 2
+	intradayResidualLambda        = 0.6
+	intradayResidualClipMinKWH    = 2.5
+	intradayResidualGain          = 0.50
+	intradayResidualTauHours      = 2.5
+)
 
 // EnergyHistoryDataset defines the JSON structure for historical energy modeling test datasets.
 type EnergyHistoryDataset struct {
@@ -936,9 +957,10 @@ func (c *Controller) BuildHourlyEnergyModel(
 		stdDevDiff = getStdDev(diffs)
 
 		zScoreG = meanDiff / stdDevDiff
-		// We scale the shift smoothly starting from z-score 1.2 (ignored noise) up to 2.2 (fully applied).
-		// This prevents threshold jitter.
-		scaleG = min(1.0, max(0.0, (math.Abs(zScoreG)-1.2)*1.0))
+		// Apply smooth Empirical-Bayes shrinkage z^2 / (z^2 + K) so consistent multi-day drift
+		// is captured gently across all z-scores without hard threshold discontinuities.
+		z2 := zScoreG * zScoreG
+		scaleG = z2 / (z2 + optionGShrinkageK)
 		appliedShift = meanDiff * scaleG
 		if settings.HomeLoadPredictionStrategy == "conservative" && appliedShift > 0 {
 			appliedShift = 0
@@ -1427,6 +1449,149 @@ func (c *Controller) BuildHourlyEnergyModel(
 			AvgHomeLoadKWH:      finalHomeLoadACAdj,
 			ExpectedHomeLoadKWH: finalExpectedHomeLoad,
 			P75HomeLoadKWH:      finalP75HomeLoad,
+		}
+	}
+
+	// Lightweight intraday AR(1) residual conditioning: use a Huber-weighted EWMA of the last 3
+	// completed non-spike hours' residuals (actual - temperature/weekday-weighted baseline) to apply
+	// an exponentially decaying offset to remaining hours of today when no structural shift is active.
+	if detectedShift == "none" && currentHour >= intradayResidualMinHours {
+		if todayPts := dayMap[todayStr]; todayPts != nil {
+			startHr := max(0, currentHour-intradayResidualLookbackHours)
+			var obsByHr, targetTemp, sumTempMult [24]float64
+			var hasObs, hasTargetTemp [24]bool
+			var countTempMult [24]int
+			obsCount := 0
+			for _, pt := range todayPts.points {
+				hr := pt.TSHourStart.In(loc).Hour()
+				if pt.HomeKWH > 0 && hr >= startHr && hr < currentHour && !ignoredOutlierHours[dayHourKey{date: todayStr, hour: hr}] {
+					if !hasObs[hr] {
+						obsCount++
+					}
+					obsByHr[hr], hasObs[hr] = pt.HomeKWH, true
+				}
+			}
+			if obsCount >= intradayResidualMinHours {
+				nowLocal := now.In(loc)
+				todayWD := nowLocal.Weekday()
+				todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, loc)
+				todayPeakC, hasTodayPeak := getDayMaxTemp(todayStr)
+				for hr := startHr; hr < currentHour; hr++ {
+					if hasObs[hr] {
+						hrTS := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), hr, 0, 0, 0, loc).UTC()
+						targetTemp[hr], hasTargetTemp[hr] = weatherByHour[hrTS]
+					}
+				}
+				var ptsByHr [24][]weightedPoint
+				var ptHasTemp [24][]bool
+				for dateStr, ok := range validDaysMap {
+					if !ok || dateStr == todayStr || historicalVacationDays[dateStr] {
+						continue
+					}
+					d := dayMap[dateStr]
+					if d == nil || d.dayTime.IsZero() {
+						continue
+					}
+					ageDays := max(1, int(todayStart.Sub(d.dayTime).Hours()/24))
+					histPeakC, hasHistPeak := getDayMaxTemp(dateStr)
+					for _, pt := range d.points {
+						hr := pt.TSHourStart.In(loc).Hour()
+						if pt.HomeKWH <= 0 || hr < startHr || hr >= currentHour || !hasObs[hr] || ignoredOutlierHours[dayHourKey{date: dateStr, hour: hr}] {
+							continue
+						}
+						isOutlierHr := dayOfWeekOutliers[todayWD].coversHour(hr)
+						var w float64
+						if d.weekday == todayWD {
+							mult := sameWeekdayWeightMultiplier
+							if isOutlierHr {
+								mult *= dayOfWeekOutlierWeightMultiplier
+							}
+							w = math.Pow(sameWeekdayWeeklyDecay, float64(ageDays)/7.0) * mult
+						} else {
+							w = math.Pow(homeLoadPredictionRecencyDecay, float64(ageDays))
+							if isOutlierHr && outlierWindows[outlierPeriodMorning].containsHour(hr) {
+								w *= dayOfWeekOutlierDownWeightMultiplier
+							}
+						}
+						hasTemp := false
+						if hasTargetTemp[hr] {
+							if histTemp, ok := weatherByHour[pt.TSHourStart.Truncate(time.Hour).UTC()]; ok {
+								tempDiff := tempSimilarityDiffC(targetTemp[hr], histTemp)
+								if hr >= eveningThermalLagStartHour && hr <= eveningThermalLagEndHour {
+									tempDiff += eveningThermalLagDiffC(todayPeakC, hasTodayPeak, histPeakC, hasHistPeak)
+								}
+								tm := math.Exp(-tempDiff / tempSimilarityScale)
+								w *= tm
+								hasTemp = true
+								sumTempMult[hr] += tm
+								countTempMult[hr]++
+							}
+						}
+						ptsByHr[hr] = append(ptsByHr[hr], weightedPoint{Value: pt.HomeKWH, Weight: w})
+						ptHasTemp[hr] = append(ptHasTemp[hr], hasTemp)
+					}
+				}
+				pct := defaultStrategyPercentile
+				if settings.HomeLoadPredictionStrategy == "conservative" {
+					pct = conservativeStrategyPercentile
+				}
+				var resNum, resDen float64
+				validCount := 0
+				for hr := startHr; hr < currentHour; hr++ {
+					if !hasObs[hr] || len(ptsByHr[hr]) < 3 {
+						continue
+					}
+					if hasTargetTemp[hr] && countTempMult[hr] > 0 && countTempMult[hr] < len(ptsByHr[hr]) {
+						avgTM := sumTempMult[hr] / float64(countTempMult[hr])
+						for i := range ptsByHr[hr] {
+							if !ptHasTemp[hr][i] {
+								ptsByHr[hr][i].Weight *= avgTM
+							}
+						}
+					}
+					baseKWH := getWeightedPercentile(ptsByHr[hr], pct)
+					if appliedShift < 0 {
+						baseKWH = standbyLoad + max(0.0, max(0.0, baseKWH-standbyLoad)+appliedShift)
+					} else if appliedShift > 0 {
+						sw := 1.0
+						if dayMeanActiveLoadA > 0.1 {
+							sw = min(1.5, max(0.0, baseKWH-standbyLoad)/dayMeanActiveLoadA)
+						}
+						baseKWH = max(0.9*standbyLoad, baseKWH+appliedShift*sw)
+					}
+					clipKWH := max(intradayResidualClipMinKWH, baseKWH)
+					rKWH := max(-clipKWH, min(clipKWH, obsByHr[hr]-baseKWH))
+					w := math.Pow(intradayResidualLambda, float64(currentHour-1-hr)) / (1.0 + math.Abs(rKWH))
+					resNum += w * rKWH
+					resDen += w
+					validCount++
+				}
+				if validCount >= intradayResidualMinHours && resDen > 0 {
+					aggResKWH := resNum / resDen
+					for h := currentHour; h < 24; h++ {
+						if !hasHour[h] || targetTimes[h].In(loc).Format("2006-01-02") != todayStr {
+							continue
+						}
+						offsetKWH := intradayResidualGain * aggResKWH * math.Exp(-float64(h-currentHour)/intradayResidualTauHours)
+						result[h].AvgHomeLoadKWH = max(standbyLoad, result[h].AvgHomeLoadKWH+offsetKWH)
+						result[h].ExpectedHomeLoadKWH = max(standbyLoad, result[h].ExpectedHomeLoadKWH+offsetKWH)
+						result[h].P75HomeLoadKWH = max(standbyLoad, result[h].P75HomeLoadKWH+offsetKWH)
+						if settings.HomeLoadPredictionStrategy == "conservative" {
+							result[h].ExpectedHomeLoadKWH = max(result[h].AvgHomeLoadKWH, result[h].ExpectedHomeLoadKWH)
+						}
+					}
+					log.Ctx(ctx).DebugContext(
+						ctx,
+						"applied intraday AR(1) residual conditioning",
+						slog.String("date", todayStr),
+						slog.Int("currentHour", currentHour),
+						slog.Int("observedHoursCount", validCount),
+						slog.Float64("aggregatedResidualKWH", aggResKWH),
+						slog.Float64("appliedGain", intradayResidualGain),
+						slog.Float64("decayTauHours", intradayResidualTauHours),
+					)
+				}
+			}
 		}
 	}
 
