@@ -80,14 +80,59 @@ var solarIrradianceSimilarityScale = 150.0
 // reducing all-hours MAE by 6.9%, clear-day MAE by 9.5%, and overcast MAE by 5.5%.
 var solarCloudSimilarityScale = 25.0
 
-// WeatherSolar contains the solar generation data for a given hour.
+// solarCloudLayerSimilarityScale is the denominator in the exponential cloud-altitude-layer similarity weighting function
+// used when low/mid/high cloud layer forecasts (Weather v6+) are present on both the forecast and historical hours.
+// Empirical analysis across 55 production sites (46,400 daylight hours, Aug-Nov 2026) and 5-fold site-out-of-sample CV
+// on the top-100 most variable site-days showed that total cloud cover conflates two opposite-bias cloud regimes:
+//   - Low clouds >= 60% (stratus / marine layer): Open-Meteo over-attenuates irradiance -> slight under-prediction (-2.5% peak).
+//   - Mid/High clouds >= 60% with Low < 60%: Open-Meteo treats clouds as too transparent -> strong over-prediction (+9.3% peak).
+//
+// Separating cloud altitude layers cut variable-day MAE by -20.2% (vs -14.2% without cloud layers) and improved 93% of sites.
+var solarCloudLayerSimilarityScale = 30.0
+
+// solarDiffuseFractionSimilarityScale is the denominator in the exponential diffuse-fraction (DHI/GHI) similarity
+// weighting function: exp(-abs(histDiffuseFrac - forecastDiffuseFrac) / solarDiffuseFractionSimilarityScale).
+// Across 52 independent production sites (Aug-Nov 2026), 98.1% showed negative signed-error correlation with DHI/GHI
+// (median r = -0.149), and 80% under-predicted pure overcast (DHI/GHI >= 0.90) by >2% of peak (median -4.27%, 0% opposite).
+// Matching historical telemetry by diffuse fraction isolates pure-overcast diffuse hours from partly-cloudy direct+diffuse
+// hours that happen to share similar GTI, without disturbing clear-sky accuracy (4.55% NormMAE).
+var solarDiffuseFractionSimilarityScale = 0.25
+
+const (
+	// minDiffuseFractionGHI is the minimum GHI (W/m²) required to compute a stable DHI/GHI diffuse fraction.
+	minDiffuseFractionGHI = 25.0
+
+	// maxSolarUncertaintyFraction caps the modeled hourly weather-driven downside uncertainty as a fraction of
+	// unbiased expected SolarKWH. Empirical analysis across 55 production sites (46,400 daylight hours) showed that
+	// error magnitude |Pred - Actual| correlates universally across 98% of sites with two predictors:
+	//   - DHI (median per-site r = +0.435, IQR +0.380..+0.466): peaks on broken/bright clouds and scattered midday light.
+	//   - ModelGHISpread across NBM/ECMWF/ICON (median per-site r = +0.339): NormMAE climbs 3.4x from 4.36% (0-25 W/m²)
+	//     to 14.76% (300+ W/m²).
+	// Clear, low-spread hours produce ~0 uncertainty; extreme high-spread + high-DHI hours reach up to 35% of expected solar.
+	maxSolarUncertaintyFraction = 0.35
+
+	// Uncertainty ramp thresholds derived from the 55-site binned NormMAE curves:
+	// DHI <= 50 W/m² corresponds to clear low-scatter hours; DHI >= 300 W/m² is peak broken-cloud scatter.
+	solarUncertaintyDHIMin   = 50.0
+	solarUncertaintyDHIRange = 250.0
+	// ModelGHISpread <= 25 W/m² corresponds to high inter-model agreement (4.36% NormMAE); >= 250 W/m² is severe disagreement.
+	solarUncertaintySpreadMin   = 25.0
+	solarUncertaintySpreadRange = 225.0
+	// Fallback cloud-cover ramp when multi-model ModelForecasts is unavailable.
+	solarUncertaintyCloudMin   = 15.0
+	solarUncertaintyCloudRange = 70.0
+)
+
+// WeatherSolar contains the unbiased solar generation forecast and uncertainty metadata for a given hour.
 type WeatherSolar struct {
-	TSHourStart int64
-	SolarKWH    float64
-	SnowDepth   float64
-	TempFactor  float64
-	SnowFactor  float64
-	Irradiance  float64
+	TSHourStart    int64
+	SolarKWH       float64
+	UncertaintyKWH float64
+	ModelGHISpread float64
+	SnowDepth      float64
+	TempFactor     float64
+	SnowFactor     float64
+	Irradiance     float64
 }
 
 // CalculateSunPosition is an exported wrapper for calculateSunPosition.
@@ -736,19 +781,47 @@ func calibrateSolarScaleFactor(
 	return calibrateFromHistoricalCache(allCache, daylightHours, clippingCap)
 }
 
-// minSignificantCloudCoverPercent is the minimum cloud cover threshold required to trigger
-// the optimization profile's cloud derate penalty. Minor cloud cover (< 10%) represents sparse
-// or fair-weather clouds that typically do not cause substantial forecasting errors, whereas
-// cloud cover >= 10% introduces material downside risk to the forecast.
-const minSignificantCloudCoverPercent = 10.0
-
 type indexedWeatherHour struct {
-	ts         int64
-	hw         types.HourlyWeather
-	sunPos     [4]sunPosition
-	localHour  int
-	snowFactor float64
-	horizGTI   float64
+	ts             int64
+	hw             types.HourlyWeather
+	sunPos         [4]sunPosition
+	localHour      int
+	snowFactor     float64
+	horizGTI       float64
+	diffuseFrac    float64 // DHI/GHI clamped to [0, 1], or -1 when GHI < minDiffuseFractionGHI
+	hasCloudLayers bool
+	modelGHISpread float64 // max-min GHI across ModelForecasts (W/m²), or -1 when <2 models present
+}
+
+func computeDiffuseFraction(hw types.HourlyWeather) float64 {
+	if hw.GHI < minDiffuseFractionGHI {
+		return -1
+	}
+	return math.Min(math.Max(hw.DHI/hw.GHI, 0.0), 1.0)
+}
+
+func hasHourlyCloudLayers(hw types.HourlyWeather) bool {
+	return hw.CloudCoverLowPercent > 0 || hw.CloudCoverMidPercent > 0 || hw.CloudCoverHighPercent > 0
+}
+
+// calculateSolarUncertaintyKWH estimates the weather-driven forecast uncertainty (kWh) for an hour
+// using DHI and inter-model GHI spread (falling back to DHI + total cloud cover when ModelForecasts
+// is absent). This value is stored on PlanPeriod.SolarUncertaintyKWH and used only for planner-side
+// conservative cushioning, keeping SolarKWH itself unbiased.
+func calculateSolarUncertaintyKWH(expectedSolarKWH, dhi, modelGHISpread, cloudCover float64) float64 {
+	if expectedSolarKWH <= 0 {
+		return 0
+	}
+	dhiSignal := math.Min(math.Max((dhi-solarUncertaintyDHIMin)/solarUncertaintyDHIRange, 0.0), 1.0)
+	var uncertaintyIdx float64
+	if modelGHISpread >= 0 {
+		spreadSignal := math.Min(math.Max((modelGHISpread-solarUncertaintySpreadMin)/solarUncertaintySpreadRange, 0.0), 1.0)
+		uncertaintyIdx = 0.55*spreadSignal + 0.45*dhiSignal
+	} else {
+		cloudSignal := math.Min(math.Max((cloudCover-solarUncertaintyCloudMin)/solarUncertaintyCloudRange, 0.0), 1.0)
+		uncertaintyIdx = 0.55*dhiSignal + 0.45*cloudSignal
+	}
+	return expectedSolarKWH * maxSolarUncertaintyFraction * uncertaintyIdx
 }
 
 type indexedHistoryHour struct {
@@ -842,6 +915,11 @@ func populateHistoricalCache(
 			hourOfDay:       hOfDay,
 			gti:             gti,
 			cloudCover:      indexedWeather[wIdx].hw.CloudCoverPercent,
+			cloudLow:        indexedWeather[wIdx].hw.CloudCoverLowPercent,
+			cloudMid:        indexedWeather[wIdx].hw.CloudCoverMidPercent,
+			cloudHigh:       indexedWeather[wIdx].hw.CloudCoverHighPercent,
+			hasCloudLayers:  indexedWeather[wIdx].hasCloudLayers,
+			diffuseFrac:     indexedWeather[wIdx].diffuseFrac,
 			solarKWH:        hist[i].solarKWH,
 			tempFactor:      tempFactor,
 			snowFactor:      snowFactor,
@@ -881,21 +959,22 @@ func populateHistoricalCache(
 	}
 }
 
-// CalculateWeatherSolar projects future solar generation based on forecast and historical calibration.
+// CalculateWeatherSolar projects unbiased future solar generation and per-hour weather uncertainty
+// based on forecast and historical calibration.
 // It performs on-the-fly compass search to detect the optimal panel azimuth and tilt, then:
 //  1. Calibrates robust hourly efficiency factors from filtered historical actual solar vs. irradiance data.
 //  2. Tracks snow depth and melt attenuation.
 //  3. Applies NOCT-based cell temperature estimation to correct for temperature-dependent efficiency.
-//  4. Projects forward using the calibrated efficiency and optimal layout configurations.
+//  4. Projects forward using irradiance-, diffuse-fraction-, cloud-layer-, and recency-weighted similarity efficiency.
+//  5. Computes per-hour UncertaintyKWH from inter-model GHI spread and DHI for planner-only conservative cushioning.
 //
-// Returns a map keyed by Unix timestamp (seconds) of each weather hour's computed improvedSolar.
+// Returns a map keyed by Unix timestamp (seconds) of each weather hour's computed WeatherSolar.
 func CalculateWeatherSolar(
 	ctx context.Context,
 	now time.Time,
 	history []types.EnergyStats,
 	weather []types.Weather,
 	locInfo types.SiteLocation,
-	cloudDeratePercent float64,
 ) (map[int64]WeatherSolar, types.SimulationParams) {
 	timeLoc := time.UTC
 	if now.Location() != nil && !isUTCLikeLocation(now.Location()) && now.Location().String() != "Local" {
@@ -907,7 +986,8 @@ func CalculateWeatherSolar(
 	clippingCap := calculateSolarClippingCap(ctx, history, timeLoc)
 
 	// Pre-index unique weather hours once (keeping the latest HourlyWeather entry per Unix hour)
-	// while simultaneously identifying the best fallback irradiance source (GTI if available, else GHI).
+	// while simultaneously identifying the best fallback irradiance source (GTI if available, else GHI)
+	// and extracting inter-model GHI spread from Weather.ModelForecasts when >=2 models are present.
 	totalForecastHours := 0
 	for _, w := range weather {
 		totalForecastHours += len(w.ForecastHours)
@@ -916,7 +996,8 @@ func CalculateWeatherSolar(
 	weatherIdxByTS := make(map[int64]int, totalForecastHours)
 	var anyGTI, anyGHI bool
 	for _, w := range weather {
-		for _, hw := range w.ForecastHours {
+		hasMultiModel := len(w.ModelForecasts) >= 2
+		for hIdx, hw := range w.ForecastHours {
 			if !anyGTI {
 				if hw.GTI > 0 {
 					anyGTI = true
@@ -924,26 +1005,59 @@ func CalculateWeatherSolar(
 					anyGHI = true
 				}
 			}
+			modelSpread := -1.0
+			if hasMultiModel {
+				minGHI, maxGHI := math.Inf(1), math.Inf(-1)
+				mCount := 0
+				for _, mHours := range w.ModelForecasts {
+					if hIdx < len(mHours) {
+						mh := mHours[hIdx]
+						g := mh.GHI
+						if math.IsNaN(g) || math.IsInf(g, 0) {
+							continue
+						}
+						// Skip missing/null model hours that Open-Meteo decoded as all-zero irradiance
+						// during daylight (hw.GHI > 0) so a partial model outage does not create a
+						// phantom GHI spread equal to full daylight irradiance.
+						if hw.GHI > 0 && g <= 0 && mh.DHI <= 0 && mh.DNI <= 0 {
+							continue
+						}
+						if g < minGHI {
+							minGHI = g
+						}
+						if g > maxGHI {
+							maxGHI = g
+						}
+						mCount++
+					}
+				}
+				if mCount >= 2 {
+					modelSpread = maxGHI - minGHI
+				}
+			}
 			ts := hw.TSHourStart.Unix()
 			if idx, exists := weatherIdxByTS[ts]; exists {
 				indexedWeather[idx].hw = hw
+				indexedWeather[idx].modelGHISpread = modelSpread
 			} else {
 				weatherIdxByTS[ts] = len(indexedWeather)
 				indexedWeather = append(indexedWeather, indexedWeatherHour{
-					ts: ts,
-					hw: hw,
+					ts:             ts,
+					hw:             hw,
+					modelGHISpread: modelSpread,
 				})
 			}
 		}
 	}
 	useGTI := anyGTI || !anyGHI
 
-	// Pre-compute localHour, snowFactor, 4 intra-hour sun positions (+7m30s, +22m30s, +37m30s, +52m30s)
-	// for all unique forecast hours so sunrise and sunset hours blend across the hour rather than relying
-	// on a single midpoint, and pre-compute flat horizontal GTI once per unique weather hour.
+	// Pre-compute localHour, snowFactor, diffuseFrac, cloud-layer availability, 4 intra-hour sun positions
+	// (+7m30s, +22m30s, +37m30s, +52m30s), and flat horizontal GTI once per unique weather hour.
 	for i := range indexedWeather {
 		indexedWeather[i].localHour = indexedWeather[i].hw.TSHourStart.In(timeLoc).Hour()
 		indexedWeather[i].snowFactor = calculateSnowFactor(indexedWeather[i].hw.SnowDepthCM)
+		indexedWeather[i].diffuseFrac = computeDiffuseFraction(indexedWeather[i].hw)
+		indexedWeather[i].hasCloudLayers = hasHourlyCloudLayers(indexedWeather[i].hw)
 		if indexedWeather[i].hw.DNI != 0 || indexedWeather[i].hw.DHI != 0 {
 			indexedWeather[i].sunPos = calculateHourlyPositions(indexedWeather[i].hw.TSHourStart, locInfo.Latitude, locInfo.Longitude)
 			indexedWeather[i].horizGTI = calculateHourlyGTI(indexedWeather[i].hw.DNI, indexedWeather[i].hw.DHI, indexedWeather[i].sunPos, 0.0, 0.0)
@@ -1524,38 +1638,94 @@ func CalculateWeatherSolar(
 	}
 
 	results := make(map[int64]WeatherSolar, nWeather)
+	var totalFutureSolarKWH, totalFutureUncertaintyKWH, maxFutureModelSpread float64
+	var highUncertaintyFutureHours int
+	var anyFutureCloudLayers bool
+	nowUnix := now.Truncate(time.Hour).Unix()
+
 	for i := range indexedWeather {
+		iw := &indexedWeather[i]
 		gti := finalGTI[i]
-		tempFactor := calculateTempFactor(indexedWeather[i].hw.TemperatureC, gti)
-		snowDepth := indexedWeather[i].hw.SnowDepthCM
-		snowFactor := indexedWeather[i].snowFactor
+		tempFactor := calculateTempFactor(iw.hw.TemperatureC, gti)
+		snowDepth := iw.hw.SnowDepthCM
+		snowFactor := iw.snowFactor
 
 		var improved float64
+		var uncertaintyKWH float64
 		if gti != 0 {
-			localHour := indexedWeather[i].localHour
-			eff := calculateSimilarityEfficiency(gti, indexedWeather[i].hw.CloudCoverPercent, bucketsPtr, localHour, finalCalib.StaticEff, hourlyEffs[localHour])
-
-			unclipped := gti * eff * tempFactor * snowFactor
-			if cloudDeratePercent > 0 && indexedWeather[i].hw.CloudCoverPercent >= minSignificantCloudCoverPercent {
-				cloudFactor := indexedWeather[i].hw.CloudCoverPercent / 100.0
-				derateFactor := max(0.0, 1.0-(cloudDeratePercent/100.0)*cloudFactor)
-				unclipped *= derateFactor
+			localHour := iw.localHour
+			target := forecastSimilarityTarget{
+				gti:            gti,
+				cloudCover:     iw.hw.CloudCoverPercent,
+				cloudLow:       iw.hw.CloudCoverLowPercent,
+				cloudMid:       iw.hw.CloudCoverMidPercent,
+				cloudHigh:      iw.hw.CloudCoverHighPercent,
+				hasCloudLayers: iw.hasCloudLayers,
+				diffuseFrac:    iw.diffuseFrac,
 			}
+			eff := calculateSimilarityEfficiency(target, bucketsPtr, localHour, finalCalib.StaticEff, hourlyEffs[localHour])
 
+			// Keep SolarKWH strictly unbiased expected generation; conservative downside cushioning
+			// is applied only inside plan.go using UncertaintyKWH so user-facing/stored forecasts
+			// remain accurate and unskewed.
+			unclipped := gti * eff * tempFactor * snowFactor
 			improved = unclipped
 			if clippingCap > 0 && improved > clippingCap {
 				improved = clippingCap
 			}
+			// Compute downside uncertainty on the unclipped DC-equivalent generation and then apply
+			// inverter clipping to the downside floor. For an oversized array well above clippingCap,
+			// moderate irradiance drops remain clipped at clippingCap and produce zero AC downside risk.
+			unclippedUnc := calculateSolarUncertaintyKWH(unclipped, iw.hw.DHI, iw.modelGHISpread, iw.hw.CloudCoverPercent)
+			downside := max(0.0, unclipped-unclippedUnc)
+			if clippingCap > 0 && downside > clippingCap {
+				downside = clippingCap
+			}
+			uncertaintyKWH = max(0.0, improved-downside)
 		}
 
-		results[indexedWeather[i].ts] = WeatherSolar{
-			TSHourStart: indexedWeather[i].ts,
-			SolarKWH:    improved,
-			SnowDepth:   snowDepth,
-			TempFactor:  tempFactor,
-			SnowFactor:  snowFactor,
-			Irradiance:  gti,
+		spreadOut := 0.0
+		if iw.modelGHISpread > 0 {
+			spreadOut = iw.modelGHISpread
 		}
+
+		results[iw.ts] = WeatherSolar{
+			TSHourStart:    iw.ts,
+			SolarKWH:       improved,
+			UncertaintyKWH: uncertaintyKWH,
+			ModelGHISpread: spreadOut,
+			SnowDepth:      snowDepth,
+			TempFactor:     tempFactor,
+			SnowFactor:     snowFactor,
+			Irradiance:     gti,
+		}
+
+		// Track upcoming 48h forecast uncertainty for concise debug logging.
+		if !now.IsZero() && iw.ts >= nowUnix && iw.ts < nowUnix+48*3600 && improved > 0 {
+			totalFutureSolarKWH += improved
+			totalFutureUncertaintyKWH += uncertaintyKWH
+			if spreadOut > maxFutureModelSpread {
+				maxFutureModelSpread = spreadOut
+			}
+			if iw.hasCloudLayers {
+				anyFutureCloudLayers = true
+			}
+			if uncertaintyKWH >= 0.15*improved {
+				highUncertaintyFutureHours++
+			}
+		}
+	}
+
+	if totalFutureUncertaintyKWH >= 1.0 || maxFutureModelSpread >= 100.0 {
+		log.Ctx(ctx).DebugContext(
+			ctx,
+			"solar forecast uncertainty summary",
+			slog.Float64("totalExpectedSolarKWH", totalFutureSolarKWH),
+			slog.Float64("totalUncertaintyKWH", totalFutureUncertaintyKWH),
+			slog.Float64("maxModelGHISpreadWM2", maxFutureModelSpread),
+			slog.Int("highUncertaintyHours", highUncertaintyFutureHours),
+			slog.Bool("hasCloudLayers", anyFutureCloudLayers),
+		)
 	}
 
 	var sumEff float64
@@ -1700,6 +1870,11 @@ type historicalHourCache struct {
 	hourOfDay       int
 	gti             float64
 	cloudCover      float64
+	cloudLow        float64
+	cloudMid        float64
+	cloudHigh       float64
+	hasCloudLayers  bool
+	diffuseFrac     float64 // DHI/GHI in [0, 1], or -1 when GHI < minDiffuseFractionGHI
 	solarKWH        float64
 	tempFactor      float64
 	snowFactor      float64
@@ -1711,6 +1886,16 @@ type historicalHourCache struct {
 	matchesHomeLoad bool
 	// isValid is true if the historical point has unconstrained, non-snowy, non-curtailed generation (gti >= 25, tempFactor > 0, hasSolar, !isCurtailed, !isSnowy).
 	isValid bool
+}
+
+type forecastSimilarityTarget struct {
+	gti            float64
+	cloudCover     float64
+	cloudLow       float64
+	cloudMid       float64
+	cloudHigh      float64
+	hasCloudLayers bool
+	diffuseFrac    float64
 }
 
 // calculateTempFactor calculates PV cell temperature and returns the temperature loss scaling factor.
@@ -1804,6 +1989,11 @@ func buildHistoricalCache(
 			hourOfDay:       hOfDay,
 			gti:             gti,
 			cloudCover:      hw.CloudCoverPercent,
+			cloudLow:        hw.CloudCoverLowPercent,
+			cloudMid:        hw.CloudCoverMidPercent,
+			cloudHigh:       hw.CloudCoverHighPercent,
+			hasCloudLayers:  hasHourlyCloudLayers(hw),
+			diffuseFrac:     computeDiffuseFraction(hw),
 			solarKWH:        stats.SolarKWH,
 			tempFactor:      tempFactor,
 			snowFactor:      snowFactor,
@@ -1867,8 +2057,7 @@ func buildHistoricalCache(
 // computeSimilarityEfficiency calculates the similarity-weighted efficiency from one or more slices of historical hour entries.
 // Returns the weighted efficiency and the number of matching historical sample hours with similar cloud cover.
 func computeSimilarityEfficiency(
-	forecastIrr float64,
-	forecastCloud float64,
+	target forecastSimilarityTarget,
 	cachedHours []historicalHourCache,
 	staticEff float64,
 	extraSlices ...[]historicalHourCache,
@@ -1890,26 +2079,47 @@ func computeSimilarityEfficiency(
 				continue
 			}
 
-			// Weight past telemetry points exponentially based on irradiance similarity (|histIrr - forecastIrr|).
+			// 1. Irradiance similarity: exp(-|histGTI - forecastGTI| / solarIrradianceSimilarityScale).
 			// Tight irradiance matching isolates foggy/cloudy historical days from clear sunny days,
 			// preventing clear-sky efficiency leakage into overcast forecasts.
-			irrDiff := math.Abs(h.gti - forecastIrr)
-			simWeight := math.Exp(-irrDiff / solarIrradianceSimilarityScale)
+			// Accumulate negative exponent terms into a single math.Exp call for hot-loop efficiency.
+			irrDiff := math.Abs(h.gti - target.gti)
+			expArg := irrDiff / solarIrradianceSimilarityScale
 
-			// Weight past telemetry points exponentially based on cloud cover similarity (|histCloud - forecastCloud|).
-			// When forecasting clear days, it discounts historical diffuse/overcast days; when forecasting overcast days,
-			// it isolates cloudy historical days to prevent clear-sky high efficiencies from overpredicting cloudy generation.
+			// 2. Cloud similarity: prefer altitude-layer distance (low vs mid vs high clouds) whenever
+			// both forecast and history carry v6+ cloud layers (or are clear-sky 0%), because low stratus
+			// and mid/high clouds exhibit opposite irradiance bias signs (-2.5% vs +9.3% on cloudy hours).
+			// Taking max(layerDiff, totalCloudDiff) prevents 100% mid/high-cloud overcast (layerDiff=25)
+			// from matching 0% clear sky while still separating 80% low stratus from 80% high cirrus (layerDiff=60).
+			// Fall back to total CloudCoverPercent for pre-v6 historical weather records.
 			similarCloud := true
-			if solarCloudSimilarityScale > 0 {
-				cloudDiff := math.Abs(h.cloudCover - forecastCloud)
-				cloudWeight := math.Exp(-cloudDiff / solarCloudSimilarityScale)
-				simWeight *= cloudWeight
-				similarCloud = cloudDiff <= solarCloudSimilarityScale
+			totalCloudDiff := math.Abs(h.cloudCover - target.cloudCover)
+			useLayers := solarCloudLayerSimilarityScale > 0 &&
+				(target.hasCloudLayers || target.cloudCover == 0) &&
+				(h.hasCloudLayers || h.cloudCover == 0) &&
+				(target.hasCloudLayers || h.hasCloudLayers)
+			if useLayers {
+				layerDiff := 0.50*math.Abs(h.cloudLow-target.cloudLow) +
+					0.25*math.Abs(h.cloudMid-target.cloudMid) +
+					0.25*math.Abs(h.cloudHigh-target.cloudHigh)
+				effectiveCloudDiff := max(layerDiff, totalCloudDiff)
+				expArg += effectiveCloudDiff / solarCloudLayerSimilarityScale
+				similarCloud = effectiveCloudDiff <= solarCloudLayerSimilarityScale
+			} else if solarCloudSimilarityScale > 0 {
+				expArg += totalCloudDiff / solarCloudSimilarityScale
+				similarCloud = totalCloudDiff <= solarCloudSimilarityScale
 			}
 
-			// Weight past telemetry points exponentially based on recency (age in days).
-			// Gives higher weight to recent atmospheric and seasonal solar trend changes (e.g. multi-day coastal fog).
-			totalWeight := simWeight * h.recencyWeight
+			// 3. Diffuse-fraction (DHI/GHI) similarity: isolates pure-overcast diffuse-only hours
+			// (DHI/GHI >= 0.90, which historically under-predict across 80% of sites) from partly-cloudy
+			// direct+diffuse hours that happen to share similar GTI.
+			if solarDiffuseFractionSimilarityScale > 0 && target.diffuseFrac >= 0 && h.diffuseFrac >= 0 {
+				diffFracDist := math.Abs(h.diffuseFrac - target.diffuseFrac)
+				expArg += diffFracDist / solarDiffuseFractionSimilarityScale
+			}
+
+			// 4. Recency decay: gives higher weight to recent atmospheric and seasonal solar conditions.
+			totalWeight := math.Exp(-expArg) * h.recencyWeight
 
 			sumSolar += h.solarKWH * totalWeight
 			sumDenom += h.denom * totalWeight
@@ -1931,13 +2141,12 @@ func computeSimilarityEfficiency(
 	return 0, count
 }
 
-// calculateSimilarityEfficiency calculates an irradiance-, cloud-cover-, and recency-similarity weighted efficiency ratio
-// for a target forecast hour by querying pre-computed historical telemetry points. If the target hour does not have
-// at least 3 matching historical samples with similar cloud cover, it falls back to pooling historical samples from
-// adjacent daylight hours (±1 hour, then ±2 hours) before falling back to localHour's overall efficiency or hourlyEffs.
+// calculateSimilarityEfficiency calculates an irradiance-, cloud-layer-, diffuse-fraction-, and recency-similarity
+// weighted efficiency ratio for a target forecast hour by querying pre-computed historical telemetry points.
+// If the target hour does not have at least 3 matching historical samples with similar cloud cover, it falls back
+// to pooling historical samples from adjacent daylight hours (±1 hour, then ±2 hours) before falling back to fallbackEff.
 func calculateSimilarityEfficiency(
-	forecastIrr float64,
-	forecastCloud float64,
+	target forecastSimilarityTarget,
 	cacheByHour *[24][]historicalHourCache,
 	localHour int,
 	staticEff float64,
@@ -1948,9 +2157,9 @@ func calculateSimilarityEfficiency(
 	}
 
 	// 1. Try target hour directly. If localHour already has >= 3 valid historical samples (eff > 0),
-	// return its irradiance-, cloud-, and recency-weighted efficiency directly without mixing adjacent
-	// hours that have different solar geometry or physical shading profiles.
-	eff, _ := computeSimilarityEfficiency(forecastIrr, forecastCloud, cacheByHour[localHour], staticEff)
+	// return its similarity-weighted efficiency directly without mixing adjacent hours that have
+	// different solar geometry or physical shading profiles.
+	eff, _ := computeSimilarityEfficiency(target, cacheByHour[localHour], staticEff)
 	if eff > 0 {
 		return eff
 	}
@@ -1960,7 +2169,7 @@ func calculateSimilarityEfficiency(
 	// at least 3 similar-cloud-cover samples (count1 >= 3) before expanding to ±2 hours.
 	prevHour := (localHour - 1 + 24) % 24
 	nextHour := (localHour + 1) % 24
-	eff1, count1 := computeSimilarityEfficiency(forecastIrr, forecastCloud, cacheByHour[localHour], staticEff, cacheByHour[prevHour], cacheByHour[nextHour])
+	eff1, count1 := computeSimilarityEfficiency(target, cacheByHour[localHour], staticEff, cacheByHour[prevHour], cacheByHour[nextHour])
 	if count1 >= 3 {
 		return eff1
 	}
@@ -1968,7 +2177,7 @@ func calculateSimilarityEfficiency(
 	// 3. Fallback: pool adjacent hours (±2 hours)
 	prev2 := (localHour - 2 + 24) % 24
 	next2 := (localHour + 2) % 24
-	eff2, count2 := computeSimilarityEfficiency(forecastIrr, forecastCloud, cacheByHour[localHour], staticEff, cacheByHour[prevHour], cacheByHour[nextHour], cacheByHour[prev2], cacheByHour[next2])
+	eff2, count2 := computeSimilarityEfficiency(target, cacheByHour[localHour], staticEff, cacheByHour[prevHour], cacheByHour[nextHour], cacheByHour[prev2], cacheByHour[next2])
 	if count2 >= 3 {
 		return eff2
 	}

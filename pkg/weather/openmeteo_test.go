@@ -938,6 +938,76 @@ func TestOpenMeteoService(t *testing.T) {
 			assert.Len(t, weathers[0].ModelForecasts["icon_seamless"], len(weathers[0].ForecastHours))
 		}
 	})
+
+	t.Run("Forecast_CloudLayersMultiModelAndNullBoundary", func(t *testing.T) {
+		var capturedHourly string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			capturedHourly = r.URL.Query().Get("hourly")
+			w.Header().Set("Content-Type", "application/json")
+			// Two models: ncep_nbm_conus has valid low/mid/high at hour 0 and null at hour 1 (boundary fallback test);
+			// ecmwf_ifs025 has valid values at both hours.
+			_, _ = w.Write([]byte(`{
+				"utc_offset_seconds": 0,
+				"daily": {
+					"time": ["2026-08-15"],
+					"sunrise": ["2026-08-15T06:00"],
+					"sunset": ["2026-08-15T20:00"]
+				},
+				"hourly": {
+					"time": ["2026-08-15T12:00", "2026-08-15T13:00"],
+					"shortwave_radiation_ncep_nbm_conus": [500, 600],
+					"diffuse_radiation_ncep_nbm_conus": [200, 220],
+					"direct_normal_irradiance_ncep_nbm_conus": [400, 450],
+					"temperature_2m_ncep_nbm_conus": [24, 26],
+					"snowfall_ncep_nbm_conus": [0, 0],
+					"snow_depth_ncep_nbm_conus": [0, 0],
+					"cloud_cover_ncep_nbm_conus": [80, 60],
+					"cloud_cover_low_ncep_nbm_conus": [80, null],
+					"cloud_cover_mid_ncep_nbm_conus": [20, 40],
+					"cloud_cover_high_ncep_nbm_conus": [10, 30],
+					"shortwave_radiation_ecmwf_ifs025": [480, 580],
+					"diffuse_radiation_ecmwf_ifs025": [180, 200],
+					"direct_normal_irradiance_ecmwf_ifs025": [380, 420],
+					"temperature_2m_ecmwf_ifs025": [22, 24],
+					"snowfall_ecmwf_ifs025": [0, 0],
+					"snow_depth_ecmwf_ifs025": [0, 0],
+					"cloud_cover_ecmwf_ifs025": [60, 40],
+					"cloud_cover_low_ecmwf_ifs025": [40, 20],
+					"cloud_cover_mid_ecmwf_ifs025": [40, 60],
+					"cloud_cover_high_ecmwf_ifs025": [30, 50]
+				}
+			}`))
+		}))
+		defer server.Close()
+
+		forecastURL, err := url.Parse(server.URL)
+		require.NoError(t, err)
+		s := &OpenMeteo{ForecastURL: forecastURL, HTTPClient: server.Client()}
+
+		start := time.Date(2026, 8, 15, 0, 0, 0, 0, time.UTC)
+		weathers, err := s.Forecast(context.Background(), types.SiteLocation{CountryCode: "US", Latitude: 41.88, Longitude: -87.63}, start, start.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		assert.Contains(t, capturedHourly, "cloud_cover_low")
+		assert.Contains(t, capturedHourly, "cloud_cover_mid")
+		assert.Contains(t, capturedHourly, "cloud_cover_high")
+		require.Len(t, weathers, 1)
+		require.Len(t, weathers[0].ForecastHours, 2)
+
+		// Hour 0 (12:00):
+		// ncep_nbm_conus low = 80 (i=80, i+1=null -> falls back to 80 instead of NaN!), ecmwf low = avg(40,20)=30 -> mean = 55
+		// ncep mid = avg(20,40)=30, ecmwf mid = avg(40,60)=50 -> mean = 40
+		// ncep high = avg(10,30)=20, ecmwf high = avg(30,50)=40 -> mean = 30
+		h0 := weathers[0].ForecastHours[0]
+		assert.InDelta(t, 55.0, h0.CloudCoverLowPercent, 1e-6)
+		assert.InDelta(t, 40.0, h0.CloudCoverMidPercent, 1e-6)
+		assert.InDelta(t, 30.0, h0.CloudCoverHighPercent, 1e-6)
+		if assert.Len(t, weathers[0].ModelForecasts["ncep_nbm_conus"], 2) {
+			assert.InDelta(t, 80.0, weathers[0].ModelForecasts["ncep_nbm_conus"][0].CloudCoverLowPercent, 1e-6)
+		}
+		if assert.Len(t, weathers[0].ModelForecasts["ecmwf_ifs025"], 2) {
+			assert.InDelta(t, 30.0, weathers[0].ModelForecasts["ecmwf_ifs025"][0].CloudCoverLowPercent, 1e-6)
+		}
+	})
 }
 
 func TestParseModelHourlySeries(t *testing.T) {
@@ -970,6 +1040,45 @@ func TestParseModelHourlySeries(t *testing.T) {
 		assert.Len(t, ms.snowfall, 2)
 		assert.Len(t, ms.snowDepth, 2)
 		assert.Len(t, ms.cloudCover, 2)
+	})
+
+	t.Run("valid with cloud layers", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_low"+suffix] = json.RawMessage(`[80.0, 60.0]`)
+		m["cloud_cover_mid"+suffix] = json.RawMessage(`[20.0, 30.0]`)
+		m["cloud_cover_high"+suffix] = json.RawMessage(`[10.0, 90.0]`)
+		ms, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		require.NoError(t, err)
+		if assert.Len(t, ms.cloudCoverLow, 2) {
+			assert.InDelta(t, 80.0, float64(ms.cloudCoverLow[0]), 1e-6)
+		}
+		if assert.Len(t, ms.cloudCoverMid, 2) {
+			assert.InDelta(t, 30.0, float64(ms.cloudCoverMid[1]), 1e-6)
+		}
+		if assert.Len(t, ms.cloudCoverHigh, 2) {
+			assert.InDelta(t, 90.0, float64(ms.cloudCoverHigh[1]), 1e-6)
+		}
+	})
+
+	t.Run("cloud_cover_low length mismatch", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_low"+suffix] = json.RawMessage(`[80.0]`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "hourly data mismatch: 2 times, 1 cloud cover low")
+	})
+
+	t.Run("cloud_cover_mid length mismatch", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_mid"+suffix] = json.RawMessage(`[20.0]`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "hourly data mismatch: 2 times, 1 cloud cover mid")
+	})
+
+	t.Run("cloud_cover_high decode error", func(t *testing.T) {
+		m := newValidHourlyMap()
+		m["cloud_cover_high"+suffix] = json.RawMessage(`"bad"`)
+		_, err := parseModelHourlySeries(ctx, m, model, suffix, 2)
+		assert.ErrorContains(t, err, "failed to decode cloud_cover_high"+suffix)
 	})
 
 	t.Run("decode shortwave_radiation error", func(t *testing.T) {

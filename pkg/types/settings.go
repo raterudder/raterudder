@@ -427,14 +427,15 @@ type OptimizationParams struct {
 	ReserveBufferPercent                  float64 `json:"reserveBufferPercent"`
 	SolarCapacityBufferMinutes            int     `json:"solarCapacityBufferMinutes"`
 	VPPChargingBufferMinutes              int     `json:"vppChargingBufferMinutes"`
-	CloudCoverDeratePercent               float64 `json:"cloudCoverDeratePercent"`
+	SolarUncertaintyCushionFactor         float64 `json:"solarUncertaintyCushionFactor"`
 	GridChargeDegradationDollarsPerKWH    float64 `json:"gridChargeDegradationDollarsPerKWH"`
 	SolarExportDegradationDollarsPerKWH   float64 `json:"solarExportDegradationDollarsPerKWH"`
 	BatteryExportDegradationDollarsPerKWH float64 `json:"batteryExportDegradationDollarsPerKWH"`
 }
 
 // GetOptimizationParams returns the physical round-trip efficiency (η), active reserve buffer (%),
-// cloud cover derating (%), and battery degradation costs ($/kWh) associated with the configured OptimizationProfile.
+// planner-only solar uncertainty cushion factor, and battery degradation costs ($/kWh) associated with
+// the configured OptimizationProfile.
 // BatteryExportDegradationDollarsPerKWH represents the full round-trip cycle degradation hurdle ($0.04 conservative,
 // $0.03 balanced, $0.02 aggressive); when evaluating battery exports, GridChargeDegradationDollarsPerKWH is subtracted
 // from BatteryExportDegradationDollarsPerKWH at the export step so the total cycle hurdle equals BatteryExportDegradationDollarsPerKWH.
@@ -450,7 +451,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  10.0,
 			SolarCapacityBufferMinutes:            20,
 			VPPChargingBufferMinutes:              40,
-			CloudCoverDeratePercent:               10.0,
+			SolarUncertaintyCushionFactor:         0.75,
 			GridChargeDegradationDollarsPerKWH:    0.02,
 			SolarExportDegradationDollarsPerKWH:   0.01,
 			BatteryExportDegradationDollarsPerKWH: 0.04,
@@ -461,7 +462,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  0.0,
 			SolarCapacityBufferMinutes:            0,
 			VPPChargingBufferMinutes:              10,
-			CloudCoverDeratePercent:               0.0,
+			SolarUncertaintyCushionFactor:         0.0,
 			GridChargeDegradationDollarsPerKWH:    0.01,
 			SolarExportDegradationDollarsPerKWH:   0.005,
 			BatteryExportDegradationDollarsPerKWH: 0.02,
@@ -472,7 +473,7 @@ func (s Settings) GetOptimizationParams() OptimizationParams {
 			ReserveBufferPercent:                  0.0,
 			SolarCapacityBufferMinutes:            0,
 			VPPChargingBufferMinutes:              20,
-			CloudCoverDeratePercent:               5.0,
+			SolarUncertaintyCushionFactor:         0.5,
 			GridChargeDegradationDollarsPerKWH:    0.02,
 			SolarExportDegradationDollarsPerKWH:   0.005,
 			BatteryExportDegradationDollarsPerKWH: 0.03,

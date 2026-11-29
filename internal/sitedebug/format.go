@@ -141,11 +141,11 @@ func FormatSettings(
 		profile = "balanced (default)"
 	}
 	opt := s.GetOptimizationParams()
-	_, _ = fmt.Fprintf(w, "Optimization:    Profile=%s (Eff=%.0f%%, ReserveBuf=%.0f%%, CloudDerate=%.0f%%, DegCharge=$%.3f, DegSolExp=$%.3f, DegBatExp=$%.3f)\n",
+	_, _ = fmt.Fprintf(w, "Optimization:    Profile=%s (Eff=%.0f%%, ReserveBuf=%.0f%%, SolarUncCushion=%.2fx, DegCharge=$%.3f, DegSolExp=$%.3f, DegBatExp=$%.3f)\n",
 		profile,
 		opt.RoundTripEfficiency*100,
 		opt.ReserveBufferPercent,
-		opt.CloudCoverDeratePercent,
+		opt.SolarUncertaintyCushionFactor,
 		opt.GridChargeDegradationDollarsPerKWH,
 		opt.SolarExportDegradationDollarsPerKWH,
 		opt.BatteryExportDegradationDollarsPerKWH,

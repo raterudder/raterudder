@@ -1628,11 +1628,14 @@ func (h notificationPlanHelper) priceSpikeGuidance(
 	}
 
 	// 1. Solar coverage check
+	// Check p.GridImportKWH > 0.05 directly because PlanPeriod.SolarKWH reports unbiased expected
+	// solar while GridImportKWH reflects planner-cushioned SOC simulation; any grid import during
+	// the spike means the plan does not expect solar + battery to cover the spike cleanly.
 	var totalSolar float64
 	solarCoversAll := true
 	for _, p := range spikePeriods {
 		totalSolar += p.SolarKWH
-		if p.SolarKWH < p.LoadKWH && p.GridImportKWH > 0.05 {
+		if p.GridImportKWH > 0.05 {
 			solarCoversAll = false
 		}
 	}

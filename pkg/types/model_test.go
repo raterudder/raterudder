@@ -392,22 +392,23 @@ func TestActionStorageCompaction(t *testing.T) {
 				pStart := actTimeLocal.Add(time.Duration(pIdx) * 20 * time.Minute)
 				pEnd := pStart.Add(20 * time.Minute)
 				periods[pIdx] = PlanPeriod{
-					TSStart:       pStart,
-					TSEnd:         pEnd,
-					DurationHours: pEnd.Sub(pStart).Hours(),
-					ImportDollars: 0.10355878099999999 + float64(pIdx)*0.0001234567,
-					ExportDollars: 0.03689123456789012 + float64(pIdx)*0.0000987654,
-					BatteryMode:   BatteryModeLoad,
-					SolarMode:     SolarModeAny,
-					Reason:        ActionReasonSufficientBatteryTillCharge,
-					StartSOC:      84.56789123456789,
-					EndSOC:        83.12345678901234,
-					ReserveSOC:    20.0,
-					LoadKWH:       0.6055082377695578,
-					SolarKWH:      0.2456789012345678,
-					GridImportKWH: 0.3598293365349900,
-					GridExportKWH: 0.0123456789012345,
-					CostDollars:   0.06006983134493879,
+					TSStart:             pStart,
+					TSEnd:               pEnd,
+					DurationHours:       pEnd.Sub(pStart).Hours(),
+					ImportDollars:       0.10355878099999999 + float64(pIdx)*0.0001234567,
+					ExportDollars:       0.03689123456789012 + float64(pIdx)*0.0000987654,
+					BatteryMode:         BatteryModeLoad,
+					SolarMode:           SolarModeAny,
+					Reason:              ActionReasonSufficientBatteryTillCharge,
+					StartSOC:            84.56789123456789,
+					EndSOC:              83.12345678901234,
+					ReserveSOC:          20.0,
+					LoadKWH:             0.6055082377695578,
+					SolarKWH:            0.2456789012345678,
+					SolarUncertaintyKWH: 0.0612345678901234,
+					GridImportKWH:       0.3598293365349900,
+					GridExportKWH:       0.0123456789012345,
+					CostDollars:         0.06006983134493879,
 				}
 			}
 
@@ -485,6 +486,43 @@ func TestActionStorageCompaction(t *testing.T) {
 
 		const maxRollupBytes = 720 * 1024 // 720 KB (< 75% of Firestore's 1 MiB limit)
 		assert.Less(t, len(data), maxRollupBytes, "12-hour SiteActionRollup JSON size (%d bytes) must stay under 720 KB (%d bytes)", len(data), maxRollupBytes)
+	})
+
+	t.Run("SolarUncertaintyKWHRoundTrip", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		t0 := time.Date(2026, 8, 15, 12, 0, 0, 0, loc)
+		act := Action{
+			Timestamp:       t0.UTC(),
+			SystemTimestamp: t0,
+			Plan: &Plan{
+				TSCreated:    t0.UTC(),
+				HorizonHours: 1,
+				Periods: []PlanPeriod{
+					{
+						TSStart:             t0,
+						TSEnd:               t0.Add(time.Hour),
+						DurationHours:       1.0,
+						SolarKWH:            5.25,
+						SolarUncertaintyKWH: 1.23456,
+					},
+				},
+			},
+		}
+		compacted := act.CompactForStorage()
+		require.Len(t, compacted.Plan.ShortPeriods, 1)
+		assert.InDelta(t, 1.235, compacted.Plan.ShortPeriods[0].SolarUncertaintyKWH, 1e-6)
+
+		raw, err := json.Marshal(compacted)
+		require.NoError(t, err)
+		assert.Contains(t, string(raw), `"su":1.235`)
+
+		var decoded Action
+		require.NoError(t, json.Unmarshal(raw, &decoded))
+		decoded.ExpandFromStorage()
+		require.Len(t, decoded.Plan.Periods, 1)
+		assert.InDelta(t, 5.25, decoded.Plan.Periods[0].SolarKWH, 1e-6)
+		assert.InDelta(t, 1.235, decoded.Plan.Periods[0].SolarUncertaintyKWH, 1e-6)
 	})
 }
 

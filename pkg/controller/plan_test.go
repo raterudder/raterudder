@@ -1029,6 +1029,228 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		assert.True(t, tlForward[0].stepZeroEVActive,
 			"live EV baseline must evaluate against empty completedHistory (1.0 kW default), not future 4.2 kWh hours")
 	})
+
+	t.Run("planner solar uncertainty cushion keeps expectedSolarKWH unbiased", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 8, 15, 6, 0, 0, 0, loc)
+		h12 := time.Date(2026, 8, 15, 12, 0, 0, 0, loc)
+
+		// 3 prior days of midday solar (hours 11 and 12 identical per day so Conservative's 20-min
+		// morning SolarCapacityBufferMinutes ramp shift does not confound expectedSolarKWH at hour 12;
+		// varied across days so calculateSolarClippingCap does not detect an artificial clipping plateau).
+		var history []types.EnergyStats
+		var weather []types.Weather
+		priorSolars := []float64{5.5, 6.0, 6.5}
+		for d := 3; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			dayMidnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+			dayH11 := dayMidnight.Add(11 * time.Hour)
+			dayH12 := dayMidnight.Add(12 * time.Hour)
+			sKWH := priorSolars[3-d]
+			history = append(history,
+				types.EnergyStats{TSHourStart: dayH11, TimeLocation: "America/Chicago", SolarKWH: sKWH, HomeKWH: 1.0, GridExportKWH: sKWH - 1.0},
+				types.EnergyStats{TSHourStart: dayH12, TimeLocation: "America/Chicago", SolarKWH: sKWH, HomeKWH: 1.0, GridExportKWH: sKWH - 1.0},
+			)
+			weather = append(weather, types.Weather{
+				TSDayStart:   dayMidnight,
+				TimeLocation: "America/Chicago",
+				Latitude:     41.88,
+				Longitude:    -87.63,
+				ForecastHours: []types.HourlyWeather{
+					{TSHourStart: dayH11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayH12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+				},
+			})
+		}
+		// Target day hours 11 and 12 have high DHI (300 W/m²) and wide model GHI spread (250 W/m²)
+		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		h11 := todayMidnight.Add(11 * time.Hour)
+		weather = append(weather, types.Weather{
+			TSDayStart:   todayMidnight,
+			TimeLocation: "America/Chicago",
+			Latitude:     41.88,
+			Longitude:    -87.63,
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: h11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+				{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+			},
+			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
+				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
+				"ecmwf_ifs025":   {{GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}},
+			},
+		})
+
+		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
+		var futurePrices []types.Price
+		for k := 0; k < 12; k++ {
+			ts := now.Add(time.Duration(k) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
+		}
+		status := types.SystemStatus{
+			Timestamp:             now,
+			BatterySOC:            50,
+			BatteryCapacityKWH:    13.5,
+			MaxBatteryChargeKW:    5,
+			MaxBatteryDischargeKW: 5,
+		}
+
+		c := NewController()
+		aggSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "aggressive", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		consSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "conservative", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+
+		tlAgg, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, aggSettings, status, nil)
+		require.NoError(t, err)
+		tlCons, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, consSettings, status, nil)
+		require.NoError(t, err)
+
+		var ivAgg, ivCons *planInterval
+		for i := range tlAgg {
+			if tlAgg[i].startTime.Equal(h12) {
+				ivAgg = &tlAgg[i]
+			}
+		}
+		for i := range tlCons {
+			if tlCons[i].startTime.Equal(h12) {
+				ivCons = &tlCons[i]
+			}
+		}
+		require.NotNil(t, ivAgg)
+		require.NotNil(t, ivCons)
+
+		assert.Greater(t, ivAgg.expectedSolarKWH, 1.5)
+		assert.InDelta(t, ivAgg.expectedSolarKWH, ivCons.expectedSolarKWH, 1e-6, "unbiased expectedSolarKWH must be identical across optimization profiles")
+		assert.Greater(t, ivCons.solarUncertaintyKWH, 0.5, "high DHI + wide ModelGHISpread must produce significant solarUncertaintyKWH")
+		assert.InDelta(t, ivAgg.expectedSolarKWH, ivAgg.solarKWH, 1e-6, "aggressive profile (0.0 factor) applies zero planner cushion")
+		assert.InDelta(t, ivCons.expectedSolarKWH-0.75*ivCons.solarUncertaintyKWH, ivCons.solarKWH, 1e-4, "conservative profile (0.75 factor) cushions planner solarKWH by 0.75x uncertainty")
+
+		// Balanced profile (0.5 factor) applies 0.5x uncertainty cushion
+		balSettings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "balanced", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		tlBal, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, balSettings, status, nil)
+		require.NoError(t, err)
+		var ivBal *planInterval
+		for i := range tlBal {
+			if tlBal[i].startTime.Equal(h12) {
+				ivBal = &tlBal[i]
+			}
+		}
+		require.NotNil(t, ivBal)
+		assert.InDelta(t, ivBal.expectedSolarKWH, ivAgg.expectedSolarKWH, 1e-6)
+		assert.InDelta(t, ivBal.expectedSolarKWH-0.5*ivBal.solarUncertaintyKWH, ivBal.solarKWH, 1e-4, "balanced profile applies 0.5x uncertainty cushion")
+
+		// Morning ramp check at hour 11 (hour 10 has 0 solar, so Conservative's 20-min SolarCapacityBufferMinutes
+		// shifts planningSolarKWH downward without biasing expectedSolarKWH or double-penalizing with uncertainty).
+		var ivAgg11, ivCons11 *planInterval
+		for i := range tlAgg {
+			if tlAgg[i].startTime.Equal(h11) {
+				ivAgg11 = &tlAgg[i]
+			}
+		}
+		for i := range tlCons {
+			if tlCons[i].startTime.Equal(h11) {
+				ivCons11 = &tlCons[i]
+			}
+		}
+		require.NotNil(t, ivAgg11)
+		require.NotNil(t, ivCons11)
+		assert.InDelta(t, ivAgg11.expectedSolarKWH, ivCons11.expectedSolarKWH, 1e-6, "SolarCapacityBufferMinutes must not bias expectedSolarKWH on morning ramp hours")
+		assert.InDelta(t, min(ivAgg11.expectedSolarKWH*(2.0/3.0), ivCons11.expectedSolarKWH-0.75*ivCons11.solarUncertaintyKWH), ivCons11.solarKWH, 1e-3, "morning ramp planningSolarKWH must take min(shifted, expected-cushion) without double-penalizing")
+
+		// End-to-end Controller.Plan propagates unbiased SolarKWH and SolarUncertaintyKWH into Action.Plan.Periods
+		_, planOut, err := c.Plan(ctx, status, currentPrice, futurePrices, history, weather, consSettings, nil)
+		require.NoError(t, err)
+		var period12 *types.PlanPeriod
+		for i := range planOut.Periods {
+			if planOut.Periods[i].TSStart.Equal(h12) {
+				period12 = &planOut.Periods[i]
+				break
+			}
+		}
+		require.NotNil(t, period12)
+		assert.InDelta(t, ivCons.expectedSolarKWH, period12.SolarKWH, 1e-4, "PlanPeriod.SolarKWH must store unbiased expected solar")
+		assert.InDelta(t, ivCons.solarUncertaintyKWH, period12.SolarUncertaintyKWH, 1e-4, "PlanPeriod.SolarUncertaintyKWH must be stored on plan")
+	})
+
+	t.Run("step0 live solar zeroes uncertainty and step0SolarDepressed rescales idx 1-2 uncertainty", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		now := time.Date(2026, 8, 15, 11, 0, 0, 0, loc)
+		var history []types.EnergyStats
+		var weather []types.Weather
+		for d := 3; d >= 1; d-- {
+			day := now.AddDate(0, 0, -d)
+			dayMidnight := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, loc)
+			for _, hr := range []int{11, 12, 13} {
+				ts := dayMidnight.Add(time.Duration(hr) * time.Hour)
+				history = append(history, types.EnergyStats{TSHourStart: ts, TimeLocation: "America/Chicago", SolarKWH: 6.0, HomeKWH: 1.0, GridExportKWH: 5.0})
+			}
+			weather = append(weather, types.Weather{
+				TSDayStart:   dayMidnight,
+				TimeLocation: "America/Chicago",
+				Latitude:     41.88,
+				Longitude:    -87.63,
+				ForecastHours: []types.HourlyWeather{
+					{TSHourStart: dayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+				},
+			})
+		}
+		todayMidnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		weather = append(weather, types.Weather{
+			TSDayStart:   todayMidnight,
+			TimeLocation: "America/Chicago",
+			Latitude:     41.88,
+			Longitude:    -87.63,
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: todayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+			},
+			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
+				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
+				"ecmwf_ifs025":   {{GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}, {GHI: 375, DNI: 100, DHI: 325}},
+			},
+		})
+		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
+		var futurePrices []types.Price
+		for k := 0; k < 6; k++ {
+			ts := now.Add(time.Duration(k) * time.Hour)
+			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
+		}
+		// Live solar is 0.5 kW (< 25% of predicted ~5 kW), triggering step0SolarDepressed
+		status := types.SystemStatus{Timestamp: now, SolarKW: 0.5, BatterySOC: 50, BatteryCapacityKWH: 13.5, MaxBatteryChargeKW: 5, MaxBatteryDischargeKW: 5}
+		c := NewController()
+		settings := types.Settings{ESSTimeZone: "America/Chicago", OptimizationProfile: "conservative", Location: &types.SiteLocation{Latitude: 41.88, Longitude: -87.63}}
+		tl, _, _, err := c.buildPlanningTimeline(ctx, now, currentPrice, futurePrices, history, weather, settings, status, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(tl), 3)
+		assert.Equal(t, 0.0, tl[0].solarUncertaintyKWH, "observed live step0 must have zero forecast uncertainty")
+		assert.LessOrEqual(t, tl[1].solarUncertaintyKWH, tl[1].expectedSolarKWH*maxSolarUncertaintyFraction+1e-6, "depressed idx=1 uncertainty must be proportionally rescaled")
+		assert.Greater(t, tl[1].solarKWH, 0.0, "depressed idx=1 planningSolarKWH must remain positive after proportional rescaling")
+	})
+
+	t.Run("post horizon context cushions solar uncertainty", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		// Timeline ends at 10:00 so post-horizon covers midday solar hours 10:00..14:00
+		t0 := time.Date(2026, 8, 15, 9, 0, 0, 0, loc)
+		timeline := []planInterval{{startTime: t0, endTime: t0.Add(time.Hour), durationHours: 1, importRate: 0.10}}
+		var model []TimeProfile
+		for h := 0; h < 24; h++ {
+			solar := 0.0
+			unc := 0.0
+			if h >= 10 && h <= 14 {
+				solar = 4.0
+				unc = 1.4
+			}
+			model = append(model, TimeProfile{Hour: h, AvgSolarKWH: solar, SolarUncertaintyKWH: unc, AvgHomeLoadKWH: 2.0, ExpectedHomeLoadKWH: 2.0})
+		}
+		c := NewController()
+		aggCtx := c.buildPostHorizonValuation(timeline, nil, types.Settings{OptimizationProfile: "aggressive"}, types.SystemStatus{}, model)
+		consCtx := c.buildPostHorizonValuation(timeline, nil, types.Settings{OptimizationProfile: "conservative"}, types.SystemStatus{}, model)
+		assert.Greater(t, aggCtx.postHorizonSolarSurplusKWH, consCtx.postHorizonSolarSurplusKWH, "conservative profile must cushion post-horizon solar surplus by SolarUncertaintyKWH")
+	})
 }
 
 // TestExtractVPPAnchors tests the extraction of VPP events and prep deadlines across the horizon.

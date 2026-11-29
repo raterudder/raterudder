@@ -650,8 +650,7 @@ func (c *Controller) BuildHourlyEnergyModel(
 				Latitude:  weather[0].Latitude,
 				Longitude: weather[0].Longitude,
 			}
-			optParams := settings.GetOptimizationParams()
-			weatherSolar, params = CalculateWeatherSolar(ctx, now, history, weather, locInfo, optParams.CloudCoverDeratePercent)
+			weatherSolar, params = CalculateWeatherSolar(ctx, now, history, weather, locInfo)
 		} else {
 			smoothedSolar = CalculateSmoothedSolar(ctx, now, history, settings)
 		}
@@ -987,6 +986,7 @@ func (c *Controller) BuildHourlyEnergyModel(
 	var rawExpectedLoadA [24]float64
 	var rawP75LoadA [24]float64
 	var rawSolar [24]float64
+	var rawSolarUncertainty [24]float64
 	var hasHour [24]bool
 	var targetTimes [24]time.Time
 
@@ -1353,11 +1353,13 @@ func (c *Controller) BuildHourlyEnergyModel(
 		}
 
 		// Solar prediction.
-		// WeatherSolar uses forecasted values (preferred), falling back to SmoothedSolar if forecast is absent.
+		// WeatherSolar uses unbiased forecasted values (preferred), falling back to SmoothedSolar if forecast is absent.
 		avgSolar := 0.0
+		solarUncertainty := 0.0
 		if len(weather) > 0 {
 			if ws, ok := weatherSolar[targetTime.Truncate(time.Hour).Unix()]; ok {
 				avgSolar = ws.SolarKWH
+				solarUncertainty = ws.UncertaintyKWH
 			}
 		} else {
 			avgSolar = smoothedSolar[h]
@@ -1367,6 +1369,7 @@ func (c *Controller) BuildHourlyEnergyModel(
 		rawExpectedLoadA[h] = expectedLoadA
 		rawP75LoadA[h] = p75LoadA
 		rawSolar[h] = avgSolar
+		rawSolarUncertainty[h] = solarUncertainty
 	}
 
 	if detectedShift == "none" {
@@ -1445,6 +1448,7 @@ func (c *Controller) BuildHourlyEnergyModel(
 			TSHourStart:         targetTimes[h],
 			Hour:                h,
 			AvgSolarKWH:         rawSolar[h],
+			SolarUncertaintyKWH: rawSolarUncertainty[h],
 			AvgHomeLoadKWH:      finalHomeLoadACAdj,
 			ExpectedHomeLoadKWH: finalExpectedHomeLoad,
 			P75HomeLoadKWH:      finalP75HomeLoad,
@@ -3136,6 +3140,7 @@ type TimeProfile struct {
 	TSHourStart         time.Time
 	Hour                int
 	AvgSolarKWH         float64
+	SolarUncertaintyKWH float64
 	AvgHomeLoadKWH      float64
 	ExpectedHomeLoadKWH float64
 	P75HomeLoadKWH      float64

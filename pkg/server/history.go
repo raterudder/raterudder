@@ -73,8 +73,7 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 	// that it doesn't skew learned solar efficiencies.
 	var improvedSolarMap map[int64]controller.WeatherSolar
 	if settings.Location != nil {
-		optParams := settings.GetOptimizationParams()
-		improvedSolarMap, _ = controller.CalculateWeatherSolar(ctx, s.now().In(loc), flatEnergy, weatherHistory, *settings.Location, optParams.CloudCoverDeratePercent)
+		improvedSolarMap, _ = controller.CalculateWeatherSolar(ctx, s.now().In(loc), flatEnergy, weatherHistory, *settings.Location)
 	}
 
 	var targetDateLocal time.Time

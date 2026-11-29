@@ -205,20 +205,22 @@ func resolveRoundTripEfficiency(eff float64, currentStatus types.SystemStatus) f
 
 // planInterval represents a discrete period in the planning horizon.
 type planInterval struct {
-	startTime         time.Time
-	endTime           time.Time
-	durationHours     float64
-	price             types.Price
-	importRate        float64 // Total delivered retail rate: supply + grid use/delivery fees ($/kWh)
-	exportRate        float64 // Total compensation for solar generation / exported solar energy ($/kWh)
-	batteryExportRate float64 // Total compensation for battery energy discharged to grid ($/kWh)
-	loadKWH           float64 // Projected total home load energy for this interval (kWh)
-	solarKWH          float64 // Projected total rooftop solar generation energy for this interval (kWh)
-	minSOC            float64 // Active reserve limit for this interval (%)
-	tempC             float64 // Forecasted ambient outdoor temperature (°C) for this interval
-	hasTemp           bool    // True when tempC is populated from weather forecast
-	hasStepZeroEVEval bool    // True when step-0 EV standby detection was pre-evaluated for this timeline
-	stepZeroEVActive  bool    // Cached result of step-0 EV standby evaluation
+	startTime           time.Time
+	endTime             time.Time
+	durationHours       float64
+	price               types.Price
+	importRate          float64 // Total delivered retail rate: supply + grid use/delivery fees ($/kWh)
+	exportRate          float64 // Total compensation for solar generation / exported solar energy ($/kWh)
+	batteryExportRate   float64 // Total compensation for battery energy discharged to grid ($/kWh)
+	loadKWH             float64 // Projected total home load energy for this interval (kWh)
+	solarKWH            float64 // Planner-internal rooftop solar energy (kWh), conservatively cushioned by uncertainty
+	expectedSolarKWH    float64 // Unbiased expected rooftop solar energy (kWh) reported in PlanPeriod.SolarKWH
+	solarUncertaintyKWH float64 // Modeled solar forecast uncertainty (kWh) reported in PlanPeriod.SolarUncertaintyKWH
+	minSOC              float64 // Active reserve limit for this interval (%)
+	tempC               float64 // Forecasted ambient outdoor temperature (°C) for this interval
+	hasTemp             bool    // True when tempC is populated from weather forecast
+	hasStepZeroEVEval   bool    // True when step-0 EV standby detection was pre-evaluated for this timeline
+	stepZeroEVActive    bool    // Cached result of step-0 EV standby evaluation
 }
 
 // planState tracks the physical battery state at a point in time during forward simulation.
@@ -822,6 +824,11 @@ func (c *Controller) buildPlanningTimeline(
 	currentPrice := nowPrice
 	idx := 0
 	var step0SolarDepressed bool
+	// SolarUncertaintyCushionFactor scales per-hour solar forecast uncertainty strictly inside the planner:
+	//   Aggressive (0.0)   -> no cushion
+	//   Balanced (0.5)     -> 0.5x uncertainty (moderate cushion on high-spread/high-DHI hours)
+	//   Conservative (0.75)-> 0.75x uncertainty (stronger cushion to protect peak battery reserve)
+	solarCushionFactor := min(max(optParams.SolarUncertaintyCushionFactor, 0.0), 1.5)
 
 	for currentTime.Before(maxEnd) && currentTime.Before(latestPriceTime) {
 		// Default interval boundary is top of the next hour
@@ -981,27 +988,12 @@ func (c *Controller) buildPlanningTimeline(
 		h := currentTime.Hour()
 		profile := findTimeProfile(model, currentTime)
 
-		avgSolarKWH := profile.AvgSolarKWH
-		if optParams.SolarCapacityBufferMinutes > 0 && len(model) > 0 && h <= peakSolarHour {
-			shiftHours := optParams.SolarCapacityBufferMinutes / 60
-			shiftMinutes := optParams.SolarCapacityBufferMinutes % 60
-
-			baseHour := (h - shiftHours + 24) % 24
-			prevHour := (baseHour - 1 + 24) % 24
-
-			fraction := float64(shiftMinutes) / 60.0
-			shiftedSolar := (1.0-fraction)*findTimeProfileByHour(model, baseHour).AvgSolarKWH + fraction*findTimeProfileByHour(model, prevHour).AvgSolarKWH
-
-			// In morning ramp up to peak solar, clamp to shifted solar to delay reaching full capacity
-			if shiftedSolar < avgSolarKWH {
-				avgSolarKWH = shiftedSolar
-			}
-		}
-
-		// Projected solar generation energy for this interval (kWh)
-		solarKWH := avgSolarKWH * durationHrs
+		// Compute unbiased expected rooftop solar energy for this interval (kWh).
+		expectedSolarKWH := profile.AvgSolarKWH * durationHrs
+		solarUncertaintyKWH := profile.SolarUncertaintyKWH * durationHrs
 		if currentTime.YearDay() == now.YearDay() {
-			solarKWH *= todaySolarTrend
+			expectedSolarKWH *= todaySolarTrend
+			solarUncertaintyKWH *= todaySolarTrend
 		}
 		if len(history) == 0 && currentStatus.SolarKW > 0 {
 			// Real-time solar active during cold start: scale bell curve so generation at now matches currentStatus.SolarKW
@@ -1015,21 +1007,57 @@ func (c *Controller) buildPlanningTimeline(
 			if h >= 5 && h <= 20 {
 				distFromNoon := math.Abs(float64(h) - 12.0)
 				bellFactor := max(0.05, 1.0-(distFromNoon/7.0))
-				solarKWH = (estimatedPeakKW * bellFactor) * durationHrs
+				expectedSolarKWH = (estimatedPeakKW * bellFactor) * durationHrs
 			}
 		}
 		// For the immediate planning interval (idx == 0), if real-time telemetry is reporting active
-		// solar generation, use live generation power * durationHrs.
+		// solar generation, use live generation power * durationHrs and zero out forecast uncertainty
+		// for this observed step.
 		// If live solar at idx == 0 is massively below idx == 0's predicted rate (< 25%), assume the
 		// next 2 planning periods (40 minutes) are also depressed (clamped to never exceed their
-		// forecasted solarKWH) to avoid premature battery exports before the next 20-minute re-evaluation.
+		// forecasted solarKWH) to avoid premature battery exports before the next 20-minute re-evaluation,
+		// and proportionally rescale solarUncertaintyKWH so uncertainty never exceeds expectedSolarKWH.
+		observedLiveStep0 := false
 		if currentStatus.SolarKW > 0 && durationHrs > 0 {
-			expectedSolarKW := solarKWH / durationHrs
+			expectedSolarKW := expectedSolarKWH / durationHrs
 			if idx == 0 {
 				step0SolarDepressed = expectedSolarKW > 0.1 && currentStatus.SolarKW < expectedSolarKW*0.25
-				solarKWH = currentStatus.SolarKW * durationHrs
+				expectedSolarKWH = currentStatus.SolarKW * durationHrs
+				solarUncertaintyKWH = 0
+				observedLiveStep0 = true
 			} else if idx <= 2 && step0SolarDepressed {
-				solarKWH = min(solarKWH, currentStatus.SolarKW*durationHrs)
+				clampedSolarKWH := min(expectedSolarKWH, currentStatus.SolarKW*durationHrs)
+				if expectedSolarKWH > 0 && clampedSolarKWH < expectedSolarKWH {
+					solarUncertaintyKWH *= clampedSolarKWH / expectedSolarKWH
+				}
+				expectedSolarKWH = clampedSolarKWH
+			}
+		}
+
+		// Apply conservative downside cushioning strictly to the planner's internal SOC trajectory
+		// (interval.solarKWH), while keeping interval.expectedSolarKWH unbiased for PlanPeriod.SolarKWH
+		// storage and UI display. Clear, low-spread hours have ~0 uncertainty so normal sunny days
+		// are not over-charged.
+		planningSolarKWH := max(0.0, expectedSolarKWH-solarCushionFactor*solarUncertaintyKWH)
+
+		// Apply SolarCapacityBufferMinutes morning ramp shift strictly to planningSolarKWH (using min
+		// rather than stacking on top of the uncertainty cushion) so PlanPeriod.SolarKWH stays unbiased
+		// and morning ramp hours are not double-penalized.
+		if !observedLiveStep0 && optParams.SolarCapacityBufferMinutes > 0 && len(model) > 0 && h <= peakSolarHour {
+			shiftHours := optParams.SolarCapacityBufferMinutes / 60
+			shiftMinutes := optParams.SolarCapacityBufferMinutes % 60
+
+			baseHour := (h - shiftHours + 24) % 24
+			prevHour := (baseHour - 1 + 24) % 24
+
+			fraction := float64(shiftMinutes) / 60.0
+			shiftedAvgSolar := (1.0-fraction)*findTimeProfileByHour(model, baseHour).AvgSolarKWH + fraction*findTimeProfileByHour(model, prevHour).AvgSolarKWH
+			shiftedSolarKWH := shiftedAvgSolar * durationHrs
+			if currentTime.YearDay() == now.YearDay() {
+				shiftedSolarKWH *= todaySolarTrend
+			}
+			if shiftedSolarKWH < planningSolarKWH {
+				planningSolarKWH = shiftedSolarKWH
 			}
 		}
 
@@ -1059,23 +1087,48 @@ func (c *Controller) buildPlanningTimeline(
 		tempC, hasTemp := tempByHour[currentTime.Truncate(time.Hour).UTC().Unix()]
 
 		interval := planInterval{
-			startTime:         currentTime,
-			endTime:           stepEnd,
-			durationHours:     durationHrs,
-			price:             currentPrice,
-			importRate:        importRate,
-			exportRate:        exportRate,
-			batteryExportRate: batteryExportRate,
-			loadKWH:           loadKWH,
-			solarKWH:          solarKWH,
-			minSOC:            minSOC,
-			tempC:             tempC,
-			hasTemp:           hasTemp,
+			startTime:           currentTime,
+			endTime:             stepEnd,
+			durationHours:       durationHrs,
+			price:               currentPrice,
+			importRate:          importRate,
+			exportRate:          exportRate,
+			batteryExportRate:   batteryExportRate,
+			loadKWH:             loadKWH,
+			solarKWH:            planningSolarKWH,
+			expectedSolarKWH:    expectedSolarKWH,
+			solarUncertaintyKWH: solarUncertaintyKWH,
+			minSOC:              minSOC,
+			tempC:               tempC,
+			hasTemp:             hasTemp,
 		}
 
 		timeline = append(timeline, interval)
 		currentTime = stepEnd
 		idx++
+	}
+
+	var totalExpectedSolarKWH, totalPlanningSolarKWH, totalSolarUncertaintyKWH float64
+	var cushionedIntervals int
+	for _, iv := range timeline {
+		totalExpectedSolarKWH += iv.expectedSolarKWH
+		totalPlanningSolarKWH += iv.solarKWH
+		totalSolarUncertaintyKWH += iv.solarUncertaintyKWH
+		if iv.expectedSolarKWH-iv.solarKWH >= 0.05 {
+			cushionedIntervals++
+		}
+	}
+	if totalSolarCushionKWH := totalExpectedSolarKWH - totalPlanningSolarKWH; totalSolarCushionKWH >= 0.5 {
+		log.Ctx(ctx).DebugContext(
+			ctx,
+			"applied planner solar uncertainty cushion",
+			slog.Float64("cushionFactor", solarCushionFactor),
+			slog.Float64("totalExpectedSolarKWH", totalExpectedSolarKWH),
+			slog.Float64("totalPlanningSolarKWH", totalPlanningSolarKWH),
+			slog.Float64("totalSolarUncertaintyKWH", totalSolarUncertaintyKWH),
+			slog.Float64("totalSolarCushionKWH", totalSolarCushionKWH),
+			slog.Int("cushionedIntervals", cushionedIntervals),
+		)
 	}
 
 	if len(timeline) > 0 && IsEVStandbyEligible(settings, timeline[0].startTime) {
@@ -1240,8 +1293,10 @@ func (c *Controller) buildPostHorizonValuation(
 	// When no historical energy model data is available (nil/empty model or all hours sitting at
 	// BuildHourlyEnergyModel's 0.09 kWh standby floor), fall back to defaultPostHorizonLoadKWH (6.0 kWh)
 	// distributed evenly across the post-horizon hours.
-	effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
+	optParams := settings.GetOptimizationParams()
+	effRT := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	oneWayEff := math.Sqrt(effRT)
+	postHorizonCushionFactor := min(max(optParams.SolarUncertaintyCushionFactor, 0.0), 1.5)
 
 	hasLoadModel := false
 	for _, p := range model {
@@ -1286,7 +1341,8 @@ func (c *Controller) buildPostHorizonValuation(
 		if hasLoadModel {
 			homeLoadKWH = interpolateHorizonLoadKWH(prof, tStart.Sub(timeline[0].startTime).Hours())
 		}
-		netLoadKWH := homeLoadKWH - prof.AvgSolarKWH
+		postHorizonSolarKWH := max(0.0, prof.AvgSolarKWH-postHorizonCushionFactor*prof.SolarUncertaintyKWH)
+		netLoadKWH := homeLoadKWH - postHorizonSolarKWH
 		if netLoadKWH <= 0 {
 			// Convert AC surplus solar into stored DC battery energy via one-way charging efficiency
 			postHorizonSolarSurplusKWH += (-netLoadKWH) * oneWayEff
@@ -2322,22 +2378,23 @@ func finalizeDecisionAndPlan(
 		}
 
 		periods = append(periods, types.PlanPeriod{
-			TSStart:       interval.startTime,
-			TSEnd:         interval.endTime,
-			DurationHours: interval.durationHours,
-			ImportDollars: interval.importRate,
-			ExportDollars: exportDollars,
-			BatteryMode:   action.batteryMode,
-			SolarMode:     action.solarMode,
-			Reason:        action.reason,
-			StartSOC:      startState.soc,
-			EndSOC:        endState.soc,
-			ReserveSOC:    interval.minSOC,
-			LoadKWH:       interval.loadKWH,
-			SolarKWH:      interval.solarKWH,
-			GridImportKWH: metrics.gridImportKWH,
-			GridExportKWH: metrics.gridExportKWH,
-			CostDollars:   metrics.costDollars,
+			TSStart:             interval.startTime,
+			TSEnd:               interval.endTime,
+			DurationHours:       interval.durationHours,
+			ImportDollars:       interval.importRate,
+			ExportDollars:       exportDollars,
+			BatteryMode:         action.batteryMode,
+			SolarMode:           action.solarMode,
+			Reason:              action.reason,
+			StartSOC:            startState.soc,
+			EndSOC:              endState.soc,
+			ReserveSOC:          interval.minSOC,
+			LoadKWH:             interval.loadKWH,
+			SolarKWH:            interval.expectedSolarKWH,
+			SolarUncertaintyKWH: interval.solarUncertaintyKWH,
+			GridImportKWH:       metrics.gridImportKWH,
+			GridExportKWH:       metrics.gridExportKWH,
+			CostDollars:         metrics.costDollars,
 		})
 	}
 
