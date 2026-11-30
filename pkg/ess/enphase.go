@@ -34,8 +34,6 @@ func EnphaseExportSchedulesEnabled(ctx context.Context) bool {
 	return ffEnphaseExportSchedules.Enabled(ctx)
 }
 
-var errEnphaseUnauthorized = errors.New("unauthorized")
-
 type enphaseCSRFToken struct {
 	Token     string
 	CreatedAt time.Time
@@ -169,7 +167,7 @@ func (e *Enphase) Authenticate(ctx context.Context, creds types.Credentials) (ty
 	res, err := e.getDataWithCache(ctx, true)
 	if err != nil {
 		// If we didn't just login and we got a 401, try to login and retry
-		if !changed && errors.Is(err, errEnphaseUnauthorized) {
+		if !changed && errors.Is(err, ErrUnauthorized) {
 			retryChanged, retryErr := e.retryExpiredSession(ctx, creds.Enphase)
 			if retryChanged {
 				changed = true
@@ -270,7 +268,7 @@ func (e *Enphase) loginOrRestoreSession(ctx context.Context, c *types.EnphaseCre
 func (e *Enphase) retryExpiredSession(ctx context.Context, c *types.EnphaseCredentials) (bool, error) {
 	if e.password == "" {
 		log.Ctx(ctx).WarnContext(ctx, "enphase session expired, cannot retry login without password")
-		return false, errEnphaseUnauthorized
+		return false, ErrUnauthorized
 	}
 
 	log.Ctx(ctx).DebugContext(ctx, "enphase session expired, retrying login")
@@ -922,7 +920,9 @@ func (e *Enphase) applyEnphaseProfileUpdate(ctx context.Context, currentProfile,
 		BatteryBackupPercentage: backupPercent,
 	}
 	if err := e.updateBatteryProfile(ctx, payload); err != nil {
-		log.Ctx(ctx).WarnContext(ctx, "failed to update enphase battery profile", slog.Any("error", err))
+		if !errors.Is(err, ErrUnauthorized) {
+			log.Ctx(ctx).WarnContext(ctx, "failed to update enphase battery profile", slog.Any("error", err))
+		}
 		return false, err
 	}
 	return true, nil
@@ -3184,7 +3184,7 @@ func (e *Enphase) login(ctx context.Context, username, password string) (enphase
 	}
 
 	if res.Message != "success" {
-		return enphaseLoginResponse{}, fmt.Errorf("enphase login failed: %s", res.Message)
+		return enphaseLoginResponse{}, fmt.Errorf("%w: enphase login failed: %s", ErrUnauthorized, res.Message)
 	}
 
 	return res, nil
@@ -3213,6 +3213,9 @@ func (e *Enphase) generateOTP(ctx context.Context, email string) error {
 	}
 
 	if !res.Success {
+		if res.IsBlocked {
+			return fmt.Errorf("enphase otp generation failed (blocked: %v): %w: %w", res.IsBlocked, ErrAccountLocked, ErrUnauthorized)
+		}
 		return fmt.Errorf("enphase otp generation failed (blocked: %v)", res.IsBlocked)
 	}
 
@@ -3240,7 +3243,7 @@ func (e *Enphase) loginWithOTP(ctx context.Context, email, otp string) (enphaseL
 	}
 
 	if res.Message != "success" {
-		return enphaseLoginResponse{}, fmt.Errorf("enphase otp validation failed: %s", res.Message)
+		return enphaseLoginResponse{}, fmt.Errorf("%w: enphase otp validation failed: %s", ErrUnauthorized, res.Message)
 	}
 
 	return res, nil
@@ -3464,12 +3467,12 @@ func (e *Enphase) doRequest(req *http.Request, dest any) error {
 
 	// If we get redirected to a login page, treat it as unauthorized
 	if resp.Request != nil && !strings.Contains(req.URL.Path, "/login") && strings.Contains(resp.Request.URL.Path, "/login") {
-		return errEnphaseUnauthorized
+		return ErrUnauthorized
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return errEnphaseUnauthorized
+			return ErrUnauthorized
 		}
 		// if this errors there's nothing we can do
 		body, err := io.ReadAll(resp.Body)

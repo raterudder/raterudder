@@ -2168,7 +2168,11 @@ func (b *Tesla) verifyBackupReserve(
 			return
 		}
 		if err := b.base.doRequest(req, nil); err != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			if errors.Is(err, ErrUnauthorized) {
+				log.Ctx(ctx).WarnContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			} else {
+				log.Ctx(ctx).ErrorContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			}
 		} else {
 			log.Ctx(ctx).DebugContext(ctx, "tesla backup reserve verification set reserve again", slog.Float64("soc", expectedReserve))
 		}

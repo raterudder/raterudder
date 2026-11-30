@@ -6320,4 +6320,170 @@ func TestFranklin(t *testing.T) {
 			assert.Contains(t, logBuf.String(), "franklin api unknown error")
 		})
 	})
+
+	t.Run("HTTP Auth Status Invalid Token Sentinels And Provision Log Guard", func(t *testing.T) {
+		t.Run("FranklinAPIError Invalid Token Wraps ErrUnauthorized Even With 500 Code", func(t *testing.T) {
+			err500 := &FranklinAPIError{Code: 500, Message: "Invalid token"}
+			assert.ErrorIs(t, err500, ErrUnauthorized)
+			assert.NotErrorIs(t, err500, ErrAccountLocked)
+
+			err401 := &FranklinAPIError{Code: 401, Message: "invalid token!"}
+			assert.ErrorIs(t, err401, ErrUnauthorized)
+
+			errGenuine500 := &FranklinAPIError{Code: 500, Message: "Internal server error"}
+			assert.NotErrorIs(t, errGenuine500, ErrUnauthorized)
+		})
+
+		t.Run("doRequest Wraps HTTP 401 And 403 With ErrUnauthorized", func(t *testing.T) {
+			respStatus := http.StatusUnauthorized
+			respBody := ""
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(respStatus)
+				if respBody != "" {
+					w.Write([]byte(respBody))
+				}
+			}))
+			defer ts.Close()
+
+			f := &Franklin{client: ts.Client(), baseURL: ts.URL, gatewayID: "gw1", tokenStr: "mock-tok"}
+
+			_, err := f.GetStatus(context.Background())
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.ErrorContains(t, err, "unexpected franklin status code 401")
+
+			respStatus = http.StatusForbidden
+			respBody = "forbidden gateway"
+			_, err = f.GetStatus(context.Background())
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.ErrorContains(t, err, "unexpected franklin status code 403: forbidden gateway")
+
+			respStatus = http.StatusBadGateway
+			respBody = "upstream error"
+			_, err = f.GetStatus(context.Background())
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrUnauthorized)
+		})
+
+		t.Run("Authenticate Refreshes First Invalid Token 500 And Wraps PostRetry Failure", func(t *testing.T) {
+			var loginCalls int
+			rejectNewToken := false
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/hes-gateway/terminal/initialize/appUserOrInstallerLogin":
+					loginCalls++
+					json.NewEncoder(w).Encode(map[string]any{
+						"code":    200,
+						"success": true,
+						"result":  map[string]any{"token": "mock-refreshed-tok"},
+					})
+				case "/hes-gateway/terminal/getDeviceInfoV2":
+					tok := r.Header.Get("logintoken")
+					if tok == "mock-stale-tok" || (rejectNewToken && tok == "mock-refreshed-tok") {
+						json.NewEncoder(w).Encode(map[string]any{
+							"code":    500,
+							"success": false,
+							"message": "Invalid token",
+						})
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"code":    200,
+						"success": true,
+						"result":  map[string]any{"totalCap": 27.2, "zoneInfo": "UTC"},
+					})
+				case "/hes-gateway/terminal/getDeviceCompositeInfo":
+					json.NewEncoder(w).Encode(map[string]any{
+						"code":    200,
+						"success": true,
+						"result": map[string]any{
+							"valid":       true,
+							"runtimeData": map[string]any{"soc": 55.0, "mode": 2},
+						},
+					})
+				default:
+					http.Error(w, "not found", http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			f := &Franklin{client: ts.Client(), baseURL: ts.URL}
+			creds := types.Credentials{
+				Franklin: &types.FranklinCredentials{
+					Username:  "test@example.com",
+					Password:  "mock-password",
+					GatewayID: "gw1",
+					Token:     "mock-stale-tok",
+				},
+			}
+
+			// First-time code:500 "Invalid token" refreshes token once and succeeds
+			updated, changed, err := f.Authenticate(context.Background(), creds)
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.Equal(t, 1, loginCalls)
+			assert.Equal(t, "mock-refreshed-tok", updated.Franklin.Token)
+
+			// Post-retry "Invalid token" fails with ErrUnauthorized
+			rejectNewToken = true
+			f2 := &Franklin{client: ts.Client(), baseURL: ts.URL}
+			_, _, err = f2.Authenticate(context.Background(), creds)
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.Equal(t, 2, loginCalls)
+		})
+
+		t.Run("ProvisionMissingTOUMode Suppresses Refetch Failure Log On Invalid Token And HTTP 401", func(t *testing.T) {
+			refetchModeErr := "invalid_token"
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/hes-gateway/terminal/tou/getGatewayTouListV2":
+					switch refetchModeErr {
+					case "invalid_token":
+						json.NewEncoder(w).Encode(map[string]any{
+							"code":    500,
+							"success": false,
+							"message": "Invalid token",
+						})
+					case "http_401":
+						w.WriteHeader(http.StatusUnauthorized)
+					case "server_500":
+						w.WriteHeader(http.StatusInternalServerError)
+						w.Write([]byte("internal error"))
+					}
+				default:
+					http.Error(w, "not found", http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			var logBuf bytes.Buffer
+			warnCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+			f := &Franklin{client: ts.Client(), baseURL: ts.URL, gatewayID: "gw1", tokenStr: "mock-tok"}
+			var modes availableModes
+			var plan franklinModePlan
+
+			// 1. Mid-poll Invalid token (code 500) returns ErrUnauthorized and suppresses refetch failure log
+			err := f.provisionMissingTOUMode(warnCtx, franklinDeviceCompositeInfoResult{}, &modes, &plan)
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotContains(t, logBuf.String(), "failed to re-fetch available modes after saving tou dispatch")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+
+			// 2. HTTP 401 returns ErrUnauthorized and suppresses refetch failure log
+			logBuf.Reset()
+			refetchModeErr = "http_401"
+			err = f.provisionMissingTOUMode(warnCtx, franklinDeviceCompositeInfoResult{}, &modes, &plan)
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotContains(t, logBuf.String(), "failed to re-fetch available modes after saving tou dispatch")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+
+			// 3. Genuine 500 logs WARN refetch failure (and zero ERROR logs)
+			logBuf.Reset()
+			refetchModeErr = "server_500"
+			err = f.provisionMissingTOUMode(warnCtx, franklinDeviceCompositeInfoResult{}, &modes, &plan)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrUnauthorized)
+			assert.Contains(t, logBuf.String(), "failed to re-fetch available modes after saving tou dispatch")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		})
+	})
 }

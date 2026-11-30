@@ -5290,6 +5290,89 @@ func TestTesla(t *testing.T) {
 			assert.Contains(t, logBuf.String(), "failed to decode tesla response")
 		})
 	})
+
+	t.Run("verifyBackupReserve Retry Suppresses Error Log On Unauthorized", func(t *testing.T) {
+		backupCalls := 0
+		siteInfoCalls := 0
+		retryStatus := http.StatusUnauthorized
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				siteInfoCalls++
+				reserve := 20.0
+				if siteInfoCalls > 1 {
+					reserve = 50.0
+				}
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": reserve,
+						"default_real_mode":      "self_consumption",
+						"nameplate_energy":       13500.0,
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				soc := 50.0
+				if siteInfoCalls > 1 {
+					soc = 50.2
+				}
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"percentage_charged": soc,
+					},
+				})
+			case "/api/1/energy_sites/1234/backup":
+				backupCalls++
+				if backupCalls >= 2 {
+					w.WriteHeader(retryStatus)
+					return
+				}
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{"code": 200},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		var logBuf bytes.Buffer
+		errCtx := log.With(ctx, slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelError})))
+
+		m := teslaMap(ts)
+		sys, err := m.Site(errCtx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+		teslaSys.verifyDelay = 1 * time.Millisecond
+
+		var wg sync.WaitGroup
+		testCtx := common.CtxWithWaitGroup(errCtx, &wg)
+
+		changed, err := teslaSys.SetModes(testCtx, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{MinimumSOC: 10})
+		require.NoError(t, err)
+		assert.True(t, changed)
+		wg.Wait()
+
+		assert.Equal(t, 2, backupCalls)
+		assert.Empty(t, logBuf.String(), "401 on verifyBackupReserve retry must not emit ERROR logs")
+
+		// Verify non-auth 500 error on retry still emits ERROR log
+		backupCalls = 0
+		siteInfoCalls = 0
+		retryStatus = http.StatusInternalServerError
+		_, err = teslaSys.SetModes(testCtx, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{MinimumSOC: 10})
+		require.NoError(t, err)
+		wg.Wait()
+
+		assert.Equal(t, 2, backupCalls)
+		assert.Contains(t, logBuf.String(), "tesla backup reserve verification retry: failed to update tesla backup reserve")
+	})
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
