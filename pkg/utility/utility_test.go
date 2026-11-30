@@ -605,32 +605,28 @@ func TestMap(t *testing.T) {
 	t.Run("Site with tesla_dynamic updates ERCOT load zone on TDU location change", func(t *testing.T) {
 		m := Configured(nil)
 		fixedNow := time.Date(2026, time.September, 15, 10, 0, 0, 0, ctLocation)
-		dateKey := fixedNow.Format("20060102")
-		m.baseERCOT = &baseERCOT{
-			nowFunc: func() time.Time { return fixedNow },
-			cachedPrices: map[string][]types.Price{
-				"LZ_HOUSTON_" + dateKey: {
-					{
-						Provider:                      "ercot",
-						TSStart:                       fixedNow,
-						TSEnd:                         fixedNow.Add(time.Hour),
-						DollarsPerKWH:                 0.020,
-						SeparateGenerationCredit:      true,
-						GenerationCreditDollarsPerKWH: 0.020,
-					},
-				},
-				"LZ_NORTH_" + dateKey: {
-					{
-						Provider:                      "ercot",
-						TSStart:                       fixedNow,
-						TSEnd:                         fixedNow.Add(time.Hour),
-						DollarsPerKWH:                 0.080,
-						SeparateGenerationCredit:      true,
-						GenerationCreditDollarsPerKWH: 0.080,
-					},
-				},
+		m.baseERCOT = newBaseERCOT(nil)
+		m.baseERCOT.nowFunc = func() time.Time { return fixedNow }
+		m.baseERCOT.seedRTMCache("LZ_HOUSTON", fixedNow, []types.Price{
+			{
+				Provider:                      "ercot",
+				TSStart:                       fixedNow,
+				TSEnd:                         fixedNow.Add(time.Hour),
+				DollarsPerKWH:                 0.020,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.020,
 			},
-		}
+		}, time.Time{}, time.Time{})
+		m.baseERCOT.seedRTMCache("LZ_NORTH", fixedNow, []types.Price{
+			{
+				Provider:                      "ercot",
+				TSStart:                       fixedNow,
+				TSEnd:                         fixedNow.Add(time.Hour),
+				DollarsPerKWH:                 0.080,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.080,
+			},
+		}, time.Time{}, time.Time{})
 
 		// 1. Start on CenterPoint (LZ_HOUSTON)
 		u1, err := m.Site(ctx, "site-tx", types.Settings{

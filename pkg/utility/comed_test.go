@@ -43,11 +43,9 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
 
 		ctx := context.Background()
 		price, err := c.GetCurrentPrice(ctx)
@@ -71,11 +69,10 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.nowFunc = func() time.Time { return time.UnixMilli(1706227200000).Add(5 * time.Minute) }
 
 		// First call
 		_, err := c.GetCurrentPrice(context.Background())
@@ -101,11 +98,9 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
 
 		// Run multiple concurrent requests
 		numGoroutines := 5
@@ -139,11 +134,9 @@ func TestComEd(t *testing.T) {
 	})
 
 	t.Run("GetFuturePrices No PJM", func(t *testing.T) {
-		c := &baseComEdHourly{
-			apiURL:           "http://example.com", // irrelevant
-			client:           &http.Client{},
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = "http://example.com" // irrelevant
+		c.client = &http.Client{}
 
 		prices, err := c.GetFuturePrices(context.Background())
 		require.NoError(t, err)
@@ -180,12 +173,10 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			pjmAPIKey:        "test-key",
-			pjmAPIURL:        ts.URL + "/api/v1/da_hrl_lmps", // Mock server address
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.pjmAPIKey = "test-key"
+		c.pjmAPIURL = ts.URL + "/api/v1/da_hrl_lmps" // Mock server address
+		c.client = ts.Client()
 
 		prices, err := c.GetFuturePrices(context.Background())
 		require.NoError(t, err)
@@ -211,11 +202,9 @@ func TestComEd(t *testing.T) {
 			t.Skip("skipping live ComEd API integration test: set RATERUDDER_LIVE_API_TESTS=1 to run")
 		}
 
-		c := &baseComEdHourly{
-			apiURL:           "https://hourlypricing.comed.com/api?",
-			client:           &http.Client{Timeout: 10 * time.Second},
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = "https://hourlypricing.comed.com/api?"
+		c.client = &http.Client{Timeout: 10 * time.Second}
 
 		price, err := retryLiveAPIIntegration(t, "comed", func() (types.Price, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -280,11 +269,9 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
 
 		ctx := context.Background()
 		now := time.Now()
@@ -331,6 +318,7 @@ func TestComEd(t *testing.T) {
 		ctx := context.Background()
 		start := time.UnixMilli(1706227200000).In(ctLocation)
 		end := start.Add(time.Hour)
+		c.nowFunc = func() time.Time { return start.Add(4 * time.Hour) }
 
 		// 1. Test GetConfirmedPrices - DB Empty -> API -> DB Upsert
 		m.On("GetUtilityPrices", mock.Anything, "comed", start, end).Return([]types.PriceState{}, nil).Once()
@@ -345,7 +333,7 @@ func TestComEd(t *testing.T) {
 
 		// 2. Test GetConfirmedPrices - DB Full
 		// Clear memory cache to force DB check
-		c.historicalPrices = make(map[int64]types.Price)
+		c.cache.ClearPartition("")
 		m.On("GetUtilityPrices", mock.Anything, "comed", start, end).Return([]types.PriceState{
 			{Price: prices[0], Confirmed: true, TSUpdated: time.Now()},
 		}, nil)
@@ -367,9 +355,8 @@ func TestComEd(t *testing.T) {
 		// 4. Test GetConfirmedPrices - Partial Memory Cache
 		// 1 hour in cache, fetch 2 hours
 		end2 := start.Add(2 * time.Hour)
-		c.historicalPrices = map[int64]types.Price{
-			start.Unix(): prices[0],
-		}
+		c.cache.ClearPartition("")
+		c.cache.StoreMemory("", []types.PriceState{{Price: prices[0], Confirmed: true}})
 
 		// DB mock should start from `start.Add(time.Hour)`
 		m.On("GetUtilityPrices", mock.Anything, "comed", start.Add(time.Hour), end2).Return([]types.PriceState{
@@ -455,13 +442,10 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-			unconfirmedFetch: make(map[int64]time.Time),
-			nowFunc:          func() time.Time { return baseNow },
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.nowFunc = func() time.Time { return baseNow }
 
 		const workers = 5
 		type workerResult struct {
@@ -678,13 +662,10 @@ func TestComEd(t *testing.T) {
 		}))
 		defer ts.Close()
 
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-			unconfirmedFetch: make(map[int64]time.Time),
-			nowFunc:          func() time.Time { return nowCT },
-		}
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.nowFunc = func() time.Time { return nowCT }
 
 		prices, err := c.GetConfirmedPrices(context.Background(), replayDay, replayEnd)
 		require.NoError(t, err)
@@ -722,10 +703,8 @@ func TestComEd(t *testing.T) {
 
 		// 2. DB Full ( >= 11 ) -> Use DB
 		// Clear memory cache to force DB check
-		c.mu.Lock()
-		c.cachedFuture = nil
-		c.lastFutureFetch = time.Time{}
-		c.mu.Unlock()
+		c.cache.ClearPartition("")
+		c.cache.ClearCooldown("future")
 
 		var dbPrices []types.PriceState
 		for i := 0; i < 11; i++ {
@@ -758,10 +737,8 @@ func TestComEd(t *testing.T) {
 			})
 		}
 
-		c.mu.Lock()
-		c.cachedFuture = prices
-		c.lastFutureFetch = time.Now()
-		c.mu.Unlock()
+		c.cache.StoreMemory("", pricesToStates(prices, false, time.Now()))
+		c.cache.MarkCooldown("future")
 		c.recordRecentPriceStates([]types.PriceState{
 			{Price: types.Price{TSStart: now.Add(-time.Hour), DollarsPerKWH: 0.10}, Confirmed: true, TSUpdated: time.Now()},
 			{Price: types.Price{TSStart: now, DollarsPerKWH: 0.10}, Confirmed: false, TSUpdated: time.Now()},
@@ -771,7 +748,7 @@ func TestComEd(t *testing.T) {
 		ctx := context.Background()
 		futures, err := c.GetFuturePrices(ctx)
 		require.NoError(t, err)
-		assert.Len(t, futures, 11)
+		assert.Len(t, futures, 12)
 		assert.Equal(t, 0.10, futures[0].DollarsPerKWH)
 
 		// Assert no DB calls were made
@@ -798,9 +775,7 @@ func TestComEd(t *testing.T) {
 				DollarsPerKWH: 0.10,
 			})
 		}
-		c.mu.Lock()
-		c.cachedFuture = cachedPrices
-		c.mu.Unlock()
+		c.cache.StoreMemory("", pricesToStates(cachedPrices, false, now))
 
 		// 2. Expect DB query to start AFTER the cached prices (at the 6th hour)
 		// latestFutureHour is nowHour + 4h, so dbStart is nowHour + 5h
@@ -1412,20 +1387,21 @@ func TestComEd(t *testing.T) {
 		defer ts.Close()
 
 		now := time.Now()
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-			cachedPrices: []types.Price{
-				{
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.cache.StoreMemory("", []types.PriceState{
+			{
+				Price: types.Price{
 					Provider:      "comed_besh",
 					TSStart:       now.Add(-90 * time.Minute),
 					TSEnd:         now.Add(-30 * time.Minute),
 					DollarsPerKWH: 0.045,
 				},
+				Confirmed: true,
 			},
-			lastFetchTime: now.Add(-10 * time.Minute),
-		}
+		})
+		c.cache.MarkCooldownAt("current", now.Add(-10*time.Minute))
 
 		price, err := c.GetCurrentPrice(context.Background())
 		require.NoError(t, err)
@@ -1479,20 +1455,21 @@ func TestComEd(t *testing.T) {
 		defer ts.Close()
 
 		now := time.Now()
-		c := &baseComEdHourly{
-			apiURL:           ts.URL,
-			client:           ts.Client(),
-			historicalPrices: make(map[int64]types.Price),
-			cachedPrices: []types.Price{
-				{
+		c := newBaseComEdHourly(nil)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.cache.StoreMemory("", []types.PriceState{
+			{
+				Price: types.Price{
 					Provider:      "comed_besh",
 					TSStart:       now.Add(-3 * time.Hour),
 					TSEnd:         now.Add(-2 * time.Hour),
 					DollarsPerKWH: 0.045,
 				},
+				Confirmed: true,
 			},
-			lastFetchTime: now.Add(-10 * time.Minute),
-		}
+		})
+		c.cache.MarkCooldownAt("current", now.Add(-10*time.Minute))
 
 		_, err := c.GetCurrentPrice(context.Background())
 		assert.Error(t, err)
@@ -1891,13 +1868,16 @@ func TestComEd(t *testing.T) {
 				}
 			}
 
-			// 2. Verify that c.cachedFuture also holds the RAW unadjusted PJM prices
-			c.mu.Lock()
-			require.Len(t, c.cachedFuture, 6)
-			for i, rawP := range c.cachedFuture {
-				assert.InDelta(t, rawEst[i], rawP.DollarsPerKWH, 0.000001, "memory cache must store raw PJM price at L=%d", i)
+			// 2. Verify that c.cache also holds the RAW unadjusted PJM prices
+			cachedStates := c.cache.GetRange("", nowHour, nowHour.Add(48*time.Hour))
+			require.Len(t, cachedStates, 6)
+			for i, rawPS := range cachedStates {
+				rawPrice := rawPS.DollarsPerKWH
+				if rawPS.OrigEstDollarsPerKWH != 0 {
+					rawPrice = rawPS.OrigEstDollarsPerKWH
+				}
+				assert.InDelta(t, rawEst[i], rawPrice, 0.000001, "memory cache must store raw PJM price at L=%d", i)
 			}
-			c.mu.Unlock()
 
 			// 3. Verify that the returned slice has on-the-fly adjustments applied:
 			// e0 = -0.0525, negWeights = [0.75, 0.45, 0.30, 0.20]
@@ -1934,10 +1914,8 @@ func TestComEd(t *testing.T) {
 					DollarsPerKWH: 0.05,
 				})
 			}
-			c.mu.Lock()
-			c.cachedFuture = cachedRaw
-			c.lastFutureFetch = now
-			c.mu.Unlock()
+			c.cache.StoreMemory("", pricesToStates(cachedRaw, false, now))
+			c.cache.MarkCooldownAt("future", now)
 
 			// Case A: At top of hour (k=0 samples in nowHour), prevHour had a massive +$0.25/kWh spike
 			// ($0.30 actual vs $0.05 OrigEst).
@@ -2018,8 +1996,8 @@ func TestComEd(t *testing.T) {
 					DollarsPerKWH: est,
 				})
 			}
-			c.cachedFuture = cached
-			c.lastFutureFetch = now
+			c.cache.StoreMemory("", pricesToStates(cached, false, now))
+			c.cache.MarkCooldownAt("future", now)
 
 			// Mock Firestore returning prevHour and nowHour with negative OrigEstDollarsPerKWH (-0.01)
 			// and actual prices even more negative (-0.03), so error = -0.03 - (-0.01) = -0.02.
@@ -2070,14 +2048,12 @@ func TestComEd(t *testing.T) {
 		h11 := h10.Add(time.Hour)
 		h14Today := time.Date(2026, time.July, 15, 14, 0, 0, 0, ctLocation)
 
-		c := &baseComEdHourly{
-			nowFunc: func() time.Time { return nowCT },
-			historicalPrices: map[int64]types.Price{
-				h10.Unix(): {TSStart: h10, TSEnd: h11, DollarsPerKWH: 0.04},
-				h11.Unix(): {TSStart: h11, TSEnd: h11.Add(time.Hour), DollarsPerKWH: 0.05},
-			},
-			unconfirmedFetch: make(map[int64]time.Time),
-		}
+		c := newBaseComEdHourly(nil)
+		c.nowFunc = func() time.Time { return nowCT }
+		c.cache.StoreMemory("", []types.PriceState{
+			{Price: types.Price{TSStart: h10, TSEnd: h11, DollarsPerKWH: 0.04}, Confirmed: true},
+			{Price: types.Price{TSStart: h11, TSEnd: h11.Add(time.Hour), DollarsPerKWH: 0.05}, Confirmed: true},
+		})
 
 		// Mid-hour historical end [10:00, 10:30) includes the overlapping 10:00-11:00 hour
 		prices, err := c.GetConfirmedPrices(ctx, h10, h10.Add(30*time.Minute))
@@ -2115,6 +2091,178 @@ func TestComEd(t *testing.T) {
 		inProgress, err := c.GetConfirmedPrices(ctx, h14Today, h14Today.Add(15*time.Minute))
 		require.NoError(t, err)
 		assert.Empty(t, inProgress)
+	})
+
+	t.Run("GetFuturePrices At 23:00 CT Does Not Duplicate NowHour From DB", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 23, 10, 0, 0, ctLocation)
+		nowHour := nowCT.Truncate(time.Hour) // 23:00 CT
+
+		m := &storagemock.MockDatabase{}
+		c := configuredComEdHourly(m)
+		c.pjmAPIKey = "FAKE_PJM_KEY"
+		c.nowFunc = func() time.Time { return nowCT }
+		// Pre-seed cache with only nowHour (23:00 CT)
+		c.cache.StoreMemory("", []types.PriceState{
+			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.04}},
+		})
+
+		// DB returns 22:00, 23:00, and 12 hours of tomorrow
+		dbRows := []types.PriceState{
+			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour.Add(-time.Hour).UTC(), TSEnd: nowHour.UTC(), DollarsPerKWH: 0.03}, Confirmed: true, OrigEstDollarsPerKWH: 0.03},
+			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour.UTC(), TSEnd: nowHour.Add(time.Hour).UTC(), DollarsPerKWH: 0.04}, Confirmed: false, OrigEstDollarsPerKWH: 0.04},
+		}
+		for i := 1; i <= 12; i++ {
+			ts := nowHour.Add(time.Duration(i) * time.Hour)
+			dbRows = append(dbRows, types.PriceState{
+				Price:     types.Price{Provider: "comed_besh", TSStart: ts.UTC(), TSEnd: ts.Add(time.Hour).UTC(), DollarsPerKWH: 0.05},
+				Confirmed: false,
+			})
+		}
+		m.On("GetUtilityPrices", mock.Anything, "comed", nowHour.Add(-time.Hour), nowHour.Add(48*time.Hour)).Return(dbRows, nil).Once()
+
+		futures, err := c.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		// Must have 13 distinct hours (23:00 + 12 tomorrow hours), NOT 14 with duplicate 23:00!
+		if assert.Len(t, futures, 13) {
+			assert.Equal(t, ctLocation, futures[0].TSStart.Location())
+			assert.True(t, futures[0].TSStart.Equal(nowHour))
+			assert.True(t, futures[1].TSStart.Equal(nowHour.Add(time.Hour)))
+		}
+		m.AssertExpectations(t)
+	})
+
+	t.Run("GetCurrentPrice Does Not Wipe OrigEst On Transient DB Read Error", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 14, 10, 0, 0, ctLocation)
+		nowHour := nowCT.Truncate(time.Hour)
+		start := nowCT.Add(-6 * time.Hour).Truncate(time.Hour)
+		dbEnd := nowHour.Add(time.Hour)
+
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(fmt.Sprintf(`[{"millisUTC":"%d","price":"5.0"}]`, nowHour.Add(5*time.Minute).UnixMilli())))
+		}))
+		defer ts.Close()
+
+		m := &storagemock.MockDatabase{}
+		// Simulate transient DB read failure
+		m.On("GetUtilityPrices", mock.Anything, "comed", start, dbEnd).Return([]types.PriceState{}, fmt.Errorf("firestore timeout")).Once()
+		// UpsertUtilityPrices must NOT be called with OrigEstDollarsPerKWH == 0!
+
+		c := configuredComEdHourly(m)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.nowFunc = func() time.Time { return nowCT }
+
+		p, err := c.GetCurrentPrice(ctx)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.05, p.DollarsPerKWH, 1e-6)
+		m.AssertNotCalled(t, "UpsertUtilityPrices", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		m.AssertExpectations(t)
+	})
+
+	t.Run("GetConfirmedPrices Caches In L1 On Transient DB Read Error", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 14, 10, 0, 0, ctLocation)
+		h10 := time.Date(2026, time.July, 15, 10, 0, 0, 0, ctLocation)
+		h12 := time.Date(2026, time.July, 15, 12, 0, 0, 0, ctLocation)
+
+		apiCalls := 0
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			apiCalls++
+			w.Header().Set("Content-Type", "application/json")
+			var items []string
+			for _, h := range []time.Time{h10, h10.Add(time.Hour)} {
+				for m := 0; m < 12; m++ {
+					items = append(items, fmt.Sprintf(`{"millisUTC":"%d","price":"4.0"}`, h.Add(time.Duration(m)*5*time.Minute).UnixMilli()))
+				}
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+		}))
+		defer ts.Close()
+
+		m := &storagemock.MockDatabase{}
+		m.On("GetUtilityPrices", mock.Anything, "comed", h10, h12).Return([]types.PriceState{}, fmt.Errorf("firestore timeout")).Once()
+
+		c := configuredComEdHourly(m)
+		c.apiURL = ts.URL
+		c.client = ts.Client()
+		c.nowFunc = func() time.Time { return nowCT }
+
+		prices, err := c.GetConfirmedPrices(ctx, h10, h12)
+		require.NoError(t, err)
+		require.Len(t, prices, 2)
+		assert.Equal(t, 1, apiCalls)
+		m.AssertNotCalled(t, "UpsertUtilityPrices", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+
+		// Second call must hit L1 cache without calling Firestore or ComEd API again
+		prices2, err := c.GetConfirmedPrices(ctx, h10, h12)
+		require.NoError(t, err)
+		require.Len(t, prices2, 2)
+		assert.Equal(t, 1, apiCalls)
+		m.AssertExpectations(t)
+	})
+
+	t.Run("GetFuturePrices Does Not Overwrite Concurrent Real-Time Samples", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 14, 10, 0, 0, ctLocation)
+		nowHour := nowCT.Truncate(time.Hour)
+		nextHour := nowHour.Add(time.Hour)
+
+		m := &storagemock.MockDatabase{}
+		c := configuredComEdHourly(m)
+		c.pjmAPIKey = "test-key"
+		c.nowFunc = func() time.Time { return nowCT }
+
+		// PJM server simulates a concurrent GetCurrentPrice populating nowHour in L1
+		// after GetFuturePrices loaded a stale day-ahead-only row from Firestore.
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			c.recordRecentPriceStates([]types.PriceState{
+				{
+					Price:                types.Price{TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.06},
+					Confirmed:            false,
+					OrigEstDollarsPerKWH: 0.08,
+					SubDollarsPerKWH:     []float64{0.04},
+					TSUpdated:            nowCT,
+				},
+			})
+			w.Header().Set("Content-Type", "application/json")
+			locET, _ := time.LoadLocation("America/New_York")
+			_, _ = w.Write([]byte(fmt.Sprintf(`[
+				{"datetime_beginning_ept":"%s","total_lmp_da":80.0},
+				{"datetime_beginning_ept":"%s","total_lmp_da":90.0}
+			]`, nowHour.In(locET).Format("2006-01-02T15:04:05"), nextHour.In(locET).Format("2006-01-02T15:04:05"))))
+		}))
+		defer ts.Close()
+		c.pjmAPIURL = ts.URL
+		c.client = ts.Client()
+
+		// DB initially has a day-ahead-only row for nowHour (no SubDollarsPerKWH)
+		staleDBNow := types.PriceState{
+			Price:     types.Price{TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.08},
+			Confirmed: false,
+			TSUpdated: nowCT.Add(-time.Hour),
+		}
+		m.On("GetUtilityPrices", mock.Anything, "comed", nowHour.Add(-time.Hour), nowHour.Add(48*time.Hour)).Return([]types.PriceState{staleDBNow}, nil).Once()
+		// Upsert must only write nextHour, never overwriting nowHour with SubDollarsPerKWH == nil
+		m.On("UpsertUtilityPrices", mock.Anything, "comed", mock.MatchedBy(func(states []types.PriceState) bool {
+			for _, s := range states {
+				if s.TSStart.Equal(nowHour) && len(s.SubDollarsPerKWH) == 0 {
+					return false
+				}
+			}
+			return len(states) == 1 && states[0].TSStart.Equal(nextHour)
+		}), mock.Anything).Return(nil).Once()
+
+		futures, err := c.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		require.Len(t, futures, 2)
+
+		slot, ok := c.cache.GetSlot("", nowHour)
+		require.True(t, ok)
+		assert.Equal(t, []float64{0.04}, slot.SubDollarsPerKWH, "nowHour real-time samples must survive concurrent GetFuturePrices")
+		m.AssertExpectations(t)
 	})
 }
 

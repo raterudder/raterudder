@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -923,14 +924,9 @@ func TestOctopusUtility(t *testing.T) {
 			return true
 		}), 0).Return(nil).Once()
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			db:              mockDB,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fixedNow },
-		}
+		base := newBaseOctopus(mockDB)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return fixedNow }
 
 		ctx := context.Background()
 		confirmed, err := base.GetConfirmedPrices(ctx, "london", dayStart, dayStart.Add(24*time.Hour))
@@ -958,14 +954,9 @@ func TestOctopusUtility(t *testing.T) {
 		assert.Equal(t, int32(1), httpHits.Load())
 
 		// 3. Cold memory cache + warm DB cache -> loads from DB without hitting HTTP API
-		baseFromDB := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			db:              mockDB,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fixedNow },
-		}
+		baseFromDB := newBaseOctopus(mockDB)
+		baseFromDB.client = mockClient
+		baseFromDB.nowFunc = func() time.Time { return fixedNow }
 		mockDB.On("GetUtilityPrices", mock.Anything, "octopus_london", dayStart, dayStart.AddDate(0, 0, 2)).
 			Return(persistedStates, nil).Once()
 
@@ -1007,13 +998,9 @@ func TestOctopusUtility(t *testing.T) {
 			})
 		})
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return currentNow },
-		}
+		base := newBaseOctopus(nil)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return currentNow }
 
 		ctx := context.Background()
 
@@ -1034,7 +1021,7 @@ func TestOctopusUtility(t *testing.T) {
 		assert.Equal(t, int32(1), httpHits.Load())
 
 		// 2b. Verify a cold fetch at 15:55 UK time (just before 16:00) does NOT set lastFutureFetch cooldown across the 16:00 boundary
-		delete(base.cachedPrices, "london")
+		base.cache.ClearPartition("london")
 		currentNow = time.Date(2026, time.October, 12, 15, 55, 0, 0, lonLocation)
 		futureAt1555, err := base.GetFuturePrices(ctx, "london")
 		require.NoError(t, err)
@@ -1109,13 +1096,9 @@ func TestOctopusUtility(t *testing.T) {
 		})
 
 		m := NewMap(nil)
-		m.baseOctopus = &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fixedNow },
-		}
+		m.baseOctopus = newBaseOctopus(nil)
+		m.baseOctopus.client = mockClient
+		m.baseOctopus.nowFunc = func() time.Time { return fixedNow }
 
 		ctx := context.Background()
 		siteUtil, err := m.Site(ctx, "site-uk", types.Settings{
@@ -1194,13 +1177,9 @@ func TestOctopusUtility(t *testing.T) {
 			})
 		})
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return dayStart },
-		}
+		base := newBaseOctopus(nil)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return dayStart }
 
 		for _, choice := range octopusLocationChoices {
 			loc := choice.Value
@@ -1305,13 +1284,9 @@ func TestOctopusUtility(t *testing.T) {
 		})
 
 		m := NewMap(nil)
-		m.baseOctopus = &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fixedNow },
-		}
+		m.baseOctopus = newBaseOctopus(nil)
+		m.baseOctopus.client = mockClient
+		m.baseOctopus.nowFunc = func() time.Time { return fixedNow }
 		_ = dayStart
 
 		ctx := context.Background()
@@ -1425,13 +1400,9 @@ func TestOctopusUtility(t *testing.T) {
 			})
 		})
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fixedNow },
-		}
+		base := newBaseOctopus(nil)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return fixedNow }
 
 		ctx := context.Background()
 		syncStart := fixedNow.Add(-1 * time.Hour) // 11:15 (mid-slot inside 11:00-11:30)
@@ -1485,13 +1456,9 @@ func TestOctopusUtility(t *testing.T) {
 			})
 		})
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return fallDayStart.Add(26 * time.Hour) },
-		}
+		base := newBaseOctopus(nil)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return fallDayStart.Add(26 * time.Hour) }
 
 		confirmed, err := base.GetConfirmedPrices(context.Background(), "london", fallDayStart, fallDayEnd)
 		require.NoError(t, err)
@@ -1561,14 +1528,9 @@ func TestOctopusUtility(t *testing.T) {
 				dbCall.Return(persisted, nil)
 			}).Return(nil)
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          mockClient,
-			db:              mockDB,
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return currentNow },
-		}
+		base := newBaseOctopus(mockDB)
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return currentNow }
 
 		m := NewMap(mockDB)
 		m.baseOctopus = base
@@ -1676,13 +1638,9 @@ func TestOctopusUtility(t *testing.T) {
 		dayStart := time.Date(2026, time.April, 10, 0, 0, 0, 0, lonLocation)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 
-		base := &baseOctopus{
-			apiURL:          defaultOctopusAPIURL,
-			client:          common.HTTPClient(15 * time.Second),
-			cachedPrices:    make(map[string]map[int64]types.Price),
-			lastFutureFetch: make(map[string]time.Time),
-			nowFunc:         func() time.Time { return targetNow },
-		}
+		base := newBaseOctopus(nil)
+		base.client = common.HTTPClient(15 * time.Second)
+		base.nowFunc = func() time.Time { return targetNow }
 
 		confirmed, err := retryLiveAPIIntegration(t, "octopus", func() ([]types.Price, error) {
 			reqCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -1734,5 +1692,140 @@ func TestOctopusUtility(t *testing.T) {
 		assert.Equal(t, "Peak", curr.PeriodName)
 		assert.True(t, curr.SeparateGenerationCredit)
 		assert.NotZero(t, curr.GenerationCreditDollarsPerKWH)
+	})
+
+	t.Run("Historical Query Older Than 30 Days Returns DB Prices Without Dropping Or Refetching", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 12, 0, 0, 0, lonLocation)
+		oldStart := time.Date(2026, time.May, 1, 0, 0, 0, 0, lonLocation)
+		oldEnd := oldStart.Add(2 * time.Hour) // 4 half-hourly slots
+
+		apiCalls := 0
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			apiCalls++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer apiServer.Close()
+
+		mockDB := &storagemock.MockDatabase{}
+		var dbRows []types.PriceState
+		for i := 0; i < 4; i++ {
+			ts := oldStart.Add(time.Duration(i) * 30 * time.Minute)
+			dbRows = append(dbRows, types.PriceState{
+				Price: types.Price{
+					Provider:                      "octopus",
+					TSStart:                       ts.UTC(),
+					TSEnd:                         ts.Add(30 * time.Minute).UTC(),
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0.12 + float64(i)*0.01,
+				},
+				Confirmed: true,
+			})
+		}
+		mockDB.On("GetUtilityPrices", mock.Anything, "octopus_london", oldStart, oldEnd).Return(dbRows, nil).Once()
+
+		base := newBaseOctopus(mockDB)
+		base.apiURL = apiServer.URL
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time { return nowLon }
+
+		prices, err := base.GetConfirmedPrices(ctx, "london", oldStart, oldEnd)
+		require.NoError(t, err)
+		assert.Equal(t, 0, apiCalls, "historical DB hit must not call Octopus API")
+		if assert.Len(t, prices, 4) {
+			assert.Equal(t, lonLocation, prices[0].TSStart.Location())
+			assert.InDelta(t, 0.12, prices[0].GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.15, prices[3].GenerationCreditDollarsPerKWH, 1e-6)
+		}
+		mockDB.AssertExpectations(t)
+	})
+
+	t.Run("Concurrent GetCurrentPrice And GetFuturePrices Sharing Singleflight Key Each Get Own Range", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 10, 0, 0, lonLocation)
+		today := truncateDay(nowLon)
+
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var apiCalls atomic.Int32
+
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if apiCalls.Add(1) == 1 {
+				close(started)
+				<-release
+			}
+			var results []octopusUnitRateEntry
+			for i := 0; i < 46; i++ {
+				slot := today.Add(time.Duration(i) * 30 * time.Minute)
+				results = append(results, octopusUnitRateEntry{
+					ValueIncVAT: float64(10 + i),
+					ValidFrom:   slot.UTC(),
+					ValidTo:     slot.Add(30 * time.Minute).UTC(),
+				})
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{Count: len(results), Results: results})
+		}))
+		defer apiServer.Close()
+
+		base := newBaseOctopus(nil)
+		base.apiURL = apiServer.URL
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time { return nowLon }
+
+		var currPrice types.Price
+		var currErr error
+		var futPrices []types.Price
+		var futErr error
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			currPrice, currErr = base.GetCurrentPrice(ctx, "london")
+		}()
+		<-started
+		go func() {
+			defer wg.Done()
+			futPrices, futErr = base.GetFuturePrices(ctx, "london")
+		}()
+		time.Sleep(15 * time.Millisecond)
+		close(release)
+		wg.Wait()
+
+		require.NoError(t, currErr)
+		require.NoError(t, futErr)
+		assert.Equal(t, int32(1), apiCalls.Load(), "concurrent callers must coalesce into 1 API call")
+		assert.Equal(t, time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation), currPrice.TSStart)
+		// 14:30..23:00 = 17 half-hourly slots
+		if assert.Len(t, futPrices, 17) {
+			assert.Equal(t, time.Date(2026, time.July, 15, 14, 30, 0, 0, lonLocation), futPrices[0].TSStart)
+		}
+	})
+
+	t.Run("API Error Propagates When Cached Slots Are Outside Requested Range", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		today := truncateDay(nowLon)
+
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "upstream failure", http.StatusInternalServerError)
+		}))
+		defer apiServer.Close()
+
+		base := newBaseOctopus(nil)
+		base.apiURL = apiServer.URL
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time { return nowLon }
+		// Seed only 00:00..02:00 today, leaving 14:00..16:00 missing
+		base.cache.StoreMemory("london", []types.PriceState{
+			{
+				Price:     types.Price{Provider: "octopus", TSStart: today, TSEnd: today.Add(30 * time.Minute), SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: 0.10},
+				Confirmed: true,
+			},
+		})
+
+		_, err := base.GetConfirmedPrices(ctx, "london", today.Add(14*time.Hour), today.Add(16*time.Hour))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "octopus api error status 500")
 	})
 }

@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/levenlabs/go-lflag"
@@ -18,7 +17,6 @@ import (
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
-	"golang.org/x/sync/singleflight"
 )
 
 // Tariff Audit Metadata
@@ -1172,24 +1170,31 @@ func octopusUtilityInfo() types.UtilityProviderInfo {
 // baseOctopus implements the dynamic export pricing provider for Octopus Energy UK
 // (specifically Agile Outgoing Octopus, product AGILE-OUTGOING-19-05-13).
 type baseOctopus struct {
-	apiURL          string
-	client          *http.Client
-	db              storage.Database
-	mu              sync.Mutex
-	cachedPrices    map[string]map[int64]types.Price // Key: location -> unix start seconds -> Price
-	lastFutureFetch map[string]time.Time             // Key: location -> timestamp of last future API fetch
-	nowFunc         func() time.Time
-	sfGroup         singleflight.Group
+	apiURL  string
+	client  *http.Client
+	db      storage.Database
+	nowFunc func() time.Time
+	cache   *priceStateCache
+}
+
+func newBaseOctopus(db storage.Database) *baseOctopus {
+	c := &baseOctopus{
+		apiURL: defaultOctopusAPIURL,
+		client: common.HTTPClient(10 * time.Second),
+		db:     db,
+	}
+	c.cache = newPriceStateCache(
+		db,
+		func(loc string) string { return "octopus_" + loc },
+		lonLocation,
+		30*time.Minute,
+		c.now,
+	)
+	return c
 }
 
 func configuredOctopus(db storage.Database) *baseOctopus {
-	c := &baseOctopus{
-		apiURL:          defaultOctopusAPIURL,
-		client:          common.HTTPClient(10 * time.Second),
-		db:              db,
-		cachedPrices:    make(map[string]map[int64]types.Price),
-		lastFutureFetch: make(map[string]time.Time),
-	}
+	c := newBaseOctopus(db)
 	apiURL := lflag.String("octopus-api-url", defaultOctopusAPIURL, "URL for the Octopus Energy API")
 	lflag.Do(func() {
 		c.apiURL = *apiURL
@@ -1268,116 +1273,8 @@ type octopusUnitRatesResponse struct {
 	Results  []octopusUnitRateEntry `json:"results"`
 }
 
-func (c *baseOctopus) storeInMemory(loc string, prices []types.Price) []types.Price {
-	if len(prices) == 0 {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cachedPrices == nil {
-		c.cachedPrices = make(map[string]map[int64]types.Price)
-	}
-	if c.cachedPrices[loc] == nil {
-		c.cachedPrices[loc] = make(map[int64]types.Price)
-	}
-	var changed []types.Price
-	for _, p := range prices {
-		p.TSStart = p.TSStart.In(lonLocation)
-		p.TSEnd = p.TSEnd.In(lonLocation)
-		key := p.TSStart.Unix()
-		existing, ok := c.cachedPrices[loc][key]
-		if !ok || !existing.Equal(p) {
-			c.cachedPrices[loc][key] = p
-			changed = append(changed, p)
-		}
-	}
-	return changed
-}
-
-func (c *baseOctopus) latestSlotBefore(loc string, minStart, maxStart time.Time) (types.Price, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	locMap := c.cachedPrices[loc]
-	if len(locMap) == 0 {
-		return types.Price{}, false
-	}
-	var latest types.Price
-	var found bool
-	for _, p := range locMap {
-		if !p.TSStart.Before(minStart) && p.TSStart.Before(maxStart) {
-			if !found || p.TSStart.After(latest.TSStart) {
-				latest = p
-				found = true
-			}
-		}
-	}
-	return latest, found
-}
-
-// getRangeFromMemory returns all cached prices in [start, end) and reports whether every
-// 30-minute interval in [checkStart, checkEnd) is present in memory.
-func (c *baseOctopus) getRangeFromMemory(loc string, start, end, checkStart, checkEnd time.Time) ([]types.Price, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	locMap := c.cachedPrices[loc]
-	if len(locMap) == 0 {
-		return nil, false
-	}
-
-	allCovered := true
-	slotStart := checkStart.In(lonLocation).Truncate(30 * time.Minute)
-	slotEnd := checkEnd.In(lonLocation)
-	if !slotStart.Before(slotEnd) {
-		allCovered = false
-	} else {
-		for t := slotStart; t.Before(slotEnd); t = t.Add(30 * time.Minute) {
-			if _, ok := locMap[t.Unix()]; !ok {
-				allCovered = false
-				break
-			}
-		}
-	}
-
-	var out []types.Price
-	for _, p := range locMap {
-		if !p.TSStart.Before(start) && p.TSStart.Before(end) {
-			out = append(out, p)
-		}
-	}
-	slices.SortFunc(out, func(a, b types.Price) int {
-		return a.TSStart.Compare(b.TSStart)
-	})
-	return out, allCovered
-}
-
-func (c *baseOctopus) loadFromDB(ctx context.Context, loc string, start, end time.Time) {
-	if c.db == nil {
-		return
-	}
-	dbUtilityID := "octopus_" + loc
-	dbPrices, err := c.db.GetUtilityPrices(ctx, dbUtilityID, start, end)
-	if err != nil {
-		log.Ctx(ctx).WarnContext(ctx, "failed to get octopus prices from database",
-			slog.String("utilityID", dbUtilityID),
-			slog.Any("error", err),
-		)
-		return
-	}
-	if len(dbPrices) == 0 {
-		return
-	}
-	prices := make([]types.Price, 0, len(dbPrices))
-	for _, ps := range dbPrices {
-		p := ps.Price
-		p.TSStart = p.TSStart.In(lonLocation)
-		p.TSEnd = p.TSEnd.In(lonLocation)
-		prices = append(prices, p)
-	}
-	c.storeInMemory(loc, prices)
-}
-
 // fetchOctopusRates queries the Octopus Energy standard-unit-rates endpoint for Agile Outgoing,
-// caches the results in memory, and upserts them to the database.
+// caches the results in memory, and upserts changed slots to the database.
 func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, end time.Time) ([]types.Price, error) {
 	loc, cfg, err := normalizeOctopusLocation(loc)
 	if err != nil {
@@ -1457,25 +1354,13 @@ func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, 
 		return a.TSStart.Compare(b.TSStart)
 	})
 
-	changed := c.storeInMemory(loc, allPrices)
-
-	if c.db != nil && len(changed) > 0 {
-		nowTime := c.now()
-		toUpsert := make([]types.PriceState, 0, len(changed))
-		for _, p := range changed {
-			toUpsert = append(toUpsert, types.PriceState{
-				Price:     p,
-				Confirmed: true,
-				TSUpdated: nowTime,
-			})
-		}
-		dbUtilityID := "octopus_" + loc
-		if err := c.db.UpsertUtilityPrices(ctx, dbUtilityID, toUpsert, 0); err != nil {
-			log.Ctx(ctx).WarnContext(ctx, "failed to upsert octopus prices to database",
-				slog.String("utilityID", dbUtilityID),
-				slog.Any("error", err),
-			)
-		}
+	cache := c.cache
+	states := pricesToStates(allPrices, true, c.now())
+	if err := cache.Persist(ctx, loc, states); err != nil {
+		log.Ctx(ctx).WarnContext(ctx, "failed to upsert octopus prices to database",
+			slog.String("utilityID", "octopus_"+loc),
+			slog.Any("error", err),
+		)
 	}
 
 	return allPrices, nil
@@ -1503,10 +1388,11 @@ func (c *baseOctopus) GetCurrentPrice(ctx context.Context, location string) (typ
 	today := truncateDay(nowLon)
 	todayPublishEnd := time.Date(today.Year(), today.Month(), today.Day(), 23, 0, 0, 0, lonLocation)
 	if !slotStart.Before(todayPublishEnd) {
-		if latest, ok := c.latestSlotBefore(loc, today, slotStart); ok {
-			latest.TSStart = slotStart
-			latest.TSEnd = slotEnd
-			return latest, nil
+		if latest, ok := c.cache.LatestSlotBefore(loc, today, slotStart); ok {
+			p := latest.Price
+			p.TSStart = slotStart
+			p.TSEnd = slotEnd
+			return p, nil
 		}
 	}
 
@@ -1539,7 +1425,7 @@ func (c *baseOctopus) GetFuturePrices(ctx context.Context, location string) ([]t
 	}
 	if len(prices) == 0 {
 		if !firstFutureSlot.Before(todayPublishEnd) {
-			if _, ok := c.latestSlotBefore(loc, today, firstFutureSlot); ok {
+			if _, ok := c.cache.LatestSlotBefore(loc, today, firstFutureSlot); ok {
 				return []types.Price{}, nil
 			}
 		}
@@ -1594,12 +1480,12 @@ func (c *baseOctopus) getPrices(ctx context.Context, location string, start, end
 	// If the requested range starts at or after the latest published horizon (expectedEnd),
 	// return any cached slots without querying the DB or API for unpublished future dates.
 	if !startLon.Before(checkEnd) {
-		prices, _ := c.getRangeFromMemory(loc, startLon, endLon, startLon, startLon)
-		return copyPrices(prices), nil
+		prices, _ := c.cache.GetPricesInRange(loc, startLon, endLon, startLon, startLon, false)
+		return prices, nil
 	}
 
-	if prices, allCovered := c.getRangeFromMemory(loc, startLon, endLon, startLon, checkEnd); allCovered && len(prices) > 0 {
-		return copyPrices(prices), nil
+	if prices, allCovered := c.cache.GetPricesInRange(loc, startLon, endLon, startLon, checkEnd, false); allCovered && len(prices) > 0 {
+		return prices, nil
 	}
 
 	fetchStart := startLon
@@ -1611,59 +1497,77 @@ func (c *baseOctopus) getPrices(ctx context.Context, location string, start, end
 		fetchEnd = tomorrowEnd
 	}
 
+	fetchCheckEnd := fetchEnd
+	if fetchCheckEnd.After(expectedEnd) {
+		fetchCheckEnd = expectedEnd
+	}
+
+	type octopusFetchResult struct {
+		states        []types.PriceState
+		fetchErr      error
+		hasTodaySlots bool
+	}
+
+	cooldownKey := "future_" + loc
 	sfKey := fmt.Sprintf("prices_%s_%d_%d", loc, fetchStart.Unix(), fetchEnd.Unix())
-	_, err, _ = c.sfGroup.Do(sfKey, func() (any, error) {
-		prices, allCovered := c.getRangeFromMemory(loc, startLon, endLon, startLon, checkEnd)
-		if allCovered && len(prices) > 0 {
-			return nil, nil
+	res, err, _ := c.cache.sfGroup.Do(sfKey, func() (any, error) {
+		if _, allCovered := c.cache.GetPricesInRange(loc, fetchStart, fetchEnd, fetchStart, fetchCheckEnd, false); allCovered {
+			return octopusFetchResult{states: c.cache.GetRange(loc, fetchStart, fetchEnd)}, nil
 		}
 
-		c.mu.Lock()
-		lastFetch := c.lastFutureFetch[loc]
-		c.mu.Unlock()
-
-		// Check 5-minute cooldown before loadFromDB even when len(prices) == 0 (e.g. after 22:30 / 23:00 UK time)
+		// Check 5-minute cooldown before LoadDB even when len(prices) == 0 (e.g. after 22:30 / 23:00 UK time)
 		// to prevent repeated Firestore reads and Octopus API queries during delayed next-day publication.
-		_, prePublishCovered := c.getRangeFromMemory(loc, startLon, todayPublishEnd, startLon, todayPublishEnd)
-		if checkEnd.After(todayPublishEnd) && !lastFetch.IsZero() && now.Sub(lastFetch) < 5*time.Minute && (!startLon.Before(today) || prePublishCovered) {
-			return nil, nil
+		_, prePublishCovered := c.cache.GetPricesInRange(loc, fetchStart, todayPublishEnd, fetchStart, todayPublishEnd, false)
+		if _, cooling := c.cache.InCooldown(cooldownKey, 5*time.Minute); fetchCheckEnd.After(todayPublishEnd) && cooling && (!fetchStart.Before(todayPublishEnd) || prePublishCovered) {
+			return octopusFetchResult{states: c.cache.GetRange(loc, fetchStart, fetchEnd)}, nil
 		}
 
 		// 1. Check database first which retrieves a wider range than we want
-		c.loadFromDB(ctx, loc, fetchStart, fetchEnd)
-		// then filter to see if we have all of the range covered
-		prices, allCovered = c.getRangeFromMemory(loc, startLon, endLon, startLon, checkEnd)
-		if allCovered && len(prices) > 0 {
-			return nil, nil
+		dbLoaded, dbErr := c.cache.LoadDB(ctx, loc, fetchStart, fetchEnd)
+		if dbErr != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to get octopus prices from database",
+				slog.String("utilityID", "octopus_"+loc),
+				slog.Any("error", dbErr),
+			)
+		}
+		combined := append(c.cache.GetRange(loc, fetchStart, fetchEnd), dbLoaded...)
+		if _, allCovered := filterAndCheckStateSlice(combined, fetchStart, fetchEnd, fetchStart, fetchCheckEnd, 30*time.Minute, lonLocation, false); allCovered {
+			return octopusFetchResult{states: combined}, nil
 		}
 
 		// 2. Fetch from Octopus API
-		_, fetchErr := c.fetchOctopusRates(ctx, loc, fetchStart, fetchEnd)
-		_, hasTodaySlots := c.latestSlotBefore(loc, today, todayPublishEnd)
-		if (fetchErr == nil || len(prices) > 0 || hasTodaySlots) && nowLon.Hour() >= 16 && !fetchEnd.Before(tomorrowPublishEnd) {
-			c.mu.Lock()
-			if c.lastFutureFetch == nil {
-				c.lastFutureFetch = make(map[string]time.Time)
-			}
-			c.lastFutureFetch[loc] = c.now()
-			c.mu.Unlock()
+		fetched, fetchErr := c.fetchOctopusRates(ctx, loc, fetchStart, fetchEnd)
+		_, hasTodaySlots := c.cache.LatestSlotBefore(loc, today, todayPublishEnd)
+		if (fetchErr == nil || len(combined) > 0 || hasTodaySlots) && nowLon.Hour() >= 16 && !fetchEnd.Before(tomorrowPublishEnd) {
+			c.cache.MarkCooldown(cooldownKey)
 		}
 		if fetchErr != nil {
-			if len(prices) > 0 || (!startLon.Before(todayPublishEnd) && hasTodaySlots) {
-				log.Ctx(ctx).WarnContext(ctx, "failed to refresh octopus prices from api, using cached prices",
-					slog.String("location", loc),
-					slog.Any("error", fetchErr),
-				)
-				return nil, nil
-			}
-			return nil, fetchErr
+			return octopusFetchResult{
+				states:        combined,
+				fetchErr:      fetchErr,
+				hasTodaySlots: hasTodaySlots,
+			}, nil
 		}
 
-		return nil, nil
+		return octopusFetchResult{states: append(combined, pricesToStates(fetched, true, c.now())...)}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	prices, _ := c.getRangeFromMemory(loc, startLon, endLon, startLon, checkEnd)
-	return copyPrices(prices), nil
+	if res == nil {
+		return nil, nil
+	}
+	fr := res.(octopusFetchResult)
+	prices, _ := filterAndCheckStateSlice(fr.states, startLon, endLon, startLon, checkEnd, 30*time.Minute, lonLocation, false)
+	if fr.fetchErr != nil {
+		if len(prices) > 0 || (!startLon.Before(todayPublishEnd) && fr.hasTodaySlots) {
+			log.Ctx(ctx).WarnContext(ctx, "failed to refresh octopus prices from api, using cached prices",
+				slog.String("location", loc),
+				slog.Any("error", fr.fetchErr),
+			)
+			return prices, nil
+		}
+		return nil, fr.fetchErr
+	}
+	return prices, nil
 }

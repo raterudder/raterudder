@@ -313,29 +313,36 @@ AMIL.BGS6,Loadzone,LMP,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,
 			return len(p) == 24 && p[0].TSStart.Equal(todayDBStart)
 		}), 0).Return(nil).Once()
 
-		// Tomorrow misses DB and gets 404 from MISO ONCE across multiple calls within 5 minutes.
+		// 0. Before 13:00 EST (09:15 EST): 0 DB reads or HTTP calls for tomorrow.
+		futuresMorning, err := c.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		assert.Len(t, futuresMorning, 14) // 10:00..24:00 EST = 14 hours
+		assert.Equal(t, 0, tomorrowHTTP404s, "expected no tomorrow MISO fetch before 13:00 EST")
+
+		// Tomorrow misses DB and gets 404 from MISO ONCE across multiple calls within 5 minutes once >= 13:00 EST.
 		m.On("GetUtilityPrices", mock.Anything, "ameren_psp", tomorrowDBStart, tomorrowDBEnd).Return([]types.PriceState{}, nil).Once()
 
-		// 1. Initial call at 09:15 EST: 1 DB read + 1 HTTP 404 for tomorrow
+		// 1. Initial call at 13:15 EST: 1 DB read + 1 HTTP 404 for tomorrow
+		currentNow = time.Date(2026, time.January, 15, 13, 15, 0, 0, estLocation)
 		futures1, err := c.GetFuturePrices(ctx)
 		require.NoError(t, err)
-		assert.Len(t, futures1, 14) // 10:00..24:00 EST = 14 hours
+		assert.Len(t, futures1, 10) // 14:00..24:00 EST = 10 hours
 		assert.Equal(t, 1, tomorrowHTTP404s)
 
-		// 2. Repeated calls at 09:16, 09:18, and 09:19:59 EST (< 5 minutes): 0 additional DB reads or HTTP 404s
+		// 2. Repeated calls at 13:16, 13:18, and 13:19:59 EST (< 5 minutes): 0 additional DB reads or HTTP 404s
 		for _, delta := range []time.Duration{time.Minute, 3 * time.Minute, 4*time.Minute + 59*time.Second} {
-			currentNow = time.Date(2026, time.January, 15, 9, 15, 0, 0, estLocation).Add(delta)
+			currentNow = time.Date(2026, time.January, 15, 13, 15, 0, 0, estLocation).Add(delta)
 			futuresRetry, retryErr := c.GetFuturePrices(ctx)
 			require.NoError(t, retryErr)
-			assert.Len(t, futuresRetry, 14)
+			assert.Len(t, futuresRetry, 10)
 			assert.Equal(t, 1, tomorrowHTTP404s, "expected cooldown to suppress MISO 404 retries within 5 minutes")
 		}
 		m.AssertExpectations(t)
 
-		// 3. At 09:20:00 EST (exact 5-minute cooldown elapsed) once MISO publishes tomorrow:
+		// 3. At 13:20:00 EST (exact 5-minute cooldown elapsed) once MISO publishes tomorrow:
 		// issues 1 DB read + 1 HTTP 200 and caches all 24 tomorrow hours.
 		publishTomorrow = true
-		currentNow = time.Date(2026, time.January, 15, 9, 20, 0, 0, estLocation)
+		currentNow = time.Date(2026, time.January, 15, 13, 20, 0, 0, estLocation)
 		m.On("GetUtilityPrices", mock.Anything, "ameren_psp", tomorrowDBStart, tomorrowDBEnd).Return([]types.PriceState{}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "ameren_psp", mock.MatchedBy(func(p []types.PriceState) bool {
 			return len(p) == 24 && p[0].TSStart.Equal(tomorrowDBStart)
@@ -343,7 +350,7 @@ AMIL.BGS6,Loadzone,LMP,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,
 
 		futuresPublished, err := c.GetFuturePrices(ctx)
 		require.NoError(t, err)
-		assert.Len(t, futuresPublished, 38) // 14 today + 24 tomorrow
+		assert.Len(t, futuresPublished, 34) // 10 today + 24 tomorrow
 		assert.Equal(t, 1, tomorrowHTTP404s)
 		assert.Equal(t, 1, tomorrowHTTP200s)
 		m.AssertExpectations(t)
@@ -403,9 +410,7 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 
 		// 2. GetCurrentPrice - DB Full
 		// Clear memory cache to force DB check
-		c.mu.Lock()
-		c.cachedPrices = make(map[string][]types.Price)
-		c.mu.Unlock()
+		c.cache.ClearPartition("")
 
 		var fullDayPrices []types.PriceState
 		start = time.Date(nowEST.Year(), nowEST.Month(), nowEST.Day(), 0, 0, 0, 0, estLocation).In(ctLocation)
@@ -502,8 +507,7 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 
 		start := time.Date(2024, time.January, 15, 0, 0, 0, 0, ctLocation)
 		end := start.Add(27 * time.Hour) // asking for 24 hours of first day + 3 hours of next day
-
-		dateStr := start.In(estLocation).Format("20060102")
+		c.nowFunc = func() time.Time { return end }
 
 		misoStart := time.Date(2024, time.January, 15, 0, 0, 0, 0, estLocation).In(ctLocation)
 		var cached []types.Price
@@ -512,9 +516,7 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 		}
 
 		// Fill cache to contain the whole first day
-		c.mu.Lock()
-		c.cachedPrices[dateStr] = cached
-		c.mu.Unlock()
+		c.cache.StoreMemory("", pricesToStates(cached, true, end))
 
 		// DB query should be for the SECOND day (the remainder in EST)
 		expectedDBStart := time.Date(2024, time.January, 16, 0, 0, 0, 0, estLocation).In(ctLocation)
@@ -574,7 +576,7 @@ AMIL.BGS6,Loadzone,LMP,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,
 
 		futures, err := c.GetFuturePrices(ctx)
 		require.NoError(t, err)
-		if assert.Len(t, futures, 47) {
+		if assert.Len(t, futures, 23) {
 			assert.Equal(t, time.Date(2026, time.July, 15, 1, 0, 0, 0, ctLocation), futures[0].TSStart)
 			assert.InDelta(t, (11.0/1000.0)*amerenLossFactor(futures[0].TSStart), futures[0].DollarsPerKWH, 1e-7)
 		}
@@ -688,7 +690,7 @@ AMIL.BGS6,Loadzone,LMP,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,
 
 		futures, err := c.GetFuturePrices(ctx)
 		require.NoError(t, err)
-		if assert.Len(t, futures, 46) {
+		if assert.Len(t, futures, 22) {
 			assert.True(t, time.Date(2026, time.November, 1, 7, 0, 0, 0, time.UTC).Equal(futures[0].TSStart))
 			assert.InDelta(t, (12.0/1000.0)*amerenLossFactor(futures[0].TSStart), futures[0].DollarsPerKWH, 1e-7)
 		}
@@ -787,9 +789,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		assert.True(t, foundWarn)
 
 		// 2. Clear memory cache and simulate Firestore returning the 24 upserted prices with fixed/UTC offsets.
-		c.mu.Lock()
-		c.cachedPrices = make(map[string][]types.Price)
-		c.mu.Unlock()
+		c.cache.ClearPartition("")
 
 		fixedZone := time.FixedZone("", -5*60*60)
 		db24 := make([]types.PriceState, len(upserted))
@@ -902,6 +902,54 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		require.Len(t, upsertedSummer, 24)
 		m.AssertNotCalled(t, "GetUtilityPrices", mock.Anything, "ameren", mock.Anything, mock.Anything)
 		m.AssertNotCalled(t, "UpsertUtilityPrices", mock.Anything, "ameren", mock.Anything, mock.Anything)
+		m.AssertExpectations(t)
+	})
+
+	t.Run("Historical DB Load Older Than 30 Days Does Not Hit API Or Fetch Extra Midnight Day", func(t *testing.T) {
+		ctx := context.Background()
+		nowEST := time.Date(2026, time.July, 15, 12, 0, 0, 0, estLocation)
+		day1 := time.Date(2026, time.May, 1, 0, 0, 0, 0, estLocation)
+		day2 := day1.AddDate(0, 0, 1)
+		day3 := day2.AddDate(0, 0, 1) // exact midnight end -> must NOT be fetched
+
+		apiCalls := 0
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			apiCalls++
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer api.Close()
+
+		m := &storagemock.MockDatabase{}
+		makeDay := func(start time.Time, basePrice float64) []types.PriceState {
+			rows := make([]types.PriceState, 24)
+			for i := 0; i < 24; i++ {
+				ts := start.In(ctLocation).Add(time.Duration(i) * time.Hour)
+				rows[i] = types.PriceState{
+					Price: types.Price{
+						Provider:      "ameren_psp",
+						TSStart:       ts.UTC(),
+						TSEnd:         ts.Add(time.Hour).UTC(),
+						DollarsPerKWH: basePrice + float64(i)*0.001,
+					},
+					Confirmed: true,
+				}
+			}
+			return rows
+		}
+		m.On("GetUtilityPrices", mock.Anything, "ameren_psp", day1.In(ctLocation), day2.In(ctLocation)).Return(makeDay(day1, 0.03), nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "ameren_psp", day2.In(ctLocation), day3.In(ctLocation)).Return(makeDay(day2, 0.06), nil).Once()
+
+		c := configuredAmerenSmart(m)
+		c.misoAPIURL = api.URL
+		c.nowFunc = func() time.Time { return nowEST }
+
+		prices, err := c.GetConfirmedPrices(ctx, day1.In(ctLocation), day3.In(ctLocation))
+		require.NoError(t, err)
+		assert.Equal(t, 0, apiCalls, "historical DB hit older than 30 days must not fall through to MISO API")
+		if assert.Len(t, prices, 48) {
+			assert.Equal(t, ctLocation, prices[0].TSStart.Location())
+			assert.InDelta(t, 0.03, prices[0].DollarsPerKWH, 1e-6)
+		}
 		m.AssertExpectations(t)
 	})
 }
