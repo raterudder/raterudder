@@ -96,7 +96,7 @@ func (c *priceStateCache) normalizeState(ps types.PriceState) types.PriceState {
 // cross-instance cooldowns (preventing other instances from repeatedly fetching
 // the upstream API when delayed/in-progress samples haven't changed yet).
 func priceStateMateriallyEqual(prev, next types.PriceState, unconfirmedRefreshInterval time.Duration) bool {
-	if !prev.Price.Equal(next.Price) ||
+	if !prev.Equal(next.Price) ||
 		prev.Confirmed != next.Confirmed ||
 		prev.OrigEstDollarsPerKWH != next.OrigEstDollarsPerKWH ||
 		!slices.Equal(prev.SubDollarsPerKWH, next.SubDollarsPerKWH) {

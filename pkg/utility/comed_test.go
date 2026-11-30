@@ -2141,7 +2141,7 @@ func TestComEd(t *testing.T) {
 
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(fmt.Sprintf(`[{"millisUTC":"%d","price":"5.0"}]`, nowHour.Add(5*time.Minute).UnixMilli())))
+			_, _ = fmt.Fprintf(w, `[{"millisUTC":"%d","price":"5.0"}]`, nowHour.Add(5*time.Minute).UnixMilli())
 		}))
 		defer ts.Close()
 
@@ -2229,10 +2229,10 @@ func TestComEd(t *testing.T) {
 			})
 			w.Header().Set("Content-Type", "application/json")
 			locET, _ := time.LoadLocation("America/New_York")
-			_, _ = w.Write([]byte(fmt.Sprintf(`[
+			_, _ = fmt.Fprintf(w, `[
 				{"datetime_beginning_ept":"%s","total_lmp_da":80.0},
 				{"datetime_beginning_ept":"%s","total_lmp_da":90.0}
-			]`, nowHour.In(locET).Format("2006-01-02T15:04:05"), nextHour.In(locET).Format("2006-01-02T15:04:05"))))
+			]`, nowHour.In(locET).Format("2006-01-02T15:04:05"), nextHour.In(locET).Format("2006-01-02T15:04:05"))
 		}))
 		defer ts.Close()
 		c.pjmAPIURL = ts.URL

@@ -327,7 +327,7 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 		return nil, err
 	}
 	if plan == "direct_energy_solar_unlimited_12" && tdu.ID == "tnmp" {
-		return nil, fmt.Errorf("Direct Solar Unlimited 12 is not available in %s (%s) territory", tdu.Name, tdu.ID)
+		return nil, fmt.Errorf("plan Direct Solar Unlimited 12 is not available in %s (%s) territory", tdu.Name, tdu.ID)
 	}
 
 	teslaOct2026Eff := time.Date(2026, time.October, 13, 0, 0, 0, 0, ctLocation)
