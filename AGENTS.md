@@ -89,7 +89,7 @@
 - **Container Build & Smoke Checks**:
   - Build the production multi-stage Docker image locally (matches CI `smoke-container` job):
     `docker build -t raterudder:smoke .`
-  - Run live container startup, `/healthz` (`200` and `503`), embedded SPA/SEO asset, API, and CSP smoke checks against the Firestore emulator container:
+  - Run live container startup, `/healthz` (`200` and `503`), embedded SPA/SEO/`.well-known/assetlinks.json` asset, API, and CSP smoke checks against the Firestore emulator container:
     `./scripts/smoke-container.sh raterudder:smoke`
 - **Fixture Privacy Checks**:
   - Verify synthetic `^site[0-9]+$` IDs, redacted PII/credentials, and 2-decimal weather coordinates across `pkg/controller/testdata/`:
@@ -113,7 +113,7 @@
 - **Implicit Vitest Imports**: Always import Vitest functions explicitly:
   `import { describe, it, expect, beforeEach, vi } from 'vitest';`
 - **Mock Setup**: Update `web/src/test/apiMocks.ts` whenever shared settings or notification types are modified.
-- **Production Build**: Run `npm run build` in `web/` (`cd web && npm run build`) to type-check and bundle `web/dist` (including `sw.js` and SEO HTML subpages) without `dist/stats.html`.
+- **Production Build**: Run `npm run build` in `web/` (`cd web && npm run build`) to type-check and bundle `web/dist` (including `sw.js`, `.well-known/assetlinks.json`, and SEO HTML subpages) without `dist/stats.html`.
 - **Bundle Analysis**: Run `ANALYZE=true npm run build` in `web/` (`cd web && ANALYZE=true npm run build`) to activate `vite-bundle-analyzer` and emit `dist/stats.html` on demand.
 
 ---

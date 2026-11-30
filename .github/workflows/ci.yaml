@@ -163,6 +163,7 @@ jobs:
           for file in \
             dist/index.html \
             dist/sw.js \
+            dist/.well-known/assetlinks.json \
             dist/how-it-works.html \
             dist/getting-started.html \
             dist/utilities.html \
@@ -184,6 +185,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
@@ -214,6 +216,7 @@ jobs:
         run: |
           test -s web/dist/index.html
           test -s web/dist/sw.js
+          test -s web/dist/.well-known/assetlinks.json
           test ! -e web/dist/stats.html
 
       - name: Build raterudder server binary
