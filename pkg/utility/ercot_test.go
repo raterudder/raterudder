@@ -2015,7 +2015,6 @@ func TestERCOT(t *testing.T) {
 		dayStart := time.Date(2026, time.November, 15, 0, 0, 0, 0, ctLocation)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		nowCT := dayStart.Add(10 * time.Hour)
-		dateKey := "LZ_HOUSTON_" + dayStart.Format("20060102")
 
 		rawPrices := make([]types.Price, 24)
 		for h := 0; h < 24; h++ {
@@ -2051,21 +2050,10 @@ func TestERCOT(t *testing.T) {
 			}
 		}
 
-		base := &baseERCOT{
-			nowFunc: func() time.Time { return nowCT },
-			cachedPrices: map[string][]types.Price{
-				dateKey: rawPrices,
-			},
-			cachedPricesTime: map[string]time.Time{
-				dateKey: nowCT,
-			},
-			cachedConfirmedEnd: map[string]time.Time{
-				dateKey: dayEnd,
-			},
-			cachedDAMPrices: map[string][]types.Price{
-				dateKey: rawPrices,
-			},
-		}
+		base := newBaseERCOT(nil)
+		base.nowFunc = func() time.Time { return nowCT }
+		base.seedRTMCache("LZ_HOUSTON", dayStart, rawPrices, nowCT, dayEnd)
+		base.damCache.StoreMemory("LZ_HOUSTON", pricesToStates(rawPrices, true, nowCT))
 
 		zone, err := base.Zone("LZ_HOUSTON")
 		require.NoError(t, err)

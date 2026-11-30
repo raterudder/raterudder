@@ -275,7 +275,6 @@ func TestTexasUtility(t *testing.T) {
 		dayStart := time.Date(2026, time.November, 15, 0, 0, 0, 0, ctLocation)
 		dayEnd := dayStart.AddDate(0, 0, 1)
 		nowCT := dayStart.Add(19 * time.Hour) // 19:00 CT On-Peak
-		dateKey := "LZ_HOUSTON_" + dayStart.Format("20060102")
 
 		rawDayPrices := make([]types.Price, 24)
 		for h := 0; h < 24; h++ {
@@ -300,21 +299,11 @@ func TestTexasUtility(t *testing.T) {
 		}
 
 		m := Configured(nil)
-		m.baseERCOT = &baseERCOT{
-			nowFunc: func() time.Time { return nowCT },
-			cachedPrices: map[string][]types.Price{
-				dateKey: rawDayPrices,
-			},
-			cachedPricesTime: map[string]time.Time{
-				dateKey: nowCT,
-			},
-			cachedConfirmedEnd: map[string]time.Time{
-				dateKey: dayEnd,
-			},
-			cachedDAMPrices: map[string][]types.Price{
-				dateKey: rawDayPrices,
-			},
-		}
+		base := newBaseERCOT(nil)
+		base.nowFunc = func() time.Time { return nowCT }
+		base.seedRTMCache("LZ_HOUSTON", dayStart, rawDayPrices, nowCT, dayEnd)
+		base.damCache.StoreMemory("LZ_HOUSTON", pricesToStates(rawDayPrices, true, nowCT))
+		m.baseERCOT = base
 
 		settings := types.Settings{
 			UtilityProvider: "tesla_electric_tx",
