@@ -475,4 +475,100 @@ func TestReportBrowser(t *testing.T) {
 			assert.Contains(t, line, `"level":"WARN"`)
 		}
 	})
+
+	t.Run("Handle JS Error", func(t *testing.T) {
+		payload := `[{"age": 0, "body": {"message": "Cannot read properties of undefined (reading 'soc')", "name": "TypeError", "source": "react-error-boundary", "filename": "https://example.com/assets/Dashboard-abc123.js", "lineNumber": 42, "columnNumber": 17, "stack": "TypeError: Cannot read properties...\n    at Dashboard (https://example.com/assets/Dashboard-abc123.js:42:17)", "componentStack": "\n    at Dashboard\n    at App"}, "type": "x-js-error", "url": "https://example.com/dashboard", "user_agent": "Mozilla/5.0"}]`
+
+		req := httptest.NewRequest(http.MethodPost, "/api/report/browser", bytes.NewBufferString(payload))
+		ctx, buf := setupTestLogger(req.Context())
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		srv := &Server{}
+		srv.handleReportBrowser(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		logOutput := buf.String()
+		assert.Contains(t, logOutput, `"level":"ERROR"`)
+		assert.Contains(t, logOutput, "Browser JavaScript Error")
+		assert.Contains(t, logOutput, `"type":"x-js-error"`)
+		assert.Contains(t, logOutput, `"source":"react-error-boundary"`)
+		assert.Contains(t, logOutput, `"name":"TypeError"`)
+		assert.Contains(t, logOutput, "Cannot read properties of undefined")
+		assert.Contains(t, logOutput, `"lineNumber":42`)
+		assert.Contains(t, logOutput, `"columnNumber":17`)
+		assert.Contains(t, logOutput, "at Dashboard")
+	})
+
+	t.Run("Handle Invalid JS Error Body", func(t *testing.T) {
+		payload := `[{"age": 0, "body": "not an object", "type": "x-js-error", "url": "https://example.com/dashboard", "user_agent": "Mozilla/5.0"}]`
+
+		req := httptest.NewRequest(http.MethodPost, "/api/report/browser", bytes.NewBufferString(payload))
+		ctx, buf := setupTestLogger(req.Context())
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		srv := &Server{}
+		srv.handleReportBrowser(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Contains(t, buf.String(), "failed to decode js error report body")
+	})
+
+	t.Run("Ignore Noisy And External JS Errors", func(t *testing.T) {
+		payload := `[
+			{"age": 0, "body": {"message": "", "stack": ""}, "type": "x-js-error", "url": "https://raterudder.com/dashboard", "user_agent": "Mozilla/5.0"},
+			{"age": 0, "body": {"message": "Script error.", "source": "onerror"}, "type": "x-js-error", "url": "https://raterudder.com/dashboard", "user_agent": "Mozilla/5.0"},
+			{"age": 0, "body": {"message": "ResizeObserver loop completed with undelivered notifications.", "source": "onerror"}, "type": "x-js-error", "url": "https://raterudder.com/dashboard", "user_agent": "Mozilla/5.0"},
+			{"age": 0, "body": {"message": "Extension error", "filename": "chrome-extension://abcdef/content.js", "source": "onerror"}, "type": "x-js-error", "url": "https://raterudder.com/dashboard", "user_agent": "Mozilla/5.0"},
+			{"age": 0, "body": {"message": "Third-party error", "filename": "https://cdn.other.example/widget.js", "source": "onerror"}, "type": "x-js-error", "url": "https://raterudder.com/dashboard", "user_agent": "Mozilla/5.0"}
+		]`
+
+		req := httptest.NewRequest(http.MethodPost, "/api/report/browser", bytes.NewBufferString(payload))
+		req.Host = "raterudder.com"
+		ctx, buf := setupTestLogger(req.Context())
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		srv := &Server{}
+		srv.handleReportBrowser(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Empty(t, buf.String())
+	})
+
+	t.Run("Truncate Oversized JS Error Fields", func(t *testing.T) {
+		longMsg := strings.Repeat("a", maxJSErrorMessageLen+500)
+		longStack := strings.Repeat("b", maxJSErrorStackLen+1000)
+		reports := []map[string]any{
+			{
+				"age":        0,
+				"type":       "x-js-error",
+				"url":        "https://raterudder.com/dashboard",
+				"user_agent": "Mozilla/5.0",
+				"body": map[string]any{
+					"message": longMsg,
+					"stack":   longStack,
+					"source":  "onerror",
+				},
+			},
+		}
+		payload, err := json.Marshal(reports)
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/report/browser", bytes.NewBuffer(payload))
+		req.Host = "raterudder.com"
+		ctx, buf := setupTestLogger(req.Context())
+		req = req.WithContext(ctx)
+		w := httptest.NewRecorder()
+
+		srv := &Server{}
+		srv.handleReportBrowser(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+		assert.Equal(t, maxJSErrorMessageLen, len(entry["message"].(string)))
+		assert.Equal(t, maxJSErrorStackLen, len(entry["stack"].(string)))
+	})
 }

@@ -1,5 +1,6 @@
 import React from 'react';
 import { hasOnlyBackgroundPreloadInFlight } from '../utils/routePreload';
+import { reportJSError } from '../utils/errorReporting';
 
 const RELOAD_STORAGE_KEY = 'raterudder:chunk-preload-reload';
 const RELOAD_COOLDOWN_MS = 15_000;
@@ -96,13 +97,21 @@ export class ChunkErrorBoundary extends React.Component<
         return { hasError: true };
     }
 
-    componentDidCatch(error: Error): void {
+    componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
         if (typeof window !== 'undefined' && isChunkLoadError(error)) {
             const pathname = window.location.pathname || '/';
             if (shouldAttemptAutoReload(pathname)) {
                 this.triggerReload();
+                return;
             }
         }
+        reportJSError({
+            source: 'react-error-boundary',
+            name: error.name || 'Error',
+            message: error.message || String(error),
+            stack: error.stack,
+            componentStack: errorInfo?.componentStack || undefined,
+        });
     }
 
     render(): React.ReactNode {
