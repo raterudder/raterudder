@@ -5717,3 +5717,94 @@ func TestCalculateSolarTrend(t *testing.T) {
 		assert.Equal(t, 2.0, ratio)
 	})
 }
+
+func TestBuildHourlyLoadModel(t *testing.T) {
+	ctx := context.Background()
+	loc, err := time.LoadLocation("America/Chicago")
+	require.NoError(t, err)
+
+	now := time.Date(2026, 6, 15, 0, 0, 0, 0, loc)
+	var history []types.EnergyStats
+	var weather []types.Weather
+	for d := 14; d >= 0; d-- {
+		dayStart := now.AddDate(0, 0, -d)
+		var wHours []types.HourlyWeather
+		for h := 0; h < 24; h++ {
+			ts := dayStart.Add(time.Duration(h) * time.Hour)
+			var solar float64
+			var dni, dhi float64
+			if h >= 8 && h <= 17 {
+				solar = 4.5
+				dni = 650.0
+				dhi = 110.0
+			}
+			wHours = append(wHours, types.HourlyWeather{
+				TSHourStart:  ts,
+				TemperatureC: 22.0 + float64(h%6),
+				DNI:          dni,
+				DHI:          dhi,
+			})
+			if d > 0 {
+				history = append(history, types.EnergyStats{
+					TSHourStart:   ts,
+					TimeLocation:  "America/Chicago",
+					HomeKWH:       1.2 + 0.15*float64(h%8),
+					SolarKWH:      solar,
+					GridExportKWH: max(0.0, solar-1.5),
+				})
+			}
+		}
+		weather = append(weather, types.Weather{
+			TSDayStart:    dayStart,
+			TimeLocation:  "America/Chicago",
+			Latitude:      41.88,
+			Longitude:     -87.63,
+			ForecastHours: wHours,
+		})
+	}
+
+	settings := types.Settings{
+		ESSTimeZone:                "America/Chicago",
+		HomeLoadPredictionStrategy: "default",
+	}
+	c := NewController()
+
+	t.Run("with weather forecast", func(t *testing.T) {
+		fullModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, history, weather, settings)
+		loadModel := c.BuildHourlyLoadModel(ctx, now, history, weather, settings)
+		if assert.Len(t, loadModel, len(fullModel)) {
+			hasPositiveFullSolar := false
+			for h := range fullModel {
+				if fullModel[h].AvgSolarKWH > 0 {
+					hasPositiveFullSolar = true
+				}
+				assert.Equal(t, fullModel[h].Hour, loadModel[h].Hour)
+				assert.True(t, fullModel[h].TSHourStart.Equal(loadModel[h].TSHourStart))
+				assert.Equal(t, fullModel[h].AvgHomeLoadKWH, loadModel[h].AvgHomeLoadKWH)
+				assert.Equal(t, fullModel[h].ExpectedHomeLoadKWH, loadModel[h].ExpectedHomeLoadKWH)
+				assert.Equal(t, fullModel[h].P75HomeLoadKWH, loadModel[h].P75HomeLoadKWH)
+				assert.True(t, fullModel[h].CausalRecentTSHourStart.Equal(loadModel[h].CausalRecentTSHourStart))
+				assert.Equal(t, fullModel[h].CausalRecentP75HomeLoadKWH, loadModel[h].CausalRecentP75HomeLoadKWH)
+				assert.Equal(t, 0.0, loadModel[h].AvgSolarKWH)
+				assert.Equal(t, 0.0, loadModel[h].SolarUncertaintyKWH)
+			}
+			assert.True(t, hasPositiveFullSolar)
+		}
+	})
+
+	t.Run("without weather forecast", func(t *testing.T) {
+		fullModel, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, history, nil, settings)
+		loadModel := c.BuildHourlyLoadModel(ctx, now, history, nil, settings)
+		if assert.Len(t, loadModel, len(fullModel)) {
+			for h := range fullModel {
+				assert.Equal(t, fullModel[h].AvgHomeLoadKWH, loadModel[h].AvgHomeLoadKWH)
+				assert.Equal(t, fullModel[h].ExpectedHomeLoadKWH, loadModel[h].ExpectedHomeLoadKWH)
+				assert.Equal(t, fullModel[h].P75HomeLoadKWH, loadModel[h].P75HomeLoadKWH)
+				assert.True(t, fullModel[h].CausalRecentTSHourStart.Equal(loadModel[h].CausalRecentTSHourStart))
+				assert.Equal(t, fullModel[h].CausalRecentP75HomeLoadKWH, loadModel[h].CausalRecentP75HomeLoadKWH)
+				assert.Equal(t, 0.0, loadModel[h].AvgSolarKWH)
+				assert.Equal(t, 0.0, loadModel[h].SolarUncertaintyKWH)
+			}
+		}
+	})
+}
