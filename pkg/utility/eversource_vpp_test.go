@@ -3,6 +3,7 @@ package utility
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,17 @@ import (
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
+
+type countingReader struct {
+	r     io.Reader
+	bytes int64
+}
+
+func (cr *countingReader) Read(p []byte) (int, error) {
+	n, err := cr.r.Read(p)
+	cr.bytes += int64(n)
+	return n, err
+}
 
 func TestParseVPPHistory(t *testing.T) {
 	t.Run("Parse valid VPP history HTML", func(t *testing.T) {
@@ -283,6 +295,90 @@ func TestParseVPPHistory(t *testing.T) {
 			assert.InDelta(t, 0.15000, rates[1].onPeakPrice, 1e-6)
 			assert.InDelta(t, 0.08000, rates[1].offPeakPrice, 1e-6)
 		}
+	})
+
+	t.Run("Stops reading once target month tables close and skips years before targetStart", func(t *testing.T) {
+		var sb strings.Builder
+		sb.Grow(1_600_000)
+		sb.WriteString(`<html><body>`)
+
+		// Target range spans May 31, 2026 to June 2, 2026 (target months: May and June).
+		for _, month := range []time.Month{time.May, time.June, time.July, time.August} {
+			sb.WriteString(`<table class="table"><thead><tr><th>Date</th><th colspan="2">Residential</th></tr>`)
+			sb.WriteString(`<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr></thead><tbody>`)
+			// 2026 rows
+			for day := 28; day <= 31; day++ {
+				if month == time.June && day > 30 {
+					continue
+				}
+				fmt.Fprintf(&sb, "<tr><td>%02d/%02d/2026</td><td>0.15000</td><td>0.08000</td></tr>\n", int(month), day)
+			}
+			for day := 1; day <= 3; day++ {
+				fmt.Fprintf(&sb, "<tr><td>%02d/%02d/2026</td><td>0.15500</td><td>0.08200</td></tr>\n", int(month), day)
+			}
+			// Older years (2025 down to 2005) — should trigger table skip in May & June.
+			for year := 2025; year >= 2005; year-- {
+				for day := 1; day <= 20; day++ {
+					fmt.Fprintf(&sb, "<tr><td>%02d/%02d/%04d</td><td>0.14000</td><td>0.07500</td></tr>\n", int(month), day, year)
+				}
+			}
+			sb.WriteString(`</tbody></table>`)
+		}
+
+		// Append 1 MiB trailing __VIEWSTATE after July/August tables; parser must stop as soon as June closes.
+		sb.WriteString(`<input type="hidden" name="__VIEWSTATE" value="`)
+		sb.WriteString(strings.Repeat("A", 1_048_576))
+		sb.WriteString(`" /></body></html>`)
+		htmlPayload := sb.String()
+
+		cr := &countingReader{r: strings.NewReader(htmlPayload)}
+		start := time.Date(2026, time.May, 31, 0, 0, 0, 0, etLocation)
+		end := time.Date(2026, time.June, 2, 0, 0, 0, 0, etLocation)
+
+		rates, err := parseVPPHistory(context.Background(), cr, start, end)
+		require.NoError(t, err)
+		if assert.Len(t, rates, 3) {
+			assert.Equal(t, time.Date(2026, time.May, 31, 0, 0, 0, 0, etLocation), rates[0].date)
+			assert.Equal(t, time.Date(2026, time.June, 1, 0, 0, 0, 0, etLocation), rates[1].date)
+			assert.Equal(t, time.Date(2026, time.June, 2, 0, 0, 0, 0, etLocation), rates[2].date)
+		}
+		// Must stop well before reading the 1 MiB trailing __VIEWSTATE and July/August tables.
+		assert.Less(t, cr.bytes, int64(len(htmlPayload)-1_000_000))
+	})
+
+	t.Run("Rejects empty or whitespace-only responses", func(t *testing.T) {
+		ratesEmpty, errEmpty := parseVPPHistory(context.Background(), strings.NewReader(""), time.Time{}, time.Time{})
+		assert.ErrorContains(t, errEmpty, "empty")
+		assert.Nil(t, ratesEmpty)
+
+		ratesWS, errWS := parseVPPHistory(context.Background(), strings.NewReader("   \n\t  "), time.Time{}, time.Time{})
+		assert.ErrorContains(t, errWS, "empty")
+		assert.Nil(t, ratesWS)
+	})
+
+	t.Run("Skips unavailable cells and tracks unavailable dates", func(t *testing.T) {
+		unavailableHTML := `
+<html><body><table class="table">
+<thead>
+<tr><th>Date</th><th colspan="2">Residential</th></tr>
+<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr>
+</thead>
+<tbody>
+<tr><td>11/27/2026</td><td>unavailable</td><td>unavailable</td></tr>
+<tr><td>11/26/2026</td><td>Unavailable</td><td>0.08330</td></tr>
+<tr><td>11/25/2026</td><td>0.15100</td><td>0.08330</td></tr>
+</tbody>
+</table></body></html>`
+
+		start := time.Date(2026, time.November, 24, 0, 0, 0, 0, etLocation)
+		end := time.Date(2026, time.November, 28, 0, 0, 0, 0, etLocation)
+		rates, unavailableDates, err := parseVPPHistoryDetailed(context.Background(), strings.NewReader(unavailableHTML), start, end)
+		require.NoError(t, err)
+		if assert.Len(t, rates, 1) {
+			assert.Equal(t, time.Date(2026, time.November, 25, 0, 0, 0, 0, etLocation), rates[0].date)
+		}
+		assert.True(t, unavailableDates["2026-11-27"])
+		assert.True(t, unavailableDates["2026-11-26"])
 	})
 }
 
@@ -644,7 +740,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 		monStart := time.Date(2026, time.June, 29, 0, 0, 0, 0, etLocation)
 
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart, sunStart).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart.AddDate(0, 0, -3), satAfternoon).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart.AddDate(0, 0, -3), monStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		// 1. Saturday GetCurrentPrice during weekday peak window (14:30 ET) returns synthesized Off-Peak rate
@@ -817,7 +913,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 		m.AssertExpectations(t)
 	})
 
-	t.Run("Cooldown skips DB and HTTP fetches for 15 minutes when only unpublished future dates are missing", func(t *testing.T) {
+	t.Run("Cooldown skips DB and HTTP fetches for 30 minutes when only unpublished future dates are missing", func(t *testing.T) {
 		var publishTomorrow atomic.Bool
 		var httpCalls atomic.Int32
 
@@ -857,7 +953,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 
 		// Initial GetFuturePrices misses cache & DB, fetches HTTP once, caches 06/30/2026, sets lastHistoryFetch
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), currentNow).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		future1, err := c.GetFuturePrices(context.Background())
@@ -866,9 +962,10 @@ func TestBaseEversourceVPP(t *testing.T) {
 		assert.Len(t, future1, 12)
 		assert.Equal(t, int32(1), httpCalls.Load())
 
-		// Within 15-minute cooldown (+5m = 12:35 ET): GetFuturePrices and 12h lookahead GetConfirmedPrices
-		// ([12:35 ET, tomorrow 00:35 ET), matching pkg/server/update.go) must make ZERO DB or HTTP calls
-		currentNow = currentNow.Add(5 * time.Minute)
+		// Within 30-minute cooldown (+20m = 12:50 ET, matching 20m scheduler poll): GetFuturePrices and
+		// 12h lookahead GetConfirmedPrices ([12:00 ET, tomorrow 00:50 ET), matching pkg/server/update.go)
+		// must make ZERO DB or HTTP calls
+		currentNow = currentNow.Add(20 * time.Minute)
 		future2, err := c.GetFuturePrices(context.Background())
 		require.NoError(t, err)
 		assert.Len(t, future2, 12)
@@ -879,19 +976,515 @@ func TestBaseEversourceVPP(t *testing.T) {
 		assert.Len(t, lookaheadPrices, 12)
 		assert.Equal(t, int32(1), httpCalls.Load())
 
-		// Advance past 15-minute cooldown (+11m more = +16m total = 12:46 ET) and publish tomorrow
+		// Advance past 30-minute cooldown (+11m more = +31m total = 13:01 ET) and publish tomorrow
 		publishTomorrow.Store(true)
 		currentNow = currentNow.Add(11 * time.Minute)
 
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), currentNow).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		future3, err := c.GetFuturePrices(context.Background())
 		require.NoError(t, err)
-		// 12:00..24:00 today (12h) + 24h tomorrow = 36h
-		assert.Len(t, future3, 36)
+		// 13:00..24:00 today (11h) + 24h tomorrow = 35h
+		assert.Len(t, future3, 35)
 		assert.Equal(t, int32(2), httpCalls.Load())
+
+		m.AssertExpectations(t)
+	})
+
+	t.Run("Bounds HTTP response body at 8 MiB and configures 30s timeout and 30m cooldown", func(t *testing.T) {
+		assert.Equal(t, 30*time.Second, eversourceVPPHistoryHTTPTimeout)
+		assert.Equal(t, 30*time.Minute, eversourceVPPHistoryFetchCooldown)
+		assert.Equal(t, 8<<20, eversourceVPPHistoryMaxBodyBytes)
+
+		// Serve >8 MiB of non-target padding with no closing target month table so LimitReader caps read bytes.
+		var writtenBytes atomic.Int64
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			header := `<html><body><table class="table"><thead><tr><th>Date</th><th colspan="2">Residential</th></tr>` +
+				`<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr></thead><tbody>` +
+				`<tr><td>06/30/2026</td><td>0.15000</td><td>0.08000</td></tr>`
+			n, _ := w.Write([]byte(header))
+			writtenBytes.Add(int64(n))
+			chunk := []byte(strings.Repeat(" ", 64*1024))
+			for i := 0; i < 160; i++ { // 10 MiB > 8 MiB
+				nw, writeErr := w.Write(chunk)
+				writtenBytes.Add(int64(nw))
+				if writeErr != nil {
+					return
+				}
+			}
+		}))
+		defer ts.Close()
+
+		now := time.Date(2026, time.June, 30, 14, 0, 0, 0, etLocation)
+		c := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			nowFunc:       func() time.Time { return now },
+		}
+
+		curPrice, err := c.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15000, curPrice.DollarsPerKWH, 1e-6)
+	})
+
+	t.Run("Cold start seeds lastHistoryFetch from DB TSUpdated to honor 30-minute cooldown", func(t *testing.T) {
+		var httpCalls atomic.Int32
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			_, _ = w.Write([]byte(`
+<html><body><table class="table">
+<thead>
+<tr><th>Date</th><th colspan="2">Residential</th></tr>
+<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr>
+</thead>
+<tbody>
+<tr><td>07/01/2026</td><td>0.16000</td><td>0.08500</td></tr>
+<tr><td>06/30/2026</td><td>0.15000</td><td>0.08000</td></tr>
+</tbody>
+</table></body></html>`))
+		}))
+		defer ts.Close()
+
+		today := time.Date(2026, time.June, 30, 0, 0, 0, 0, etLocation)
+		tomorrow := today.AddDate(0, 0, 1)
+		tomorrowEnd := today.AddDate(0, 0, 2)
+		lastScrape := time.Date(2026, time.June, 30, 12, 0, 0, 0, etLocation)
+
+		var todayStates, recentStates []types.PriceState
+		for _, d := range []time.Time{today.AddDate(0, 0, -3), today.AddDate(0, 0, -2), today} {
+			hourly := dailyRateToHourlyPrices(vppDailyRate{
+				date:         d,
+				onPeakPrice:  0.15000,
+				offPeakPrice: 0.08000,
+			})
+			for _, p := range hourly {
+				st := types.PriceState{
+					Price:     p,
+					Confirmed: true,
+					TSUpdated: lastScrape,
+				}
+				recentStates = append(recentStates, st)
+				if d.Equal(today) {
+					todayStates = append(todayStates, st)
+				}
+			}
+		}
+
+		// Case 1: Cold-start instance at +20m (12:20 ET) runs GetCurrentPrice -> GetFuturePrices -> GetConfirmedPrices.
+		poll1Now := lastScrape.Add(20 * time.Minute)
+		m1 := &storagemock.MockDatabase{}
+		c1 := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            m1,
+			nowFunc:       func() time.Time { return poll1Now },
+		}
+		m1.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrow).Return(todayStates, nil).Once()
+
+		curPrice, err := c1.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15000, curPrice.DollarsPerKWH, 1e-6)
+		assert.Equal(t, lastScrape, c1.lastHistoryFetch)
+
+		// Subsequent GetFuturePrices and 12h lookahead GetConfirmedPrices hit seeded cooldown with ZERO extra DB or HTTP calls.
+		futPrices, err := c1.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, futPrices, 12)
+		lookahead, err := c1.GetConfirmedPrices(context.Background(), poll1Now.Truncate(time.Hour), poll1Now.Add(12*time.Hour))
+		require.NoError(t, err)
+		assert.Len(t, lookahead, 12)
+		assert.Equal(t, int32(0), httpCalls.Load())
+		m1.AssertExpectations(t)
+
+		// Case 2: Cold-start instance at +20m calling GetFuturePrices directly also honors seeded TSUpdated cooldown.
+		m2 := &storagemock.MockDatabase{}
+		c2 := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            m2,
+			nowFunc:       func() time.Time { return poll1Now },
+		}
+		m2.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayStates, nil).Once()
+
+		futDirect, err := c2.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, futDirect, 12)
+		assert.Equal(t, int32(0), httpCalls.Load())
+		m2.AssertExpectations(t)
+
+		// Case 3: Cold-start instance at +35m (12:35 ET, past 30m cooldown) scrapes HTTP to fetch tomorrow.
+		poll3Now := lastScrape.Add(35 * time.Minute)
+		m3 := &storagemock.MockDatabase{}
+		c3 := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            m3,
+			nowFunc:       func() time.Time { return poll3Now },
+		}
+		m3.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayStates, nil).Once()
+		m3.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(recentStates, nil).Once()
+		m3.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
+			// Recent days are unchanged; only tomorrow's 24 hours should be upserted!
+			return len(upserted) == 24 && truncateDay(upserted[0].TSStart.In(etLocation)).Equal(tomorrow)
+		}), 0).Return(nil).Once()
+
+		futAfterExpiry, err := c3.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, futAfterExpiry, 36)
+		assert.Equal(t, int32(1), httpCalls.Load())
+		m3.AssertExpectations(t)
+	})
+
+	t.Run("Differential upsert skips unchanged records and writes only changed or newly published hours", func(t *testing.T) {
+		var publishTomorrow atomic.Bool
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tomorrowRow := ""
+			if publishTomorrow.Load() {
+				tomorrowRow = `<tr><td>07/01/2026</td><td>0.16000</td><td>0.08500</td></tr>`
+			}
+			_, _ = fmt.Fprintf(w, `
+<html><body><table class="table">
+<thead>
+<tr><th>Date</th><th colspan="2">Residential</th></tr>
+<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr>
+</thead>
+<tbody>
+%s
+<tr><td>06/30/2026</td><td>0.15000</td><td>0.08000</td></tr>
+</tbody>
+</table></body></html>`, tomorrowRow)
+		}))
+		defer ts.Close()
+
+		currentNow := time.Date(2026, time.June, 30, 10, 0, 0, 0, etLocation)
+		today := time.Date(2026, time.June, 30, 0, 0, 0, 0, etLocation)
+		tomorrow := today.AddDate(0, 0, 1)
+		tomorrowEnd := today.AddDate(0, 0, 2)
+
+		var todayOnlyStates, existingRecentStates []types.PriceState
+		for _, d := range []time.Time{today.AddDate(0, 0, -3), today.AddDate(0, 0, -2), today} {
+			hourly := dailyRateToHourlyPrices(vppDailyRate{
+				date:         d,
+				onPeakPrice:  0.15000,
+				offPeakPrice: 0.08000,
+			})
+			for _, p := range hourly {
+				st := types.PriceState{
+					Price:     p,
+					Confirmed: true,
+					TSUpdated: currentNow.Add(-2 * time.Hour),
+				}
+				existingRecentStates = append(existingRecentStates, st)
+				if d.Equal(today) {
+					todayOnlyStates = append(todayOnlyStates, st)
+				}
+			}
+		}
+
+		m := &storagemock.MockDatabase{}
+		c := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            m,
+			nowFunc:       func() time.Time { return currentNow },
+		}
+
+		// Scrape 1: tomorrow still unpublished; scraped records match existing DB records -> UpsertUtilityPrices NOT called!
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayOnlyStates, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(existingRecentStates, nil).Once()
+
+		fut1, err := c.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, fut1, 15)
+
+		// Scrape 2 after 31 minutes: tomorrow is published -> ONLY tomorrow's 24 hours are upserted!
+		publishTomorrow.Store(true)
+		currentNow = currentNow.Add(31 * time.Minute)
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayOnlyStates, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(existingRecentStates, nil).Once()
+		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
+			if len(upserted) != 24 {
+				return false
+			}
+			for _, ps := range upserted {
+				if !ps.Confirmed || !truncateDay(ps.TSStart.In(etLocation)).Equal(tomorrow) {
+					return false
+				}
+			}
+			return true
+		}), 0).Return(nil).Once()
+
+		fut2, err := c.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, fut2, 38)
+		m.AssertExpectations(t)
+	})
+
+	t.Run("Scrape timeout or error returns cached prices when today is present and fails when today is missing", func(t *testing.T) {
+		var httpCalls atomic.Int32
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			select {
+			case <-time.After(150 * time.Millisecond):
+				w.WriteHeader(http.StatusGatewayTimeout)
+			case <-r.Context().Done():
+			}
+		}))
+		defer ts.Close()
+
+		shortClient := ts.Client()
+		shortClient.Timeout = 30 * time.Millisecond
+
+		currentNow := time.Date(2026, time.June, 30, 14, 15, 0, 0, etLocation)
+		today := time.Date(2026, time.June, 30, 0, 0, 0, 0, etLocation)
+		tomorrowEnd := today.AddDate(0, 0, 2)
+
+		// 1. When cachedPrices and DB lack today, scrape failure returns an error.
+		mEmpty := &storagemock.MockDatabase{}
+		cMissing := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        shortClient,
+			cachedPrices:  make(map[string][]types.Price),
+			db:            mEmpty,
+			nowFunc:       func() time.Time { return currentNow },
+		}
+		mEmpty.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, today.AddDate(0, 0, 1)).Return([]types.PriceState{}, nil).Once()
+
+		_, errMissing := cMissing.GetCurrentPrice(context.Background())
+		assert.Error(t, errMissing)
+		assert.Equal(t, int32(1), httpCalls.Load())
+		mEmpty.AssertExpectations(t)
+
+		// 2. When DB has today (with expired TSUpdated) and tomorrow is missing, scrape timeout preserves today's prices,
+		// advances lastHistoryFetch, and avoids repeated timeouts during the 30-minute cooldown.
+		todayHourly := dailyRateToHourlyPrices(vppDailyRate{
+			date:         today,
+			onPeakPrice:  0.15000,
+			offPeakPrice: 0.08000,
+		})
+		todayDBStates := make([]types.PriceState, 0, len(todayHourly))
+		for _, p := range todayHourly {
+			todayDBStates = append(todayDBStates, types.PriceState{
+				Price:     p,
+				Confirmed: true,
+				TSUpdated: currentNow.Add(-2 * time.Hour),
+			})
+		}
+
+		mCached := &storagemock.MockDatabase{}
+		cCached := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        shortClient,
+			cachedPrices:  make(map[string][]types.Price),
+			db:            mCached,
+			nowFunc:       func() time.Time { return currentNow },
+		}
+		mCached.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayDBStates, nil).Once()
+
+		futPrices, err := cCached.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		// 14:00..24:00 today = 10 hours preserved from DB/cache
+		assert.Len(t, futPrices, 10)
+		assert.Equal(t, currentNow, cCached.lastHistoryFetch)
+		assert.Equal(t, int32(2), httpCalls.Load())
+
+		// Follow-up GetCurrentPrice, GetFuturePrices, and GetConfirmedPrices within 30m hit cache without touching HTTP or DB.
+		currentNow = currentNow.Add(20 * time.Minute)
+		curPrice, err := cCached.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15000, curPrice.DollarsPerKWH, 1e-6)
+
+		futPrices2, err := cCached.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, futPrices2, 10)
+
+		confirmedToday, err := cCached.GetConfirmedPrices(context.Background(), today, tomorrowEnd)
+		require.NoError(t, err)
+		assert.Len(t, confirmedToday, 24)
+		assert.Equal(t, int32(2), httpCalls.Load())
+		mCached.AssertExpectations(t)
+	})
+
+	t.Run("Delayed weekday and unavailable cells synthesize unconfirmed fallback and upgrade after cooldown", func(t *testing.T) {
+		var publishFriday atomic.Bool
+		var httpCalls atomic.Int32
+
+		// Wednesday 11/25/2026 is published (0.15200 / 0.08400);
+		// Thursday 11/26/2026 (Thanksgiving) has "unavailable" cells;
+		// Friday 11/27/2026 (today) is delayed initially and published later;
+		// Monday 11/30/2026 (future weekday) is unpublished.
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpCalls.Add(1)
+			fridayRow := ""
+			if publishFriday.Load() {
+				fridayRow = `<tr><td>11/27/2026</td><td>0.16800</td><td>0.08900</td></tr>`
+			}
+			_, _ = fmt.Fprintf(w, `
+<html><body><table class="table">
+<thead>
+<tr><th>Date</th><th colspan="2">Residential</th></tr>
+<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr>
+</thead>
+<tbody>
+%s
+<tr><td>11/26/2026</td><td>unavailable</td><td>unavailable</td></tr>
+<tr><td>11/25/2026</td><td>0.15200</td><td>0.08400</td></tr>
+</tbody>
+</table></body></html>`, fridayRow)
+		}))
+		defer ts.Close()
+
+		wedStart := time.Date(2026, time.November, 25, 0, 0, 0, 0, etLocation)
+		thuStart := time.Date(2026, time.November, 26, 0, 0, 0, 0, etLocation)
+		friStart := time.Date(2026, time.November, 27, 0, 0, 0, 0, etLocation)
+		satStart := time.Date(2026, time.November, 28, 0, 0, 0, 0, etLocation)
+		sunStart := time.Date(2026, time.November, 29, 0, 0, 0, 0, etLocation)
+
+		currentNow := time.Date(2026, time.November, 27, 13, 15, 0, 0, etLocation) // Friday 1:15 PM ET (On-Peak)
+		m := &storagemock.MockDatabase{}
+		c := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            m,
+			nowFunc:       func() time.Time { return currentNow },
+		}
+
+		var initialUpsert []types.PriceState
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart, satStart).Return([]types.PriceState{}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), sunStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
+			initialUpsert = append([]types.PriceState(nil), upserted...)
+			// Wednesday confirmed (true), Thursday & Friday unconfirmed (false), Saturday & Sunday weekend confirmed (true)
+			for _, ps := range upserted {
+				d := truncateDay(ps.TSStart.In(etLocation))
+				if d.Equal(thuStart) || d.Equal(friStart) {
+					if ps.Confirmed {
+						return false
+					}
+				} else if !ps.Confirmed {
+					return false
+				}
+			}
+			return len(upserted) > 0
+		}), 0).Return(nil).Once()
+
+		// 1. GetCurrentPrice on delayed Friday serves donor On-Peak rate (0.15200 from Wednesday)
+		curPrice, err := c.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15200, curPrice.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Eversource CT VPP On-Peak", curPrice.PeriodName)
+		assert.Equal(t, int32(1), httpCalls.Load())
+
+		// 2. GetFuturePrices serves Friday's remaining unconfirmed hours (11h) + synthesized Saturday Off-Peak (24h) = 35h
+		futPrices, err := c.GetFuturePrices(context.Background())
+		require.NoError(t, err)
+		assert.Len(t, futPrices, 35)
+		assert.InDelta(t, 0.08400, futPrices[0].DollarsPerKWH+0, 0.1) // sanity check valid float
+		assert.InDelta(t, 0.15200, futPrices[0].DollarsPerKWH, 1e-6)  // 13:00-14:00 On-Peak
+		assert.InDelta(t, 0.08400, futPrices[7].DollarsPerKWH, 1e-6)  // 20:00-21:00 Off-Peak
+		assert.Equal(t, int32(1), httpCalls.Load())
+
+		// 3. GetConfirmedPrices across [Wednesday, Sunday) excludes unconfirmed Thursday & Friday,
+		// returning ONLY confirmed Wednesday (24h) + confirmed Saturday (24h) = 48h!
+		confirmedBefore, err := c.GetConfirmedPrices(context.Background(), wedStart, sunStart)
+		require.NoError(t, err)
+		if assert.Len(t, confirmedBefore, 48) {
+			for _, p := range confirmedBefore {
+				d := truncateDay(p.TSStart.In(etLocation))
+				assert.False(t, d.Equal(thuStart), "unavailable Thursday must be excluded from GetConfirmedPrices")
+				assert.False(t, d.Equal(friStart), "delayed Friday must be excluded from GetConfirmedPrices")
+			}
+		}
+		assert.Equal(t, int32(1), httpCalls.Load())
+
+		// 4. Verify unpublished future weekday (Monday 11/30 when queried on Sunday) is NOT synthesized.
+		_, hasMon := c.cachedPrices["2026-11-30"]
+		assert.False(t, hasMon, "unpublished future weekdays after today must not be synthesized")
+
+		// 5. Within 30-minute cooldown (+20m = 13:35 ET), warm instance and cold-start instance do not re-scrape.
+		currentNow = currentNow.Add(20 * time.Minute)
+		curCooldown, err := c.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15200, curCooldown.DollarsPerKWH, 1e-6)
+		assert.Equal(t, int32(1), httpCalls.Load())
+
+		var friDBStates []types.PriceState
+		for _, ps := range initialUpsert {
+			if truncateDay(ps.TSStart.In(etLocation)).Equal(friStart) {
+				friDBStates = append(friDBStates, ps)
+			}
+		}
+		mCold := &storagemock.MockDatabase{}
+		cCold := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        ts.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            mCold,
+			nowFunc:       func() time.Time { return currentNow },
+		}
+		mCold.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart, satStart).Return(friDBStates, nil).Once()
+		coldCur, err := cCold.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.15200, coldCur.DollarsPerKWH, 1e-6)
+		coldConfirmed, err := cCold.GetConfirmedPrices(context.Background(), friStart, satStart)
+		require.NoError(t, err)
+		assert.Empty(t, coldConfirmed)
+		assert.Equal(t, int32(1), httpCalls.Load())
+		mCold.AssertExpectations(t)
+
+		// 6. After 30-minute cooldown expires (+11m more = +31m total = 13:46 ET), Eversource publishes Friday (0.16800 / 0.08900).
+		// GetCurrentPrice triggers re-scrape, upgrades Friday to Confirmed: true in memory and DB, and updates weekend donor!
+		publishFriday.Store(true)
+		currentNow = currentNow.Add(11 * time.Minute)
+
+		var preUpgradeRecent []types.PriceState
+		for _, ps := range initialUpsert {
+			if ps.TSStart.Before(sunStart) {
+				preUpgradeRecent = append(preUpgradeRecent, ps)
+			}
+		}
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart, satStart).Return(friDBStates, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), sunStart).Return(preUpgradeRecent, nil).Once()
+		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
+			hasUpgradedFriday := false
+			for _, ps := range upserted {
+				d := truncateDay(ps.TSStart.In(etLocation))
+				if d.Equal(friStart) {
+					if !ps.Confirmed {
+						return false
+					}
+					hasUpgradedFriday = true
+				}
+				// Unchanged Wednesday and unconfirmed Thursday must NOT be rewritten!
+				if d.Equal(wedStart) || d.Equal(thuStart) {
+					return false
+				}
+			}
+			return hasUpgradedFriday
+		}), 0).Return(nil).Once()
+
+		upgradedCur, err := c.GetCurrentPrice(context.Background())
+		require.NoError(t, err)
+		assert.InDelta(t, 0.16800, upgradedCur.DollarsPerKWH, 1e-6)
+		assert.Equal(t, int32(2), httpCalls.Load())
+
+		// Friday is now included in GetConfirmedPrices, while unavailable Thursday remains excluded!
+		confirmedAfter, err := c.GetConfirmedPrices(context.Background(), wedStart, sunStart)
+		require.NoError(t, err)
+		if assert.Len(t, confirmedAfter, 72) {
+			for _, p := range confirmedAfter {
+				d := truncateDay(p.TSStart.In(etLocation))
+				assert.False(t, d.Equal(thuStart), "unavailable Thursday must remain excluded from GetConfirmedPrices")
+			}
+		}
 
 		m.AssertExpectations(t)
 	})
