@@ -639,7 +639,7 @@ func TestMap(t *testing.T) {
 		require.NoError(t, err)
 		sf1, ok := u1.(*SiteFees)
 		require.True(t, ok)
-		z1, ok := sf1.base.(*baseERCOTZone)
+		z1, ok := sf1.base.(*baseERCOTExportZone)
 		require.True(t, ok)
 		assert.Equal(t, "LZ_HOUSTON", z1.loadZone)
 
@@ -659,7 +659,7 @@ func TestMap(t *testing.T) {
 		assert.NotSame(t, u1, u2)
 		sf2, ok := u2.(*SiteFees)
 		require.True(t, ok)
-		z2, ok := sf2.base.(*baseERCOTZone)
+		z2, ok := sf2.base.(*baseERCOTExportZone)
 		require.True(t, ok)
 		assert.Equal(t, "LZ_NORTH", z2.loadZone)
 

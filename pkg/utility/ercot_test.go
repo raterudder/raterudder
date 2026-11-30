@@ -471,6 +471,10 @@ func TestERCOT(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
 
+		_, err = base.ExportZone("")
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
 		_, err = base.GetCurrentPrice(ctx, "")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
@@ -501,6 +505,19 @@ func TestERCOT(t *testing.T) {
 		assert.ErrorContains(t, err, "ercot load zone is required")
 
 		_, err = emptyZone.GetConfirmedPrices(ctx, time.Now(), time.Now().Add(time.Hour))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		emptyExportZone := &baseERCOTExportZone{baseERCOTZone: baseERCOTZone{base: base, loadZone: ""}}
+		_, err = emptyExportZone.GetCurrentPrice(ctx)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		_, err = emptyExportZone.GetFuturePrices(ctx)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		_, err = emptyExportZone.GetConfirmedPrices(ctx, time.Now(), time.Now().Add(time.Hour))
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
 	})
@@ -1974,6 +1991,132 @@ func TestERCOT(t *testing.T) {
 				Location: "unknown_tdu",
 			},
 		}))
+
+		houstonExportZone, err := base.ExportZone("LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.True(t, houstonExportZone.settingsMatch(types.Settings{
+			UtilityProvider: "tesla_electric_tx",
+			UtilityRate:     "tesla_dynamic",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "centerpoint",
+			},
+		}))
+		assert.False(t, houstonExportZone.settingsMatch(types.Settings{
+			UtilityProvider: "tesla_electric_tx",
+			UtilityRate:     "tesla_dynamic",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "oncor",
+			},
+		}))
+	})
+
+	t.Run("baseERCOTZone Preserves DollarsPerKWH While baseERCOTExportZone Clears Import DollarsPerKWH", func(t *testing.T) {
+		ctx := context.Background()
+		dayStart := time.Date(2026, time.November, 15, 0, 0, 0, 0, ctLocation)
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		nowCT := dayStart.Add(10 * time.Hour)
+		dateKey := "LZ_HOUSTON_" + dayStart.Format("20060102")
+
+		rawPrices := make([]types.Price, 24)
+		for h := 0; h < 24; h++ {
+			ts := dayStart.Add(time.Duration(h) * time.Hour)
+			switch h {
+			case 8:
+				// Unmigrated legacy cached price without SeparateGenerationCredit
+				rawPrices[h] = types.Price{
+					Provider:      "ercot",
+					TSStart:       ts,
+					TSEnd:         ts.Add(time.Hour),
+					DollarsPerKWH: 0.065,
+				}
+			case 9:
+				// Zero wholesale price
+				rawPrices[h] = types.Price{
+					Provider:                      "ercot",
+					TSStart:                       ts,
+					TSEnd:                         ts.Add(time.Hour),
+					DollarsPerKWH:                 0,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0,
+				}
+			default:
+				rawPrices[h] = types.Price{
+					Provider:                      "ercot",
+					TSStart:                       ts,
+					TSEnd:                         ts.Add(time.Hour),
+					DollarsPerKWH:                 0.125,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0.125,
+				}
+			}
+		}
+
+		base := &baseERCOT{
+			nowFunc: func() time.Time { return nowCT },
+			cachedPrices: map[string][]types.Price{
+				dateKey: rawPrices,
+			},
+			cachedPricesTime: map[string]time.Time{
+				dateKey: nowCT,
+			},
+			cachedConfirmedEnd: map[string]time.Time{
+				dateKey: dayEnd,
+			},
+			cachedDAMPrices: map[string][]types.Price{
+				dateKey: rawPrices,
+			},
+		}
+
+		zone, err := base.Zone("LZ_HOUSTON")
+		require.NoError(t, err)
+		exportZone, err := base.ExportZone("LZ_HOUSTON")
+		require.NoError(t, err)
+
+		// baseERCOTZone preserves DollarsPerKWH
+		zoneCur, err := zone.GetCurrentPrice(ctx)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.125, zoneCur.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.125, zoneCur.GenerationCreditDollarsPerKWH, 1e-6)
+
+		zoneFuture, err := zone.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		if assert.NotEmpty(t, zoneFuture) {
+			assert.InDelta(t, 0.125, zoneFuture[0].DollarsPerKWH, 1e-6)
+		}
+
+		zoneConfirmed, err := zone.GetConfirmedPrices(ctx, dayStart.Add(8*time.Hour), dayStart.Add(10*time.Hour))
+		require.NoError(t, err)
+		if assert.Len(t, zoneConfirmed, 2) {
+			assert.InDelta(t, 0.065, zoneConfirmed[0].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.0, zoneConfirmed[1].DollarsPerKWH, 1e-6)
+		}
+
+		// baseERCOTExportZone clears DollarsPerKWH while preserving/migrating export credits
+		exportCur, err := exportZone.GetCurrentPrice(ctx)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.0, exportCur.DollarsPerKWH, 1e-6)
+		assert.True(t, exportCur.SeparateGenerationCredit)
+		assert.InDelta(t, 0.125, exportCur.GenerationCreditDollarsPerKWH, 1e-6)
+
+		exportFuture, err := exportZone.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		if assert.NotEmpty(t, exportFuture) {
+			assert.InDelta(t, 0.0, exportFuture[0].DollarsPerKWH, 1e-6)
+			assert.True(t, exportFuture[0].SeparateGenerationCredit)
+			assert.InDelta(t, 0.125, exportFuture[0].GenerationCreditDollarsPerKWH, 1e-6)
+		}
+
+		exportConfirmed, err := exportZone.GetConfirmedPrices(ctx, dayStart.Add(8*time.Hour), dayStart.Add(10*time.Hour))
+		require.NoError(t, err)
+		if assert.Len(t, exportConfirmed, 2) {
+			assert.InDelta(t, 0.0, exportConfirmed[0].DollarsPerKWH, 1e-6)
+			assert.True(t, exportConfirmed[0].SeparateGenerationCredit)
+			assert.InDelta(t, 0.065, exportConfirmed[0].GenerationCreditDollarsPerKWH, 1e-6)
+
+			assert.InDelta(t, 0.0, exportConfirmed[1].DollarsPerKWH, 1e-6)
+			assert.True(t, exportConfirmed[1].SeparateGenerationCredit)
+			assert.InDelta(t, 0.0, exportConfirmed[1].GenerationCreditDollarsPerKWH, 1e-6)
+		}
 	})
 
 	t.Run("GetConfirmedPrices Mid-Hour Historical End Overlap Semantics", func(t *testing.T) {

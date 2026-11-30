@@ -367,6 +367,63 @@ func (z *baseERCOTZone) GetConfirmedPrices(ctx context.Context, start, end time.
 	return z.base.GetConfirmedPrices(ctx, z.loadZone, start, end)
 }
 
+// ExportZone returns an export-only UtilityPrices provider for a specific ERCOT Load Zone,
+// clearing import DollarsPerKWH while exposing wholesale SPP via GenerationCreditDollarsPerKWH.
+func (c *baseERCOT) ExportZone(loadZone string) (*baseERCOTExportZone, error) {
+	zone, err := c.Zone(loadZone)
+	if err != nil {
+		return nil, err
+	}
+	return &baseERCOTExportZone{
+		baseERCOTZone: *zone,
+	}, nil
+}
+
+// baseERCOTExportZone binds baseERCOT to a specific LoadZone and implements UtilityPrices
+// for tariffs where live ERCOT wholesale prices apply only to export generation credits.
+type baseERCOTExportZone struct {
+	baseERCOTZone
+}
+
+func exportOnlyERCOTPrice(p types.Price) types.Price {
+	if !p.SeparateGenerationCredit {
+		p.GenerationCreditDollarsPerKWH = p.DollarsPerKWH
+		p.SeparateGenerationCredit = true
+	}
+	p.DollarsPerKWH = 0
+	return p
+}
+
+func (z *baseERCOTExportZone) GetCurrentPrice(ctx context.Context) (types.Price, error) {
+	p, err := z.baseERCOTZone.GetCurrentPrice(ctx)
+	if err != nil {
+		return types.Price{}, err
+	}
+	return exportOnlyERCOTPrice(p), nil
+}
+
+func (z *baseERCOTExportZone) GetFuturePrices(ctx context.Context) ([]types.Price, error) {
+	prices, err := z.baseERCOTZone.GetFuturePrices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range prices {
+		prices[i] = exportOnlyERCOTPrice(prices[i])
+	}
+	return prices, nil
+}
+
+func (z *baseERCOTExportZone) GetConfirmedPrices(ctx context.Context, start, end time.Time) ([]types.Price, error) {
+	prices, err := z.baseERCOTZone.GetConfirmedPrices(ctx, start, end)
+	if err != nil {
+		return nil, err
+	}
+	for i := range prices {
+		prices[i] = exportOnlyERCOTPrice(prices[i])
+	}
+	return prices, nil
+}
+
 type ercotSPPEntry struct {
 	DeliveryDate         string  `json:"deliveryDate"`
 	DeliveryHour         int     `json:"deliveryHour"`

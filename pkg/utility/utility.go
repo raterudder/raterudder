@@ -227,7 +227,7 @@ func (m *Map) buildUtility(ctx context.Context, siteID string, settings types.Se
 			if err != nil {
 				return nil, err
 			}
-			zoneProvider, err := m.baseERCOT.Zone(loadZone)
+			zoneProvider, err := m.baseERCOT.ExportZone(loadZone)
 			if err != nil {
 				return nil, err
 			}
