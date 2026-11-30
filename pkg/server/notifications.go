@@ -1148,6 +1148,45 @@ func notificationTag(notifType string, siteID string) string {
 	}
 }
 
+func formatSitePushTitle(title string, siteID string, userSites []types.UserSite) string {
+	if len(userSites) <= 1 || siteID == "" || siteID == types.SiteIDNone {
+		return title
+	}
+	siteLabel := siteID
+	for _, us := range userSites {
+		if us.ID == siteID {
+			if trimmed := strings.TrimSpace(us.Name); trimmed != "" {
+				siteLabel = trimmed
+			}
+			break
+		}
+	}
+	prefix := "[" + siteLabel + "] "
+	if strings.HasPrefix(title, prefix) {
+		return title
+	}
+	return prefix + title
+}
+
+func formatSitePushURL(urlPath string, siteID string) string {
+	if urlPath == "" {
+		urlPath = "/dashboard"
+	}
+	if siteID == "" || siteID == types.SiteIDNone || siteID == SiteIDAll {
+		return urlPath
+	}
+	parsed, err := url.Parse(urlPath)
+	if err != nil {
+		return urlPath
+	}
+	q := parsed.Query()
+	if !q.Has("siteID") {
+		q.Set("siteID", siteID)
+		parsed.RawQuery = q.Encode()
+	}
+	return parsed.String()
+}
+
 // dispatchPushToUser sends a push notification to all subscriptions of a user, handles dead subscription pruning, and logs.
 func (s *Server) dispatchPushToUser(
 	ctx context.Context,
@@ -1179,6 +1218,9 @@ func (s *Server) dispatchPushToUser(
 		subs = subs[:storage.MaxUserPushSubscriptions]
 	}
 
+	pushTitle := formatSitePushTitle(title, siteID, user.Sites)
+	targetURL := formatSitePushURL(urlPath, siteID)
+
 	dispatchTimeout := s.pushDispatchTimeout
 	if dispatchTimeout <= 0 {
 		dispatchTimeout = defaultUserPushDispatchTimeout
@@ -1202,13 +1244,13 @@ func (s *Server) dispatchPushToUser(
 
 			logID := generateNotificationLogID(siteID, user.ID, sub.Endpoint, nowUTC)
 			payload := pushPayload{
-				Title: title,
+				Title: pushTitle,
 				Body:  body,
 				Tag:   notificationTag(notifType, siteID),
 				Icon:  pushPayloadIcon(sub),
 				Badge: "/badge_96.png",
 				Data: map[string]any{
-					"url":      urlPath,
+					"url":      targetURL,
 					"id":       logID,
 					"logID":    logID,
 					"metadata": metadata,
@@ -1236,7 +1278,7 @@ func (s *Server) dispatchPushToUser(
 					slog.String("logID", logID),
 					slog.String("type", notifType),
 					slog.String("flavor", flavor),
-					slog.String("title", title),
+					slog.String("title", pushTitle),
 					slog.Int("statusCode", statusCode),
 					slog.Any("error", err),
 				)
@@ -1248,7 +1290,7 @@ func (s *Server) dispatchPushToUser(
 				slog.String("logID", logID),
 				slog.String("type", notifType),
 				slog.String("flavor", flavor),
-				slog.String("title", title),
+				slog.String("title", pushTitle),
 				slog.Int("statusCode", statusCode),
 			)
 
@@ -1258,7 +1300,7 @@ func (s *Server) dispatchPushToUser(
 				UserID:     user.ID,
 				Type:       notifType,
 				Flavor:     flavor,
-				Title:      title,
+				Title:      pushTitle,
 				Body:       body,
 				Success:    true,
 				StatusCode: statusCode,
@@ -3597,6 +3639,83 @@ type subscribeRequest struct {
 	SendTest     bool                   `json:"sendTest,omitempty"`
 }
 
+func defaultUserNotificationSettings() types.UserNotificationSettings {
+	return types.UserNotificationSettings{
+		MorningSummaryEnabled:     false,
+		MorningSummaryHour:        7,
+		MorningSummaryFlavor:      defaultSummaryFlavor,
+		EveningSummaryEnabled:     false,
+		EveningSummaryHour:        20,
+		EveningSummaryFlavor:      defaultSummaryFlavor,
+		AllAlertSensitivity:       "medium",
+		GridOutageAlert:           true,
+		PriceSpikeAlert:           "medium",
+		SolarUnderproductionAlert: "medium",
+		HighHomeLoadAlert:         "medium",
+		VPPDispatchAlert:          true,
+	}
+}
+
+func (s *Server) seedMissingSiteNotificationDefaults(ctx context.Context, user types.User) {
+	if user.ID == "" || s.storage == nil {
+		return
+	}
+	defaults := defaultUserNotificationSettings()
+	for _, us := range user.Sites {
+		if us.ID == "" || us.ID == SiteIDAll {
+			continue
+		}
+		if !s.bypassAuth {
+			site, err := s.storage.GetSite(ctx, us.ID)
+			if err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "skipping default notification seeding: failed to lookup site",
+					slog.String("userID", user.ID),
+					slog.String("siteID", us.ID),
+					slog.Any("error", err),
+				)
+				continue
+			}
+			hasDirectPerm := false
+			for _, p := range site.Permissions {
+				if p.UserID == user.ID {
+					hasDirectPerm = true
+					break
+				}
+			}
+			if !hasDirectPerm {
+				log.Ctx(ctx).WarnContext(ctx, "skipping default notification seeding: user lacks direct site permission",
+					slog.String("userID", user.ID),
+					slog.String("siteID", us.ID),
+				)
+				continue
+			}
+		}
+
+		_, _, _, err := s.storage.UpdateSettings(ctx, us.ID, func(cur types.Settings, curVer int) (types.Settings, int, bool, error) {
+			if cur.Notifications != nil {
+				if _, exists := cur.Notifications[user.ID]; exists {
+					return cur, curVer, false, nil
+				}
+			} else {
+				cur.Notifications = make(map[string]types.UserNotificationSettings)
+			}
+			cur.Notifications[user.ID] = defaults
+			newVer := curVer
+			if newVer == 0 {
+				newVer = types.CurrentSettingsVersion
+			}
+			return cur, newVer, true, nil
+		})
+		if err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to seed default notification settings on subscribe",
+				slog.String("userID", user.ID),
+				slog.String("siteID", us.ID),
+				slog.Any("error", err),
+			)
+		}
+	}
+}
+
 // handleSubscribe registers a new push subscription for the authenticated user.
 func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 	if !s.notificationsEnabled() {
@@ -3655,6 +3774,10 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 			slog.String("appType", req.Subscription.AppType),
 		)
 	}
+
+	// Seed missing per-site Medium Sensitivity notification defaults before sending the welcome push
+	// so newly subscribed devices immediately receive real-time alerts without a second Save click.
+	s.seedMissingSiteNotificationDefaults(ctx, user)
 
 	// If sendTest is requested, dispatch an immediate test notification
 	if req.SendTest {

@@ -431,4 +431,144 @@ describe('App routing and viewSite parameter preservation', () => {
 
         expect(await screen.findByText(/Configuring alerts for Site 1/i)).toBeInTheDocument();
     });
+
+    it('selects the requested site from ?siteID= on /dashboard and /forecast for multi-site users', async () => {
+        window.history.pushState(null, '', '/forecast?siteID=site2');
+
+        (api.fetchAuthStatus as any).mockResolvedValue({
+            ...defaultAuthStatus,
+            loggedIn: true,
+            userID: 'user-multi',
+            sites: [
+                { id: 'site1', name: 'Main Residence' },
+                { id: 'site2', name: 'Tahoe Cabin' },
+            ],
+        });
+
+        (api.fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            utilityProvider: 'comed',
+            ess: 'franklin',
+            hasCredentials: { franklin: true },
+        });
+
+        render(<App />);
+
+        await waitFor(() => {
+            expect(api.fetchSettings).toHaveBeenCalledWith('site2');
+        });
+        expect(window.location.pathname).toBe('/forecast');
+    });
+
+    it('unsubscribes PushManager and removes push endpoint before clearing login session on logout', async () => {
+        const user = userEvent.setup();
+        window.history.pushState(null, '', '/dashboard');
+
+        const callOrder: string[] = [];
+        const mockUnsubscribeLocal = vi.fn().mockImplementation(async () => {
+            callOrder.push('pushManager.unsubscribe');
+            return true;
+        });
+        (api.unsubscribePushNotification as any).mockImplementation(async () => {
+            callOrder.push('api.unsubscribePushNotification');
+        });
+        (api.logout as any).mockImplementation(async () => {
+            callOrder.push('api.logout');
+        });
+
+        const originalSW = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+        const originalPush = (window as any).PushManager;
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                getRegistration: vi.fn().mockResolvedValue({
+                    pushManager: {
+                        getSubscription: vi.fn().mockResolvedValue({
+                            endpoint: 'https://fcm.googleapis.com/fcm/send/logout-sub',
+                            unsubscribe: mockUnsubscribeLocal,
+                        }),
+                    },
+                }),
+            },
+        });
+        (window as any).PushManager = class {};
+
+        (api.fetchAuthStatus as any).mockResolvedValue({
+            ...defaultAuthStatus,
+            loggedIn: true,
+            userID: 'user-logout',
+            sites: [{ id: 'site1', name: 'Main Residence' }],
+        });
+        (api.fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            utilityProvider: 'comed',
+            ess: 'franklin',
+        });
+
+        try {
+            render(<App />);
+            const logoutBtn = await screen.findByRole('button', { name: /Log Out/i });
+            await user.click(logoutBtn);
+
+            await waitFor(() => {
+                expect(api.logout).toHaveBeenCalledWith('https://fcm.googleapis.com/fcm/send/logout-sub');
+            });
+            expect(mockUnsubscribeLocal).toHaveBeenCalledTimes(1);
+            expect(api.unsubscribePushNotification).toHaveBeenCalledWith('https://fcm.googleapis.com/fcm/send/logout-sub');
+            expect(callOrder.indexOf('api.logout')).toBeGreaterThan(callOrder.indexOf('pushManager.unsubscribe'));
+            expect(callOrder.indexOf('api.logout')).toBeGreaterThan(callOrder.indexOf('api.unsubscribePushNotification'));
+        } finally {
+            if (originalSW) {
+                Object.defineProperty(navigator, 'serviceWorker', originalSW);
+            } else {
+                delete (navigator as any).serviceWorker;
+            }
+            (window as any).PushManager = originalPush;
+        }
+    });
+
+    it('completes logout cleanly even if service worker registration hangs', async () => {
+        const user = userEvent.setup();
+        window.history.pushState(null, '', '/dashboard');
+
+        const originalSW = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+        const originalPush = (window as any).PushManager;
+        Object.defineProperty(navigator, 'serviceWorker', {
+            configurable: true,
+            value: {
+                getRegistration: vi.fn().mockImplementation(() => new Promise(() => { /* never resolves */ })),
+            },
+        });
+        (window as any).PushManager = class {};
+
+        (api.fetchAuthStatus as any).mockResolvedValue({
+            ...defaultAuthStatus,
+            loggedIn: true,
+            userID: 'user-logout-timeout',
+            sites: [{ id: 'site1', name: 'Main Residence' }],
+        });
+        (api.fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            utilityProvider: 'comed',
+            ess: 'franklin',
+        });
+        (api.logout as any).mockResolvedValue(undefined);
+
+        try {
+            render(<App />);
+            const logoutBtn = await screen.findByRole('button', { name: /Log Out/i });
+            await user.click(logoutBtn);
+
+            await waitFor(() => {
+                expect(api.logout).toHaveBeenCalled();
+            }, { timeout: 2500 });
+        } finally {
+            if (originalSW) {
+                Object.defineProperty(navigator, 'serviceWorker', originalSW);
+            } else {
+                delete (navigator as any).serviceWorker;
+            }
+            (window as any).PushManager = originalPush;
+        }
+    });
 });

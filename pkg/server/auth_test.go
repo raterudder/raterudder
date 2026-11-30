@@ -2424,6 +2424,65 @@ func TestHandleLogout(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.True(t, mocks.AssertExpectations(t))
 	})
+
+	t.Run("Through Auth Middleware - Removes Active Push Subscription Endpoint", func(t *testing.T) {
+		mocks := new(mockStorage)
+		mocks.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
+		serverWithMocks := &Server{
+			storage:              mocks,
+			sessionEncryptionKey: testKey,
+		}
+
+		tok, err := serverWithMocks.createSessionToken("google:user@example.com", "user@example.com", "MOCK_SECRET_123", time.Hour)
+		require.NoError(t, err)
+		sess, err := serverWithMocks.verifySessionToken(tok)
+		require.NoError(t, err)
+
+		const pushEndpoint = "https://fcm.googleapis.com/fcm/send/mock-logout-sub"
+		mocks.On("GetUser", mock.Anything, "google:user@example.com").Return(types.User{
+			ID:            "google:user@example.com",
+			Email:         "user@example.com",
+			SessionSecret: "MOCK_SECRET_123",
+		}, nil).Once()
+		mocks.On("RemoveUserPushSubscription", mock.Anything, "google:user@example.com", pushEndpoint).Return(nil).Once()
+		mocks.On("RevokeUserSession", mock.Anything, "google:user@example.com", types.RevokedSession{
+			Nonce:     sess.nonce,
+			TSExpires: time.Unix(sess.ExpiresAt, 0).UTC(),
+		}).Return(nil).Once()
+
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{"endpoint":"`+pushEndpoint+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{
+			Name:  sessionTokenCookie,
+			Value: tok,
+		})
+
+		handler := serverWithMocks.authMiddleware(http.HandlerFunc(serverWithMocks.handleLogout))
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.True(t, mocks.AssertExpectations(t))
+	})
+
+	t.Run("Through Auth Middleware - Ignores Endpoint When Session Revoked Or Unauthenticated", func(t *testing.T) {
+		mocks := new(mockStorage)
+		serverWithMocks := &Server{
+			storage:              mocks,
+			sessionEncryptionKey: testKey,
+		}
+
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{"endpoint":"https://fcm.googleapis.com/fcm/send/mock-unauth-sub"}`))
+		req.Header.Set("Content-Type", "application/json")
+
+		handler := serverWithMocks.authMiddleware(http.HandlerFunc(serverWithMocks.handleLogout))
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		mocks.AssertNotCalled(t, "RemoveUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
+		assert.True(t, mocks.AssertExpectations(t))
+	})
 }
 
 func TestHandleAcceptTerms(t *testing.T) {

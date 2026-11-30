@@ -2021,7 +2021,7 @@ func TestFirestoreProvider(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, gotSettings.Notifications, userID)
 
-		// Remove last subscription - user has 0 subscriptions, so site notification settings should be cleaned up!
+		// Remove last subscription - user has 0 subscriptions, but saved site notification settings MUST remain intact
 		require.NoError(t, f.RemoveUserPushSubscription(ctx, userID, sub2.Endpoint))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
@@ -2029,29 +2029,43 @@ func TestFirestoreProvider(t *testing.T) {
 
 		gotSettings, _, _, err = f.GetSettings(ctx, siteID)
 		require.NoError(t, err)
-		assert.NotContains(t, gotSettings.Notifications, userID)
+		assert.Contains(t, gotSettings.Notifications, userID)
 
-		// Test ReplaceUserPushSubscription (renewal and revocation)
-		require.NoError(t, f.AddUserPushSubscription(ctx, userID, sub1))
+		// Test ReplaceUserPushSubscription (renewal preserving AppType and revocation preserving site settings)
+		subWebAPK := sub1
+		subWebAPK.AppType = types.PushSubscriptionAppTypeWebAPK
+		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPK))
+
+		// Re-subscribing same endpoint with empty AppType preserves existing AppType
+		subWebAPKRefresh := sub1
+		subWebAPKRefresh.AppType = ""
+		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPKRefresh))
+		gotUser, err = f.GetUser(ctx, userID)
+		require.NoError(t, err)
+		if assert.Len(t, gotUser.Subscriptions, 1) {
+			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
+		}
 
 		sub1Rotated := types.PushSubscription{
 			ID:        "sub-1-rotated",
 			Endpoint:  "https://fcm.googleapis.com/fcm/send/sub-1-rotated",
 			Keys:      types.PushSubscriptionKeys{P256DH: "key1-rot", Auth: "auth1-rot"},
-			UserAgent: "Chrome Mac",
+			UserAgent: "Chrome Android",
+			// AppType omitted as during background Service Worker pushsubscriptionchange
 		}
 
 		// Wrong auth secret fails
 		err = f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, "wrong-auth", &sub1Rotated)
 		assert.Error(t, err)
 
-		// Valid replacement succeeds
+		// Valid replacement succeeds and preserves existing AppType when omitted by Service Worker
 		require.NoError(t, f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, sub1.Keys.Auth, &sub1Rotated))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
 		if assert.Len(t, gotUser.Subscriptions, 1) {
 			assert.Equal(t, "sub-1-rotated", gotUser.Subscriptions[0].ID)
 			assert.Equal(t, "https://fcm.googleapis.com/fcm/send/sub-1-rotated", gotUser.Subscriptions[0].Endpoint)
+			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
 		}
 
 		// Revocation with nil newSub removes subscription
@@ -2060,7 +2074,7 @@ func TestFirestoreProvider(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, gotUser.Subscriptions, 0)
 
-		t.Run("UpdateUserIndexesEndpointHashAndNilReplaceCleansSiteNotifications", func(t *testing.T) {
+		t.Run("UpdateUserIndexesEndpointHashAndNilReplacePreservesSiteNotifications", func(t *testing.T) {
 			require.NoError(t, f.UpdateSiteNotificationSettings(ctx, siteID, userID, types.UserNotificationSettings{
 				MorningSummaryEnabled: true,
 				MorningSummaryHour:    7,
@@ -2098,13 +2112,13 @@ func TestFirestoreProvider(t *testing.T) {
 			assert.Contains(t, rawSubIDs, hex.EncodeToString(h2[:]))
 
 			// Revoking customSub1 via nil ReplaceUserPushSubscription finds the user via endpoint hash
-			// and preserves site.Notifications because customSub2 remains
+			// and preserves site.Notifications
 			require.NoError(t, f.ReplaceUserPushSubscription(ctx, customSub1.Endpoint, customSub1.Keys.Auth, nil))
 			gotSettingsMid, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
 			assert.Contains(t, gotSettingsMid.Notifications, userID)
 
-			// Revoking the final subscription via nil ReplaceUserPushSubscription cleans up site.Notifications[userID]
+			// Revoking the final subscription via nil ReplaceUserPushSubscription ALSO preserves site.Notifications[userID]
 			require.NoError(t, f.ReplaceUserPushSubscription(ctx, customSub2.Endpoint, customSub2.Keys.Auth, nil))
 			gotUserAfter, err := f.GetUser(ctx, userID)
 			require.NoError(t, err)
@@ -2112,7 +2126,7 @@ func TestFirestoreProvider(t *testing.T) {
 
 			gotSettingsAfter, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
-			assert.NotContains(t, gotSettingsAfter.Notifications, userID)
+			assert.Contains(t, gotSettingsAfter.Notifications, userID)
 		})
 
 		t.Run("EnforcesMaxSubscriptionsAndAllowsResubscribeAtCap", func(t *testing.T) {
@@ -2262,8 +2276,8 @@ func TestFirestoreProvider(t *testing.T) {
 			}
 			gotSettingsShared, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
-			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserA)
-			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserB)
+			assert.Contains(t, gotSettingsShared.Notifications, sharedUserA)
+			assert.Contains(t, gotSettingsShared.Notifications, sharedUserB)
 		})
 	})
 

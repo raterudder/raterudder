@@ -2746,6 +2746,12 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 		found := false
 		for i, existing := range user.Subscriptions {
 			if existing.Endpoint == sub.Endpoint || (existing.ID != "" && existing.ID == sub.ID) {
+				if sub.AppType == "" {
+					sub.AppType = existing.AppType
+				}
+				if sub.UserAgent == "" {
+					sub.UserAgent = existing.UserAgent
+				}
 				user.Subscriptions[i] = sub
 				found = true
 				break
@@ -2774,8 +2780,7 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 }
 
 // RemoveUserPushSubscription removes a push subscription by endpoint from a user with optimistic concurrency.
-// If the user has no remaining push subscriptions after removal, their userID is also cleaned up from
-// site.Notifications across all sites they belong to.
+// Saved per-site notification preferences in site.Notifications are preserved even when zero subscriptions remain.
 func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, userID string, endpoint string) error {
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
@@ -2784,9 +2789,6 @@ func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, user
 		return fmt.Errorf("userID cannot be empty")
 	}
 	docRef := f.client.Collection("users").Doc(userID)
-
-	var userSites []types.UserSite
-	noRemainingSubscriptions := false
 
 	_, err := f.readModifyWriteDoc(ctx, docRef, func(doc *firestore.DocumentSnapshot) (map[string]any, error) {
 		if doc == nil {
@@ -2811,12 +2813,6 @@ func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, user
 			return sub.Endpoint == endpoint || sub.ID == endpoint
 		})
 		user.Subscriptions = filtered
-		noRemainingSubscriptions = len(filtered) == 0
-		if noRemainingSubscriptions {
-			userSites = user.Sites
-		} else {
-			userSites = nil
-		}
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
 
@@ -2830,35 +2826,7 @@ func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, user
 			"subscriptionIDs": subIDs,
 		}, nil
 	})
-	if err != nil {
-		return err
-	}
-
-	if noRemainingSubscriptions {
-		f.cleanupUserSiteNotifications(ctx, userID, userSites)
-	}
-
-	return nil
-}
-
-func (f *FirestoreProvider) cleanupUserSiteNotifications(ctx context.Context, userID string, sites []types.UserSite) {
-	if userID == "" {
-		return
-	}
-	for _, s := range sites {
-		if s.ID == "" {
-			continue
-		}
-		if err := f.UpdateSiteNotificationSettings(ctx, s.ID, userID, types.UserNotificationSettings{}); err != nil {
-			log.Ctx(ctx).ErrorContext(
-				ctx,
-				"failed to cleanup user from site notifications",
-				slog.String("siteID", s.ID),
-				slog.String("userID", userID),
-				slog.Any("error", err),
-			)
-		}
-	}
+	return err
 }
 
 // ReplaceUserPushSubscription replaces a push subscription or removes it (if newSub is nil or has empty endpoint)
@@ -2887,10 +2855,6 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 		Documents(ctx)
 	defer iter.Stop()
 
-	type cleanupTarget struct {
-		userID string
-		sites  []types.UserSite
-	}
 	var candidateRefs []*firestore.DocumentRef
 	sawAuthMismatch := false
 
@@ -2932,20 +2896,13 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 	}
 	iter.Stop()
 
-	var cleanups []cleanupTarget
 	updatedCount := 0
 
 	for _, docRef := range candidateRefs {
-		var cleanupUserID string
-		var userSites []types.UserSite
-		noRemainingSubscriptions := false
 		docUpdated := false
 
 		_, err := f.readModifyWriteDoc(ctx, docRef, func(docSnap *firestore.DocumentSnapshot) (map[string]any, error) {
 			docUpdated = false
-			noRemainingSubscriptions = false
-			cleanupUserID = ""
-			userSites = nil
 
 			if docSnap == nil {
 				return nil, nil
@@ -2980,10 +2937,17 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 			}
 
 			if newSub != nil && newSub.Endpoint != "" {
+				existing := user.Subscriptions[targetIndex]
 				subCopy := *newSub
 				if subCopy.ID == "" {
 					h := sha256.Sum256([]byte(subCopy.Endpoint))
 					subCopy.ID = hex.EncodeToString(h[:])
+				}
+				if subCopy.AppType == "" {
+					subCopy.AppType = existing.AppType
+				}
+				if subCopy.UserAgent == "" {
+					subCopy.UserAgent = existing.UserAgent
 				}
 				user.Subscriptions[targetIndex] = subCopy
 				deduped := make([]types.PushSubscription, 0, len(user.Subscriptions))
@@ -2999,14 +2963,6 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 			}
 
 			docUpdated = true
-			noRemainingSubscriptions = len(user.Subscriptions) == 0
-			if noRemainingSubscriptions {
-				cleanupUserID = user.ID
-				if cleanupUserID == "" {
-					cleanupUserID = docSnap.Ref.ID
-				}
-				userSites = slices.Clone(user.Sites)
-			}
 
 			subIDs := buildSubscriptionIDs(user.Subscriptions)
 
@@ -3025,9 +2981,6 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 		}
 		if docUpdated {
 			updatedCount++
-			if noRemainingSubscriptions {
-				cleanups = append(cleanups, cleanupTarget{userID: cleanupUserID, sites: userSites})
-			}
 		}
 	}
 
@@ -3036,10 +2989,6 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 			return errors.New("invalid subscription authentication secret")
 		}
 		return fmt.Errorf("%w: subscription %s", ErrUserNotFound, prevID)
-	}
-
-	for _, c := range cleanups {
-		f.cleanupUserSiteNotifications(ctx, c.userID, c.sites)
 	}
 
 	return nil
@@ -3300,46 +3249,20 @@ func (f *FirestoreProvider) RevokeUserSession(ctx context.Context, userID string
 // UpdateSiteNotificationSettings updates notification preferences for a specific user on a site's settings with optimistic concurrency.
 // If settings is an empty struct (types.UserNotificationSettings{}), the user's notification entry is deleted.
 func (f *FirestoreProvider) UpdateSiteNotificationSettings(ctx context.Context, siteID string, userID string, settings types.UserNotificationSettings) error {
-	ctx, cancel := withDefaultTimeout(ctx)
-	defer cancel()
-
 	if siteID == "" {
 		return fmt.Errorf("siteID cannot be empty")
 	}
 	if userID == "" {
 		return fmt.Errorf("userID cannot be empty")
 	}
-	coll, err := f.getCollection(siteID, "config")
-	if err != nil {
-		return err
-	}
-	docRef := coll.Doc("settings")
 
-	_, err = f.readModifyWriteDoc(ctx, docRef, func(doc *firestore.DocumentSnapshot) (map[string]any, error) {
-		if doc == nil {
-			return nil, fmt.Errorf("%w: %s", ErrSiteNotFound, siteID)
-		}
-
-		val, err := doc.DataAt("json")
-		if err != nil {
-			return nil, fmt.Errorf("settings for site %s missing json: %w", siteID, err)
-		}
-		jsonStr, ok := val.(string)
-		if !ok {
-			return nil, fmt.Errorf("settings for site %s json is not a string", siteID)
-		}
-
-		var s types.Settings
-		if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal settings for site %s: %w", siteID, err)
-		}
-
+	_, _, _, err := f.UpdateSettings(ctx, siteID, func(s types.Settings, ver int) (types.Settings, int, bool, error) {
 		if reflect.DeepEqual(settings, types.UserNotificationSettings{}) {
-			if s.Notifications == nil {
-				return nil, nil
+			if len(s.Notifications) == 0 {
+				return s, ver, false, nil
 			}
 			if _, exists := s.Notifications[userID]; !exists {
-				return nil, nil
+				return s, ver, false, nil
 			}
 			delete(s.Notifications, userID)
 			if len(s.Notifications) == 0 {
@@ -3348,7 +3271,7 @@ func (f *FirestoreProvider) UpdateSiteNotificationSettings(ctx context.Context, 
 		} else {
 			if s.Notifications != nil {
 				if existing, exists := s.Notifications[userID]; exists && reflect.DeepEqual(existing, settings) {
-					return nil, nil
+					return s, ver, false, nil
 				}
 			} else {
 				s.Notifications = make(map[string]types.UserNotificationSettings)
@@ -3356,14 +3279,11 @@ func (f *FirestoreProvider) UpdateSiteNotificationSettings(ctx context.Context, 
 			s.Notifications[userID] = settings
 		}
 
-		settingsJSON, err := json.Marshal(s)
-		if err != nil {
-			return nil, fmt.Errorf("failed to marshal settings for site %s: %w", siteID, err)
+		newVer := ver
+		if newVer == 0 {
+			newVer = types.CurrentSettingsVersion
 		}
-
-		return map[string]any{
-			"json": string(settingsJSON),
-		}, nil
+		return s, newVer, true, nil
 	})
 	return err
 }
