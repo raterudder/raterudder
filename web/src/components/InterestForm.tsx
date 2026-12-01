@@ -204,7 +204,7 @@ export const InterestForm: React.FC<InterestFormProps> = ({
                                 id="batteryName"
                                 type="text"
                                 className="input"
-                                placeholder="e.g. Enphase"
+                                placeholder="e.g. SolarEdge, Lunar"
                                 value={batteryName}
                                 onChange={(e) => setBatteryName(e.target.value)}
                             />

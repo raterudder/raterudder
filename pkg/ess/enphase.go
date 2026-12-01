@@ -109,9 +109,8 @@ func (e *Enphase) getCSRFToken(ctx context.Context, path string, fetchFunc func(
 
 func enphaseInfo() types.ESSProviderInfo {
 	return types.ESSProviderInfo{
-		ID:     "enphase",
-		Name:   "Enphase",
-		Hidden: true,
+		ID:   "enphase",
+		Name: "Enphase",
 		Credentials: []types.ESSCredentialField{
 			{
 				Field:    "username",
