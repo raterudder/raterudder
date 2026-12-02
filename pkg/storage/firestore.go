@@ -22,6 +22,8 @@ import (
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc"
@@ -29,6 +31,8 @@ import (
 	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 )
+
+var storageTracer = otel.Tracer("github.com/raterudder/raterudder/pkg/storage")
 
 const (
 	defaultFirestoreTimeout     = 15 * time.Second
@@ -490,6 +494,21 @@ func actionBucket(t time.Time) (string, time.Time) {
 }
 
 func (f *FirestoreProvider) upsertActions(ctx context.Context, siteID string, actions []types.Action, version int) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.upsertActions")
+	var bucketCount, unmarshalBytes, marshalBytes int
+	var unmarshalDuration, marshalDuration time.Duration
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("bucketCount", bucketCount),
+			attribute.Int("actionCount", len(actions)),
+			attribute.Int("unmarshalBytes", unmarshalBytes),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -521,6 +540,7 @@ func (f *FirestoreProvider) upsertActions(ctx context.Context, siteID string, ac
 		buckets = append(buckets, b)
 	}
 	slices.Sort(buckets)
+	bucketCount = len(buckets)
 
 	for _, b := range buckets {
 		incoming := byBucket[b]
@@ -538,9 +558,12 @@ func (f *FirestoreProvider) upsertActions(ctx context.Context, siteID string, ac
 				if !ok {
 					return nil, fmt.Errorf("site daily actions doc 'json' field is not string")
 				}
+				unmarshalBytes += len(jsonStr)
+				unmarshalStart := time.Now()
 				if err := json.Unmarshal([]byte(jsonStr), &existing); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal site daily actions: %w", err)
 				}
+				unmarshalDuration += time.Since(unmarshalStart)
 			}
 
 			actionMap := make(map[int64]types.Action, len(existing.Actions)+len(incoming))
@@ -571,10 +594,13 @@ func (f *FirestoreProvider) upsertActions(ctx context.Context, siteID string, ac
 				Actions:       merged,
 			}
 
+			marshalStart := time.Now()
 			jsonBytes, err := json.Marshal(rollup)
+			marshalDuration += time.Since(marshalStart)
 			if err != nil {
 				return nil, fmt.Errorf("failed to marshal site daily actions: %w", err)
 			}
+			marshalBytes += len(jsonBytes)
 
 			return map[string]any{
 				"json":         string(jsonBytes),
@@ -599,6 +625,20 @@ func (f *FirestoreProvider) InsertAction(ctx context.Context, siteID string, act
 
 // GetActionHistory retrieves action records within the specified time range from 12-hour rollup buckets.
 func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string, start, end time.Time) ([]types.Action, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetActionHistory")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	var actions []types.Action
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int("actionCount", len(actions)),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withActionHistoryTimeout(ctx)
 	defer cancel()
 
@@ -611,7 +651,6 @@ func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string,
 	}
 
 	_, queryStart := actionBucket(start)
-	var actions []types.Action
 	var lastDoc *firestore.DocumentSnapshot
 
 	backoff := 50 * time.Millisecond
@@ -657,6 +696,9 @@ func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string,
 				return nil, fmt.Errorf("action document %s 'json' field is not string", doc.Ref.ID)
 			}
 
+			docCount++
+			jsonBytes += len(jsonStr)
+			unmarshalStart := time.Now()
 			var rollup types.SiteActionBucket
 			if err := json.Unmarshal([]byte(jsonStr), &rollup); err != nil {
 				iter.Stop()
@@ -670,6 +712,7 @@ func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string,
 					actions = append(actions, a)
 				}
 			}
+			unmarshalDuration += time.Since(unmarshalStart)
 
 			lastDoc = doc
 			progressed = true
@@ -790,6 +833,20 @@ func (f *FirestoreProvider) GetLatestAction(ctx context.Context, siteID string) 
 
 // UpsertEnergyHistories adds or updates multiple energy history records in the "energy_history" collection.
 func (f *FirestoreProvider) UpsertEnergyHistories(ctx context.Context, siteID string, stats []types.DailyEnergyStats, version int) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.UpsertEnergyHistories")
+	var marshalBytes int
+	var marshalDuration time.Duration
+	var usedBulkWriter bool
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", len(stats)),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+			attribute.Bool("usedBulkWriter", usedBulkWriter),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -857,10 +914,13 @@ func (f *FirestoreProvider) UpsertEnergyHistories(ctx context.Context, siteID st
 	if len(stats) == 1 {
 		s := stats[0]
 		s.TSDayStart = time.Date(s.TSDayStart.Year(), s.TSDayStart.Month(), s.TSDayStart.Day(), 0, 0, 0, 0, s.TSDayStart.Location())
+		marshalStart := time.Now()
 		jsonBytes, err := json.Marshal(s)
+		marshalDuration += time.Since(marshalStart)
 		if err != nil {
 			return fmt.Errorf("failed to marshal energy stats: %w", err)
 		}
+		marshalBytes += len(jsonBytes)
 		docID := s.TSDayStart.Format("2006-01-02")
 		_, err = coll.Doc(docID).Set(ctx, map[string]any{
 			"json":       string(jsonBytes),
@@ -879,6 +939,7 @@ func (f *FirestoreProvider) UpsertEnergyHistories(ctx context.Context, siteID st
 	// the now-invalidated transaction ID, turning transient throttling into a
 	// non-retryable InvalidArgument ("transaction has expired") error. BulkWriter
 	// uses stateless BatchWrite RPCs with built-in backoff and rate limiting.
+	usedBulkWriter = true
 	bw := f.client.BulkWriter(ctx)
 	var endOnce sync.Once
 	endBW := func() { endOnce.Do(func() { bw.End() }) }
@@ -889,10 +950,13 @@ func (f *FirestoreProvider) UpsertEnergyHistories(ctx context.Context, siteID st
 	for _, s := range stats {
 		s.TSDayStart = time.Date(s.TSDayStart.Year(), s.TSDayStart.Month(), s.TSDayStart.Day(), 0, 0, 0, 0, s.TSDayStart.Location())
 
+		marshalStart := time.Now()
 		jsonBytes, err := json.Marshal(s)
+		marshalDuration += time.Since(marshalStart)
 		if err != nil {
 			return fmt.Errorf("failed to marshal energy stats: %w", err)
 		}
+		marshalBytes += len(jsonBytes)
 
 		docID := s.TSDayStart.Format("2006-01-02")
 		ref := coll.Doc(docID)
@@ -921,6 +985,20 @@ func (f *FirestoreProvider) UpsertEnergyHistories(ctx context.Context, siteID st
 
 // UpsertWeather adds or updates multiple weather records.
 func (f *FirestoreProvider) UpsertWeather(ctx context.Context, siteID string, weather []types.Weather, version int) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.UpsertWeather")
+	var marshalBytes int
+	var marshalDuration time.Duration
+	var usedBulkWriter bool
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", len(weather)),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+			attribute.Bool("usedBulkWriter", usedBulkWriter),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -940,10 +1018,13 @@ func (f *FirestoreProvider) UpsertWeather(ctx context.Context, siteID string, we
 
 	if len(weather) == 1 {
 		w := weather[0]
+		marshalStart := time.Now()
 		jsonBytes, err := json.Marshal(w)
+		marshalDuration += time.Since(marshalStart)
 		if err != nil {
 			return fmt.Errorf("failed to marshal weather: %w", err)
 		}
+		marshalBytes += len(jsonBytes)
 		docID := w.TSDayStart.Format("2006-01-02")
 		_, err = coll.Doc(docID).Set(ctx, map[string]any{
 			"json":       string(jsonBytes),
@@ -963,6 +1044,7 @@ func (f *FirestoreProvider) UpsertWeather(ctx context.Context, siteID string, we
 	// the now-invalidated transaction ID, turning transient throttling into a
 	// non-retryable InvalidArgument ("transaction has expired") error. BulkWriter
 	// uses stateless BatchWrite RPCs with built-in backoff and rate limiting.
+	usedBulkWriter = true
 	bw := f.client.BulkWriter(ctx)
 	var endOnce sync.Once
 	endBW := func() { endOnce.Do(func() { bw.End() }) }
@@ -971,10 +1053,13 @@ func (f *FirestoreProvider) UpsertWeather(ctx context.Context, siteID string, we
 	jobs := make([]*firestore.BulkWriterJob, 0, len(weather))
 
 	for _, w := range weather {
+		marshalStart := time.Now()
 		jsonBytes, err := json.Marshal(w)
+		marshalDuration += time.Since(marshalStart)
 		if err != nil {
 			return fmt.Errorf("failed to marshal weather: %w", err)
 		}
+		marshalBytes += len(jsonBytes)
 
 		docID := w.TSDayStart.Format("2006-01-02")
 		ref := coll.Doc(docID)
@@ -1003,6 +1088,20 @@ func (f *FirestoreProvider) UpsertWeather(ctx context.Context, siteID string, we
 
 // GetWeather retrieves weather records within the specified time range.
 func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start, end time.Time) ([]types.Weather, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetWeather")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	var weather []types.Weather
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int("resultCount", len(weather)),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -1026,7 +1125,6 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 		Documents(ctx)
 	defer iter.Stop()
 
-	var weather []types.Weather
 	for {
 		doc, err := iter.Next()
 		if errors.Is(err, iterator.Done) {
@@ -1048,11 +1146,16 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 			continue
 		}
 
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
 		var w types.Weather
 		if err := json.Unmarshal([]byte(jsonStr), &w); err != nil {
+			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal weather", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
 			continue
 		}
+		unmarshalDuration += time.Since(unmarshalStart)
 
 		// JSON unmarshaling parses TSDayStart with a fixed numeric UTC offset rather than the IANA
 		// timezone name, so AddDate(0, 0, 1) on a Fall-Back DST day would only advance 24h instead of 25h.
@@ -1078,6 +1181,20 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 
 // GetEnergyHistory retrieves energy history records within the specified time range.
 func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string, start, end time.Time) ([]types.DailyEnergyStats, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetEnergyHistory")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	var allStats []types.DailyEnergyStats
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int("resultCount", len(allStats)),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -1102,7 +1219,6 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 		Documents(ctx)
 	defer iter.Stop()
 
-	var allStats []types.DailyEnergyStats
 	for {
 		doc, err := iter.Next()
 		if errors.Is(err, iterator.Done) {
@@ -1124,11 +1240,16 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 			return nil, fmt.Errorf("energy stats doc %s 'json' field is not string", doc.Ref.ID)
 		}
 
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
 		var s types.DailyEnergyStats
 		if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
+			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal daily energy stats", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
 			return nil, fmt.Errorf("failed to unmarshal daily energy stats (id=%s): %w", doc.Ref.ID, err)
 		}
+		unmarshalDuration += time.Since(unmarshalStart)
 
 		// JSON unmarshaling parses TSDayStart with a fixed numeric UTC offset rather than the IANA
 		// timezone name, so AddDate(0, 0, 1) on a Fall-Back DST day would only advance 24h instead of 25h.
@@ -1422,6 +1543,21 @@ func (f *FirestoreProvider) GetUser(ctx context.Context, userID string) (types.U
 // UpsertPrices adds or updates multiple price records in the "monthly_prices" sub-collection of the site.
 // Prices are grouped by month (YYYY-MM) and merged into monthly documents.
 func (f *FirestoreProvider) UpsertPrices(ctx context.Context, siteID string, prices []types.Price, version int) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.UpsertPrices")
+	var monthCount, unmarshalBytes, marshalBytes int
+	var unmarshalDuration, marshalDuration time.Duration
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("monthCount", monthCount),
+			attribute.Int("priceCount", len(prices)),
+			attribute.Int("unmarshalBytes", unmarshalBytes),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -1452,6 +1588,7 @@ func (f *FirestoreProvider) UpsertPrices(ctx context.Context, siteID string, pri
 		months = append(months, m)
 	}
 	slices.Sort(months)
+	monthCount = len(months)
 
 	for _, m := range months {
 		incoming := byMonth[m]
@@ -1468,9 +1605,12 @@ func (f *FirestoreProvider) UpsertPrices(ctx context.Context, siteID string, pri
 				if !ok {
 					return nil, fmt.Errorf("site monthly prices doc 'json' field is not string")
 				}
+				unmarshalBytes += len(jsonStr)
+				unmarshalStart := time.Now()
 				if err := json.Unmarshal([]byte(jsonStr), &existing); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal site monthly prices: %w", err)
 				}
+				unmarshalDuration += time.Since(unmarshalStart)
 			}
 
 			priceMap := make(map[int64]types.Price, len(existing.Prices)+len(incoming))
@@ -1505,10 +1645,13 @@ func (f *FirestoreProvider) UpsertPrices(ctx context.Context, siteID string, pri
 				Prices:       merged,
 			}
 
+			marshalStart := time.Now()
 			jsonBytes, err := json.Marshal(monthly)
+			marshalDuration += time.Since(marshalStart)
 			if err != nil {
 				return nil, fmt.Errorf("failed to marshal site monthly prices: %w", err)
 			}
+			marshalBytes += len(jsonBytes)
 
 			return map[string]any{
 				"json":         string(jsonBytes),
@@ -1528,6 +1671,20 @@ func (f *FirestoreProvider) UpsertPrices(ctx context.Context, siteID string, pri
 
 // GetPriceHistory retrieves price records within the specified time range for a site from monthly buckets.
 func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, start, end time.Time) ([]types.Price, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetPriceHistory")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	var prices []types.Price
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int("priceCount", len(prices)),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -1551,7 +1708,6 @@ func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, 
 		Documents(ctx)
 	defer iter.Stop()
 
-	var prices []types.Price
 	for {
 		doc, err := iter.Next()
 		if errors.Is(err, iterator.Done) {
@@ -1573,11 +1729,16 @@ func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, 
 			return nil, fmt.Errorf("price document %s 'json' field is not string", doc.Ref.ID)
 		}
 
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
 		var monthly types.SiteMonthlyPrices
 		if err := json.Unmarshal([]byte(jsonStr), &monthly); err != nil {
+			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal price", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
 			return nil, fmt.Errorf("failed to unmarshal price (id=%s): %w", doc.Ref.ID, err)
 		}
+		unmarshalDuration += time.Since(unmarshalStart)
 
 		for _, p := range monthly.Prices {
 			if !p.TSStart.Before(start) && p.TSStart.Before(end) {
@@ -2151,6 +2312,21 @@ func (f *FirestoreProvider) ListFeedback(ctx context.Context, limit int, lastFee
 // UpsertUtilityPrices adds or updates multiple price records for a utility in the "monthly_prices" sub-collection.
 // Prices are grouped by month (YYYY-MM) and merged into monthly documents.
 func (f *FirestoreProvider) UpsertUtilityPrices(ctx context.Context, utilityID string, prices []types.PriceState, version int) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.UpsertUtilityPrices")
+	var monthCount, unmarshalBytes, marshalBytes int
+	var unmarshalDuration, marshalDuration time.Duration
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("monthCount", monthCount),
+			attribute.Int("priceCount", len(prices)),
+			attribute.Int("unmarshalBytes", unmarshalBytes),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -2178,6 +2354,7 @@ func (f *FirestoreProvider) UpsertUtilityPrices(ctx context.Context, utilityID s
 		months = append(months, m)
 	}
 	slices.Sort(months)
+	monthCount = len(months)
 
 	for _, m := range months {
 		incoming := byMonth[m]
@@ -2194,9 +2371,12 @@ func (f *FirestoreProvider) UpsertUtilityPrices(ctx context.Context, utilityID s
 				if !ok {
 					return nil, fmt.Errorf("utility monthly prices doc 'json' field is not string")
 				}
+				unmarshalBytes += len(jsonStr)
+				unmarshalStart := time.Now()
 				if err := json.Unmarshal([]byte(jsonStr), &existing); err != nil {
 					return nil, fmt.Errorf("failed to unmarshal utility monthly prices: %w", err)
 				}
+				unmarshalDuration += time.Since(unmarshalStart)
 			}
 
 			priceMap := make(map[int64]types.PriceState, len(existing.Prices)+len(incoming))
@@ -2231,10 +2411,13 @@ func (f *FirestoreProvider) UpsertUtilityPrices(ctx context.Context, utilityID s
 				Prices:       merged,
 			}
 
+			marshalStart := time.Now()
 			jsonBytes, err := json.Marshal(monthly)
+			marshalDuration += time.Since(marshalStart)
 			if err != nil {
 				return nil, fmt.Errorf("failed to marshal utility monthly prices: %w", err)
 			}
+			marshalBytes += len(jsonBytes)
 
 			return map[string]any{
 				"json":         string(jsonBytes),
@@ -2254,6 +2437,20 @@ func (f *FirestoreProvider) UpsertUtilityPrices(ctx context.Context, utilityID s
 
 // GetUtilityPrices retrieves price records within the specified time range for a utility from monthly buckets.
 func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID string, start, end time.Time) ([]types.PriceState, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetUtilityPrices")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	var prices []types.PriceState
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int("priceCount", len(prices)),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -2277,7 +2474,6 @@ func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID stri
 		Documents(ctx)
 	defer iter.Stop()
 
-	var prices []types.PriceState
 	for {
 		doc, err := iter.Next()
 		if errors.Is(err, iterator.Done) {
@@ -2299,11 +2495,16 @@ func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID stri
 			continue
 		}
 
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
 		var monthly types.UtilityMonthlyPrices
 		if err := json.Unmarshal([]byte(jsonStr), &monthly); err != nil {
+			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal utility prices", slog.String("docID", doc.Ref.ID), slog.String("utilityID", utilityID), slog.Any("err", err))
 			continue
 		}
+		unmarshalDuration += time.Since(unmarshalStart)
 
 		for _, p := range monthly.Prices {
 			if !p.TSStart.Before(start) && p.TSStart.Before(end) {
@@ -2407,6 +2608,18 @@ func (f *FirestoreProvider) DeleteInterest(ctx context.Context, email string) er
 // We do not discard any dates from the history summaries, even if they fall outside
 // of [start, end)
 func (f *FirestoreProvider) GetHistorySummaries(ctx context.Context, siteID string, start, end time.Time) ([]types.HistorySummary, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.GetHistorySummaries")
+	var docCount, jsonBytes int
+	var unmarshalDuration time.Duration
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("docCount", docCount),
+			attribute.Int("jsonBytes", jsonBytes),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -2460,10 +2673,15 @@ func (f *FirestoreProvider) GetHistorySummaries(ctx context.Context, siteID stri
 			return nil, fmt.Errorf("history summary doc %s 'json' field is not a string", doc.Ref.ID)
 		}
 
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
 		var summary types.HistorySummary
 		if err := json.Unmarshal([]byte(jsonStr), &summary); err != nil {
+			unmarshalDuration += time.Since(unmarshalStart)
 			return nil, fmt.Errorf("failed to unmarshal history summary for month %s: %w", doc.Ref.ID, err)
 		}
+		unmarshalDuration += time.Since(unmarshalStart)
 		summaries = append(summaries, summary)
 	}
 
@@ -2476,6 +2694,19 @@ func (f *FirestoreProvider) GetHistorySummaries(ctx context.Context, siteID stri
 
 // UpdateHistorySummary reads the existing summary, merges it with newSummary (overwriting matching days), and saves it.
 func (f *FirestoreProvider) UpdateHistorySummary(ctx context.Context, siteID string, month string, newSummary types.HistorySummary) (types.HistorySummary, error) {
+	ctx, span := storageTracer.Start(ctx, "firestore.UpdateHistorySummary")
+	var unmarshalBytes, marshalBytes int
+	var unmarshalDuration, marshalDuration time.Duration
+	defer func() {
+		span.SetAttributes(
+			attribute.Int("unmarshalBytes", unmarshalBytes),
+			attribute.Int64("unmarshalDurationMs", unmarshalDuration.Milliseconds()),
+			attribute.Int("marshalBytes", marshalBytes),
+			attribute.Int64("marshalDurationMs", marshalDuration.Milliseconds()),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -2497,9 +2728,12 @@ func (f *FirestoreProvider) UpdateHistorySummary(ctx context.Context, siteID str
 			if !ok {
 				return nil, fmt.Errorf("history summary doc 'json' field is not string")
 			}
+			unmarshalBytes += len(jsonStr)
+			unmarshalStart := time.Now()
 			if err := json.Unmarshal([]byte(jsonStr), &existing); err != nil {
 				return nil, fmt.Errorf("failed to unmarshal history summary: %w", err)
 			}
+			unmarshalDuration += time.Since(unmarshalStart)
 		}
 
 		// Merge Energy data, favoring the newSummary's days.
@@ -2562,10 +2796,13 @@ func (f *FirestoreProvider) UpdateHistorySummary(ctx context.Context, siteID str
 			}
 		}
 
+		marshalStart := time.Now()
 		jsonBytes, err := json.Marshal(mergedSummary)
+		marshalDuration += time.Since(marshalStart)
 		if err != nil {
 			return nil, fmt.Errorf("failed to marshal history summary: %w", err)
 		}
+		marshalBytes += len(jsonBytes)
 
 		data := map[string]any{
 			"json": string(jsonBytes),
@@ -2658,6 +2895,17 @@ func (f *FirestoreProvider) DeleteUser(ctx context.Context, userID string) error
 
 // deleteCollection deletes all documents in a collection using BulkWriter.
 func (f *FirestoreProvider) deleteCollection(ctx context.Context, coll *firestore.CollectionRef) error {
+	ctx, span := storageTracer.Start(ctx, "firestore.deleteCollection")
+	var jobs []*firestore.BulkWriterJob
+	defer func() {
+		span.SetAttributes(
+			attribute.String("collection", coll.ID),
+			attribute.Int("docCount", len(jobs)),
+			attribute.Bool("usedBulkWriter", true),
+		)
+		span.End()
+	}()
+
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
@@ -2667,7 +2915,6 @@ func (f *FirestoreProvider) deleteCollection(ctx context.Context, coll *firestor
 	endBW := func() { endOnce.Do(func() { bw.End() }) }
 	defer endBW()
 
-	var jobs []*firestore.BulkWriterJob
 	for {
 		docRef, err := iter.Next()
 		if errors.Is(err, iterator.Done) {

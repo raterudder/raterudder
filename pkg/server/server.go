@@ -32,9 +32,13 @@ import (
 	"github.com/raterudder/raterudder/pkg/utility"
 	"github.com/raterudder/raterudder/pkg/weather"
 	"github.com/raterudder/raterudder/web"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
+
+var serverTracer = otel.Tracer("github.com/raterudder/raterudder/pkg/server")
 
 const (
 	authTokenCookie    = "auth_token"
@@ -355,15 +359,21 @@ func (s *Server) setupHandler() http.Handler {
 
 	mux := http.NewServeMux()
 	// limit request body to 1MB to prevent DoS
-	mux.Handle("/api/", http.MaxBytesHandler(
-		s.rateLimitMiddleware(
-			common.CtxFromRequestMiddleware(
-				s.crossOriginProtectionMiddleware(
-					s.authMiddleware(apiMux),
+	mux.Handle("/api/", otelhttp.NewHandler(
+		http.MaxBytesHandler(
+			s.rateLimitMiddleware(
+				common.CtxFromRequestMiddleware(
+					s.crossOriginProtectionMiddleware(
+						s.authMiddleware(apiMux),
+					),
 				),
 			),
+			1048576,
 		),
-		1048576,
+		"api",
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			return r.Method + " " + r.URL.Path
+		}),
 	))
 	mux.HandleFunc("GET /.well-known/appspecific/com.tesla.3p.public-key.pem", s.handleTeslaPublicKey)
 	mux.Handle("/.well-known/oauth-authorization-server", s.rateLimitMiddleware(

@@ -12,6 +12,7 @@ import (
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // HistoryEnergyRes represents the response for the history energy endpoint.
@@ -269,8 +270,10 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 		var actions []types.Action
 		var err error
 		if siteID != SiteIDAll {
+			settingsCtx, settingsSpan := serverTracer.Start(ctx, "getSettingsWithMigration")
 			var sv settingsWithVersion
-			sv, _, err = s.getSettingsWithMigration(ctx, id)
+			sv, _, err = s.getSettingsWithMigration(settingsCtx, id)
+			settingsSpan.End()
 			if err == nil {
 				singleSiteSettings = sv.Settings
 				sitePeriodStats, actions, err = s.getSiteSavingsWithSettings(ctx, id, sv, start, end, periods)
@@ -292,7 +295,9 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 	}
 
 	if siteID != SiteIDAll && len(allActions) > 0 {
-		s.populateHistoryPlanNotesWithSettings(ctx, allActions, singleSiteSettings)
+		notesCtx, notesSpan := serverTracer.Start(ctx, "populateHistoryPlanNotes")
+		s.populateHistoryPlanNotesWithSettings(notesCtx, allActions, singleSiteSettings)
+		notesSpan.End()
 	}
 
 	if len(totalPeriodStats) > 0 {
@@ -319,7 +324,11 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 		w.Header().Set("Cache-Control", "private, max-age=60")
 	}
 
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	_, encodeSpan := serverTracer.Start(ctx, "encodeResponse")
+	encodeSpan.SetAttributes(attribute.Int("actionCount", len(allActions)))
+	err = json.NewEncoder(w).Encode(resp)
+	encodeSpan.End()
+	if err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
