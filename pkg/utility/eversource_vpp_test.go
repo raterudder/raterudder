@@ -72,8 +72,9 @@ func TestParseVPPHistory(t *testing.T) {
 </body>
 </html>`
 
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), time.Time{}, time.Time{})
+		rates, unavailableDates, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), time.Time{}, time.Time{})
 		require.NoError(t, err)
+		assert.Empty(t, unavailableDates)
 		if assert.Len(t, rates, 2) {
 			assert.Equal(t, time.Date(2026, time.June, 30, 0, 0, 0, 0, etLocation), rates[0].date)
 			assert.InDelta(t, 0.12700, rates[0].onPeakPrice, 1e-6)
@@ -125,7 +126,7 @@ func TestParseVPPHistory(t *testing.T) {
 		// Filter for June 29 only (targetStart = 06/29/2026, targetEnd = 06/29/2026 23:59:59)
 		start := time.Date(2026, time.June, 29, 0, 0, 0, 0, etLocation)
 		end := time.Date(2026, time.June, 29, 23, 59, 59, 0, etLocation)
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), start, end)
+		rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), start, end)
 		require.NoError(t, err)
 		if assert.Len(t, rates, 1) {
 			assert.Equal(t, start, rates[0].date)
@@ -160,7 +161,7 @@ func TestParseVPPHistory(t *testing.T) {
 </body>
 </html>`
 
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(missingResHTML), time.Time{}, time.Time{})
+		rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(missingResHTML), time.Time{}, time.Time{})
 		require.NoError(t, err)
 		assert.Nil(t, rates)
 	})
@@ -192,7 +193,7 @@ func TestParseVPPHistory(t *testing.T) {
 </body>
 </html>`
 
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(missingSubPeakHTML), time.Time{}, time.Time{})
+		rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(missingSubPeakHTML), time.Time{}, time.Time{})
 		require.NoError(t, err)
 		assert.Nil(t, rates)
 	})
@@ -224,7 +225,7 @@ func TestParseVPPHistory(t *testing.T) {
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(largeHTML), start, end)
+		rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(largeHTML), start, end)
 		require.NoError(t, err)
 
 		runtime.ReadMemStats(&after)
@@ -286,7 +287,7 @@ func TestParseVPPHistory(t *testing.T) {
 </body>
 </html>`
 
-		rates, err := parseVPPHistory(context.Background(), strings.NewReader(mixedHTML), time.Time{}, time.Time{})
+		rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(mixedHTML), time.Time{}, time.Time{})
 		require.NoError(t, err)
 		if assert.Len(t, rates, 2) {
 			assert.Equal(t, time.Date(2026, time.June, 27, 0, 0, 0, 0, etLocation), rates[0].date)
@@ -335,7 +336,7 @@ func TestParseVPPHistory(t *testing.T) {
 		start := time.Date(2026, time.May, 31, 0, 0, 0, 0, etLocation)
 		end := time.Date(2026, time.June, 2, 0, 0, 0, 0, etLocation)
 
-		rates, err := parseVPPHistory(context.Background(), cr, start, end)
+		rates, _, err := parseVPPHistory(context.Background(), cr, start, end)
 		require.NoError(t, err)
 		if assert.Len(t, rates, 3) {
 			assert.Equal(t, time.Date(2026, time.May, 31, 0, 0, 0, 0, etLocation), rates[0].date)
@@ -347,13 +348,15 @@ func TestParseVPPHistory(t *testing.T) {
 	})
 
 	t.Run("Rejects empty or whitespace-only responses", func(t *testing.T) {
-		ratesEmpty, errEmpty := parseVPPHistory(context.Background(), strings.NewReader(""), time.Time{}, time.Time{})
+		ratesEmpty, unavailableEmpty, errEmpty := parseVPPHistory(context.Background(), strings.NewReader(""), time.Time{}, time.Time{})
 		assert.ErrorContains(t, errEmpty, "empty")
 		assert.Nil(t, ratesEmpty)
+		assert.Nil(t, unavailableEmpty)
 
-		ratesWS, errWS := parseVPPHistory(context.Background(), strings.NewReader("   \n\t  "), time.Time{}, time.Time{})
+		ratesWS, unavailableWS, errWS := parseVPPHistory(context.Background(), strings.NewReader("   \n\t  "), time.Time{}, time.Time{})
 		assert.ErrorContains(t, errWS, "empty")
 		assert.Nil(t, ratesWS)
+		assert.Nil(t, unavailableWS)
 	})
 
 	t.Run("Skips unavailable cells and tracks unavailable dates", func(t *testing.T) {
@@ -372,7 +375,7 @@ func TestParseVPPHistory(t *testing.T) {
 
 		start := time.Date(2026, time.November, 24, 0, 0, 0, 0, etLocation)
 		end := time.Date(2026, time.November, 28, 0, 0, 0, 0, etLocation)
-		rates, unavailableDates, err := parseVPPHistoryDetailed(context.Background(), strings.NewReader(unavailableHTML), start, end)
+		rates, unavailableDates, err := parseVPPHistory(context.Background(), strings.NewReader(unavailableHTML), start, end)
 		require.NoError(t, err)
 		if assert.Len(t, rates, 1) {
 			assert.Equal(t, time.Date(2026, time.November, 25, 0, 0, 0, 0, etLocation), rates[0].date)
@@ -428,7 +431,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 	}
 
 	// Pre-populate parsed rates in memory cache for test date
-	rates, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), time.Time{}, time.Time{})
+	rates, _, err := parseVPPHistory(context.Background(), strings.NewReader(sampleHTML), time.Time{}, time.Time{})
 	require.NoError(t, err)
 	for _, r := range rates {
 		dateStr := r.date.Format("2006-01-02")
@@ -738,9 +741,10 @@ func TestBaseEversourceVPP(t *testing.T) {
 		satStart := time.Date(2026, time.June, 27, 0, 0, 0, 0, etLocation)
 		sunStart := time.Date(2026, time.June, 28, 0, 0, 0, 0, etLocation)
 		monStart := time.Date(2026, time.June, 29, 0, 0, 0, 0, etLocation)
+		tueStart := time.Date(2026, time.June, 30, 0, 0, 0, 0, etLocation)
 
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart, sunStart).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart.AddDate(0, 0, -3), monStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", satStart.AddDate(0, 0, -3), tueStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		// 1. Saturday GetCurrentPrice during weekday peak window (14:30 ET) returns synthesized Off-Peak rate
@@ -890,6 +894,14 @@ func TestBaseEversourceVPP(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, dayPrices, 24)
 
+		// Mid-hour start includes the overlapping active hour [10:00, 11:00)
+		midHourPrices, err := c.GetConfirmedPrices(context.Background(), now, time.Date(2026, time.June, 30, 12, 0, 0, 0, etLocation))
+		require.NoError(t, err)
+		if assert.Len(t, midHourPrices, 2) {
+			assert.Equal(t, time.Date(2026, time.June, 30, 10, 0, 0, 0, etLocation), midHourPrices[0].TSStart)
+			assert.Equal(t, time.Date(2026, time.June, 30, 11, 0, 0, 0, etLocation), midHourPrices[1].TSStart)
+		}
+
 		curPrice, err := c.GetCurrentPrice(context.Background())
 		require.NoError(t, err)
 		assert.InDelta(t, 0.08000, curPrice.DollarsPerKWH, 1e-6)
@@ -953,7 +965,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 
 		// Initial GetFuturePrices misses cache & DB, fetches HTTP once, caches 06/30/2026, sets lastHistoryFetch
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd.AddDate(0, 0, 1)).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		future1, err := c.GetFuturePrices(context.Background())
@@ -981,7 +993,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 		currentNow = currentNow.Add(11 * time.Minute)
 
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd.AddDate(0, 0, 1)).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.Anything, 0).Return(nil).Once()
 
 		future3, err := c.GetFuturePrices(context.Background())
@@ -1128,7 +1140,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 			nowFunc:       func() time.Time { return poll3Now },
 		}
 		m3.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayStates, nil).Once()
-		m3.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(recentStates, nil).Once()
+		m3.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd.AddDate(0, 0, 1)).Return(recentStates, nil).Once()
 		m3.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
 			// Recent days are unchanged; only tomorrow's 24 hours should be upserted!
 			return len(upserted) == 24 && truncateDay(upserted[0].TSStart.In(etLocation)).Equal(tomorrow)
@@ -1198,7 +1210,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 
 		// Scrape 1: tomorrow still unpublished; scraped records match existing DB records -> UpsertUtilityPrices NOT called!
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayOnlyStates, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(existingRecentStates, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd.AddDate(0, 0, 1)).Return(existingRecentStates, nil).Once()
 
 		fut1, err := c.GetFuturePrices(context.Background())
 		require.NoError(t, err)
@@ -1208,7 +1220,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 		publishTomorrow.Store(true)
 		currentNow = currentNow.Add(31 * time.Minute)
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today, tomorrowEnd).Return(todayOnlyStates, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd).Return(existingRecentStates, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", today.AddDate(0, 0, -3), tomorrowEnd.AddDate(0, 0, 1)).Return(existingRecentStates, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
 			if len(upserted) != 24 {
 				return false
@@ -1225,6 +1237,72 @@ func TestBaseEversourceVPP(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, fut2, 38)
 		m.AssertExpectations(t)
+
+		// Friday case: fillEversourceVPPWeekendRates synthesizes Sunday (targetEnd = today + 2d).
+		// Verify a second scrape when Sunday is already in existingRecent does NOT re-upsert Sunday's 24 hours.
+		friHTML := `
+<html><body><table class="table">
+<thead>
+<tr><th>Date</th><th colspan="2">Residential</th></tr>
+<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td></tr>
+</thead>
+<tbody>
+<tr><td>06/26/2026</td><td>0.15000</td><td>0.08000</td></tr>
+</tbody>
+</table></body></html>`
+		tsFri := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(friHTML))
+		}))
+		defer tsFri.Close()
+
+		friNow := time.Date(2026, time.June, 26, 10, 0, 0, 0, etLocation) // Friday
+		friDay := time.Date(2026, time.June, 26, 0, 0, 0, 0, etLocation)
+		satDay := friDay.AddDate(0, 0, 1)
+		sunDay := friDay.AddDate(0, 0, 2) // targetEnd
+		monDay := friDay.AddDate(0, 0, 3) // targetEnd.AddDate(0, 0, 1)
+
+		var friExistingRecent []types.PriceState
+		for _, d := range []struct {
+			day     time.Time
+			onPeak  float64
+			offPeak float64
+		}{
+			{friDay, 0.15000, 0.08000},
+			{satDay, 0.08000, 0.08000},
+			{sunDay, 0.08000, 0.08000},
+		} {
+			for _, p := range dailyRateToHourlyPrices(vppDailyRate{
+				date:         d.day,
+				onPeakPrice:  d.onPeak,
+				offPeakPrice: d.offPeak,
+			}) {
+				friExistingRecent = append(friExistingRecent, types.PriceState{
+					Price:     p,
+					Confirmed: true,
+					TSUpdated: friNow.Add(-2 * time.Hour),
+				})
+			}
+		}
+
+		mFri := &storagemock.MockDatabase{}
+		cFri := &baseEversourceVPP{
+			vppHistoryURL: tsFri.URL,
+			client:        tsFri.Client(),
+			cachedPrices:  make(map[string][]types.Price),
+			db:            mFri,
+			nowFunc:       func() time.Time { return friNow },
+		}
+
+		// Querying [friDay, monDay) misses unpublished Monday in Step 2 (with expired TSUpdated), triggering a scrape.
+		// Because GetUtilityPrices queries [friDay-3d, monDay), Sunday (targetEnd) is included in existingRecent
+		// and UpsertUtilityPrices is NOT called at all.
+		mFri.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friDay, monDay.AddDate(0, 0, 1)).Return(friExistingRecent, nil).Once()
+		mFri.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friDay.AddDate(0, 0, -3), monDay).Return(friExistingRecent, nil).Once()
+
+		confirmedFriSun, err := cFri.GetConfirmedPrices(context.Background(), friDay, monDay.AddDate(0, 0, 1))
+		require.NoError(t, err)
+		assert.Len(t, confirmedFriSun, 72) // Friday + Saturday + Sunday contiguous prefix before unpublished Monday
+		mFri.AssertExpectations(t)
 	})
 
 	t.Run("Scrape timeout or error returns cached prices when today is present and fails when today is missing", func(t *testing.T) {
@@ -1310,6 +1388,29 @@ func TestBaseEversourceVPP(t *testing.T) {
 		assert.Len(t, confirmedToday, 24)
 		assert.Equal(t, int32(2), httpCalls.Load())
 		mCached.AssertExpectations(t)
+
+		// 3. When today is cached in memory/DB (with expired TSUpdated) but an earlier requested day
+		// (yesterday) in [yesterday, tomorrowEnd) is missing from both memory and DB, scrape failure
+		// returns an error instead of partial today-only prices.
+		yesterday := today.AddDate(0, 0, -1)
+		mMissingPast := &storagemock.MockDatabase{}
+		cMissingPast := &baseEversourceVPP{
+			vppHistoryURL: ts.URL,
+			client:        shortClient,
+			cachedPrices: map[string][]types.Price{
+				today.Format("2006-01-02"): todayHourly,
+			},
+			db:      mMissingPast,
+			nowFunc: func() time.Time { return currentNow },
+		}
+		mMissingPast.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", yesterday, tomorrowEnd).Return(todayDBStates, nil).Once()
+
+		partialPrices, errMissingPast := cMissingPast.GetConfirmedPrices(context.Background(), yesterday, tomorrowEnd)
+		assert.Error(t, errMissingPast)
+		assert.Nil(t, partialPrices)
+		assert.NotEqual(t, currentNow, cMissingPast.lastHistoryFetch)
+		assert.Equal(t, int32(3), httpCalls.Load())
+		mMissingPast.AssertExpectations(t)
 	})
 
 	t.Run("Delayed weekday and unavailable cells synthesize unconfirmed fallback and upgrade after cooldown", func(t *testing.T) {
@@ -1346,6 +1447,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 		friStart := time.Date(2026, time.November, 27, 0, 0, 0, 0, etLocation)
 		satStart := time.Date(2026, time.November, 28, 0, 0, 0, 0, etLocation)
 		sunStart := time.Date(2026, time.November, 29, 0, 0, 0, 0, etLocation)
+		monStart := time.Date(2026, time.November, 30, 0, 0, 0, 0, etLocation)
 
 		currentNow := time.Date(2026, time.November, 27, 13, 15, 0, 0, etLocation) // Friday 1:15 PM ET (On-Peak)
 		m := &storagemock.MockDatabase{}
@@ -1359,7 +1461,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 
 		var initialUpsert []types.PriceState
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart, satStart).Return([]types.PriceState{}, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), sunStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), monStart).Return([]types.PriceState{{Confirmed: true}}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
 			initialUpsert = append([]types.PriceState(nil), upserted...)
 			// Wednesday confirmed (true), Thursday & Friday unconfirmed (false), Saturday & Sunday weekend confirmed (true)
@@ -1392,17 +1494,20 @@ func TestBaseEversourceVPP(t *testing.T) {
 		assert.InDelta(t, 0.08400, futPrices[7].DollarsPerKWH, 1e-6)  // 20:00-21:00 Off-Peak
 		assert.Equal(t, int32(1), httpCalls.Load())
 
-		// 3. GetConfirmedPrices across [Wednesday, Sunday) excludes unconfirmed Thursday & Friday,
-		// returning ONLY confirmed Wednesday (24h) + confirmed Saturday (24h) = 48h!
+		// 3. GetConfirmedPrices across [Wednesday, Sunday) stops at the first unconfirmed day (Thursday),
+		// returning ONLY the contiguous confirmed Wednesday prefix (24h) without leaking synthesized Saturday!
 		confirmedBefore, err := c.GetConfirmedPrices(context.Background(), wedStart, sunStart)
 		require.NoError(t, err)
-		if assert.Len(t, confirmedBefore, 48) {
+		if assert.Len(t, confirmedBefore, 24) {
 			for _, p := range confirmedBefore {
-				d := truncateDay(p.TSStart.In(etLocation))
-				assert.False(t, d.Equal(thuStart), "unavailable Thursday must be excluded from GetConfirmedPrices")
-				assert.False(t, d.Equal(friStart), "delayed Friday must be excluded from GetConfirmedPrices")
+				assert.Equal(t, wedStart, truncateDay(p.TSStart.In(etLocation)))
 			}
 		}
+		// Friday 13:15 ET 12h lookahead [fri 13:00, sat 01:15) (matching pkg/server/update.go) returns empty
+		// while Friday is unconfirmed rather than leaking synthesized Saturday 00:00..02:00.
+		friLookaheadBefore, err := c.GetConfirmedPrices(context.Background(), currentNow.Truncate(time.Hour), currentNow.Add(12*time.Hour))
+		require.NoError(t, err)
+		assert.Empty(t, friLookaheadBefore)
 		assert.Equal(t, int32(1), httpCalls.Load())
 
 		// 4. Verify unpublished future weekday (Monday 11/30 when queried on Sunday) is NOT synthesized.
@@ -1445,14 +1550,8 @@ func TestBaseEversourceVPP(t *testing.T) {
 		publishFriday.Store(true)
 		currentNow = currentNow.Add(11 * time.Minute)
 
-		var preUpgradeRecent []types.PriceState
-		for _, ps := range initialUpsert {
-			if ps.TSStart.Before(sunStart) {
-				preUpgradeRecent = append(preUpgradeRecent, ps)
-			}
-		}
 		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart, satStart).Return(friDBStates, nil).Once()
-		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), sunStart).Return(preUpgradeRecent, nil).Once()
+		m.On("GetUtilityPrices", mock.Anything, "eversource_ct_vpp", friStart.AddDate(0, 0, -3), monStart).Return(initialUpsert, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "eversource_ct_vpp", mock.MatchedBy(func(upserted []types.PriceState) bool {
 			hasUpgradedFriday := false
 			for _, ps := range upserted {
@@ -1476,14 +1575,25 @@ func TestBaseEversourceVPP(t *testing.T) {
 		assert.InDelta(t, 0.16800, upgradedCur.DollarsPerKWH, 1e-6)
 		assert.Equal(t, int32(2), httpCalls.Load())
 
-		// Friday is now included in GetConfirmedPrices, while unavailable Thursday remains excluded!
-		confirmedAfter, err := c.GetConfirmedPrices(context.Background(), wedStart, sunStart)
+		// [Wednesday, Sunday) still stops at unavailable Thursday (24h Wednesday prefix),
+		// while [Friday, Sunday) and the 12h lookahead now return confirmed Friday + Saturday!
+		confirmedWedPrefix, err := c.GetConfirmedPrices(context.Background(), wedStart, sunStart)
 		require.NoError(t, err)
-		if assert.Len(t, confirmedAfter, 72) {
-			for _, p := range confirmedAfter {
-				d := truncateDay(p.TSStart.In(etLocation))
-				assert.False(t, d.Equal(thuStart), "unavailable Thursday must remain excluded from GetConfirmedPrices")
-			}
+		assert.Len(t, confirmedWedPrefix, 24)
+
+		confirmedFriSat, err := c.GetConfirmedPrices(context.Background(), friStart, sunStart)
+		require.NoError(t, err)
+		if assert.Len(t, confirmedFriSat, 48) {
+			assert.InDelta(t, 0.16800, confirmedFriSat[13].DollarsPerKWH, 1e-6) // Friday 13:00 On-Peak
+			assert.InDelta(t, 0.08900, confirmedFriSat[24].DollarsPerKWH, 1e-6) // Saturday 00:00 Off-Peak
+		}
+
+		// Mid-hour 12h lookahead [fri 13:46, sat 01:46) includes active hour [13:00, 14:00) through [sat 01:00, 02:00) = 13h.
+		friLookaheadAfter, err := c.GetConfirmedPrices(context.Background(), currentNow, currentNow.Add(12*time.Hour))
+		require.NoError(t, err)
+		if assert.Len(t, friLookaheadAfter, 13) {
+			assert.Equal(t, time.Date(2026, time.November, 27, 13, 0, 0, 0, etLocation), friLookaheadAfter[0].TSStart)
+			assert.Equal(t, time.Date(2026, time.November, 28, 1, 0, 0, 0, etLocation), friLookaheadAfter[12].TSStart)
 		}
 
 		m.AssertExpectations(t)
@@ -1565,10 +1675,10 @@ func TestBaseEversourceVPP(t *testing.T) {
 		curPrice, err := retryLiveAPIIntegration(t, "eversource_vpp", func() (types.Price, error) {
 			b := &baseEversourceVPP{
 				vppHistoryURL: "https://www.eversource.com/clp/vpp/vpphistory.aspx",
-				client:        common.HTTPClient(20 * time.Second),
+				client:        common.HTTPClient(eversourceVPPHistoryHTTPTimeout),
 				cachedPrices:  make(map[string][]types.Price),
 			}
-			reqCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			reqCtx, cancel := context.WithTimeout(context.Background(), eversourceVPPHistoryHTTPTimeout)
 			defer cancel()
 			p, fetchErr := b.GetCurrentPrice(reqCtx)
 			if fetchErr != nil {

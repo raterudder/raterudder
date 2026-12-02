@@ -371,16 +371,12 @@ func (t *vppTableState) flushRow(ctx context.Context, targetStart, targetEnd tim
 }
 
 // parseVPPHistory streams HTML tokens from Eversource's VPP history page and extracts
-// daily rates found across month tables without building a full DOM tree. If targetStart
-// or targetEnd are provided (non-zero), non-overlapping month tables are skipped after
-// their first date row, rows with years before targetStart skip the remainder of that
-// table, and tokenization stops once tables for all target months close.
-func parseVPPHistory(ctx context.Context, r io.Reader, targetStart, targetEnd time.Time) ([]vppDailyRate, error) {
-	rates, _, err := parseVPPHistoryDetailed(ctx, r, targetStart, targetEnd)
-	return rates, err
-}
-
-func parseVPPHistoryDetailed(ctx context.Context, r io.Reader, targetStart, targetEnd time.Time) ([]vppDailyRate, map[string]bool, error) {
+// daily rates and unavailable date keys found across month tables without building a
+// full DOM tree. If targetStart or targetEnd are provided (non-zero), non-overlapping
+// month tables are skipped after their first date row, rows with years before targetStart
+// skip the remainder of that table, and tokenization stops once tables for all target
+// months close.
+func parseVPPHistory(ctx context.Context, r io.Reader, targetStart, targetEnd time.Time) ([]vppDailyRate, map[string]bool, error) {
 	z := html.NewTokenizer(r)
 
 	var rates []vppDailyRate
@@ -813,7 +809,7 @@ func (c *baseEversourceVPP) fetchHistoryAndCache(ctx context.Context) error {
 		targetEnd := today.AddDate(0, 0, 2)
 
 		limitedBody := io.LimitReader(resp.Body, eversourceVPPHistoryMaxBodyBytes)
-		rates, unavailableDates, err := parseVPPHistoryDetailed(ctx, limitedBody, targetStart, targetEnd)
+		rates, unavailableDates, err := parseVPPHistory(ctx, limitedBody, targetStart, targetEnd)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse eversource vpp history: %w", err)
 		}
@@ -889,8 +885,8 @@ func (c *baseEversourceVPP) fetchHistoryAndCache(ctx context.Context) error {
 		if c.db != nil && len(toUpsert) > 0 {
 			threeDaysAgo := today.AddDate(0, 0, -3)
 
-			// Check existing records in the database from 3 days ago through targetEnd.
-			existingRecent, err := c.db.GetUtilityPrices(ctx, "eversource_ct_vpp", threeDaysAgo, targetEnd)
+			// Check existing records in the database across [threeDaysAgo, targetEnd.AddDate(0, 0, 1)).
+			existingRecent, err := c.db.GetUtilityPrices(ctx, "eversource_ct_vpp", threeDaysAgo, targetEnd.AddDate(0, 0, 1))
 			if err == nil && len(existingRecent) > 0 {
 				existingByStart := make(map[int64]types.PriceState, len(existingRecent))
 				for _, existing := range existingRecent {
@@ -934,18 +930,29 @@ func (c *baseEversourceVPP) collectCachedPricesLocked(startET, endET, firstDay, 
 	result := []types.Price{}
 	for currDay := firstDay; !currDay.After(lastDay); currDay = currDay.AddDate(0, 0, 1) {
 		dateStr := currDay.Format("2006-01-02")
-		if !includeUnconfirmed && c.unconfirmedDates[dateStr] {
-			continue
+		prices := c.cachedPrices[dateStr]
+		if !includeUnconfirmed && (c.unconfirmedDates[dateStr] || len(prices) == 0) {
+			break
 		}
-		if prices, ok := c.cachedPrices[dateStr]; ok {
-			for _, p := range prices {
-				if !p.TSStart.Before(startET) && p.TSStart.Before(endET) {
-					result = append(result, p)
-				}
+		for _, p := range prices {
+			if p.TSEnd.After(startET) && p.TSStart.Before(endET) {
+				result = append(result, p)
 			}
 		}
 	}
 	return result
+}
+
+func (c *baseEversourceVPP) canServeFallbackLocked(firstDay, lastDay, today time.Time) bool {
+	if firstDay.After(today) {
+		return len(c.cachedPrices[today.Format("2006-01-02")]) > 0
+	}
+	for currDay := firstDay; !currDay.After(lastDay) && !currDay.After(today); currDay = currDay.AddDate(0, 0, 1) {
+		if len(c.cachedPrices[currDay.Format("2006-01-02")]) == 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *baseEversourceVPP) tryServeFromCacheLocked(startET, endET, firstDay, lastDay, today, now time.Time, includeUnconfirmed bool) ([]types.Price, bool) {
@@ -1055,9 +1062,8 @@ func (c *baseEversourceVPP) getPricesForRange(ctx context.Context, start, end ti
 
 	// Step 3: Fetch history from web if missing from cache and DB.
 	if err := c.fetchHistoryAndCache(ctx); err != nil {
-		todayStr := today.Format("2006-01-02")
 		c.mu.Lock()
-		if len(c.cachedPrices[todayStr]) > 0 {
+		if c.canServeFallbackLocked(firstDay, lastDay, today) {
 			c.lastHistoryFetch = now
 			fallbackPrices := c.collectCachedPricesLocked(startET, endET, firstDay, lastDay, includeUnconfirmed)
 			c.mu.Unlock()
