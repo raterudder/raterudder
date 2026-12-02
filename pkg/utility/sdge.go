@@ -4220,6 +4220,14 @@ func sdgeUtilityInfo() types.UtilityProviderInfo {
 	return types.UtilityProviderInfo{
 		ID:   "sdge",
 		Name: "San Diego Gas & Electric (SDG&E)",
+		GetSettingsWarning: func(settings types.Settings) (types.UtilitySettingsWarning, bool) {
+			if settings.UtilityRateOptions.NetMeteringScheme == "sbp" && settings.UtilityRateOptions.ApplicationYear == "" {
+				return types.UtilitySettingsWarning{
+					Message: "SDG&E Solar Billing Plan export credits vary significantly by interconnection year (e.g., 2023/2024 vs. 2025/2026 vs. 2027+). Please select your application year for accurate export pricing.",
+				}, true
+			}
+			return types.UtilitySettingsWarning{}, false
+		},
 		Rates: []types.UtilityRateInfo{
 			{
 				ID:      "sdge_dr",

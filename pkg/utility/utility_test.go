@@ -3,6 +3,7 @@ package utility
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -369,6 +370,153 @@ func TestListUtilities(t *testing.T) {
 		for docID := range documentedRows {
 			assert.True(t, visibleUtilities[docID], "TARIFF_AUDIT.md documents unknown or hidden provider ID %q", docID)
 		}
+	})
+
+	t.Run("MarshalsCleanlyToJSON", func(t *testing.T) {
+		data, err := json.Marshal(utilities)
+		require.NoError(t, err)
+		assert.NotEmpty(t, data)
+	})
+}
+
+func TestGetSettingsWarning(t *testing.T) {
+	m := NewMap(nil)
+
+	t.Run("SDGE SBP without applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+				GenerationRate:    "sdcp_power_on",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "Solar Billing Plan")
+		assert.Contains(t, warning.Message, "2023/2024")
+	})
+
+	t.Run("SDGE SBP with applicationYear returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+				ApplicationYear:   "2026",
+			},
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("SDGE nem2 and net return no warning", func(t *testing.T) {
+		for _, scheme := range []string{"nem2", "net", ""} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "sdge",
+				UtilityRate:     "sdge_tou_dr1",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("APS legacy rcp returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+			UtilityRate:     "aps_tou_e",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "rcp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "APS Rate Rider RCP")
+	})
+
+	t.Run("APS empty netMeteringScheme with UtilityRate set returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+			UtilityRate:     "aps_tou_e",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "APS Rate Rider RCP")
+	})
+
+	t.Run("APS empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("APS cohort or net metering returns no warning", func(t *testing.T) {
+		for _, scheme := range []string{"rcp_2026", "rcp_2017", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "aps",
+				UtilityRate:     "aps_tou_e",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("TEP legacy rcp returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+			UtilityRate:     "tep_trrest",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "rcp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "TEP Rider-14 RCP")
+	})
+
+	t.Run("TEP empty netMeteringScheme with UtilityRate set returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+			UtilityRate:     "tep_trrest",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "TEP Rider-14 RCP")
+	})
+
+	t.Run("TEP empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("TEP cohort or net metering returns no warning", func(t *testing.T) {
+		for _, scheme := range []string{"rcp_2026", "rcp_2018", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     "tep_trrest",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("Provider without callback or unknown provider returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "comed",
+			UtilityRate:     "comed_besh",
+		})
+		assert.False(t, ok)
+
+		_, ok = m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "unknown_provider",
+		})
+		assert.False(t, ok)
+
+		_, ok = m.GetSettingsWarning(types.Settings{})
+		assert.False(t, ok)
 	})
 }
 

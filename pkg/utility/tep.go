@@ -484,6 +484,15 @@ func tepUtilityInfo() types.UtilityProviderInfo {
 	return types.UtilityProviderInfo{
 		ID:   "tep",
 		Name: "Tucson Electric Power (TEP)",
+		GetSettingsWarning: func(settings types.Settings) (types.UtilitySettingsWarning, bool) {
+			scheme := settings.UtilityRateOptions.NetMeteringScheme
+			if scheme == "rcp" || (scheme == "" && settings.UtilityRate != "") {
+				return types.UtilitySettingsWarning{
+					Message: "TEP Rider-14 RCP export credits vary significantly by interconnection year (e.g., 2018-2026 tranches). Please select your RCP cohort for accurate export pricing.",
+				}, true
+			}
+			return types.UtilitySettingsWarning{}, false
+		},
 		Rates: []types.UtilityRateInfo{
 			{
 				ID:      "tep_trresdt",

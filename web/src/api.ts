@@ -378,6 +378,9 @@ export interface Settings {
         [key: string]: boolean;
     };
     features?: Record<string, boolean>;
+    utilitySettingsWarning?: {
+        message: string;
+    };
     notifications?: Record<string, UserNotificationSettings>;
     essAuthStatus?: ESSAuthStatus;
     updateGroup?: number;

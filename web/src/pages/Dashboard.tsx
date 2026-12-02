@@ -128,8 +128,6 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
         showGridWarning,
         showLocationWarning,
         showTOUNotice,
-        showSBPApplicationYearWarning,
-        showAPSRCPCohortWarning,
     } = useMemo(() => {
         void dismissedWarningsVersion;
         if (!settings) {
@@ -137,8 +135,6 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                 showGridWarning: false,
                 showLocationWarning: false,
                 showTOUNotice: false,
-                showSBPApplicationYearWarning: false,
-                showAPSRCPCohortWarning: false,
             };
         }
         const hasUtility = !!settings.utilityProvider && settings.utilityProvider !== "";
@@ -157,38 +153,12 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
             (settings.ess === 'enphase' && enphaseExportSchedules);
         const canExport = Boolean(settings.gridExportSolar || settings.gridExportBatteries);
 
-        const sbpYearKey = siteID ? `sbp_application_year_warning_dismissed_${siteID}` : 'sbp_application_year_warning_dismissed';
-        const isSBPYearDismissed = localStorage.getItem(sbpYearKey) === 'true';
-        const missingSDGESBPYear = settings.utilityProvider === 'sdge' &&
-            settings.utilityRateOptions?.netMeteringScheme === 'sbp' &&
-            !settings.utilityRateOptions?.applicationYear;
-
-        const apsRCPKey = siteID ? `aps_rcp_cohort_warning_dismissed_${siteID}` : 'aps_rcp_cohort_warning_dismissed';
-        const isAPSRCPDismissed = localStorage.getItem(apsRCPKey) === 'true';
-        const apsNetMeteringScheme = settings.utilityRateOptions?.netMeteringScheme;
-        const missingAPSRCPCohort = settings.utilityProvider === 'aps' &&
-            (apsNetMeteringScheme === 'rcp' || (!apsNetMeteringScheme && Boolean(settings.utilityRate)));
-
         return {
             showGridWarning: hasUtility && allUnchecked && !isGridDismissed,
             showLocationWarning: hasUtility && missingLocation && !isLocationDismissed,
             showTOUNotice: supportsTOU && canExport && !settings.manageTOUSchedules && !isTOUDismissed,
-            showSBPApplicationYearWarning: missingSDGESBPYear && !isSBPYearDismissed,
-            showAPSRCPCohortWarning: missingAPSRCPCohort && !isAPSRCPDismissed,
         };
     }, [settings, siteID, enphaseExportSchedules, dismissedWarningsVersion]);
-
-    const dismissSBPApplicationYearWarning = () => {
-        const key = siteID ? `sbp_application_year_warning_dismissed_${siteID}` : 'sbp_application_year_warning_dismissed';
-        localStorage.setItem(key, 'true');
-        setDismissedWarningsVersion(v => v + 1);
-    };
-
-    const dismissAPSRCPCohortWarning = () => {
-        const key = siteID ? `aps_rcp_cohort_warning_dismissed_${siteID}` : 'aps_rcp_cohort_warning_dismissed';
-        localStorage.setItem(key, 'true');
-        setDismissedWarningsVersion(v => v + 1);
-    };
 
     const dismissTOUNotice = () => {
         const key = siteID ? `tou_notice_dismissed_${siteID}` : 'tou_notice_dismissed';
@@ -635,30 +605,14 @@ const Dashboard: React.FC<{ siteID?: string, settings?: Settings | null }> = ({ 
                             </button>
                         </div>
                     )}
-                    {showSBPApplicationYearWarning && (
-                        <div className="banner warning-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} data-testid="sbp-application-year-warning-banner">
+                    {settings?.utilitySettingsWarning && (
+                        <div className="banner warning-banner" data-testid="utility-settings-warning-banner">
                             <p>
                                 <span>
-                                    <strong>Warning:</strong> SDG&amp;E Solar Billing Plan export credits vary significantly by interconnection year (e.g., 2023/2024 vs. 2025/2026 vs. 2027+).{' '}
-                                    <Link href="/settings?tariff=1">Select your application year in Settings</Link> for accurate export pricing.
+                                    <strong>Warning:</strong> {settings.utilitySettingsWarning.message}{' '}
+                                    <Link href="/settings?tariff=1">Update utility settings</Link>
                                 </span>
                             </p>
-                            <button onClick={dismissSBPApplicationYearWarning} className="banner-dismiss-btn" aria-label="Dismiss SDG&E application year warning">
-                                <span aria-hidden="true">&times;</span>
-                            </button>
-                        </div>
-                    )}
-                    {showAPSRCPCohortWarning && (
-                        <div className="banner warning-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} data-testid="aps-rcp-cohort-warning-banner">
-                            <p>
-                                <span>
-                                    <strong>Warning:</strong> APS Rate Rider RCP export credits vary significantly by interconnection year (e.g., 2017–2026 tranches).{' '}
-                                    <Link href="/settings?tariff=1">Select your RCP cohort in Settings</Link> for accurate export pricing.
-                                </span>
-                            </p>
-                            <button onClick={dismissAPSRCPCohortWarning} className="banner-dismiss-btn" aria-label="Dismiss APS RCP cohort warning">
-                                <span aria-hidden="true">&times;</span>
-                            </button>
                         </div>
                     )}
                     {settings && settings.ess && settings.hasCredentials?.[settings.ess] && (settings.pause || settings.dryRun) && (
