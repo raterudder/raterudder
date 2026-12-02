@@ -324,7 +324,10 @@ func (c *baseComEdHourly) recordRecentPriceStates(states []types.PriceState) {
 //     frequently revert within 1-2 hours.
 //   - We estimate the current hour's real-time error e_0 by combining:
 //     1. The 1-step propagated error prior from the previous hour (t-1 = nowHour - 1h):
-//     e_0^prior = 0.35 * min(e_{-1}, $0.08) if e_{-1} >= 0, or 0.75 * e_{-1} if e_{-1} < 0.
+//     e_0^prior = 0.35 * min(e_{-1}, $0.08) if e_{-1} >= 0, or 0.75 * e_{-1} if e_{-1} < 0,
+//     scaled to nowHour's Day-Ahead reference level by min(1.0, max(E_0, $0.030) / max(E_{-1}, $0.030))
+//     so an over-estimated peak in t-1 does not carry an unscaled error into a lower-priced nowHour
+//     and subsequent off-peak hours.
 //     2. The observed intra-hour error e_0(k) = rawMean(sub_0) - E_0 from the k 5-minute samples
 //     collected so far in nowHour, weighted by sample credibility w_k = k / (k + 3.0):
 //     e_0 = w_k * e_0(k) + (1 - w_k) * e_0^prior.
@@ -393,6 +396,16 @@ func (c *baseComEdHourly) adjustFuturePrices(ctx context.Context, nowHour time.T
 		}
 	}
 
+	// Scale e0Prior from prevHour's Day-Ahead reference level to nowHour's reference level so that
+	// both e0Prior and e0Obs are on the same scale (max(e0OrigEst, $0.030)) before blending into e0
+	// and before L=0..4 scale by max(E_L, $0.015) / max(eRef, $0.030). Using the $0.030 baseline
+	// floor on both numerator and denominator ensures exact telescoping without double-dampening
+	// when both hours are at or below $0.030.
+	if e0Prior != 0 && ePrevOrigEst != 0 && e0OrigEst != 0 {
+		priorScale := min(1.0, max(e0OrigEst, 0.030)/max(ePrevOrigEst, 0.030))
+		e0Prior *= priorScale
+	}
+
 	// 3. Combine intra-hour error from nowHour's k samples with e0Prior
 	e0 := e0Prior
 	k := 0
@@ -424,9 +437,9 @@ func (c *baseComEdHourly) adjustFuturePrices(ctx context.Context, nowHour time.T
 				} else {
 					p.DollarsPerKWH = predictWholeHourPrice(rawMean, curState.SubDollarsPerKWH, e0OrigEst)
 				}
-			} else if k == 0 && e0Prior != 0 && ePrevOrigEst != 0 {
+			} else if k == 0 && e0Prior != 0 && eRef != 0 {
 				// Scale the prior error by the Day-Ahead price ratio (see comment below for L = 1..4).
-				scale := min(1.0, max(p.DollarsPerKWH, 0.015)/max(ePrevOrigEst, 0.030))
+				scale := min(1.0, max(p.DollarsPerKWH, 0.015)/max(eRef, 0.030))
 				p.DollarsPerKWH += e0Prior * scale
 			}
 		} else if p.TSStart.After(nowHour) {

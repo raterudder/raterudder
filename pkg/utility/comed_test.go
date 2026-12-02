@@ -2039,6 +2039,96 @@ func TestComEd(t *testing.T) {
 
 			m.AssertExpectations(t)
 		})
+
+		t.Run("Prior Peak Hour Error Scaled Before Propagating To Off-Peak Future Hours", func(t *testing.T) {
+			m := &storagemock.MockDatabase{}
+			c := configuredComEdHourly(m)
+			c.pjmAPIKey = "test-key"
+
+			// prevHour had a large false-alarm Day-Ahead peak ($0.18 est vs $0.04 actual -> ePrev = -$0.14).
+			// nowHour transitions to a much lower Day-Ahead estimate ($0.05), followed by $0.035 (L=1) and $0.035 (L=2).
+			// Without scaling e0Prior to nowHour's baseline, e0Prior (-$0.105) would be divided by eRef ($0.05)
+			// instead of prevHour's $0.18, over-subtracting from L=1 and dragging it negative.
+			rawPrices := []types.Price{
+				{Provider: "comed_besh", TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.05},
+				{Provider: "comed_besh", TSStart: nowHour.Add(time.Hour), TSEnd: nowHour.Add(2 * time.Hour), DollarsPerKWH: 0.035},
+				{Provider: "comed_besh", TSStart: nowHour.Add(2 * time.Hour), TSEnd: nowHour.Add(3 * time.Hour), DollarsPerKWH: 0.035},
+			}
+			c.cache.StoreMemory("", pricesToStates(rawPrices, false, now))
+			c.cache.MarkCooldownAt("future", now)
+
+			c.recordRecentPriceStates([]types.PriceState{
+				{
+					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04},
+					Confirmed:            true,
+					OrigEstDollarsPerKWH: 0.18,
+					TSUpdated:            now,
+				},
+			})
+
+			// Case A: k = 0 samples in nowHour.
+			// Raw e0Prior = 0.75 * (0.04 - 0.18) = -0.105.
+			// Scaled to nowHour ($0.05 / $0.18): e0PriorScaled = -0.105 * (0.05 / 0.18).
+			// L=0: 0.05 + e0PriorScaled * 1.0 = 0.05 + (-0.105) * (0.05 / 0.18).
+			// L=1: scale = 0.035 / 0.05 -> telescopes to (-0.105) * (0.035 / 0.18), decay = 0.75.
+			// L=2: scale = 0.035 / 0.05 -> telescopes to (-0.105) * (0.035 / 0.18), decay = 0.45.
+			futuresA, err := c.GetFuturePrices(ctx)
+			require.NoError(t, err)
+			require.Len(t, futuresA, 3)
+
+			rawPrior := 0.75 * (0.04 - 0.18)
+			scaledPrior := rawPrior * (0.05 / 0.18)
+			assert.InDelta(t, 0.05+scaledPrior, futuresA[0].DollarsPerKWH, 0.000001)
+			assert.InDelta(t, 0.035+0.75*(rawPrior*(0.035/0.18)), futuresA[1].DollarsPerKWH, 0.000001)
+			assert.InDelta(t, 0.035+0.45*(rawPrior*(0.035/0.18)), futuresA[2].DollarsPerKWH, 0.000001)
+			assert.Greater(t, futuresA[1].DollarsPerKWH, 0.015, "L=1 must not be dragged negative by unscaled prior peak error")
+
+			// Case B: k = 1 sample arrives in nowHour at $0.032 (e0Obs = 0.032 - 0.05 = -0.018).
+			// w_1 = 1 / (1 + 3) = 0.25 -> e0 = 0.25 * (-0.018) + 0.75 * scaledPrior.
+			c.recordRecentPriceStates([]types.PriceState{
+				{
+					Price:                types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.032},
+					Confirmed:            false,
+					OrigEstDollarsPerKWH: 0.05,
+					SubDollarsPerKWH:     []float64{0.032},
+					TSUpdated:            now,
+				},
+			})
+
+			futuresB, err := c.GetFuturePrices(ctx)
+			require.NoError(t, err)
+			require.Len(t, futuresB, 3)
+
+			e0B := 0.25*(0.032-0.05) + 0.75*scaledPrior
+			assert.InDelta(t, 0.035+0.75*(e0B*(0.035/0.05)), futuresB[1].DollarsPerKWH, 0.000001)
+
+			// Case C: Peak ($0.18) transitioning directly into a sub-baseline nowHour ($0.01 < $0.030).
+			// priorScale uses $0.030 floor on numerator so L=0 and L=1 telescope cleanly to 0.015 / 0.18
+			// without double-dampening.
+			c2 := configuredComEdHourly(m)
+			c2.pjmAPIKey = "test-key"
+			lowPrices := []types.Price{
+				{Provider: "comed_besh", TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.01},
+				{Provider: "comed_besh", TSStart: nowHour.Add(time.Hour), TSEnd: nowHour.Add(2 * time.Hour), DollarsPerKWH: 0.01},
+			}
+			c2.cache.StoreMemory("", pricesToStates(lowPrices, false, now))
+			c2.cache.MarkCooldownAt("future", now)
+			c2.recordRecentPriceStates([]types.PriceState{
+				{
+					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04},
+					Confirmed:            true,
+					OrigEstDollarsPerKWH: 0.18,
+					TSUpdated:            now,
+				},
+			})
+
+			futuresC, err := c2.GetFuturePrices(ctx)
+			require.NoError(t, err)
+			require.Len(t, futuresC, 2)
+
+			assert.InDelta(t, 0.01+rawPrior*(0.015/0.18), futuresC[0].DollarsPerKWH, 0.000001)
+			assert.InDelta(t, 0.01+0.75*(rawPrior*(0.015/0.18)), futuresC[1].DollarsPerKWH, 0.000001)
+		})
 	})
 
 	t.Run("GetConfirmedPrices Mid-Hour Historical End Overlap Semantics", func(t *testing.T) {
