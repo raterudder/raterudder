@@ -2184,6 +2184,7 @@ func (s *Server) handleGridOutageNotifications(
 		}
 
 		if wg := common.CtxWaitGroup(ctx); wg != nil {
+			parentCtx := common.CtxWaitGroupParent(ctx)
 			wg.Add(1)
 			delay := s.gridOutageDelay
 			if delay == 0 {
@@ -2194,8 +2195,15 @@ func (s *Server) handleGridOutageNotifications(
 			)
 			go func(ctx context.Context) {
 				defer wg.Done()
-				asyncCtx, cancel := context.WithTimeout(ctx, delay+30*time.Second)
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), delay+30*time.Second)
 				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
 
 				select {
 				case <-time.After(delay):

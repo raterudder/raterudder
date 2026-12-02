@@ -3437,6 +3437,79 @@ func TestHandleGridOutageNotifications(t *testing.T) {
 		assert.Equal(t, 0, userStore.totalCalls())
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("SurvivesChildSiteContextCancel", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv := createTestNotificationServer(t, mockS, nowMorning)
+		srv.gridOutageDelay = 25 * time.Millisecond
+		user := createTestPushUser(t, "user1@test.com", testPushBaseURL+"/push/user1")
+
+		notifications := map[string]types.UserNotificationSettings{
+			"user1@test.com": {
+				GridOutageAlert: true,
+			},
+		}
+		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Type == types.NotificationTypeGridOutage && logs[0].Success
+		})).Return(nil).Once()
+
+		mockEss := &mockESS{}
+		mockEss.On("GetStatus", mock.MatchedBy(func(c context.Context) bool {
+			return c.Err() == nil
+		})).Return(types.SystemStatus{
+			GridUnavailable:    true,
+			BatterySOC:         65.0,
+			BatteryCapacityKWH: 13.6,
+			HomeKW:             1.5,
+		}, nil).Once()
+
+		var wg sync.WaitGroup
+		parentCtx := common.CtxWithWaitGroup(context.Background(), &wg)
+		siteCtx, cancelSite := context.WithTimeout(parentCtx, time.Second)
+
+		getNotifState := srv.newSiteRecentNotificationsFetcher(siteCtx, siteID, nowMorning)
+		srv.handleGridOutageNotifications(siteCtx, siteID, notifications, statusOutage, mockEss, nowMorning, getNotifState, mockUserGetter(user))
+		cancelSite()
+
+		wg.Wait()
+		mockEss.AssertExpectations(t)
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("AbortsPromptlyOnParentContextCancel", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv := createTestNotificationServer(t, mockS, nowMorning)
+		srv.gridOutageDelay = 5 * time.Second
+		user := createTestPushUser(t, "user1@test.com", testPushBaseURL+"/push/user1")
+
+		notifications := map[string]types.UserNotificationSettings{
+			"user1@test.com": {
+				GridOutageAlert: true,
+			},
+		}
+		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
+
+		mockEss := &mockESS{}
+
+		outerCtx, cancelOuter := context.WithCancel(context.Background())
+		var wg sync.WaitGroup
+		parentCtx := common.CtxWithWaitGroup(outerCtx, &wg)
+		siteCtx, cancelSite := context.WithTimeout(parentCtx, time.Second)
+
+		getNotifState := srv.newSiteRecentNotificationsFetcher(siteCtx, siteID, nowMorning)
+		srv.handleGridOutageNotifications(siteCtx, siteID, notifications, statusOutage, mockEss, nowMorning, getNotifState, mockUserGetter(user))
+		cancelSite()
+
+		start := time.Now()
+		cancelOuter()
+		wg.Wait()
+
+		assert.Less(t, time.Since(start), 500*time.Millisecond)
+		mockEss.AssertNotCalled(t, "GetStatus", mock.Anything)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestHandlePriceSpikeNotifications(t *testing.T) {

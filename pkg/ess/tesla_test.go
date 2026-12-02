@@ -5373,6 +5373,138 @@ func TestTesla(t *testing.T) {
 		assert.Equal(t, 2, backupCalls)
 		assert.Contains(t, logBuf.String(), "tesla backup reserve verification retry: failed to update tesla backup reserve")
 	})
+
+	t.Run("SetModes Delayed Verification Survives Child Context Cancel And Respects Parent Cancel", func(t *testing.T) {
+		t.Run("SurvivesChildContextCancel", func(t *testing.T) {
+			var backupPosts atomic.Int32
+			var siteInfoCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					calls := siteInfoCalls.Add(1)
+					reserve := 20.0
+					if calls > 1 {
+						reserve = 50.0
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"backup_reserve_percent": reserve,
+							"default_real_mode":      "self_consumption",
+							"nameplate_energy":       13500.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					soc := 50.0
+					if siteInfoCalls.Load() > 1 {
+						soc = 50.2
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": soc,
+						},
+					})
+				case "/api/1/energy_sites/1234/backup":
+					backupPosts.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"code": 200},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{
+				ESS:           "tesla",
+				MinBatterySOC: 20.0,
+			})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.verifyDelay = 25 * time.Millisecond
+
+			var wg sync.WaitGroup
+			parentCtx := common.CtxWithWaitGroup(ctx, &wg)
+			siteCtx, cancelSite := context.WithTimeout(parentCtx, time.Second)
+
+			changed, err := teslaSys.SetModes(siteCtx, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{MinimumSOC: 10})
+			require.NoError(t, err)
+			assert.True(t, changed)
+
+			// Cancel child siteCtx immediately as performSiteUpdate's defer cancel() does.
+			cancelSite()
+
+			wg.Wait()
+			assert.Equal(t, int32(2), backupPosts.Load(), "expected verification retry post even after child siteCtx was canceled")
+		})
+
+		t.Run("AbortsPromptlyOnParentContextCancel", func(t *testing.T) {
+			var backupPosts atomic.Int32
+			var siteInfoCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					siteInfoCalls.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"backup_reserve_percent": 20.0,
+							"default_real_mode":      "self_consumption",
+							"nameplate_energy":       13500.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 50.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/backup":
+					backupPosts.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"code": 200},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{
+				ESS:           "tesla",
+				MinBatterySOC: 20.0,
+			})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.verifyDelay = 5 * time.Second
+
+			outerCtx, cancelOuter := context.WithCancel(ctx)
+			var wg sync.WaitGroup
+			parentCtx := common.CtxWithWaitGroup(outerCtx, &wg)
+			siteCtx, cancelSite := context.WithTimeout(parentCtx, time.Second)
+
+			changed, err := teslaSys.SetModes(siteCtx, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{MinimumSOC: 10})
+			require.NoError(t, err)
+			assert.True(t, changed)
+			cancelSite()
+
+			start := time.Now()
+			cancelOuter()
+			wg.Wait()
+
+			assert.Less(t, time.Since(start), 500*time.Millisecond)
+			assert.Equal(t, int32(1), siteInfoCalls.Load(), "verification fetch should not run after outer context is canceled")
+			assert.Equal(t, int32(1), backupPosts.Load())
+		})
+	})
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

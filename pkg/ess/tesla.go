@@ -2010,11 +2010,19 @@ func (b *Tesla) applyTeslaModeUpdates(
 
 	if plan.updatedSOC {
 		if wg := common.CtxWaitGroup(ctx); wg != nil {
+			parentCtx := common.CtxWaitGroupParent(ctx)
 			wg.Add(1)
 			go func(ctx context.Context) {
 				defer wg.Done()
-				asyncCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
 				b.verifyBackupReserve(asyncCtx, bat, plan.newReserveSOC, liveStatus)
 			}(ctx)
 		}
