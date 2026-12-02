@@ -140,6 +140,16 @@ body {
   line-height: 1.5;
 }
 
+html.route-marketing {
+  color-scheme: light;
+  background-color: #f8fafc;
+}
+
+html.route-marketing body {
+  background-color: #f8fafc;
+  color: #334155;
+}
+
 /* Global focus-visible styling for accessibility */
 button:focus-visible,
 a:focus-visible,
@@ -294,6 +304,15 @@ textarea:focus-visible,
 .loading-screen .loading-spinner-large {
   margin-right: 0;
   margin-bottom: 1rem;
+}
+
+.app-container-home .loading-screen {
+  color: #475569;
+}
+
+.app-container-home .loading-spinner {
+  border-color: rgba(2, 132, 199, 0.2);
+  border-top-color: #0284c7;
 }
 
 /* ============================================

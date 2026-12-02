@@ -8,6 +8,16 @@
   <link rel="apple-touch-icon" href="/logo_512.png" />
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#0B0F19" />
+  <script>
+    (function () {
+      var p = location.pathname.replace(/\/+$/, '') || '/';
+      if (p === '/' || p === '/how-it-works' || p === '/getting-started' || p === '/utilities' || p === '/changelog' || p === '/privacy' || p === '/terms') {
+        document.documentElement.classList.add('route-marketing');
+        var m = document.querySelector('meta[name="theme-color"]');
+        if (m) m.setAttribute('content', '#0284c7');
+      }
+    })();
+  </script>
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
