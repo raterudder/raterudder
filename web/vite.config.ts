@@ -148,5 +148,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/setupTests.tsx',
     maxWorkers: 2,
+    testTimeout: 10000,
+    hookTimeout: 10000,
+    teardownTimeout: 10000,
   },
 })

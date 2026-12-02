@@ -58,9 +58,9 @@
 
 ### Go Tests
 - **Offline Unit Tests with Race Detector**: Run fast offline unit tests across all packages (skipping controller history replays and live external API calls):
-  `go test -race -short -skip '^Test(Plan|Energy)History$' ./...`
+  `go test -race -short -timeout=5m -skip '^Test(Plan|Energy)History$' ./...`
 - **Controller Historical Replays**: Run recorded plan and energy model replay datasets separately without `-race`:
-  `go test ./pkg/controller -run '^Test(Plan|Energy)History$'`
+  `go test -timeout=8m ./pkg/controller -run '^Test(Plan|Energy)History$'`
 - **Live External API Tests (Opt-In)**: Live weather and utility provider subtests are skipped by default and under `-short`. Opt in explicitly when verifying upstream APIs:
   `RATERUDDER_LIVE_API_TESTS=1 go test -race -count=1 ./pkg/weather ./pkg/utility -run '^Test(OpenMeteoService|OctopusUtility|ComEd|Ameren|BaseEversourceVPP)$/^Integration_Real'`
 - **Run Single Tests**: Run a single test at a time using regex:
