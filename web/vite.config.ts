@@ -84,11 +84,18 @@ export default defineConfig({
     seoSubpagesPlugin(),
   ],
   build: {
+    // Emit a single CSS file for the app so route transitions don't fan out
+    // into many tiny per-component CSS requests.
+    cssCodeSplit: false,
     modulePreload: {
       resolveDependencies: (_filename, deps, context) => {
         if (context.hostType === 'html') {
           return deps.filter(
-            (dep) => !dep.includes('vendor-charts') && !dep.includes('vendor-ui')
+            (dep) =>
+              !dep.includes('vendor-charts') &&
+              !dep.includes('vendor-ui') &&
+              !dep.includes('vendor-accordion') &&
+              !dep.includes('app-dashboard')
           )
         }
         return deps
@@ -96,33 +103,40 @@ export default defineConfig({
     },
     rolldownOptions: {
       output: {
+        // Keep bundle count low so cold page loads (especially Dashboard) don't
+        // trigger dozens of tiny JS requests or trip edge rate limits.
+        // When adding new components/utils shared across authenticated pages
+        // (Dashboard, Forecast, History, Settings), add them to `app-dashboard`
+        // below (unless they depend on Recharts/charts, which must stay out of
+        // `app-dashboard` so `vendor-charts` remains lazy-loaded).
+        // Verify emitted chunks with `cd web && npm run build`.
         codeSplitting: {
           groups: [
             {
               name: 'vendor-react',
-              test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store)[\\/]/,
-              priority: 40,
-            },
-            {
-              name: 'vendor-base-ui',
-              test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/,
+              test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store|@base-ui|@floating-ui)[\\/]/,
               tags: ['$initial'],
-              priority: 30,
+              priority: 40,
             },
             {
               name: 'vendor-charts',
               test: /node_modules[\\/](recharts|react-redux|d3-[^\\/]+|victory-vendor|@reduxjs[\\/]toolkit|redux|reselect|immer|decimal\.js-light|es-toolkit|eventemitter3|tiny-invariant|clsx)[\\/]/,
-              priority: 20,
+              priority: 30,
             },
             {
               name: 'vendor-accordion',
               test: /node_modules[\\/]@base-ui[\\/]react[\\/]accordion[\\/]/,
-              priority: 15,
+              priority: 25,
             },
             {
               name: 'vendor-ui',
               test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/,
-              priority: 10,
+              priority: 20,
+            },
+            {
+              name: 'app-dashboard',
+              test: /src[\\/](pages[\\/]Dashboard\.tsx|components[\\/](CurrentStatus|SavingsHero|ActionTimeline|DateSelector|HelpButton|HeaderSiteSelect|FeedbackWidget)\.tsx|utils[\\/]dashboardUtils\.ts)$/,
+              priority: 15,
             },
           ],
         },

@@ -127,6 +127,11 @@
 - **Layout & CSS**:
   - Reuse global styles from `App.css` (e.g., `.content-container`, `.card`, `.btn`, `.form-group`, `.switch-row`).
   - Component-specific layout and spacing belong in a dedicated `<Component>.css` file. Avoid excessive inline styles.
+- **Bundle & Chunk Placement (`web/vite.config.ts`)**:
+  - Keep `build.cssCodeSplit: false` so all CSS ships in a single cached stylesheet instead of per-component CSS requests.
+  - Because authenticated routes (`Dashboard`, `Forecast`, `History`, `Settings`) are `React.lazy`, Rolldown will automatically split any shared component/util into its own tiny JS chunk unless grouped. When adding a new component or util used by `Dashboard` or shared across authenticated pages, add it to the `app-dashboard` group in `web/vite.config.ts` so Dashboard loads in minimal requests (`vendor-ui` + `app-dashboard`).
+  - Do **not** put Recharts/chart-dependent components into `app-dashboard` or `index` — keep `vendor-charts` lazy-loaded only on chart routes (`Forecast`, `History`, `LandingPageChart`), and keep `vendor-ui` off unauthenticated marketing pages.
+  - After adding new pages or shared components, run `cd web && npm run build` and check the emitted `dist/assets/` list to ensure no new tiny shared chunks were introduced on hot paths.
 
 ---
 
