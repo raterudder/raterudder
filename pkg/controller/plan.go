@@ -2434,6 +2434,7 @@ func finalizeDecisionAndPlan(
 		TotalExportCredits: totalExportCredits,
 		NetEconomicBenefit: totalExportCredits - totalCostDollars,
 		Periods:            periods,
+		Note:               detectPlanNote(ctx, winningPath, timeline, initialStatus, immediateAction.reason, settings, now),
 	}
 
 	act.Plan = &plan

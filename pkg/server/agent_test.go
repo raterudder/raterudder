@@ -579,4 +579,23 @@ func TestHandleAgentSummary(t *testing.T) {
 		assert.Equal(t, "UTC", res.TimeZone)
 		mockStore.AssertExpectations(t)
 	})
+
+	t.Run("FormatTextAndHTMLIncludePlanNote", func(t *testing.T) {
+		summary := AgentSummaryRes{
+			SiteTime:  fixedNow,
+			TimeZone:  "America/New_York",
+			UpdatedAt: fixedNow,
+			PlanNote: &types.PlanNote{
+				Kind:        types.PlanNoteSkippedPeakCharge,
+				Cause:       types.PlanNoteCauseWear,
+				Summary:     "No 12 PM peak pre-charge — savings don't outweigh losses & wear",
+				Description: "Grid pre-charge for the 12–8 PM peak isn't scheduled <test>.",
+			},
+		}
+		text := formatAgentSummaryText(summary)
+		assert.Contains(t, text, "**Plan Note:** Grid pre-charge for the 12–8 PM peak")
+
+		htmlOut := formatAgentSummaryHTML(summary)
+		assert.Contains(t, htmlOut, "<strong>Plan Note:</strong> Grid pre-charge for the 12–8 PM peak isn&#39;t scheduled &lt;test&gt;.")
+	})
 }

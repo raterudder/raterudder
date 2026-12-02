@@ -845,6 +845,17 @@ button {
   font-weight: 500;
 }
 
+.status-plan-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
 .status-metrics {
   display: flex;
   gap: var(--spacing-lg);
