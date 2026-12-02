@@ -2708,6 +2708,33 @@ func buildSubscriptionIDs(subs []types.PushSubscription) []string {
 	return subIDs
 }
 
+func docSubscriptionIDsMatch(doc *firestore.DocumentSnapshot, expected []string) bool {
+	if doc == nil {
+		return false
+	}
+	raw, err := doc.DataAt("subscriptionIDs")
+	if err != nil || raw == nil {
+		return len(expected) == 0
+	}
+	switch v := raw.(type) {
+	case []string:
+		return slices.Equal(v, expected)
+	case []any:
+		if len(v) != len(expected) {
+			return false
+		}
+		for i, item := range v {
+			s, ok := item.(string)
+			if !ok || s != expected[i] {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
 // AddUserPushSubscription adds or updates a push subscription on a user with optimistic concurrency.
 func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID string, sub types.PushSubscription) error {
 	ctx, cancel := withDefaultTimeout(ctx)
@@ -2751,6 +2778,9 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 				}
 				if sub.UserAgent == "" {
 					sub.UserAgent = existing.UserAgent
+				}
+				if sub.TSCreated.IsZero() {
+					sub.TSCreated = existing.TSCreated
 				}
 				user.Subscriptions[i] = sub
 				found = true
@@ -2809,12 +2839,16 @@ func (f *FirestoreProvider) RemoveUserPushSubscription(ctx context.Context, user
 			return nil, fmt.Errorf("failed to unmarshal user %s: %w", userID, err)
 		}
 
+		origLen := len(user.Subscriptions)
 		filtered := slices.DeleteFunc(user.Subscriptions, func(sub types.PushSubscription) bool {
 			return sub.Endpoint == endpoint || sub.ID == endpoint
 		})
 		user.Subscriptions = filtered
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
+		if len(filtered) == origLen && docSubscriptionIDsMatch(doc, subIDs) {
+			return nil, nil
+		}
 
 		userJSON, err := json.Marshal(user) //nolint:gosec // persisting user record in Firestore
 		if err != nil {
@@ -2948,6 +2982,9 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 				}
 				if subCopy.UserAgent == "" {
 					subCopy.UserAgent = existing.UserAgent
+				}
+				if subCopy.TSCreated.IsZero() {
+					subCopy.TSCreated = existing.TSCreated
 				}
 				user.Subscriptions[targetIndex] = subCopy
 				deduped := make([]types.PushSubscription, 0, len(user.Subscriptions))

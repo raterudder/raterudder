@@ -696,7 +696,6 @@ func TestSendWebPush(t *testing.T) {
 func createTestEndpointsServer(t *testing.T, mockS *storagemock.MockDatabase) (*Server, http.Handler, string, string) {
 	t.Helper()
 	mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Maybe()
-	mockS.On("UpdateSettings", mock.Anything, types.SiteIDNone, mock.Anything).Return(types.Settings{}, 0, time.Time{}, nil).Maybe()
 	privB64, pubB64 := generateTestVAPIDKeys(t)
 	privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
 	require.NoError(t, err)
@@ -2708,6 +2707,9 @@ func TestDispatchPushToUser(t *testing.T) {
 
 		assert.Equal(t, "⚠️ Grid Outage Detected", delivered[2].Title)
 		assert.Equal(t, "/dashboard?siteID=site-main", delivered[2].Data["url"])
+
+		assert.Equal(t, "⚠️ Grid Outage Detected", formatSitePushTitle("⚠️ Grid Outage Detected", SiteIDAll, multiSiteUser.Sites))
+		assert.Equal(t, "⚠️ Grid Outage Detected", formatSitePushTitle("⚠️ Grid Outage Detected", types.SiteIDNone, multiSiteUser.Sites))
 		mockS.AssertExpectations(t)
 	})
 }

@@ -1149,7 +1149,7 @@ func notificationTag(notifType string, siteID string) string {
 }
 
 func formatSitePushTitle(title string, siteID string, userSites []types.UserSite) string {
-	if len(userSites) <= 1 || siteID == "" || siteID == types.SiteIDNone {
+	if len(userSites) <= 1 || siteID == "" || siteID == types.SiteIDNone || siteID == SiteIDAll {
 		return title
 	}
 	siteLabel := siteID
@@ -3662,7 +3662,7 @@ func (s *Server) seedMissingSiteNotificationDefaults(ctx context.Context, user t
 	}
 	defaults := defaultUserNotificationSettings()
 	for _, us := range user.Sites {
-		if us.ID == "" || us.ID == SiteIDAll {
+		if us.ID == "" || us.ID == types.SiteIDNone || us.ID == SiteIDAll {
 			continue
 		}
 		if !s.bypassAuth {

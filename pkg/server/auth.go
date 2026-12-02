@@ -689,13 +689,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if logoutReq.Endpoint != "" && s.storage != nil {
-		logoutUserID := s.getUser(r).ID
-		if logoutUserID == "" {
-			if sess, ok := r.Context().Value(sessionDataContextKey).(*SessionData); ok && sess != nil {
-				logoutUserID = sess.UserID
-			}
-		}
-		if logoutUserID != "" {
+		if logoutUserID := s.getUser(r).ID; logoutUserID != "" {
 			if err := s.storage.RemoveUserPushSubscription(r.Context(), logoutUserID, logoutReq.Endpoint); err != nil && !errors.Is(err, storage.ErrUserNotFound) {
 				log.Ctx(r.Context()).WarnContext(r.Context(), "failed to remove push subscription on logout", slog.String("userID", logoutUserID), slog.Any("error", err))
 			}

@@ -4,6 +4,7 @@ import { Field } from '@base-ui/react/field';
 import { Switch } from '@base-ui/react/switch';
 import { Select } from '@base-ui/react/select';
 import {
+    MAX_PUSH_SUBSCRIPTIONS,
     fetchNotificationSubscriptions,
     fetchSettings,
     updateNotificationSettings,
@@ -33,8 +34,6 @@ import {
 } from '../utils/pwaUtils';
 import { formatHour12 } from '../utils/dashboardUtils';
 import './NotificationModal.css';
-
-export const MAX_PUSH_SUBSCRIPTIONS = 10;
 
 interface NotificationModalProps {
     open: boolean;
@@ -302,10 +301,16 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     });
     const [loading, setLoading] = useState(Boolean(open && siteID));
     const [siteLoading, setSiteLoading] = useState(false);
+    const [siteLoadError, setSiteLoadError] = useState(false);
     const [saving, setSaving] = useState(false);
     const [subscribing, setSubscribing] = useState(false);
     const [removingEndpoint, setRemovingEndpoint] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+
+    const siteRequestSeqRef = useRef(0);
+    const activeSiteIDRef = useRef(activeSiteID);
+    const loadedSiteIDRef = useRef(activeSiteID);
+    const openRef = useRef(open);
 
     const isActiveAllSites = activeSiteID === 'ALL';
     const showInlineSiteSelector = Boolean(sites && (sites.length > 1 || (siteID === 'ALL' && sites.length > 0)));
@@ -327,11 +332,28 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             draftSettings.highHomeLoadAlert ||
             draftSettings.vppDispatchAlert
         );
-    const hasUnsavedChanges = !loading && !siteLoading && !isActiveAllSites && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
+    const hasUnsavedChanges = !loading && !siteLoading && !siteLoadError && !isActiveAllSites && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
     const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
     useEffect(() => {
         hasUnsavedChangesRef.current = hasUnsavedChanges;
     }, [hasUnsavedChanges]);
+
+    useEffect(() => {
+        activeSiteIDRef.current = activeSiteID;
+    }, [activeSiteID]);
+
+    useEffect(() => {
+        openRef.current = open;
+        if (!open) {
+            siteRequestSeqRef.current += 1;
+        }
+    }, [open]);
+
+    useEffect(() => {
+        if (open && activeSiteID && !loading && !siteLoading && !siteLoadError) {
+            loadedSiteIDRef.current = activeSiteID;
+        }
+    }, [open, activeSiteID, loading, siteLoading, siteLoadError]);
 
     const isIOS = isIOSDevice();
     const hasNotifications = hasNotificationSupport();
@@ -392,6 +414,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         setPrevSiteID(siteID);
         if (open && (!wasOpen || siteID !== prevSiteID)) {
             setActiveSiteID(initialTargetSiteID);
+            setSiteLoading(false);
+            setSiteLoadError(false);
             setEditMorning(false);
             setEditEvening(false);
             setError(null);
@@ -402,9 +426,10 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     const [prevSettings, setPrevSettings] = useState(settings);
     if (settings !== prevSettings) {
         setPrevSettings(settings);
-        if (open && settings && activeSiteID === siteID && activeSiteID !== 'ALL') {
+        if (open && settings && !siteLoading && activeSiteID === siteID && activeSiteID !== 'ALL') {
             const nextInitial = extractInitialNotificationSettings(settings, currentUserID);
-            const wasDirty = !loading && !siteLoading && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
+            const wasDirty = !loading && !siteLoading && !siteLoadError && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
+            setSiteLoadError(false);
             setSavedSettings(nextInitial);
             if (!wasDirty) {
                 setDraftSettings(nextInitial);
@@ -422,6 +447,9 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             return;
         }
         let active = true;
+        activeSiteIDRef.current = initialTargetSiteID;
+        loadedSiteIDRef.current = initialTargetSiteID;
+        const reqSeq = ++siteRequestSeqRef.current;
         const load = async () => {
             try {
                 const subRes = await fetchNotificationSubscriptions();
@@ -430,23 +458,39 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                 setSubscriptions(serverSubs);
                 setVapidEnabled(subRes.notificationsEnabled ?? true);
 
-                let resolvedSettings: Settings | null | undefined = initialTargetSiteID === siteID ? settingsRef.current : null;
-                if (initialTargetSiteID !== 'ALL' && !resolvedSettings && typeof fetchSettings === 'function') {
-                    try {
-                        const fetched = await fetchSettings(initialTargetSiteID);
-                        if (fetched) {
-                            resolvedSettings = fetched;
+                if (reqSeq === siteRequestSeqRef.current) {
+                    let resolvedSettings: Settings | null | undefined = initialTargetSiteID === siteID ? settingsRef.current : null;
+                    let loadFailed = false;
+                    if (initialTargetSiteID !== 'ALL' && !resolvedSettings && typeof fetchSettings === 'function') {
+                        try {
+                            const fetched = await fetchSettings(initialTargetSiteID);
+                            if (fetched) {
+                                resolvedSettings = fetched;
+                            }
+                        } catch (fetchErr) {
+                            console.error('Failed to fetch site notification settings', fetchErr);
+                            loadFailed = true;
+                            if (active && reqSeq === siteRequestSeqRef.current) {
+                                setSiteLoadError(true);
+                                setError((fetchErr instanceof Error && fetchErr.message) || 'Failed to load site notification preferences');
+                            }
                         }
-                    } catch (fetchErr) {
-                        console.error('Failed to fetch site notification settings', fetchErr);
+                    }
+                    if (active && reqSeq === siteRequestSeqRef.current) {
+                        if (!loadFailed) {
+                            loadedSiteIDRef.current = initialTargetSiteID;
+                            setSiteLoadError(false);
+                            const initial = extractInitialNotificationSettings(resolvedSettings, currentUserID);
+                            setSavedSettings(initial);
+                            setDraftSettings(initial);
+                        } else {
+                            setSavedSettings(defaultSettingsValues);
+                            setDraftSettings(defaultSettingsValues);
+                        }
                     }
                 }
+
                 if (!active) return;
-
-                const initial = extractInitialNotificationSettings(resolvedSettings, currentUserID);
-                setSavedSettings(initial);
-                setDraftSettings(initial);
-
                 await checkLocalSubscription(serverSubs);
             } catch (err: unknown) {
                 console.error('Failed to load notification settings', err);
@@ -464,13 +508,19 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
 
     const refreshSiteSettingsAfterDeviceChange = useCallback(async (targetSiteID: string) => {
         onSaved?.();
-        if (!targetSiteID || targetSiteID === 'ALL' || typeof fetchSettings !== 'function') {
+        if (!openRef.current || !targetSiteID || targetSiteID === 'ALL' || typeof fetchSettings !== 'function') {
             return;
         }
+        const reqSeqAtStart = siteRequestSeqRef.current;
         try {
             const fetched = await fetchSettings(targetSiteID);
+            if (!openRef.current || activeSiteIDRef.current !== targetSiteID || siteRequestSeqRef.current !== reqSeqAtStart) {
+                return;
+            }
             if (fetched) {
                 const refreshed = extractInitialNotificationSettings(fetched, currentUserID);
+                loadedSiteIDRef.current = targetSiteID;
+                setSiteLoadError(false);
                 setSavedSettings(refreshed);
                 if (!hasUnsavedChangesRef.current) {
                     setDraftSettings(refreshed);
@@ -491,26 +541,48 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                 return;
             }
         }
+        const previousSiteID = loadedSiteIDRef.current || activeSiteID;
+        const previousSiteLoadError = siteLoadError;
+        const reqSeq = ++siteRequestSeqRef.current;
+        activeSiteIDRef.current = nextSiteID;
         setActiveSiteID(nextSiteID);
         setEditMorning(false);
         setEditEvening(false);
         setError(null);
+        setSiteLoadError(false);
         setSiteLoading(true);
         try {
-            let resolvedSettings: Settings | null | undefined = (nextSiteID === siteID && settings) ? settings : null;
-            if (!resolvedSettings && typeof fetchSettings === 'function') {
+            let resolvedSettings: Settings | null | undefined = null;
+            if (typeof fetchSettings === 'function') {
                 const fetched = await fetchSettings(nextSiteID);
+                if (reqSeq !== siteRequestSeqRef.current) {
+                    return;
+                }
                 if (fetched) {
                     resolvedSettings = fetched;
                 }
             }
+            if (!resolvedSettings && nextSiteID === siteID) {
+                resolvedSettings = settingsRef.current;
+            }
             const nextInitial = extractInitialNotificationSettings(resolvedSettings, currentUserID);
+            loadedSiteIDRef.current = nextSiteID;
+            setSiteLoadError(false);
             setSavedSettings(nextInitial);
             setDraftSettings(nextInitial);
         } catch (err: unknown) {
+            if (reqSeq !== siteRequestSeqRef.current) {
+                return;
+            }
+            activeSiteIDRef.current = previousSiteID;
+            setActiveSiteID(previousSiteID);
+            setSiteLoadError(previousSiteLoadError);
+            setDraftSettings(savedSettings);
             setError((err instanceof Error && err.message) || 'Failed to load site notification preferences');
         } finally {
-            setSiteLoading(false);
+            if (reqSeq === siteRequestSeqRef.current) {
+                setSiteLoading(false);
+            }
         }
     };
 
@@ -585,7 +657,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             setLocalEndpoint(sub.endpoint);
             const updated = await fetchNotificationSubscriptions();
             setSubscriptions(updated.subscriptions || []);
-            await refreshSiteSettingsAfterDeviceChange(activeSiteID);
+            await refreshSiteSettingsAfterDeviceChange(activeSiteIDRef.current);
         } catch (err: unknown) {
             setError((err instanceof Error && err.message) || 'Failed to update push subscription');
         } finally {
@@ -658,7 +730,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     };
 
     const handleSavePreferences = async () => {
-        if (!activeSiteID || isActiveAllSites || isQuietPeriodInvalid) {
+        if (!activeSiteID || isActiveAllSites || isQuietPeriodInvalid || siteLoadError || loading || siteLoading) {
             if (isActiveAllSites) {
                 setError('Please select a specific site to save alert preferences.');
             }
@@ -739,7 +811,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             const updatedSubs = updated.subscriptions || [];
             setSubscriptions(updatedSubs);
             await checkLocalSubscription(updatedSubs);
-            await refreshSiteSettingsAfterDeviceChange(activeSiteID);
+            await refreshSiteSettingsAfterDeviceChange(activeSiteIDRef.current);
         } catch (err: unknown) {
             setError((err instanceof Error && err.message) || 'Failed to remove device');
         } finally {
@@ -1997,7 +2069,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                     type="button"
                                     className="btn btn-primary"
                                     onClick={handleSavePreferences}
-                                    disabled={saving || subscribing || Boolean(removingEndpoint) || loading || siteLoading || !activeSiteID || isQuietPeriodInvalid}
+                                    disabled={saving || subscribing || Boolean(removingEndpoint) || loading || siteLoading || siteLoadError || !activeSiteID || isQuietPeriodInvalid}
                                 >
                                     {saving ? 'Saving...' : 'Save Preferences'}
                                 </button>

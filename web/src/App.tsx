@@ -125,7 +125,7 @@ function AppContent() {
         return queryParams.get('viewSite');
     }, [search]);
     const requestedSiteID = React.useMemo(() => {
-        const queryParams = new URLSearchParams(search || window.location.search);
+        const queryParams = new URLSearchParams(search);
         return queryParams.get('siteID');
     }, [search]);
     const [loading, setLoading] = useState(() => !isMarketingRoute(window.location.pathname));
@@ -167,7 +167,7 @@ function AppContent() {
         : baseSelectedSiteID;
 
     const effectiveSiteID = viewSiteOverride || normalizedSelectedSiteID;
-    const effectiveSettings = effectiveSiteID === 'ALL' ? null : settings;
+    const effectiveSettings = (effectiveSiteID === 'ALL' || settingsSiteID !== effectiveSiteID) ? null : settings;
 
     const [prevRequestedSiteID, setPrevRequestedSiteID] = useState(matchedRequestedSiteID);
     if (matchedRequestedSiteID !== prevRequestedSiteID) {
@@ -479,14 +479,14 @@ function AppContent() {
             ? (sites[0]?.id || "")
             : id;
         const nextLocation = id === 'ALL' ? '/dashboard' : location;
-        navigate(nextLocation + (searchStr ? '?' + searchStr : ''), { preserveViewSite: false });
-
         setSelectedSiteID(nextSiteID);
         setIsNotificationModalOpen(false);
 
         // Immediately reset settings when switching sites to prevent stale flashes
         setSettings(null);
         setSettingsSiteID("");
+
+        navigate(nextLocation + (searchStr ? '?' + searchStr : ''), { preserveViewSite: false });
     };
 
     return (

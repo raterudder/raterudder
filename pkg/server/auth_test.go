@@ -2465,7 +2465,7 @@ func TestHandleLogout(t *testing.T) {
 		assert.True(t, mocks.AssertExpectations(t))
 	})
 
-	t.Run("Through Auth Middleware - Ignores Endpoint When Session Revoked Or Unauthenticated", func(t *testing.T) {
+	t.Run("Through Auth Middleware - Ignores Endpoint When Unauthenticated", func(t *testing.T) {
 		mocks := new(mockStorage)
 		serverWithMocks := &Server{
 			storage:              mocks,
@@ -2480,6 +2480,88 @@ func TestHandleLogout(t *testing.T) {
 		handler.ServeHTTP(w, req)
 
 		assert.Equal(t, http.StatusOK, w.Code)
+		mocks.AssertNotCalled(t, "RemoveUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
+		assert.True(t, mocks.AssertExpectations(t))
+	})
+
+	t.Run("Through Auth Middleware - Ignores Endpoint When Session Cookie Is Revoked Or Expired", func(t *testing.T) {
+		fixedNow := time.Date(2026, 9, 4, 12, 0, 0, 0, time.UTC)
+		mocks := new(mockStorage)
+		serverWithMocks := &Server{
+			storage:              mocks,
+			sessionEncryptionKey: testKey,
+			nowFunc:              func() time.Time { return fixedNow },
+		}
+
+		// 1. Revoked session nonce with {"endpoint": "..."} must NOT remove push subscription
+		revokedTok, err := serverWithMocks.createSessionToken("google:user@example.com", "user@example.com", "MOCK_SECRET_123", time.Hour)
+		require.NoError(t, err)
+		revokedSess, err := serverWithMocks.verifySessionToken(revokedTok)
+		require.NoError(t, err)
+
+		mocks.On("GetUser", mock.Anything, "google:user@example.com").Return(types.User{
+			ID:            "google:user@example.com",
+			Email:         "user@example.com",
+			SessionSecret: "MOCK_SECRET_123",
+			RevokedSessions: []types.RevokedSession{
+				{
+					Nonce:     revokedSess.nonce,
+					TSExpires: fixedNow.Add(time.Hour),
+				},
+			},
+		}, nil).Once()
+
+		wRevoked := httptest.NewRecorder()
+		reqRevoked := httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{"endpoint":"https://fcm.googleapis.com/fcm/send/mock-victim-sub"}`))
+		reqRevoked.Header.Set("Content-Type", "application/json")
+		reqRevoked.AddCookie(&http.Cookie{
+			Name:  sessionTokenCookie,
+			Value: revokedTok,
+		})
+
+		handler := serverWithMocks.authMiddleware(http.HandlerFunc(serverWithMocks.handleLogout))
+		handler.ServeHTTP(wRevoked, reqRevoked)
+
+		assert.Equal(t, http.StatusOK, wRevoked.Code)
+		mocks.AssertNotCalled(t, "RemoveUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
+		mocks.AssertNotCalled(t, "RevokeUserSession", mock.Anything, mock.Anything, mock.Anything)
+
+		// 2. Rotated SessionSecret with {"endpoint": "..."} must NOT remove push subscription
+		rotatedTok, err := serverWithMocks.createSessionToken("google:user@example.com", "user@example.com", "MOCK_OLD_SECRET", time.Hour)
+		require.NoError(t, err)
+
+		mocks.On("GetUser", mock.Anything, "google:user@example.com").Return(types.User{
+			ID:            "google:user@example.com",
+			Email:         "user@example.com",
+			SessionSecret: "MOCK_NEW_SECRET",
+		}, nil).Once()
+
+		wRotated := httptest.NewRecorder()
+		reqRotated := httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{"endpoint":"https://fcm.googleapis.com/fcm/send/mock-victim-sub"}`))
+		reqRotated.Header.Set("Content-Type", "application/json")
+		reqRotated.AddCookie(&http.Cookie{
+			Name:  sessionTokenCookie,
+			Value: rotatedTok,
+		})
+		handler.ServeHTTP(wRotated, reqRotated)
+
+		assert.Equal(t, http.StatusOK, wRotated.Code)
+		mocks.AssertNotCalled(t, "RemoveUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
+
+		// 3. Expired session cookie with {"endpoint": "..."} must NOT remove push subscription
+		expiredTok, err := serverWithMocks.createSessionToken("google:user@example.com", "user@example.com", "MOCK_SECRET_123", -time.Minute)
+		require.NoError(t, err)
+
+		wExpired := httptest.NewRecorder()
+		reqExpired := httptest.NewRequest("POST", "/api/auth/logout", strings.NewReader(`{"endpoint":"https://fcm.googleapis.com/fcm/send/mock-victim-sub"}`))
+		reqExpired.Header.Set("Content-Type", "application/json")
+		reqExpired.AddCookie(&http.Cookie{
+			Name:  sessionTokenCookie,
+			Value: expiredTok,
+		})
+		handler.ServeHTTP(wExpired, reqExpired)
+
+		assert.Equal(t, http.StatusOK, wExpired.Code)
 		mocks.AssertNotCalled(t, "RemoveUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
 		assert.True(t, mocks.AssertExpectations(t))
 	})

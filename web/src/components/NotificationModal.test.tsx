@@ -1820,5 +1820,214 @@ describe('NotificationModal', () => {
         });
         confirmSpy.mockRestore();
     });
+
+    it('reverts activeSiteID and displays an error when inline site fetchSettings rejects, and disables Save Preferences on initial load failure', async () => {
+        const user = userEvent.setup();
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: [
+                {
+                    id: 'sub-1',
+                    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+                    keys: { p256dh: 'k1', auth: 'a1' },
+                    userAgent: 'Macintosh Chrome',
+                },
+            ],
+            notificationsEnabled: true,
+        });
+
+        // 1. Initial load succeeds for Main Residence, then switching to Tahoe Cabin fails
+        (api.fetchSettings as any).mockImplementation(async (id: string) => {
+            if (id === 'tahoe') {
+                throw new Error('Failed to reach Tahoe site');
+            }
+            return {
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'low',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 6,
+                        morningSummaryFlavor: 'executive',
+                    },
+                },
+            };
+        });
+
+        const { unmount } = render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'home', name: 'Main Residence' },
+                    { id: 'tahoe', name: 'Tahoe Cabin' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const siteSelect = await screen.findByTestId('modal-site-select');
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Main Residence');
+            expect(screen.getByText(/6 AM • Executive Summary/i)).toBeInTheDocument();
+        });
+
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Tahoe Cabin' }));
+
+        // Error is surfaced and activeSiteID reverts to Main Residence so Save Preferences cannot overwrite Tahoe Cabin
+        expect(await screen.findByText('Failed to reach Tahoe site')).toBeInTheDocument();
+        expect(siteSelect).toHaveTextContent('Main Residence');
+
+        fireEvent.click(screen.getByRole('button', { name: /Save Preferences/i }));
+        await waitFor(() => {
+            expect(api.updateNotificationSettings).toHaveBeenCalledWith(
+                'home',
+                expect.objectContaining({
+                    allAlertSensitivity: 'low',
+                    morningSummaryEnabled: true,
+                    morningSummaryHour: 6,
+                })
+            );
+        });
+        expect(api.updateNotificationSettings).not.toHaveBeenCalledWith('tahoe', expect.anything());
+
+        unmount();
+
+        // 2. Initial open load rejection sets siteLoadError and disables Save Preferences
+        (api.fetchSettings as any).mockRejectedValueOnce(new Error('Initial site load failed'));
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'home', name: 'Main Residence' },
+                    { id: 'tahoe', name: 'Tahoe Cabin' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        expect(await screen.findByText('Initial site load failed')).toBeInTheDocument();
+        const saveBtn = screen.getByRole('button', { name: /Save Preferences/i });
+        expect(saveBtn).toBeDisabled();
+    });
+
+    it('ignores out-of-order fetchSettings responses during rapid inline site switches', async () => {
+        const user = userEvent.setup();
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: [
+                {
+                    id: 'sub-1',
+                    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+                    keys: { p256dh: 'k1', auth: 'a1' },
+                    userAgent: 'Macintosh Chrome',
+                },
+            ],
+            notificationsEnabled: true,
+        });
+
+        let resolveSiteB!: (val: any) => void;
+        let resolveSiteC!: (val: any) => void;
+
+        (api.fetchSettings as any).mockImplementation((id: string) => {
+            if (id === 'site-b') {
+                return new Promise((resolve) => {
+                    resolveSiteB = resolve;
+                });
+            }
+            if (id === 'site-c') {
+                return new Promise((resolve) => {
+                    resolveSiteC = resolve;
+                });
+            }
+            return Promise.resolve({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'medium',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 7,
+                        morningSummaryFlavor: 'home_planner',
+                    },
+                },
+            });
+        });
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'site-a', name: 'Site A' },
+                    { id: 'site-b', name: 'Site B' },
+                    { id: 'site-c', name: 'Site C' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const siteSelect = await screen.findByTestId('modal-site-select');
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Site A');
+            expect(screen.getByText(/7 AM • Home Planner/i)).toBeInTheDocument();
+        });
+
+        // Switch Site A -> Site B (in flight) -> Site C (in flight)
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Site B' }));
+        expect(screen.getByText(/Loading preferences for Site B/i)).toBeInTheDocument();
+
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Site C' }));
+        expect(screen.getByText(/Loading preferences for Site C/i)).toBeInTheDocument();
+
+        // Resolve Site C first (9 AM • Autonomous Pilot)
+        await act(async () => {
+            resolveSiteC({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'high',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 9,
+                        morningSummaryFlavor: 'pilot',
+                    },
+                },
+            });
+        });
+
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Site C');
+            expect(screen.getByText(/9 AM • Autonomous Pilot/i)).toBeInTheDocument();
+        });
+
+        // Now resolve Site B late (5 AM • Metrics Heavy) — must be ignored!
+        await act(async () => {
+            resolveSiteB({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'low',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 5,
+                        morningSummaryFlavor: 'metrics_heavy',
+                    },
+                },
+            });
+        });
+
+        expect(siteSelect).toHaveTextContent('Site C');
+        expect(screen.getByText(/9 AM • Autonomous Pilot/i)).toBeInTheDocument();
+        expect(screen.queryByText(/5 AM • Metrics Heavy/i)).not.toBeInTheDocument();
+    });
 });
 

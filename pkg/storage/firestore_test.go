@@ -2027,23 +2027,35 @@ func TestFirestoreProvider(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, gotUser.Subscriptions, 0)
 
+		// Removing an already-removed endpoint when subscriptionIDs already matches is a Firestore no-op
+		snapBeforeNoOp, err := f.client.Collection("users").Doc(userID).Get(ctx)
+		require.NoError(t, err)
+		require.NoError(t, f.RemoveUserPushSubscription(ctx, userID, sub2.Endpoint))
+		snapAfterNoOp, err := f.client.Collection("users").Doc(userID).Get(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, snapBeforeNoOp.UpdateTime, snapAfterNoOp.UpdateTime)
+
 		gotSettings, _, _, err = f.GetSettings(ctx, siteID)
 		require.NoError(t, err)
 		assert.Contains(t, gotSettings.Notifications, userID)
 
-		// Test ReplaceUserPushSubscription (renewal preserving AppType and revocation preserving site settings)
+		// Test ReplaceUserPushSubscription (renewal preserving AppType/TSCreated and revocation preserving site settings)
+		origCreated := time.Date(2026, 9, 1, 12, 30, 0, 0, time.UTC)
 		subWebAPK := sub1
 		subWebAPK.AppType = types.PushSubscriptionAppTypeWebAPK
+		subWebAPK.TSCreated = origCreated
 		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPK))
 
-		// Re-subscribing same endpoint with empty AppType preserves existing AppType
+		// Re-subscribing same endpoint with empty AppType and zero TSCreated preserves existing AppType and TSCreated
 		subWebAPKRefresh := sub1
 		subWebAPKRefresh.AppType = ""
+		subWebAPKRefresh.TSCreated = time.Time{}
 		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPKRefresh))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
 		if assert.Len(t, gotUser.Subscriptions, 1) {
 			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
+			assert.True(t, origCreated.Equal(gotUser.Subscriptions[0].TSCreated))
 		}
 
 		sub1Rotated := types.PushSubscription{
@@ -2051,14 +2063,14 @@ func TestFirestoreProvider(t *testing.T) {
 			Endpoint:  "https://fcm.googleapis.com/fcm/send/sub-1-rotated",
 			Keys:      types.PushSubscriptionKeys{P256DH: "key1-rot", Auth: "auth1-rot"},
 			UserAgent: "Chrome Android",
-			// AppType omitted as during background Service Worker pushsubscriptionchange
+			// AppType and TSCreated omitted as during background Service Worker pushsubscriptionchange
 		}
 
 		// Wrong auth secret fails
 		err = f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, "wrong-auth", &sub1Rotated)
 		assert.Error(t, err)
 
-		// Valid replacement succeeds and preserves existing AppType when omitted by Service Worker
+		// Valid replacement succeeds and preserves existing AppType and TSCreated when omitted by Service Worker
 		require.NoError(t, f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, sub1.Keys.Auth, &sub1Rotated))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
@@ -2066,6 +2078,7 @@ func TestFirestoreProvider(t *testing.T) {
 			assert.Equal(t, "sub-1-rotated", gotUser.Subscriptions[0].ID)
 			assert.Equal(t, "https://fcm.googleapis.com/fcm/send/sub-1-rotated", gotUser.Subscriptions[0].Endpoint)
 			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
+			assert.True(t, origCreated.Equal(gotUser.Subscriptions[0].TSCreated))
 		}
 
 		// Revocation with nil newSub removes subscription

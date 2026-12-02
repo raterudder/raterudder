@@ -432,7 +432,8 @@ describe('App routing and viewSite parameter preservation', () => {
         expect(await screen.findByText(/Configuring alerts for Site 1/i)).toBeInTheDocument();
     });
 
-    it('selects the requested site from ?siteID= on /dashboard and /forecast for multi-site users', async () => {
+    it('selects the requested site from ?siteID= on /dashboard and /forecast and re-selects ?siteID= after manual header switch', async () => {
+        const user = userEvent.setup();
         window.history.pushState(null, '', '/forecast?siteID=site2');
 
         (api.fetchAuthStatus as any).mockResolvedValue({
@@ -458,6 +459,29 @@ describe('App routing and viewSite parameter preservation', () => {
             expect(api.fetchSettings).toHaveBeenCalledWith('site2');
         });
         expect(window.location.pathname).toBe('/forecast');
+
+        // Manually switch to site1 in the header dropdown (strips ?siteID= from URL)
+        const headerSiteSelect = await screen.findByLabelText('Select Site');
+        await user.click(headerSiteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Main Residence' }));
+
+        await waitFor(() => {
+            expect(api.fetchSettings).toHaveBeenCalledWith('site1');
+            expect(window.location.search).toBe('');
+        });
+
+        // Second push notification navigates to /dashboard?siteID=site2 -> switches back to site2 cleanly
+        (api.fetchSettings as any).mockClear();
+        act(() => {
+            window.history.pushState(null, '', '/dashboard?siteID=site2');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+
+        await waitFor(() => {
+            expect(api.fetchSettings).toHaveBeenCalledWith('site2');
+        });
+        expect(window.location.pathname).toBe('/dashboard');
+        expect(window.location.search).toBe('?siteID=site2');
     });
 
     it('unsubscribes PushManager and removes push endpoint before clearing login session on logout', async () => {
