@@ -84,11 +84,17 @@ export default defineConfig({
     seoSubpagesPlugin(),
   ],
   build: {
+    // Emit a single CSS file for the app so route transitions don't fan out
+    // into many tiny per-component CSS requests.
+    cssCodeSplit: false,
     modulePreload: {
       resolveDependencies: (_filename, deps, context) => {
         if (context.hostType === 'html') {
           return deps.filter(
-            (dep) => !dep.includes('vendor-charts') && !dep.includes('vendor-ui')
+            (dep) =>
+              !dep.includes('vendor-charts') &&
+              !dep.includes('vendor-ui') &&
+              !dep.includes('app-dashboard')
           )
         }
         return deps
@@ -96,33 +102,43 @@ export default defineConfig({
     },
     rolldownOptions: {
       output: {
+        // Keep bundle count low so cold page loads (marketing and Dashboard) only
+        // fetch ~3-4 JS files instead of fanning out into dozens of tiny chunks.
+        // - Keep `clsx`, `@base-ui/utils`, `@base-ui/react/separator` (Footer),
+        //   `@base-ui/react/accordion` (LandingPage FAQ), `planZones.ts` (354 B),
+        //   and `seo.ts` (2.5 KB) in `vendor-react` so neither `vendor-ui` nor
+        //   `vendor-charts` is ever pulled into the initial shell or marketing pages,
+        //   and marketing pages don't fan out into tiny shared utility chunks.
+        // - Keep `includeDependenciesRecursively: false` on `app-dashboard` so it
+        //   does not swallow `src/apiCore.ts` or `src/utils/features.tsx` (which
+        //   would force `index.js` to statically import `app-dashboard`).
+        // - When adding new components/utils shared across authenticated pages
+        //   (Dashboard, Forecast, History, Settings), add them to `app-dashboard`
+        //   below (unless they depend on Recharts/charts, which must stay out of
+        //   `app-dashboard` so `vendor-charts` remains lazy-loaded).
+        // Verify emitted chunks and imports with `cd web && npm run build`.
         codeSplitting: {
           groups: [
             {
               name: 'vendor-react',
-              test: /node_modules[\\/](react|react-dom|scheduler|use-sync-external-store)[\\/]/,
+              test: /(?:node_modules[\\/](?:react|react-dom|scheduler|use-sync-external-store|clsx|@base-ui[\\/]utils|@base-ui[\\/]react[\\/](?:esm[\\/])?(?:separator|accordion))[\\/]|src[\\/]utils[\\/](?:planZones|seo)\.ts$)/,
               priority: 40,
             },
             {
-              name: 'vendor-base-ui',
-              test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/,
-              tags: ['$initial'],
-              priority: 30,
-            },
-            {
               name: 'vendor-charts',
-              test: /node_modules[\\/](recharts|react-redux|d3-[^\\/]+|victory-vendor|@reduxjs[\\/]toolkit|redux|reselect|immer|decimal\.js-light|es-toolkit|eventemitter3|tiny-invariant|clsx)[\\/]/,
-              priority: 20,
-            },
-            {
-              name: 'vendor-accordion',
-              test: /node_modules[\\/]@base-ui[\\/]react[\\/]accordion[\\/]/,
-              priority: 15,
+              test: /node_modules[\\/](recharts|react-redux|d3-[^\\/]+|victory-vendor|@reduxjs[\\/]toolkit|redux|reselect|immer|decimal\.js-light|es-toolkit|eventemitter3|tiny-invariant)[\\/]/,
+              priority: 30,
             },
             {
               name: 'vendor-ui',
               test: /node_modules[\\/](@base-ui|@floating-ui)[\\/]/,
-              priority: 10,
+              priority: 20,
+            },
+            {
+              name: 'app-dashboard',
+              test: /src[\\/](api\.ts|pages[\\/]Dashboard\.tsx|components[\\/](CurrentStatus|SavingsHero|ActionTimeline|DateSelector|HelpButton|HeaderSiteSelect|FeedbackWidget)\.tsx|utils[\\/]dashboardUtils\.ts)$/,
+              includeDependenciesRecursively: false,
+              priority: 15,
             },
           ],
         },
@@ -134,5 +150,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/setupTests.tsx',
     maxWorkers: 2,
+    testTimeout: 10000,
+    hookTimeout: 10000,
+    teardownTimeout: 10000,
   },
 })

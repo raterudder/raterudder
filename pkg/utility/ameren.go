@@ -23,7 +23,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/levenlabs/go-lflag"
@@ -31,7 +30,6 @@ import (
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
-	"golang.org/x/sync/singleflight"
 )
 
 type baseAmerenSmart struct {
@@ -40,11 +38,7 @@ type baseAmerenSmart struct {
 	client     *http.Client
 	db         storage.Database
 	nowFunc    func() time.Time
-
-	mu              sync.Mutex
-	cachedPrices    map[string][]types.Price
-	lastFutureFetch time.Time
-	sfGroup         singleflight.Group
+	cache      *priceStateCache
 }
 
 func (c *baseAmerenSmart) now() time.Time {
@@ -54,13 +48,24 @@ func (c *baseAmerenSmart) now() time.Time {
 	return time.Now()
 }
 
-func configuredAmerenSmart(db storage.Database) *baseAmerenSmart {
+func newBaseAmerenSmart(db storage.Database) *baseAmerenSmart {
 	c := &baseAmerenSmart{
-		client:       common.HTTPClient(10 * time.Second),
-		cachedPrices: make(map[string][]types.Price),
-		cpnodeID:     "AMIL.BGS6",
-		db:           db,
+		client:   common.HTTPClient(10 * time.Second),
+		cpnodeID: "AMIL.BGS6",
+		db:       db,
 	}
+	c.cache = newPriceStateCache(
+		db,
+		func(string) string { return "ameren_psp" },
+		ctLocation,
+		time.Hour,
+		c.now,
+	)
+	return c
+}
+
+func configuredAmerenSmart(db storage.Database) *baseAmerenSmart {
+	c := newBaseAmerenSmart(db)
 	misoURL := lflag.String("miso-api-url", "https://docs.misoenergy.org/marketreports", "URL for the MISO API")
 
 	lflag.Do(func() {
@@ -96,27 +101,25 @@ func (c *baseAmerenSmart) GetCurrentPrice(ctx context.Context) (types.Price, err
 // GetConfirmedPrices gets the confirmed prices for Ameren PSP rate plan which
 // contains the day ahead hourly prices for the given date range.
 func (c *baseAmerenSmart) GetConfirmedPrices(ctx context.Context, start, end time.Time) ([]types.Price, error) {
+	cache := c.cache
 	var cached []types.Price
 	// MISO operates in fixed EST (UTC-5)
 	curr := start.In(estLocation).Truncate(time.Hour)
-	func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		for curr.Before(end) {
-			currDate := truncateDay(curr)
-			dateStr := currDate.Format("20060102")
-			if prices, ok := c.cachedPrices[dateStr]; ok {
-				for _, p := range prices {
-					if !p.TSStart.Before(curr) && p.TSStart.Before(end) {
-						cached = append(cached, p)
-					}
+	for curr.Before(end) {
+		currDate := truncateDay(curr)
+		dayStartCT := currDate.In(ctLocation)
+		dayEndCT := dayStartCT.Add(24 * time.Hour)
+		if prices, allCovered := cache.GetPricesInRange("", dayStartCT, dayEndCT, dayStartCT, dayEndCT, false); allCovered {
+			for _, p := range prices {
+				if !p.TSStart.Before(curr) && p.TSStart.Before(end) {
+					cached = append(cached, p)
 				}
-				curr = currDate.AddDate(0, 0, 1)
-			} else {
-				break
 			}
+			curr = currDate.AddDate(0, 0, 1)
+		} else {
+			break
 		}
-	}()
+	}
 
 	if !curr.Before(end) {
 		return cached, nil
@@ -128,11 +131,10 @@ func (c *baseAmerenSmart) GetConfirmedPrices(ctx context.Context, start, end tim
 
 	today := truncateDay(c.now().In(estLocation))
 	// Fetch for each day in the remaining range
-	for d := truncateDay(curr); !d.After(end) && !d.After(today); d = d.AddDate(0, 0, 1) {
+	for d := truncateDay(curr); d.Before(end) && !d.After(today); d = d.AddDate(0, 0, 1) {
 		prices, err := c.getPricesForDate(ctx, d, false)
 		if err != nil {
-			log.Ctx(ctx).WarnContext(ctx, "failed to fetch ameren prices for date", slog.Time("date", d), slog.Any("error", err))
-			continue
+			return nil, fmt.Errorf("failed to fetch ameren prices for %s: %w", d.Format("2006-01-02"), err)
 		}
 
 		for _, p := range prices {
@@ -160,17 +162,27 @@ func (c *baseAmerenSmart) GetFuturePrices(ctx context.Context) ([]types.Price, e
 		return nil, err
 	}
 
-	pricesTomorrow, err := c.getPricesForDate(ctx, tomorrow, true)
-	if err != nil {
-		log.Ctx(ctx).DebugContext(ctx, "tomorrow ameren prices not yet available", slog.Any("error", err))
-		// it's fine if tomorrow isn't available yet
+	// MISO publishes next-day Day-Ahead LMP around 13:30-14:00 EST.
+	// Skip querying tomorrow before 13:00 EST (unless already cached in memory) to avoid wasted DB reads and 404s.
+	var pricesTomorrow []types.Price
+	if now.Hour() >= 13 {
+		pricesTomorrow, err = c.getPricesForDate(ctx, tomorrow, true)
+		if err != nil {
+			log.Ctx(ctx).DebugContext(ctx, "tomorrow ameren prices not yet available", slog.Any("error", err))
+			// it's fine if tomorrow isn't available yet
+		}
+	} else {
+		tomorrowStartCT := tomorrow.In(ctLocation)
+		tomorrowEndCT := tomorrowStartCT.Add(24 * time.Hour)
+		if cached, ok := c.cache.GetPricesInRange("", tomorrowStartCT, tomorrowEndCT, tomorrowStartCT, tomorrowEndCT, false); ok {
+			pricesTomorrow = cached
+		}
 	}
 
 	var future []types.Price
 	nowHour := now.Truncate(time.Hour)
 	for _, p := range append(pricesToday, pricesTomorrow...) {
-		// by truncating we ensure we get the current hour as well since that hour
-		// isn't over yet
+		// Return strictly future hours starting at nowHour + 1h.
 		if p.TSStart.After(nowHour) {
 			future = append(future, p)
 		}
@@ -180,44 +192,32 @@ func (c *baseAmerenSmart) GetFuturePrices(ctx context.Context) ([]types.Price, e
 }
 
 func (c *baseAmerenSmart) getPricesForDate(ctx context.Context, date time.Time, futureCooldown bool) ([]types.Price, error) {
+	cache := c.cache
 	// MISO operates in fixed EST (UTC-5)
 	dateEST := date.In(estLocation)
 	dateStr := dateEST.Format("20060102")
+	dayStartCT := truncateDay(dateEST).In(ctLocation)
+	dayEndCT := dayStartCT.Add(24 * time.Hour)
 
-	c.mu.Lock()
-	if prices, ok := c.cachedPrices[dateStr]; ok && len(prices) > 0 {
-		copied := make([]types.Price, len(prices))
-		copy(copied, prices)
-		c.mu.Unlock()
-		return copied, nil
+	if prices, ok := cache.GetPricesInRange("", dayStartCT, dayEndCT, dayStartCT, dayEndCT, false); ok {
+		return prices, nil
 	}
-	if futureCooldown && !c.lastFutureFetch.IsZero() && c.now().Sub(c.lastFutureFetch) < 5*time.Minute {
-		lastFetch := c.lastFutureFetch
-		c.mu.Unlock()
-		return nil, fmt.Errorf("ameren future fetch in cooldown since %s", lastFetch.Format(time.RFC3339))
-	}
-	c.mu.Unlock()
-
-	res, err, _ := c.sfGroup.Do(dateStr, func() (interface{}, error) {
-		// Recheck the cache and cooldown inside the singleflight block
-		c.mu.Lock()
-		if prices, ok := c.cachedPrices[dateStr]; ok && len(prices) > 0 {
-			c.mu.Unlock()
-			return prices, nil
-		}
-		if futureCooldown && !c.lastFutureFetch.IsZero() && c.now().Sub(c.lastFutureFetch) < 5*time.Minute {
-			lastFetch := c.lastFutureFetch
-			c.mu.Unlock()
+	if futureCooldown {
+		if lastFetch, cooling := cache.InCooldown("future", 5*time.Minute); cooling {
 			return nil, fmt.Errorf("ameren future fetch in cooldown since %s", lastFetch.Format(time.RFC3339))
 		}
-		c.mu.Unlock()
+	}
 
+	res, err, _ := cache.sfGroup.Do(dateStr, func() (interface{}, error) {
+		// Recheck the cache and cooldown inside the singleflight block
+		if prices, ok := cache.GetPricesInRange("", dayStartCT, dayEndCT, dayStartCT, dayEndCT, false); ok {
+			return prices, nil
+		}
 		if futureCooldown {
-			defer func() {
-				c.mu.Lock()
-				c.lastFutureFetch = c.now()
-				c.mu.Unlock()
-			}()
+			if lastFetch, cooling := cache.InCooldown("future", 5*time.Minute); cooling {
+				return nil, fmt.Errorf("ameren future fetch in cooldown since %s", lastFetch.Format(time.RFC3339))
+			}
+			defer cache.MarkCooldown("future")
 		}
 
 		// Then check database
@@ -226,30 +226,20 @@ func (c *baseAmerenSmart) getPricesForDate(ctx context.Context, date time.Time, 
 				"ameren prices not found in cache, checking database",
 				slog.String("date", dateStr),
 			)
-			start := truncateDay(dateEST).In(ctLocation)
-			end := start.Add(24 * time.Hour)
-			expectedHours := 24
-			dbPrices, err := c.db.GetUtilityPrices(ctx, "ameren_psp", start, end)
+			dbPrices, err := cache.LoadDB(ctx, "", dayStartCT, dayEndCT)
 			if err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to get ameren prices from database", slog.Any("error", err))
-			} else if len(dbPrices) >= expectedHours {
-				prices := make([]types.Price, 0, len(dbPrices))
-				for _, p := range dbPrices {
-					price := p.Price
-					price.TSStart = price.TSStart.In(ctLocation)
-					price.TSEnd = price.TSEnd.In(ctLocation)
-					prices = append(prices, price)
+			} else if len(dbPrices) >= 24 {
+				prices := make([]types.Price, len(dbPrices))
+				for i, p := range dbPrices {
+					prices[i] = p.Price
 				}
-				c.mu.Lock()
-				c.cachedPrices[dateStr] = prices
-				c.mu.Unlock()
 				return prices, nil
-			}
-			if err == nil && len(dbPrices) > 0 {
+			} else if len(dbPrices) > 0 {
 				log.Ctx(ctx).WarnContext(ctx, "incomplete ameren prices found in database, falling back to api",
 					slog.String("date", dateStr),
 					slog.Int("got", len(dbPrices)),
-					slog.Int("expected", expectedHours))
+					slog.Int("expected", 24))
 			}
 		}
 
@@ -258,23 +248,9 @@ func (c *baseAmerenSmart) getPricesForDate(ctx context.Context, date time.Time, 
 			return nil, err
 		}
 
-		c.mu.Lock()
-		c.cachedPrices[dateStr] = prices
-		var toUpsert []types.PriceState
-		nowUpsert := c.now()
-		for _, p := range prices {
-			toUpsert = append(toUpsert, types.PriceState{
-				Price:     p,
-				Confirmed: true, // all ameren prices are confirmed
-				TSUpdated: nowUpsert,
-			})
-		}
-		c.mu.Unlock()
-
-		if c.db != nil {
-			if err := c.db.UpsertUtilityPrices(ctx, "ameren_psp", toUpsert, 0); err != nil {
-				log.Ctx(ctx).WarnContext(ctx, "failed to upsert ameren prices to database", slog.Any("error", err))
-			}
+		states := pricesToStates(prices, true, c.now())
+		if err := cache.Persist(ctx, "", states); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to upsert ameren prices to database", slog.Any("error", err))
 		}
 
 		return prices, nil
@@ -282,10 +258,7 @@ func (c *baseAmerenSmart) getPricesForDate(ctx context.Context, date time.Time, 
 	if err != nil {
 		return nil, err
 	}
-	prices := res.([]types.Price)
-	copied := make([]types.Price, len(prices))
-	copy(copied, prices)
-	return copied, nil
+	return copyPrices(res.([]types.Price)), nil
 }
 
 func (c *baseAmerenSmart) fetchMISODayAhead(ctx context.Context, date time.Time, cpnode string) ([]types.Price, error) {

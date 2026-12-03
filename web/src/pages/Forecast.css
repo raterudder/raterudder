@@ -171,6 +171,17 @@
    Inline Schedule Beats (Inside Battery Chart Card)
    ============================================ */
 
+.forecast-plan-note {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 8px;
+  background: var(--surface-container-low, rgba(148, 163, 184, 0.1));
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
 .day-summary-beats.forecast-plan-beats {
   margin-top: 0.75rem;
   padding-top: 0.9rem;

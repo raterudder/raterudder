@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/raterudder/raterudder/pkg/storage"
 	"github.com/raterudder/raterudder/pkg/types"
@@ -329,6 +330,7 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, mock.MatchedBy(func(id string) bool { return len(id) == 16 }), mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "user@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, mock.MatchedBy(func(id string) bool { return len(id) == 16 }), mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		store.On("GetUser", mock.Anything, "user@test.com").Return(types.User{
 			ID:    "user@test.com",
@@ -364,6 +366,7 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, "short_00", mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "short@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, "short_00", mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		store.On("GetUser", mock.Anything, "short@test.com").Return(types.User{
 			ID:    "short@test.com",
@@ -400,6 +403,7 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, "short_01", mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "short@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, "short_01", mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		store.On("GetUser", mock.Anything, "short@test.com").Return(types.User{
 			ID:    "short@test.com",
@@ -436,6 +440,9 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, "longprefix", mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "new@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, "longprefix", mock.MatchedBy(func(st types.Settings) bool {
+			return st.MinBatterySOC == 20 && st.SolarTrendRatioMax == 3 && st.OptimizationProfile == "balanced"
+		}), types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		// Expect User Creation
 		store.On("CreateUser", mock.Anything, mock.MatchedBy(func(user types.User) bool {
@@ -468,6 +475,7 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, "longprefix_2", mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "new@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, "longprefix_2", mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		// Expect User Creation with the resolved site ID
 		store.On("CreateUser", mock.Anything, mock.MatchedBy(func(user types.User) bool {
@@ -499,6 +507,7 @@ func TestHandleJoin(t *testing.T) {
 		store.On("CreateSite", mock.Anything, mock.MatchedBy(func(id string) bool { return len(id) == 16 }), mock.MatchedBy(func(site types.Site) bool {
 			return site.InviteCode == "" && len(site.Permissions) == 1 && site.Permissions[0].UserID == "new@test.com"
 		})).Return(nil)
+		store.On("SetSettings", mock.Anything, mock.MatchedBy(func(id string) bool { return len(id) == 16 }), mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 
 		// Expect User Creation with the generated site ID
 		store.On("CreateUser", mock.Anything, mock.MatchedBy(func(user types.User) bool {
@@ -584,6 +593,7 @@ func TestHandleJoin(t *testing.T) {
 
 			store.On("GetSite", mock.Anything, "alice_00").Return(types.Site{}, storage.ErrSiteNotFound).Once()
 			store.On("CreateSite", mock.Anything, "alice_00", mock.Anything).Return(nil).Once()
+			store.On("SetSettings", mock.Anything, "alice_00", mock.Anything, types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, nil).Once()
 			store.On("CreateUser", mock.Anything, mock.Anything).Return(nil).Once()
 
 			ctx, logBuf := captureJSONLogs(context.Background())
@@ -639,5 +649,26 @@ func TestHandleJoin(t *testing.T) {
 			assert.False(t, created)
 			store.AssertExpectations(t)
 		})
+	})
+
+	t.Run("CreateNewSiteInitializesReleaseAndHandlesSettingsFailure", func(t *testing.T) {
+		store := &mockStorage{}
+		s := newServer(store)
+		s.release = "staging"
+
+		store.On("GetSite", mock.Anything, "reluser_").Return(types.Site{}, storage.ErrSiteNotFound).Once()
+		store.On("CreateSite", mock.Anything, "reluser_", mock.Anything).Return(nil).Once()
+		store.On("SetSettings", mock.Anything, "reluser_", mock.MatchedBy(func(st types.Settings) bool {
+			return st.Release == "staging" && st.MinBatterySOC == 20 && st.OptimizationProfile == "balanced"
+		}), types.CurrentSettingsVersion, time.Time{}).Return(time.Time{}, assert.AnError).Once()
+
+		req := httptest.NewRequest(http.MethodPost, "/api/join", bytes.NewBufferString(`{"create":true,"name":"Home"}`))
+		req = withNewUser(req, "rel-id", "reluser_@example.com")
+		w := httptest.NewRecorder()
+		s.handleJoin(w, req)
+
+		assert.Equal(t, http.StatusInternalServerError, w.Code)
+		store.AssertNotCalled(t, "CreateUser", mock.Anything, mock.Anything)
+		store.AssertExpectations(t)
 	})
 }

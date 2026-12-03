@@ -198,6 +198,54 @@ type InterventionReportBody struct {
 	ColumnNumber int    `json:"columnNumber"`
 }
 
+const (
+	maxJSErrorFieldLen   = 512
+	maxJSErrorMessageLen = 1024
+	maxJSErrorStackLen   = 8192
+)
+
+func truncateReportField(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	// Walk back to a valid UTF-8 rune boundary so we never split a multibyte rune.
+	end := maxBytes
+	for end > 0 && (s[end]&0xc0) == 0x80 {
+		end--
+	}
+	return s[:end]
+}
+
+func shouldIgnoreJSError(body JSErrorReportBody, reqHost string) bool {
+	msg := strings.TrimSpace(body.Message)
+	stack := strings.TrimSpace(body.Stack)
+	if msg == "" && stack == "" {
+		return true
+	}
+	lowerMsg := strings.ToLower(msg)
+	if lowerMsg == "script error." || lowerMsg == "script error" {
+		return true
+	}
+	// Per the W3C ResizeObserver spec, browsers fire a benign window error event
+	// (e.g. "ResizeObserver loop completed with undelivered notifications.") when
+	// a ResizeObserver callback triggers another layout change within the same
+	// animation frame; the browser simply defers it to the next frame. This is
+	// common and harmless with responsive charts/popovers and browser extensions.
+	if strings.HasPrefix(lowerMsg, "resizeobserver loop") {
+		return true
+	}
+	if isBrowserExtensionValue(body.Filename) {
+		return true
+	}
+	if body.Filename != "" && !isSameOriginReportURL(body.Filename, reqHost) {
+		return true
+	}
+	return false
+}
+
 // NotificationErrorReportBody defines the body of a custom ("faked") browser report
 // sent by the service worker when a push notification fails to display or parse.
 // We use the "x-notification-error" type (with custom 'x-' prefix) to avoid collisions
@@ -211,6 +259,22 @@ type NotificationErrorReportBody struct {
 	Title   string         `json:"title,omitempty"`
 	Tag     string         `json:"tag,omitempty"`
 	Data    map[string]any `json:"data,omitempty"`
+}
+
+// JSErrorReportBody defines the body of a custom ("faked") browser report
+// sent by the web app when an uncaught exception, unhandled promise rejection,
+// or React error boundary failure occurs.
+// We use the "x-js-error" type (with custom 'x-' prefix) to avoid collisions
+// with any future native W3C Reporting API types.
+type JSErrorReportBody struct {
+	Message        string `json:"message"`
+	Name           string `json:"name,omitempty"`
+	Stack          string `json:"stack,omitempty"`
+	Source         string `json:"source,omitempty"`
+	Filename       string `json:"filename,omitempty"`
+	LineNumber     int    `json:"lineNumber,omitempty"`
+	ColumnNumber   int    `json:"columnNumber,omitempty"`
+	ComponentStack string `json:"componentStack,omitempty"`
 }
 
 type BrowserReport struct {
@@ -317,6 +381,29 @@ func (s *Server) handleReportBrowser(w http.ResponseWriter, r *http.Request) {
 				slog.String("tag", body.Tag),
 				slog.String("stack", body.Stack),
 				slog.Any("data", body.Data),
+			)
+		} else if report.Type == "x-js-error" {
+			// Synthetic report sent by the web app for uncaught exceptions, unhandled rejections, and React error boundaries
+			var body JSErrorReportBody
+			if err := json.Unmarshal(report.Body, &body); err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to decode js error report body", slog.Any("error", err))
+				continue
+			}
+			if shouldIgnoreJSError(body, reqHost) {
+				continue
+			}
+			log.Ctx(ctx).ErrorContext(ctx, "Browser JavaScript Error",
+				slog.String("type", report.Type),
+				slog.String("url", report.URL),
+				slog.String("user_agent", report.UserAgent),
+				slog.String("source", truncateReportField(body.Source, maxJSErrorFieldLen)),
+				slog.String("name", truncateReportField(body.Name, maxJSErrorFieldLen)),
+				slog.String("message", truncateReportField(body.Message, maxJSErrorMessageLen)),
+				slog.String("filename", truncateReportField(body.Filename, maxJSErrorFieldLen)),
+				slog.Int("lineNumber", body.LineNumber),
+				slog.Int("columnNumber", body.ColumnNumber),
+				slog.String("stack", truncateReportField(body.Stack, maxJSErrorStackLen)),
+				slog.String("componentStack", truncateReportField(body.ComponentStack, maxJSErrorStackLen)),
 			)
 		} else {
 			log.Ctx(ctx).WarnContext(ctx, "unknown browser report type",

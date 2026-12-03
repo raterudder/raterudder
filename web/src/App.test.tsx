@@ -595,4 +595,40 @@ describe('App routing and viewSite parameter preservation', () => {
             (window as any).PushManager = originalPush;
         }
     });
+
+    it('toggles route-marketing class and theme-color meta when navigating between marketing and app routes', async () => {
+        let themeMeta = document.querySelector('meta[name="theme-color"]');
+        const createdMeta = !themeMeta;
+        if (!themeMeta) {
+            themeMeta = document.createElement('meta');
+            themeMeta.setAttribute('name', 'theme-color');
+            themeMeta.setAttribute('content', '#0B0F19');
+            document.head.appendChild(themeMeta);
+        }
+
+        try {
+            window.history.pushState(null, '', '/');
+            render(<App />);
+
+            await waitFor(() => {
+                expect(document.documentElement.classList.contains('route-marketing')).toBe(true);
+                expect(themeMeta?.getAttribute('content')).toBe('#0284c7');
+            });
+
+            act(() => {
+                window.history.pushState(null, '', '/login');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+            });
+
+            await waitFor(() => {
+                expect(document.documentElement.classList.contains('route-marketing')).toBe(false);
+                expect(themeMeta?.getAttribute('content')).toBe('#0B0F19');
+            });
+        } finally {
+            document.documentElement.classList.remove('route-marketing');
+            if (createdMeta) {
+                themeMeta.remove();
+            }
+        }
+    });
 });

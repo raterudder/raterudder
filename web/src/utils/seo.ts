@@ -54,6 +54,8 @@ export function renderSubpageHtml(indexHtml: string, seo: PageSEO): string {
     const safeDesc = escapeHtmlAttr(seo.description);
 
     return indexHtml
+        .replace(/<html\s+lang="en">/, '<html lang="en" class="route-marketing">')
+        .replace(/(<meta\s+name="theme-color"\s+content=")[^"]*(")/, '$1#0284c7$2')
         .replace(/<title>[\s\S]*?<\/title>/, `<title>${safeTitle}</title>`)
         .replace(/(<meta\s+name="title"\s+content=")[^"]*(")/, `$1${safeTitle}$2`)
         .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/, `$1${safeDesc}$2`)

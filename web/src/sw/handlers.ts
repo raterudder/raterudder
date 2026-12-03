@@ -314,7 +314,7 @@ export async function handlePushSubscriptionChange(
         }),
       });
 
-      if (!resp.ok) {
+      if (!resp.ok && resp.status !== 404) {
         throw new Error(`Server failed to clean up revoked subscription: HTTP ${resp.status}`);
       }
       console.log('[SW] Revoked push subscription cleaned up on server successfully');

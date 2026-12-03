@@ -2010,11 +2010,19 @@ func (b *Tesla) applyTeslaModeUpdates(
 
 	if plan.updatedSOC {
 		if wg := common.CtxWaitGroup(ctx); wg != nil {
+			parentCtx := common.CtxWaitGroupParent(ctx)
 			wg.Add(1)
 			go func(ctx context.Context) {
 				defer wg.Done()
-				asyncCtx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
 				b.verifyBackupReserve(asyncCtx, bat, plan.newReserveSOC, liveStatus)
 			}(ctx)
 		}
@@ -2168,7 +2176,11 @@ func (b *Tesla) verifyBackupReserve(
 			return
 		}
 		if err := b.base.doRequest(req, nil); err != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			if errors.Is(err, ErrUnauthorized) {
+				log.Ctx(ctx).WarnContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			} else {
+				log.Ctx(ctx).ErrorContext(ctx, "tesla backup reserve verification retry: failed to update tesla backup reserve", slog.Any("error", err))
+			}
 		} else {
 			log.Ctx(ctx).DebugContext(ctx, "tesla backup reserve verification set reserve again", slog.Float64("soc", expectedReserve))
 		}

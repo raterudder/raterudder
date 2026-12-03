@@ -19,8 +19,14 @@ interface ChangelogMonth {
 const changelogMonths: ChangelogMonth[] = [
     {
         month: "November 2026",
-        badge: "Connected Apps, MCP & Multi-Model Forecasting",
+        badge: "Adaptive Battery Physics, Connected Apps & Multi-Model Forecasting",
         entries: [
+            {
+                category: "engine",
+                categoryLabel: "SmartPlan Engine",
+                title: "Adaptive Battery Efficiency, Standby Drain & Cold-Weather Heater Modeling",
+                description: "SmartPlan now learns your battery's real-world charge/discharge efficiency, idle inverter drain, and cold-weather battery heater draw directly from your historical telemetry, along with respecting configured import and export limits."
+            },
             {
                 category: "integrations",
                 categoryLabel: "Connected Apps & MCP",
@@ -36,8 +42,8 @@ const changelogMonths: ChangelogMonth[] = [
             {
                 category: "forecasting",
                 categoryLabel: "Solar Forecasting",
-                title: "Multi-Model Weather Blending (~20% Lower Forecast Error)",
-                description: "Upgraded solar forecasting from a single weather model to multi-model blending. Across several months of data, multi-model blending reduced forecast error by ~20% and significantly improved accuracy on partly cloudy and overcast days."
+                title: "Multi-Model Weather Blending & Cloud-Layer Solar Uncertainty",
+                description: "Upgraded solar forecasting from a single weather model to multi-model blending, reducing forecast error by ~20% across several months of data. Separates low, mid, and high cloud layers for better accuracy on partly cloudy and overcast days. Multi-model solar uncertainty feeds directly into planning so your battery holds a smarter buffer when weather forecasts disagree."
             }
         ]
     },

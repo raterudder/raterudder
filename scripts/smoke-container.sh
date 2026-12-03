@@ -251,7 +251,46 @@ status="$(request "/assets/nonexistent-chunk.js" "${MISSING_HEADERS}" "${MISSING
 assert_status "/assets/nonexistent-chunk.js" "404" "${status}" "${MISSING_BODY}"
 echo "Verified /assets/nonexistent-chunk.js -> 404"
 
-# 7. Stop Firestore emulator and verify /healthz returns 503 without Firestore
+# 7. Verify GET /.well-known/assetlinks.json and 404 on /.well-known/nonexistent (no SPA index.html fallback)
+ASSETLINKS_HEADERS="${WORK_DIR}/assetlinks.headers"
+ASSETLINKS_BODY="${WORK_DIR}/assetlinks.body"
+status="$(request "/.well-known/assetlinks.json" "${ASSETLINKS_HEADERS}" "${ASSETLINKS_BODY}")"
+assert_status "/.well-known/assetlinks.json" "200" "${status}" "${ASSETLINKS_BODY}"
+if ! grep -qi '^Content-Type:.*application/json' "${ASSETLINKS_HEADERS}"; then
+  echo "Expected application/json Content-Type for /.well-known/assetlinks.json" >&2
+  cat "${ASSETLINKS_HEADERS}" >&2
+  exit 1
+fi
+if [ -z "$(tr -d '[:space:]' < "${ASSETLINKS_BODY}")" ]; then
+  echo "/.well-known/assetlinks.json returned an empty body" >&2
+  exit 1
+fi
+if command -v jq >/dev/null 2>&1; then
+  if ! jq -e 'type == "array"' "${ASSETLINKS_BODY}" >/dev/null 2>&1; then
+    echo "Expected valid JSON array in /.well-known/assetlinks.json" >&2
+    cat "${ASSETLINKS_BODY}" >&2
+    exit 1
+  fi
+elif ! grep -Eq '^[[:space:]]*\[' "${ASSETLINKS_BODY}"; then
+  echo "Expected JSON array in /.well-known/assetlinks.json" >&2
+  cat "${ASSETLINKS_BODY}" >&2
+  exit 1
+fi
+echo "Verified /.well-known/assetlinks.json -> 200"
+
+WELLKNOWN_MISSING_HEADERS="${WORK_DIR}/wellknown-missing.headers"
+WELLKNOWN_MISSING_BODY="${WORK_DIR}/wellknown-missing.body"
+status="$(request "/.well-known/nonexistent" "${WELLKNOWN_MISSING_HEADERS}" "${WELLKNOWN_MISSING_BODY}")"
+assert_status "/.well-known/nonexistent" "404" "${status}" "${WELLKNOWN_MISSING_BODY}"
+if grep -qi '^Content-Type:.*text/html' "${WELLKNOWN_MISSING_HEADERS}" || grep -qi '<html' "${WELLKNOWN_MISSING_BODY}"; then
+  echo "Unexpected HTML fallback on /.well-known/nonexistent" >&2
+  cat "${WELLKNOWN_MISSING_HEADERS}" >&2
+  cat "${WELLKNOWN_MISSING_BODY}" >&2
+  exit 1
+fi
+echo "Verified /.well-known/nonexistent -> 404"
+
+# 8. Stop Firestore emulator and verify /healthz returns 503 without Firestore
 echo "Stopping Firestore emulator to verify degraded /healthz -> 503..."
 docker rm -f "${EMULATOR_CONTAINER}" >/dev/null
 

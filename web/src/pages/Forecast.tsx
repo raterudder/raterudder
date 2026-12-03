@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import { fetchModeling } from '../api';
-import type { ForecastResponse, Settings, PlanPeriod, PriceHistoryRes } from '../api';
+import type { ForecastResponse, Settings, PlanPeriod, PlanNote, PriceHistoryRes } from '../api';
 import { Button } from '@base-ui/react/button';
 import { Switch } from '@base-ui/react/switch';
 import { Field } from '@base-ui/react/field';
@@ -200,6 +200,7 @@ interface ForecastChartProps {
     planPeriods?: PlanPeriod[];
     planStats?: PlanSummaryStats | null;
     scheduleBeats?: DaySummaryBeat[];
+    planNote?: PlanNote;
     currencySymbol?: string;
     timeZone?: string;
 }
@@ -215,6 +216,7 @@ const ForecastChart = React.memo(function ForecastChart({
     planPeriods,
     planStats,
     scheduleBeats,
+    planNote,
     currencySymbol = '$',
     timeZone,
 }: ForecastChartProps) {
@@ -581,6 +583,11 @@ const ForecastChart = React.memo(function ForecastChart({
                     )}
                 </AreaChart>
             </ResponsiveContainer>
+            {planNote?.description && (
+                <div className="forecast-plan-note" data-testid="forecast-plan-note">
+                    {planNote.description}
+                </div>
+            )}
             {scheduleBeats && scheduleBeats.length > 0 && (
                 <SummaryBeatsList
                     beats={scheduleBeats}
@@ -1097,6 +1104,7 @@ const Forecast: React.FC<ForecastProps> = ({ siteID, settings = null }) => {
                                     planPeriods={rawModelingData?.plan?.periods}
                                     planStats={planStats}
                                     scheduleBeats={config.dataKey === 'plannedSOC' ? planScheduleBeats : undefined}
+                                    planNote={config.dataKey === 'plannedSOC' ? rawModelingData?.plan?.note : undefined}
                                     currencySymbol={currencySymbol}
                                     timeZone={siteTimeZone}
                                 />

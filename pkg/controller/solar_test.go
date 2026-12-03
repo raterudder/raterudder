@@ -359,8 +359,8 @@ func TestCalculateWeatherSolar(t *testing.T) {
 	})
 
 	calcTestHourlyGTI := func(ts time.Time, dni, dhi, tilt, az float64) float64 {
-		positions := calculateHourlyPositions(ts, loc.Latitude, loc.Longitude)
-		return calculateHourlyGTI(dni, dhi, positions, tilt, az)
+		vecs, _ := calculateHourlySlotVectors(ts, loc.Latitude, loc.Longitude)
+		return calculateHourlyGTIFromVec(dni, dhi, vecs, tilt, az)
 	}
 
 	t.Run("auto detect azimuth: East panels", func(t *testing.T) {
@@ -2071,6 +2071,67 @@ func TestCalculateGTI(t *testing.T) {
 		gti := calculateGTI(0.0, 200.0, 45.0, 180.0, 0.0, 180.0)
 		assert.InDelta(t, 200.0, gti, 0.1)
 	})
+
+	t.Run("trigonometric and vector GTI parity across tilts, azimuths, and East-West splits", func(t *testing.T) {
+		refGTI := func(dni, dhi, elevation, sunAzimuth, arrayTilt, arrayAzimuth float64) float64 {
+			if elevation <= 0 {
+				return 0.0
+			}
+			if arrayAzimuth < 0 {
+				eastFrac := -arrayAzimuth
+				westFrac := 1.0 - eastFrac
+				gtiE := dhi*(1.0+math.Cos(arrayTilt*math.Pi/180.0))/2.0 + dni*math.Max(0.0, math.Cos(calculateAngleOfIncidence(elevation, sunAzimuth, arrayTilt, 90.0)))
+				gtiW := dhi*(1.0+math.Cos(arrayTilt*math.Pi/180.0))/2.0 + dni*math.Max(0.0, math.Cos(calculateAngleOfIncidence(elevation, sunAzimuth, arrayTilt, 270.0)))
+				return eastFrac*gtiE + westFrac*gtiW
+			}
+			diffuse := dhi * (1.0 + math.Cos(arrayTilt*math.Pi/180.0)) / 2.0
+			cosAOI := math.Cos(calculateAngleOfIncidence(elevation, sunAzimuth, arrayTilt, arrayAzimuth))
+			if cosAOI < 0 {
+				cosAOI = 0.0
+			}
+			return dni*cosAOI + diffuse
+		}
+
+		for _, el := range []float64{-10.0, 0.0, 5.0, 32.5, 68.0, 89.5} {
+			for _, sunAz := range []float64{65.0, 90.0, 135.0, 180.0, 245.0, 295.0} {
+				for _, tilt := range []float64{0.0, 25.0, 42.0} {
+					for _, arrAz := range []float64{0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0, -0.3, -0.5, -0.7} {
+						expected := refGTI(750.0, 120.0, el, sunAz, tilt, arrAz)
+						actual := CalculateGTI(750.0, 120.0, el, sunAz, tilt, arrAz)
+						assert.InDelta(t, expected, actual, 1e-9)
+					}
+				}
+			}
+		}
+
+		dayStart := time.Date(2024, 6, 21, 0, 0, 0, 0, time.UTC)
+		for h := 0; h < 24; h++ {
+			hourStart := dayStart.Add(time.Duration(h) * time.Hour)
+			vecs, hasSun := calculateHourlySlotVectors(hourStart, 41.8781, -87.6298)
+			var slotEl, slotAz [4]float64
+			anyPosAbove := false
+			for i := 0; i < 4; i++ {
+				offset := time.Duration(450+i*900) * time.Second
+				slotEl[i], slotAz[i] = calculateSunPosition(hourStart.Add(offset), 41.8781, -87.6298)
+				if slotEl[i] > 0 {
+					anyPosAbove = true
+				}
+			}
+			assert.Equal(t, anyPosAbove, hasSun)
+
+			for _, tilt := range []float64{0.0, 25.0, 40.0} {
+				for _, arrAz := range []float64{0.0, 90.0, 135.0, 180.0, 225.0, 270.0, -0.3, -0.5, -0.7} {
+					var expectedSum float64
+					for i := 0; i < 4; i++ {
+						expectedSum += refGTI(800.0, 110.0, slotEl[i], slotAz[i], tilt, arrAz)
+					}
+					expectedHourly := expectedSum / 4.0
+					actualHourly := calculateHourlyGTIFromVec(800.0, 110.0, vecs, tilt, arrAz)
+					assert.InDelta(t, expectedHourly, actualHourly, 1e-9)
+				}
+			}
+		}
+	})
 }
 
 func TestCalculateSunPosition(t *testing.T) {
@@ -2269,6 +2330,113 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 		assert.Equal(t, 0.0, calculateSolarClippingCap(ctx, history, time.UTC))
 		assert.InDelta(t, 5.0, calculateSolarClippingCap(ctx, history, honoluluLoc), 0.01)
+	})
+
+	t.Run("out-of-order clipping days and zero or night hours", func(t *testing.T) {
+		day1 := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+		day2 := time.Date(2024, 6, 2, 0, 0, 0, 0, time.UTC)
+		day3 := time.Date(2024, 6, 3, 0, 0, 0, 0, time.UTC)
+
+		// Interleave readings across days out of chronological order alongside zero timestamps and night hours.
+		shuffled := []types.EnergyStats{
+			{TSHourStart: time.Time{}, SolarKWH: 0.0},
+			{TSHourStart: day3.Add(13 * time.Hour), SolarKWH: 5.4},
+			{TSHourStart: day1.Add(2 * time.Hour), SolarKWH: 0.0},
+			{TSHourStart: day1.Add(11 * time.Hour), SolarKWH: 5.2},
+			{TSHourStart: day2.Add(12 * time.Hour), SolarKWH: 4.1},
+			{TSHourStart: day3.Add(11 * time.Hour), SolarKWH: 5.35},
+			{TSHourStart: day1.Add(13 * time.Hour), SolarKWH: 5.15},
+			{TSHourStart: day2.Add(6 * time.Hour), SolarKWH: 0.3},
+			{TSHourStart: day3.Add(12 * time.Hour), SolarKWH: 5.4},
+			{TSHourStart: day1.Add(12 * time.Hour), SolarKWH: 5.2},
+			{TSHourStart: day2.Add(13 * time.Hour), SolarKWH: 3.2},
+		}
+
+		sorted := append([]types.EnergyStats(nil), shuffled...)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].TSHourStart.Before(sorted[j].TSHourStart)
+		})
+
+		capShuffled := calculateSolarClippingCap(ctx, shuffled, time.UTC)
+		capSorted := calculateSolarClippingCap(ctx, sorted, time.UTC)
+		assert.Equal(t, capSorted, capShuffled)
+		assert.InDelta(t, 5.4, capShuffled, 0.01)
+	})
+
+	t.Run("frequency fallback tie prefers higher bucket regardless of order", func(t *testing.T) {
+		// Single reading per day avoids daily plateau detection (count < 3 per day),
+		// while 7.6 and 7.9 each occur 3 times above 0.9 * 8.0 = 7.2.
+		asc := []types.EnergyStats{
+			{TSHourStart: baseTime.AddDate(0, 0, 1), SolarKWH: 7.6},
+			{TSHourStart: baseTime.AddDate(0, 0, 2), SolarKWH: 7.6},
+			{TSHourStart: baseTime.AddDate(0, 0, 3), SolarKWH: 7.6},
+			{TSHourStart: baseTime.AddDate(0, 0, 4), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 5), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 6), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 7), SolarKWH: 8.0},
+		}
+		desc := []types.EnergyStats{
+			{TSHourStart: baseTime.AddDate(0, 0, 7), SolarKWH: 8.0},
+			{TSHourStart: baseTime.AddDate(0, 0, 6), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 5), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 4), SolarKWH: 7.9},
+			{TSHourStart: baseTime.AddDate(0, 0, 3), SolarKWH: 7.6},
+			{TSHourStart: baseTime.AddDate(0, 0, 2), SolarKWH: 7.6},
+			{TSHourStart: baseTime.AddDate(0, 0, 1), SolarKWH: 7.6},
+		}
+
+		assert.InDelta(t, 7.9, calculateSolarClippingCap(ctx, asc, time.UTC), 0.001)
+		assert.InDelta(t, 7.9, calculateSolarClippingCap(ctx, desc, time.UTC), 0.001)
+	})
+
+	t.Run("frequency fallback map path when peak buckets span 128 or more values", func(t *testing.T) {
+		// maxSolarKWH = 150.0 -> 0.9 * 150.0 = 135.0 -> buckets [1350..1500] span 151 >= 128 values.
+		history := []types.EnergyStats{
+			{TSHourStart: baseTime.AddDate(0, 0, 1), SolarKWH: 146.0},
+			{TSHourStart: baseTime.AddDate(0, 0, 2), SolarKWH: 146.0},
+			{TSHourStart: baseTime.AddDate(0, 0, 3), SolarKWH: 146.0},
+			{TSHourStart: baseTime.AddDate(0, 0, 4), SolarKWH: 149.2},
+			{TSHourStart: baseTime.AddDate(0, 0, 5), SolarKWH: 149.2},
+			{TSHourStart: baseTime.AddDate(0, 0, 6), SolarKWH: 149.2},
+			{TSHourStart: baseTime.AddDate(0, 0, 7), SolarKWH: 150.0},
+		}
+		assert.InDelta(t, 149.2, calculateSolarClippingCap(ctx, history, time.UTC), 0.001)
+	})
+
+	t.Run("calculateSolarClippingCap avoids per-hour date formatting and map allocations", func(t *testing.T) {
+		chiLoc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+
+		silentLogger := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+		benchCtx := log.With(context.Background(), silentLogger)
+
+		start := time.Date(2024, 6, 1, 0, 0, 0, 0, chiLoc)
+		history := make([]types.EnergyStats, 0, 35*24)
+		for d := 0; d < 35; d++ {
+			dayStart := start.AddDate(0, 0, d)
+			for h := 0; h < 24; h++ {
+				var solar float64
+				switch h {
+				case 11, 12, 13:
+					solar = 7.6
+				case 9, 10, 14, 15:
+					solar = 5.2
+				case 7, 8, 16, 17:
+					solar = 1.8
+				}
+				history = append(history, types.EnergyStats{
+					TSHourStart: dayStart.Add(time.Duration(h) * time.Hour).UTC(),
+					SolarKWH:    solar,
+				})
+			}
+		}
+
+		var capVal float64
+		allocs := testing.AllocsPerRun(50, func() {
+			capVal = calculateSolarClippingCap(benchCtx, history, chiLoc)
+		})
+		assert.InDelta(t, 7.6, capVal, 0.01)
+		assert.LessOrEqual(t, allocs, 10.0, "expected stack-backed peak tracking without per-hour string/map allocations")
 	})
 }
 

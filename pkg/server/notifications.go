@@ -497,26 +497,39 @@ func pushPayloadIcon(sub types.PushSubscription) string {
 	return "/logo_192.png"
 }
 
-// encryptWebPushPayload encrypts a plaintext message for a subscriber using RFC 8291 (aes128gcm).
-// Peer public keys must be 65 bytes in uncompressed EC point format (ANSI X9.62 / SEC 1: 0x04 prefix byte followed by 32 bytes X and 32 bytes Y coordinate).
-func encryptWebPushPayload(plaintext []byte, peerPublicKeyBase64, peerAuthBase64 string) ([]byte, string, error) {
+// parseWebPushKeys decodes and validates a subscriber's P-256 public key and authentication secret
+// per RFC 8291 Section 3.1 (65-byte uncompressed EC point on P-256 and 16-octet auth secret).
+func parseWebPushKeys(peerPublicKeyBase64, peerAuthBase64 string) (*ecdh.PublicKey, []byte, error) {
 	peerPubBytes, err := decodeBase64Key(peerPublicKeyBase64)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to decode subscriber public key: %w", err)
+		return nil, nil, fmt.Errorf("failed to decode subscriber public key: %w", err)
 	}
 	// SEC 1 uncompressed point format: 1 byte header (0x04) + 32 bytes X + 32 bytes Y = 65 bytes
 	if len(peerPubBytes) != 65 || peerPubBytes[0] != 0x04 {
-		return nil, "", fmt.Errorf("invalid subscriber public key: expected 65-byte uncompressed point")
+		return nil, nil, errors.New("invalid subscriber public key: expected 65-byte uncompressed point")
+	}
+	peerPub, err := ecdh.P256().NewPublicKey(peerPubBytes)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to parse subscriber public key: %w", err)
 	}
 
 	peerAuthBytes, err := decodeBase64Key(peerAuthBase64)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to decode subscriber auth secret: %w", err)
+		return nil, nil, fmt.Errorf("failed to decode subscriber auth secret: %w", err)
+	}
+	if len(peerAuthBytes) != 16 {
+		return nil, nil, errors.New("invalid subscriber auth secret: expected 16 bytes")
 	}
 
-	peerPub, err := ecdh.P256().NewPublicKey(peerPubBytes)
+	return peerPub, peerAuthBytes, nil
+}
+
+// encryptWebPushPayload encrypts a plaintext message for a subscriber using RFC 8291 (aes128gcm).
+// Peer public keys must be 65 bytes in uncompressed EC point format (ANSI X9.62 / SEC 1: 0x04 prefix byte followed by 32 bytes X and 32 bytes Y coordinate).
+func encryptWebPushPayload(plaintext []byte, peerPublicKeyBase64, peerAuthBase64 string) ([]byte, string, error) {
+	peerPub, peerAuthBytes, err := parseWebPushKeys(peerPublicKeyBase64, peerAuthBase64)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to parse subscriber public key: %w", err)
+		return nil, "", err
 	}
 
 	// 1. Generate local ephemeral ECDH keypair
@@ -544,7 +557,7 @@ func encryptWebPushPayload(plaintext []byte, peerPublicKeyBase64, peerAuthBase64
 	// Derive IKM
 	var keyInfo bytes.Buffer
 	keyInfo.WriteString("WebPush: info\x00")
-	keyInfo.Write(peerPubBytes)
+	keyInfo.Write(peerPub.Bytes())
 	keyInfo.Write(localPubBytes)
 
 	ikmReader := hkdf.Expand(sha256.New, prkHKDF, keyInfo.Bytes())
@@ -674,6 +687,7 @@ func webPushTopic(tag string) string {
 const (
 	webPushTimeout                 = 10 * time.Second
 	defaultUserPushDispatchTimeout = 15 * time.Second
+	notificationPersistenceTimeout = 15 * time.Second
 	maxConcurrentUserPushes        = 5
 	maxPushEndpointLength          = 2048
 	maxPushUserAgentBytes          = 512
@@ -848,15 +862,21 @@ func (s *Server) sendWebPush(
 	if err != nil {
 		return 0, err
 	}
-	defer func() { _ = res.Body.Close() }()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
+		_ = res.Body.Close()
+	}()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return res.StatusCode, fmt.Errorf("unexpected push status code: %d", res.StatusCode)
+	}
 	return res.StatusCode, nil
 }
 
 // generateNotificationLogID generates a unique ID for a notification dispatch encoding month and siteID.
 // Format: <month>_<siteID>_<hash> (e.g., 2026-09_mysite_a1b2c3d4e5f67890).
-func generateNotificationLogID(siteID, userID, endpoint string, ts time.Time) string {
+func generateNotificationLogID(siteID, userID, notifType, endpoint string, ts time.Time) string {
 	month := ts.UTC().Format("2006-01")
-	h := sha256.Sum256(fmt.Appendf(nil, "%s:%s:%s:%d", siteID, userID, endpoint, ts.UnixNano()))
+	h := sha256.Sum256(fmt.Appendf(nil, "%s:%s:%s:%s:%d", siteID, userID, notifType, endpoint, ts.UnixNano()))
 	return fmt.Sprintf("%s_%s_%s", month, siteID, hex.EncodeToString(h[:8]))
 }
 
@@ -931,8 +951,9 @@ func (n *siteRecentNotifications) hasSentWithin(userID, notifType string, d time
 // lastLog returns the most recent notification log matching the given criteria.
 // If userID is non-empty, only logs for that user are returned.
 // If onlyDelivered is true, non-delivered logs (!l.Success || l.Muted) are ignored.
-// If onlyDelivered is false, valid event logs (delivered, muted, or internal audit suppression) are returned,
-// while failed delivery attempts (!l.Success && !l.Muted && l.Error != "") are ignored.
+// If onlyDelivered is false, valid event logs (delivered, muted, pruned dead endpoints on 404/410,
+// or internal audit suppression) are returned, while transient failed delivery attempts
+// (!l.Success && !l.Muted && l.Error != "" && status != 404/410) are ignored.
 // If notifTypes is provided, the log's type must match one of the specified types.
 func (n *siteRecentNotifications) lastLog(userID string, onlyDelivered bool, notifTypes ...string) (types.NotificationLog, bool) {
 	var latest time.Time
@@ -944,7 +965,8 @@ func (n *siteRecentNotifications) lastLog(userID string, onlyDelivered bool, not
 				continue
 			}
 		} else {
-			if !l.Success && !l.Muted && l.Error != "" {
+			isPrunedEndpoint := l.StatusCode == http.StatusNotFound || l.StatusCode == http.StatusGone
+			if !l.Success && !l.Muted && l.Error != "" && !isPrunedEndpoint {
 				continue
 			}
 		}
@@ -1203,6 +1225,7 @@ func (s *Server) dispatchPushToUser(
 	user, err := getUser(ctx, userID)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get user for push notification",
+			slog.String("siteID", siteID),
 			slog.String("userID", userID),
 			slog.String("type", notifType),
 			slog.Any("error", err),
@@ -1230,6 +1253,7 @@ func (s *Server) dispatchPushToUser(
 
 	nowUTC := s.now().UTC()
 	results := make([]*types.NotificationLog, len(subs))
+	prunedResults := make([]*types.NotificationLog, len(subs))
 	g, gCtx := errgroup.WithContext(dispatchCtx)
 	g.SetLimit(maxConcurrentUserPushes)
 
@@ -1242,7 +1266,7 @@ func (s *Server) dispatchPushToUser(
 				return nil
 			}
 
-			logID := generateNotificationLogID(siteID, user.ID, sub.Endpoint, nowUTC)
+			logID := generateNotificationLogID(siteID, user.ID, notifType, sub.Endpoint, nowUTC)
 			payload := pushPayload{
 				Title: pushTitle,
 				Body:  body,
@@ -1262,18 +1286,45 @@ func (s *Server) dispatchPushToUser(
 
 			// Prune dead subscriptions on 404 or 410
 			if statusCode == http.StatusNotFound || statusCode == http.StatusGone {
-				log.Ctx(ctx).InfoContext(ctx, "pruning dead push subscription",
+				log.Ctx(ctx).DebugContext(ctx, "pruning dead push subscription",
+					slog.String("siteID", siteID),
 					slog.String("userID", user.ID),
 					slog.String("endpoint", sub.Endpoint),
 					slog.Int("statusCode", statusCode),
 				)
-				if rmErr := s.storage.RemoveUserPushSubscription(ctx, user.ID, sub.Endpoint); rmErr != nil {
-					log.Ctx(ctx).WarnContext(ctx, "failed to remove dead push subscription", slog.Any("error", rmErr))
+				rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), notificationPersistenceTimeout)
+				rmErr := s.storage.RemoveUserPushSubscription(rmCtx, user.ID, sub.Endpoint)
+				rmCancel()
+				if rmErr != nil {
+					log.Ctx(ctx).WarnContext(ctx, "failed to remove dead push subscription",
+						slog.String("siteID", siteID),
+						slog.String("userID", user.ID),
+						slog.Any("error", rmErr),
+					)
 				}
+				var errStr string
+				if err != nil {
+					errStr = err.Error()
+				}
+				prunedResults[i] = &types.NotificationLog{
+					ID:         logID,
+					TSCreated:  nowUTC,
+					UserID:     user.ID,
+					Type:       notifType,
+					Flavor:     flavor,
+					Title:      pushTitle,
+					Body:       body,
+					Success:    false,
+					StatusCode: statusCode,
+					Error:      errStr,
+					Metadata:   metadata,
+				}
+				return nil
 			}
 
 			if !success {
 				log.Ctx(ctx).WarnContext(ctx, "failed to send push notification",
+					slog.String("siteID", siteID),
 					slog.String("userID", user.ID),
 					slog.String("logID", logID),
 					slog.String("type", notifType),
@@ -1286,6 +1337,7 @@ func (s *Server) dispatchPushToUser(
 			}
 
 			log.Ctx(ctx).InfoContext(ctx, "sent push notification",
+				slog.String("siteID", siteID),
 				slog.String("userID", user.ID),
 				slog.String("logID", logID),
 				slog.String("type", notifType),
@@ -1317,9 +1369,27 @@ func (s *Server) dispatchPushToUser(
 			logEntries = append(logEntries, *entry)
 		}
 	}
+	if len(logEntries) == 0 {
+		var prunedCount int
+		var firstPruned *types.NotificationLog
+		for _, pruned := range prunedResults {
+			if pruned != nil {
+				prunedCount++
+				if firstPruned == nil {
+					firstPruned = pruned
+				}
+			}
+		}
+		if prunedCount == len(subs) && firstPruned != nil {
+			logEntries = append(logEntries, *firstPruned)
+		}
+	}
 	if len(logEntries) > 0 {
-		if appendErr := s.storage.AppendNotificationLogs(ctx, siteID, logEntries); appendErr != nil {
+		persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), notificationPersistenceTimeout)
+		defer persistCancel()
+		if appendErr := s.storage.AppendNotificationLogs(persistCtx, siteID, logEntries); appendErr != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to append notification logs",
+				slog.String("siteID", siteID),
 				slog.String("userID", user.ID),
 				slog.String("type", notifType),
 				slog.Any("error", appendErr),
@@ -1341,7 +1411,7 @@ func (s *Server) logMutedNotification(
 	metadata map[string]string,
 ) {
 	nowUTC := s.now().UTC()
-	logID := generateNotificationLogID(siteID, userID, "muted", nowUTC)
+	logID := generateNotificationLogID(siteID, userID, notifType, "muted", nowUTC)
 	logEntry := types.NotificationLog{
 		ID:        logID,
 		TSCreated: nowUTC,
@@ -1356,6 +1426,7 @@ func (s *Server) logMutedNotification(
 	}
 
 	log.Ctx(ctx).InfoContext(ctx, "muted push notification due to quiet period",
+		slog.String("siteID", siteID),
 		slog.String("userID", userID),
 		slog.String("logID", logID),
 		slog.String("type", notifType),
@@ -1363,8 +1434,11 @@ func (s *Server) logMutedNotification(
 		slog.String("title", title),
 	)
 
-	if appendErr := s.storage.AppendNotificationLogs(ctx, siteID, []types.NotificationLog{logEntry}); appendErr != nil {
+	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), notificationPersistenceTimeout)
+	defer persistCancel()
+	if appendErr := s.storage.AppendNotificationLogs(persistCtx, siteID, []types.NotificationLog{logEntry}); appendErr != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to append muted notification log",
+			slog.String("siteID", siteID),
 			slog.String("userID", userID),
 			slog.String("type", notifType),
 			slog.Any("error", appendErr),
@@ -1376,7 +1450,7 @@ func (s *Server) logMutedNotification(
 func (s *Server) getSiteRecentNotifications(ctx context.Context, siteID string, nowLocal time.Time) *siteRecentNotifications {
 	logs, err := s.storage.GetNotificationLogs(ctx, siteID, nowLocal.AddDate(0, 0, -3), nowLocal.Add(1*time.Hour))
 	if err != nil {
-		log.Ctx(ctx).WarnContext(ctx, "failed to get recent notification logs", slog.Any("error", err))
+		log.Ctx(ctx).WarnContext(ctx, "failed to get recent notification logs", slog.String("siteID", siteID), slog.Any("error", err))
 	}
 	return &siteRecentNotifications{logs: logs}
 }
@@ -1822,37 +1896,40 @@ func (s *Server) handleNotifications(
 		return
 	}
 
-	// All remaining forecast-based notifications require a valid generated Plan.
-	if data.plan == nil || len(data.plan.Periods) == 0 {
-		log.Ctx(ctx).ErrorContext(ctx, "skipping forecast notifications: missing plan",
+	// Forecast-based notifications require a valid generated Plan, while grid restoration,
+	// VPP dispatch, and high home load evaluations operate directly on live telemetry.
+	hasPlan := data.plan != nil && len(data.plan.Periods) > 0
+	if !hasPlan {
+		log.Ctx(ctx).DebugContext(ctx, "skipping forecast notifications: missing plan",
 			slog.String("siteID", siteID),
 		)
-		return
 	}
 
-	// 1. Morning Summary
-	wg.Go(func() {
-		s.handleMorningSummaryNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
-	})
+	if hasPlan {
+		// 1. Morning Summary
+		wg.Go(func() {
+			s.handleMorningSummaryNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
+		})
 
-	// 2. Evening Summary
-	wg.Go(func() {
-		s.handleEveningSummaryNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
-	})
+		// 2. Evening Summary
+		wg.Go(func() {
+			s.handleEveningSummaryNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
+		})
+
+		// 4. Real-Time Price Spike
+		wg.Go(func() {
+			s.handlePriceSpikeNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
+		})
+
+		// 5. Unexpected Solar Underproduction
+		wg.Go(func() {
+			s.handleSolarUnderproductionNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
+		})
+	}
 
 	// 3. Grid Restoration & Outage
 	wg.Go(func() {
 		s.handleGridOutageNotifications(ctx, siteID, notifications, data.status, data.essSystem, nowLocal, getNotifState, getUser)
-	})
-
-	// 4. Real-Time Price Spike
-	wg.Go(func() {
-		s.handlePriceSpikeNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
-	})
-
-	// 5. Unexpected Solar Underproduction
-	wg.Go(func() {
-		s.handleSolarUnderproductionNotifications(ctx, siteID, notifications, data, nowLocal, getNotifState, getUser)
 	})
 
 	// 6. Unplanned VPP Dispatch
@@ -2210,6 +2287,7 @@ func (s *Server) handleGridOutageNotifications(
 			user, err := getUser(ctx, userID)
 			if err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to get user for grid outage notification",
+					slog.String("siteID", siteID),
 					slog.String("userID", userID),
 					slog.Any("error", err),
 				)
@@ -2226,6 +2304,7 @@ func (s *Server) handleGridOutageNotifications(
 		}
 
 		if wg := common.CtxWaitGroup(ctx); wg != nil {
+			parentCtx := common.CtxWaitGroupParent(ctx)
 			wg.Add(1)
 			delay := s.gridOutageDelay
 			if delay == 0 {
@@ -2236,8 +2315,15 @@ func (s *Server) handleGridOutageNotifications(
 			)
 			go func(ctx context.Context) {
 				defer wg.Done()
-				asyncCtx, cancel := context.WithTimeout(ctx, delay+30*time.Second)
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), delay+30*time.Second)
 				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
 
 				select {
 				case <-time.After(delay):
@@ -2248,6 +2334,7 @@ func (s *Server) handleGridOutageNotifications(
 				currStatus, err := essSystem.GetStatus(asyncCtx)
 				if err != nil {
 					log.Ctx(asyncCtx).WarnContext(asyncCtx, "failed to re-check grid status after outage delay",
+						slog.String("siteID", siteID),
 						slog.Any("error", err),
 					)
 					return
@@ -2416,6 +2503,7 @@ func (s *Server) handlePriceSpikeNotifications(
 	histPrices, err := s.storage.GetPriceHistory(ctx, siteID, startHist, endHist)
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get price history for price spike notification",
+			slog.String("siteID", siteID),
 			slog.Any("error", err),
 		)
 		return
@@ -3620,6 +3708,9 @@ func normalizeAndValidatePushSubscription(sub *types.PushSubscription, nowUTC ti
 	if err := validatePushSubscriptionKey(sub.Keys.Auth, maxPushAuthLength, "auth"); err != nil {
 		return err
 	}
+	if _, _, err := parseWebPushKeys(sub.Keys.P256DH, sub.Keys.Auth); err != nil {
+		return err
+	}
 	switch sub.AppType {
 	case "", types.PushSubscriptionAppTypeBrowser, types.PushSubscriptionAppTypeStandalone, types.PushSubscriptionAppTypeWebAPK:
 	default:
@@ -3700,11 +3791,7 @@ func (s *Server) seedMissingSiteNotificationDefaults(ctx context.Context, user t
 				cur.Notifications = make(map[string]types.UserNotificationSettings)
 			}
 			cur.Notifications[user.ID] = defaults
-			newVer := curVer
-			if newVer == 0 {
-				newVer = types.CurrentSettingsVersion
-			}
-			return cur, newVer, true, nil
+			return cur, curVer, true, nil
 		})
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to seed default notification settings on subscribe",
@@ -3791,8 +3878,24 @@ func (s *Server) handleSubscribe(w http.ResponseWriter, r *http.Request) {
 				"url": "/dashboard",
 			},
 		}
-		if code, err := s.sendWebPush(ctx, req.Subscription, payload, 300, "high"); err != nil {
-			log.Ctx(ctx).ErrorContext(ctx, "failed to send test welcome push notification",
+		code, err := s.sendWebPush(ctx, req.Subscription, payload, 300, "high")
+		if code == http.StatusNotFound || code == http.StatusGone {
+			log.Ctx(ctx).DebugContext(ctx, "pruning dead push subscription",
+				slog.String("userID", userID),
+				slog.String("endpoint", req.Subscription.Endpoint),
+				slog.Int("statusCode", code),
+			)
+			rmCtx, rmCancel := context.WithTimeout(context.WithoutCancel(ctx), notificationPersistenceTimeout)
+			rmErr := s.storage.RemoveUserPushSubscription(rmCtx, userID, req.Subscription.Endpoint)
+			rmCancel()
+			if rmErr != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to remove dead push subscription",
+					slog.String("userID", userID),
+					slog.Any("error", rmErr),
+				)
+			}
+		} else if err != nil || code < 200 || code >= 300 {
+			log.Ctx(ctx).WarnContext(ctx, "failed to send test welcome push notification",
 				slog.String("userID", userID),
 				slog.Int("statusCode", code),
 				slog.Any("error", err),
@@ -3893,8 +3996,18 @@ func (s *Server) handleReplaceSubscription(w http.ResponseWriter, r *http.Reques
 
 	ctx := r.Context()
 	if err := s.storage.ReplaceUserPushSubscription(ctx, req.PrevEndpoint, req.PrevAuth, req.Subscription); err != nil {
-		log.Ctx(ctx).WarnContext(ctx, "failed to replace push subscription", slog.Any("error", err), slog.String("prevEndpoint", req.PrevEndpoint))
-		writeJSONError(w, "failed to replace subscription", http.StatusForbidden)
+		if errors.Is(err, storage.ErrPushSubscriptionAuthMismatch) {
+			log.Ctx(ctx).WarnContext(ctx, "push subscription replacement rejected: auth mismatch", slog.Any("error", err), slog.String("prevEndpoint", req.PrevEndpoint))
+			writeJSONError(w, "invalid subscription authentication secret", http.StatusForbidden)
+			return
+		}
+		if errors.Is(err, storage.ErrUserNotFound) {
+			log.Ctx(ctx).DebugContext(ctx, "push subscription not found during replacement", slog.Any("error", err), slog.String("prevEndpoint", req.PrevEndpoint))
+			writeJSONError(w, "subscription not found", http.StatusNotFound)
+			return
+		}
+		log.Ctx(ctx).ErrorContext(ctx, "failed to replace push subscription", slog.Any("error", err), slog.String("prevEndpoint", req.PrevEndpoint))
+		writeJSONError(w, "failed to replace subscription", http.StatusInternalServerError)
 		return
 	}
 
@@ -3999,7 +4112,12 @@ func (s *Server) handleUpdateNotificationSettings(w http.ResponseWriter, r *http
 	}
 
 	if err := s.storage.UpdateSiteNotificationSettings(ctx, siteID, userID, req.Settings); err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to update notification settings", slog.Any("error", err))
+		if errors.Is(err, storage.ErrSiteNotFound) {
+			log.Ctx(ctx).WarnContext(ctx, "notification settings update rejected: site not found", slog.String("siteID", siteID), slog.String("userID", userID), slog.Any("error", err))
+			writeJSONError(w, "site not found", http.StatusNotFound)
+			return
+		}
+		log.Ctx(ctx).ErrorContext(ctx, "failed to update notification settings", slog.String("siteID", siteID), slog.Any("error", err))
 		writeJSONError(w, "failed to update notification settings", http.StatusInternalServerError)
 		return
 	}
@@ -4031,7 +4149,7 @@ func (s *Server) handleNotificationClick(w http.ResponseWriter, r *http.Request)
 
 	ctx := r.Context()
 	if err := s.storage.RecordNotificationClick(ctx, siteID, month, logID, s.now().UTC()); err != nil {
-		log.Ctx(ctx).WarnContext(ctx, "failed to record notification click", slog.Any("error", err), slog.String("id", logID))
+		log.Ctx(ctx).WarnContext(ctx, "failed to record notification click", slog.String("siteID", siteID), slog.Any("error", err), slog.String("id", logID))
 	}
 
 	w.Header().Set("Content-Type", "application/json")

@@ -7,7 +7,7 @@ resource "google_cloud_scheduler_job" "raterudder_update_sites_tou_1" {
   project     = var.project_id
   paused      = !var.schedule_enabled
   # this just needs to be larger than the run service timeout
-  attempt_deadline = "90s"
+  attempt_deadline = "660s"
 
   http_target {
     http_method = "POST"
@@ -29,7 +29,7 @@ resource "google_cloud_scheduler_job" "raterudder_update_sites_tou_2" {
   project     = var.project_id
   paused      = !var.schedule_enabled
   # this just needs to be larger than the run service timeout
-  attempt_deadline = "90s"
+  attempt_deadline = "660s"
 
   http_target {
     http_method = "POST"
@@ -51,7 +51,7 @@ resource "google_cloud_scheduler_job" "raterudder_update_sites_comed" {
   project     = var.project_id
   paused      = !var.schedule_enabled
   # this just needs to be larger than the run service timeout
-  attempt_deadline = "90s"
+  attempt_deadline = "660s"
 
   http_target {
     http_method = "POST"

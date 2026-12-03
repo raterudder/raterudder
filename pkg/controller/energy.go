@@ -328,6 +328,31 @@ func (c *Controller) BuildHourlyEnergyModel(
 	weather []types.Weather,
 	settings types.Settings,
 ) ([]TimeProfile, types.SimulationParams, float64, float64) {
+	return c.buildHourlyEnergyModel(ctx, now, history, weather, settings, true)
+}
+
+// BuildHourlyLoadModel computes the 24 hourly home load profiles using the same
+// outlier filtering, weekday weighting, HVAC sensitivity, and Option G adaptive shift
+// as BuildHourlyEnergyModel while skipping solar calibration and projection.
+func (c *Controller) BuildHourlyLoadModel(
+	ctx context.Context,
+	now time.Time,
+	history []types.EnergyStats,
+	weather []types.Weather,
+	settings types.Settings,
+) []TimeProfile {
+	profiles, _, _, _ := c.buildHourlyEnergyModel(ctx, now, history, weather, settings, false)
+	return profiles
+}
+
+func (c *Controller) buildHourlyEnergyModel(
+	ctx context.Context,
+	now time.Time,
+	history []types.EnergyStats,
+	weather []types.Weather,
+	settings types.Settings,
+	includeSolar bool,
+) ([]TimeProfile, types.SimulationParams, float64, float64) {
 	getLocation := func(tz string, fallback *time.Location) *time.Location {
 		if tz != "" && now.Location() != nil && now.Location().String() == tz {
 			return now.Location()
@@ -636,28 +661,30 @@ func (c *Controller) BuildHourlyEnergyModel(
 
 	var params types.SimulationParams
 
-	hasSolarHistory := false
-	for _, h := range history {
-		if h.SolarKWH > 0.05 {
-			hasSolarHistory = true
-			break
-		}
-	}
-
-	if hasSolarHistory {
-		if len(weather) > 0 {
-			locInfo := types.SiteLocation{
-				Latitude:  weather[0].Latitude,
-				Longitude: weather[0].Longitude,
+	if includeSolar {
+		hasSolarHistory := false
+		for _, h := range history {
+			if h.SolarKWH > 0.05 {
+				hasSolarHistory = true
+				break
 			}
-			weatherSolar, params = CalculateWeatherSolar(ctx, now, history, weather, locInfo)
-		} else {
-			smoothedSolar = CalculateSmoothedSolar(ctx, now, history, settings)
 		}
-	} else if len(weather) > 0 {
-		params = types.SimulationParams{
-			PanelAzimuth: 180.0,
-			PanelTilt:    defaultSolarTilt,
+
+		if hasSolarHistory {
+			if len(weather) > 0 {
+				locInfo := types.SiteLocation{
+					Latitude:  weather[0].Latitude,
+					Longitude: weather[0].Longitude,
+				}
+				weatherSolar, params = CalculateWeatherSolar(ctx, now, history, weather, locInfo)
+			} else {
+				smoothedSolar = CalculateSmoothedSolar(ctx, now, history, settings)
+			}
+		} else if len(weather) > 0 {
+			params = types.SimulationParams{
+				PanelAzimuth: 180.0,
+				PanelTilt:    defaultSolarTilt,
+			}
 		}
 	}
 
@@ -1356,13 +1383,15 @@ func (c *Controller) BuildHourlyEnergyModel(
 		// WeatherSolar uses unbiased forecasted values (preferred), falling back to SmoothedSolar if forecast is absent.
 		avgSolar := 0.0
 		solarUncertainty := 0.0
-		if len(weather) > 0 {
-			if ws, ok := weatherSolar[targetTime.Truncate(time.Hour).Unix()]; ok {
-				avgSolar = ws.SolarKWH
-				solarUncertainty = ws.UncertaintyKWH
+		if includeSolar {
+			if len(weather) > 0 {
+				if ws, ok := weatherSolar[targetTime.Truncate(time.Hour).Unix()]; ok {
+					avgSolar = ws.SolarKWH
+					solarUncertainty = ws.UncertaintyKWH
+				}
+			} else {
+				avgSolar = smoothedSolar[h]
 			}
-		} else {
-			avgSolar = smoothedSolar[h]
 		}
 
 		rawAvgLoadA[h] = avgLoadA

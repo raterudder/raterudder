@@ -221,6 +221,14 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 		}
 		priceRes := buildPriceHistoryRes(priceHistory24)
 
+		if latestAction.Plan != nil && latestAction.Plan.Note != nil {
+			if settings.Pause || !ffPlanNotes.Enabled(ctx) {
+				latestAction.Plan.Note = nil
+			} else {
+				latestAction.Plan.Note = resolveActivePlanNote(latestAction, nil, settings.Settings, now.Location(), now)
+			}
+		}
+
 		res := ForecastRes{
 			Plan:          latestAction.Plan,
 			LatestAction:  latestAction,
@@ -420,6 +428,14 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 	} else if status.VPPActive {
 		act.Reason = types.ActionReasonVPPActive
 		act.Description = "VPP event active"
+	}
+	if freshPlan.Note != nil {
+		if settings.Pause || !ffPlanNotes.Enabled(ctx) {
+			freshPlan.Note = nil
+		} else {
+			freshPlan.Note = resolveActivePlanNote(&act, nil, settings.Settings, now.Location(), now)
+		}
+		act.Plan = &freshPlan
 	}
 	res := ForecastRes{
 		Plan:          &freshPlan,

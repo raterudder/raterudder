@@ -505,6 +505,39 @@ type MonthlyNotificationLogs struct {
 	Logs         []NotificationLog `json:"logs"`
 }
 
+// PlanNoteKind identifies a high-level strategic explanation attached to a Plan.
+type PlanNoteKind string
+
+const (
+	PlanNoteSkippedPeakCharge    PlanNoteKind = "skippedPeakCharge"
+	PlanNoteSolarExpectedForPeak PlanNoteKind = "solarExpectedForPeak"
+	PlanNoteSkippedBatteryExport PlanNoteKind = "skippedBatteryExport"
+	PlanNotePartialPeakCharge    PlanNoteKind = "partialPeakCharge"
+)
+
+// PlanNoteCause identifies the underlying reason for a PlanNote.
+type PlanNoteCause string
+
+const (
+	PlanNoteCauseEfficiency    PlanNoteCause = "efficiency"
+	PlanNoteCauseWear          PlanNoteCause = "wear"
+	PlanNoteCauseMargin        PlanNoteCause = "margin"
+	PlanNoteCauseNeededForLoad PlanNoteCause = "neededForLoad"
+)
+
+// PlanNote captures a single prioritized, structured plan-level explanation.
+// Summary and Description are left empty at write time so json omitempty omits
+// them from Firestore; they are populated on read by the server formatter.
+type PlanNote struct {
+	Kind        PlanNoteKind  `json:"kind"`
+	Cause       PlanNoteCause `json:"cause,omitempty"`
+	WindowStart time.Time     `json:"windowStart,omitempty,omitzero"`
+	WindowEnd   time.Time     `json:"windowEnd,omitempty,omitzero"`
+	TargetSOC   int           `json:"targetSoc,omitempty"`
+	Summary     string        `json:"summary,omitempty"`
+	Description string        `json:"description,omitempty"`
+}
+
 // Plan represents a forward-looking optimal schedule over the planning horizon.
 type Plan struct {
 	TSCreated          time.Time         `json:"tsCreated"`
@@ -514,6 +547,7 @@ type Plan struct {
 	NetEconomicBenefit float64           `json:"netEconomicBenefit,omitempty"`
 	Periods            []PlanPeriod      `json:"periods,omitempty"`
 	ShortPeriods       []ShortPlanPeriod `json:"shortPeriods,omitempty"`
+	Note               *PlanNote         `json:"note,omitempty"`
 }
 
 // PlanPeriod represents a single discrete scheduling period in a Plan.
@@ -679,11 +713,17 @@ func (a *Action) ExpandFromStorage() {
 		a.SystemStatus.VPPEvents[i].TSStart = inLoc(a.SystemStatus.VPPEvents[i].TSStart, loc)
 		a.SystemStatus.VPPEvents[i].TSEnd = inLoc(a.SystemStatus.VPPEvents[i].TSEnd, loc)
 	}
-	if a.Plan != nil && len(a.Plan.ShortPeriods) > 0 {
-		a.Plan.Periods = make([]PlanPeriod, len(a.Plan.ShortPeriods))
-		for i, sp := range a.Plan.ShortPeriods {
-			a.Plan.Periods[i] = sp.toPlanPeriod(loc)
+	if a.Plan != nil {
+		if a.Plan.Note != nil {
+			a.Plan.Note.WindowStart = inLoc(a.Plan.Note.WindowStart, loc)
+			a.Plan.Note.WindowEnd = inLoc(a.Plan.Note.WindowEnd, loc)
 		}
-		a.Plan.ShortPeriods = nil
+		if len(a.Plan.ShortPeriods) > 0 {
+			a.Plan.Periods = make([]PlanPeriod, len(a.Plan.ShortPeriods))
+			for i, sp := range a.Plan.ShortPeriods {
+				a.Plan.Periods[i] = sp.toPlanPeriod(loc)
+			}
+			a.Plan.ShortPeriods = nil
+		}
 	}
 }

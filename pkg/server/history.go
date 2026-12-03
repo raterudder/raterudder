@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // HistoryEnergyRes represents the response for the history energy endpoint.
@@ -96,7 +98,7 @@ func (s *Server) handleHistoryEnergy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	model, _, _, _ := s.controller.BuildHourlyEnergyModel(ctx, targetDateLocal, priorEnergy, weatherHistory, settings.Settings)
+	model := s.controller.BuildHourlyLoadModel(ctx, targetDateLocal, priorEnergy, weatherHistory, settings.Settings)
 
 	// Filter results for the target day
 	dayStats := make([]types.EnergyStats, 0, 24)
@@ -206,6 +208,7 @@ func (s *Server) handleHistoryActions(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "failed to get actions", http.StatusInternalServerError)
 		return
 	}
+	s.populateHistoryPlanNotes(ctx, siteID, actions)
 
 	w.Header().Set("Content-Type", "application/json")
 
@@ -260,9 +263,24 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 	}
 
 	var allActions []types.Action
+	var singleSiteSettings types.Settings
 
 	for _, id := range siteIDs {
-		sitePeriodStats, actions, err := s.getSiteSavings(ctx, id, start, end, periods)
+		var sitePeriodStats []types.SavingsStats
+		var actions []types.Action
+		var err error
+		if siteID != SiteIDAll {
+			settingsCtx, settingsSpan := serverTracer.Start(ctx, "getSettingsWithMigration")
+			var sv settingsWithVersion
+			sv, _, err = s.getSettingsWithMigration(settingsCtx, id)
+			settingsSpan.End()
+			if err == nil {
+				singleSiteSettings = sv.Settings
+				sitePeriodStats, actions, err = s.getSiteSavingsWithSettings(ctx, id, sv, start, end, periods)
+			}
+		} else {
+			sitePeriodStats, actions, err = s.getSiteSavings(ctx, id, start, end, periods)
+		}
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to get savings for site", slog.String("siteID", id), slog.Any("error", err))
 			writeJSONError(w, fmt.Sprintf("failed to get savings for site %s", id), http.StatusInternalServerError)
@@ -274,6 +292,12 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 		if siteID != SiteIDAll {
 			allActions = actions
 		}
+	}
+
+	if siteID != SiteIDAll && len(allActions) > 0 {
+		notesCtx, notesSpan := serverTracer.Start(ctx, "populateHistoryPlanNotes")
+		s.populateHistoryPlanNotesWithSettings(notesCtx, allActions, singleSiteSettings)
+		notesSpan.End()
 	}
 
 	if len(totalPeriodStats) > 0 {
@@ -300,7 +324,11 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 		w.Header().Set("Cache-Control", "private, max-age=60")
 	}
 
-	if err := json.NewEncoder(w).Encode(resp); err != nil {
+	_, encodeSpan := serverTracer.Start(ctx, "encodeResponse")
+	encodeSpan.SetAttributes(attribute.Int("actionCount", len(allActions)))
+	err = json.NewEncoder(w).Encode(resp)
+	encodeSpan.End()
+	if err != nil {
 		panic(http.ErrAbortHandler)
 	}
 }
@@ -337,4 +365,62 @@ func (s *Server) parseTimeRange(r *http.Request) (time.Time, time.Time, error) {
 	}
 
 	return start, end, nil
+}
+
+func (s *Server) populateHistoryPlanNotes(ctx context.Context, siteID string, actions []types.Action) {
+	if !actionsHavePlanNote(actions) {
+		return
+	}
+	if !ffPlanNotes.Enabled(ctx) {
+		clearActionPlanNotes(actions)
+		return
+	}
+	var settings types.Settings
+	if siteID != "" && siteID != SiteIDAll {
+		if sv, _, err := s.getSettingsWithMigration(ctx, siteID); err == nil {
+			settings = sv.Settings
+		}
+	}
+	s.populateHistoryPlanNotesWithSettings(ctx, actions, settings)
+}
+
+func (s *Server) populateHistoryPlanNotesWithSettings(ctx context.Context, actions []types.Action, settings types.Settings) {
+	if !actionsHavePlanNote(actions) {
+		return
+	}
+	if !ffPlanNotes.Enabled(ctx) {
+		clearActionPlanNotes(actions)
+		return
+	}
+	var loc *time.Location
+	if settings.ESSTimeZone != "" {
+		loc = settings.TimeLocation()
+	}
+	if loc == nil {
+		for i := len(actions) - 1; i >= 0; i-- {
+			if actions[i].SystemStatus.TimeLocation != "" {
+				if l, err := time.LoadLocation(actions[i].SystemStatus.TimeLocation); err == nil {
+					loc = l
+					break
+				}
+			}
+			if !actions[i].SystemTimestamp.IsZero() && actions[i].SystemTimestamp.Location() != nil {
+				loc = actions[i].SystemTimestamp.Location()
+				break
+			}
+		}
+	}
+	if loc == nil {
+		loc = time.UTC
+	}
+	populateActionPlanNotes(actions, settings, loc, s.now())
+}
+
+func actionsHavePlanNote(actions []types.Action) bool {
+	for i := range actions {
+		if actions[i].Plan != nil && actions[i].Plan.Note != nil {
+			return true
+		}
+	}
+	return false
 }
