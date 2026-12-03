@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/storage"
@@ -128,6 +129,17 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 
 		if err := s.storage.CreateSite(ctx, req.JoinSiteID, site); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "join: failed to create site", slog.String("siteID", req.JoinSiteID), slog.Any("error", err))
+			writeJSONError(w, "failed to create site", http.StatusInternalServerError)
+			return
+		}
+		defaultSettings, _, err := types.MigrateSettings(types.Settings{}, 0, s.release)
+		if err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "join: failed to migrate default settings", slog.String("siteID", req.JoinSiteID), slog.Any("error", err))
+			writeJSONError(w, "failed to create site", http.StatusInternalServerError)
+			return
+		}
+		if _, err := s.storage.SetSettings(ctx, req.JoinSiteID, defaultSettings, types.CurrentSettingsVersion, time.Time{}); err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "join: failed to initialize site settings", slog.String("siteID", req.JoinSiteID), slog.Any("error", err))
 			writeJSONError(w, "failed to create site", http.StatusInternalServerError)
 			return
 		}

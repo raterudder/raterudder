@@ -46,6 +46,25 @@ func generateTestVAPIDKeys(t *testing.T) (string, string) {
 	return privB64, pubB64
 }
 
+func generateTestPushSubscriptionKeys(t *testing.T) types.PushSubscriptionKeys {
+	t.Helper()
+	priv, err := ecdh.P256().GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	authBytes := make([]byte, 16)
+	_, err = rand.Read(authBytes)
+	require.NoError(t, err)
+	return types.PushSubscriptionKeys{
+		P256DH: base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
+		Auth:   base64.RawURLEncoding.EncodeToString(authBytes),
+	}
+}
+
+func captureDebugJSONLogs(ctx context.Context) (context.Context, *bytes.Buffer) {
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	return log.With(ctx, logger), &buf
+}
+
 func TestParseVAPIDPrivateKey(t *testing.T) {
 	t.Run("ValidKey", func(t *testing.T) {
 		privB64, pubB64 := generateTestVAPIDKeys(t)
@@ -315,6 +334,27 @@ func TestEncryptWebPushPayload(t *testing.T) {
 	t.Run("InvalidSubscriberKey", func(t *testing.T) {
 		_, _, err := encryptWebPushPayload([]byte("test"), "invalid-key", "invalid-auth")
 		assert.Error(t, err)
+	})
+
+	t.Run("RejectsNon16ByteAuthAndOffCurvePublicKey", func(t *testing.T) {
+		validKeys := generateTestPushSubscriptionKeys(t)
+
+		// 15-byte and 17-byte auth secrets must fail RFC 8291 Section 3.1 validation
+		shortAuth := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 15))
+		longAuth := base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x42}, 17))
+		_, _, errShort := encryptWebPushPayload([]byte("test"), validKeys.P256DH, shortAuth)
+		assert.ErrorContains(t, errShort, "expected 16 bytes")
+		_, _, errLong := encryptWebPushPayload([]byte("test"), validKeys.P256DH, longAuth)
+		assert.ErrorContains(t, errLong, "expected 16 bytes")
+
+		// 65-byte uncompressed header (0x04) with coordinates (1, 1) not on P-256 curve
+		offCurve := make([]byte, 65)
+		offCurve[0] = 0x04
+		offCurve[32] = 0x01
+		offCurve[64] = 0x01
+		offCurveB64 := base64.RawURLEncoding.EncodeToString(offCurve)
+		_, _, errOffCurve := encryptWebPushPayload([]byte("test"), offCurveB64, validKeys.Auth)
+		assert.Error(t, errOffCurve)
 	})
 }
 
@@ -687,6 +727,26 @@ func TestSendWebPush(t *testing.T) {
 		assert.ErrorContains(t, errSend, "redirects are not allowed")
 		assert.Equal(t, int32(0), canaryHits.Load())
 	})
+
+	t.Run("Non2xxReturnsStatusCodeAndError", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv := createTestNotificationServer(t, mockS, now)
+		user := createTestPushUser(t, "user1@test.com", "https://fcm.googleapis.com/fcm/send/sub-1")
+
+		for _, statusCode := range []int{http.StatusNotFound, http.StatusGone, http.StatusTooManyRequests, http.StatusInternalServerError} {
+			srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: statusCode,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+					Request:    r,
+				}, nil
+			})
+			gotCode, errSend := srv.sendWebPush(context.Background(), user.Subscriptions[0], pushPayload{Title: "T", Body: "B"}, 60, "normal")
+			assert.Equal(t, statusCode, gotCode)
+			assert.ErrorContains(t, errSend, fmt.Sprintf("%d", statusCode))
+		}
+	})
 }
 
 func createTestEndpointsServer(t *testing.T, mockS *storagemock.MockDatabase) (*Server, http.Handler, string, string) {
@@ -760,7 +820,7 @@ func TestHandleSubscribe(t *testing.T) {
 		subReq := subscribeRequest{
 			Subscription: types.PushSubscription{
 				Endpoint:  "https://fcm.googleapis.com/fcm/send/test-sub-id",
-				Keys:      types.PushSubscriptionKeys{P256DH: "test-p256dh", Auth: "test-auth"},
+				Keys:      generateTestPushSubscriptionKeys(t),
 				UserAgent: "TestBrowser",
 			},
 			SendTest: false,
@@ -834,7 +894,7 @@ func TestHandleSubscribe(t *testing.T) {
 		subReq := subscribeRequest{
 			Subscription: types.PushSubscription{
 				Endpoint:  "https://fcm.googleapis.com/fcm/send/test-sub-id",
-				Keys:      types.PushSubscriptionKeys{P256DH: "test-p256dh", Auth: "test-auth"},
+				Keys:      generateTestPushSubscriptionKeys(t),
 				UserAgent: "TestBrowser",
 			},
 		}
@@ -1000,7 +1060,7 @@ func TestHandleSubscribe(t *testing.T) {
 			Subscription: types.PushSubscription{
 				Endpoint: endpoint,
 				AppType:  types.PushSubscriptionAppTypeStandalone,
-				Keys:     types.PushSubscriptionKeys{P256DH: "test-p256dh", Auth: "test-auth"},
+				Keys:     generateTestPushSubscriptionKeys(t),
 			},
 		}
 		body, err := json.Marshal(subReq)
@@ -1059,11 +1119,12 @@ func TestHandleSubscribe(t *testing.T) {
 			return true
 		})).Return(nil).Once()
 
+		validKeys := generateTestPushSubscriptionKeys(t)
 		subReq := subscribeRequest{
 			Subscription: types.PushSubscription{
 				ID:        victimPrevID,
 				Endpoint:  attackerEndpoint,
-				Keys:      types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+				Keys:      validKeys,
 				UserAgent: oversizedUA,
 				AppType:   types.PushSubscriptionAppTypeBrowser,
 			},
@@ -1094,24 +1155,24 @@ func TestHandleSubscribe(t *testing.T) {
 
 		assertInvalidMeta(types.PushSubscription{
 			Endpoint: attackerEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+			Keys:     validKeys,
 			AppType:  "desktop-electron",
 		})
 		assertInvalidMeta(types.PushSubscription{
 			Endpoint: attackerEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("a", maxPushP256DHLength+1), Auth: "fake-auth"},
+			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("a", maxPushP256DHLength+1), Auth: validKeys.Auth},
 		})
 		assertInvalidMeta(types.PushSubscription{
 			Endpoint: attackerEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "bad key with spaces!", Auth: "fake-auth"},
+			Keys:     types.PushSubscriptionKeys{P256DH: "bad key with spaces!", Auth: validKeys.Auth},
 		})
 		assertInvalidMeta(types.PushSubscription{
 			Endpoint: attackerEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: strings.Repeat("a", maxPushAuthLength+1)},
+			Keys:     types.PushSubscriptionKeys{P256DH: validKeys.P256DH, Auth: strings.Repeat("a", maxPushAuthLength+1)},
 		})
 		assertInvalidMeta(types.PushSubscription{
 			Endpoint: attackerEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "bad\nauth"},
+			Keys:     types.PushSubscriptionKeys{P256DH: validKeys.P256DH, Auth: "bad\nauth"},
 		})
 
 		mockS.AssertExpectations(t)
@@ -1165,7 +1226,7 @@ func TestHandleSubscribe(t *testing.T) {
 		newSubBody, err := json.Marshal(subscribeRequest{
 			Subscription: types.PushSubscription{
 				Endpoint: "https://fcm.googleapis.com/fcm/send/distinct-overflow",
-				Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh", Auth: "fake-auth"},
+				Keys:     generateTestPushSubscriptionKeys(t),
 			},
 		})
 		require.NoError(t, err)
@@ -1184,7 +1245,7 @@ func TestHandleSubscribe(t *testing.T) {
 		resubBody, err := json.Marshal(subscribeRequest{
 			Subscription: types.PushSubscription{
 				Endpoint: maxedSubs[0].Endpoint,
-				Keys:     types.PushSubscriptionKeys{P256DH: "fake-p256dh-updated", Auth: "fake-auth-updated"},
+				Keys:     generateTestPushSubscriptionKeys(t),
 			},
 		})
 		require.NoError(t, err)
@@ -1209,6 +1270,100 @@ func TestHandleSubscribe(t *testing.T) {
 		handler.ServeHTTP(recRace, reqRace)
 		assert.Equal(t, http.StatusBadRequest, recRace.Code)
 		assert.Contains(t, recRace.Body.String(), "maximum number of push subscriptions reached")
+
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("RejectsInvalidRFC8291KeysBeforePersistence", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		_, handler, _, _ := createTestEndpointsServer(t, mockS)
+
+		validKeys := generateTestPushSubscriptionKeys(t)
+		offCurve := make([]byte, 65)
+		offCurve[0] = 0x04
+		offCurve[32] = 0x01
+		offCurve[64] = 0x01
+		compressed := make([]byte, 65)
+		compressed[0] = 0x02
+
+		invalidKeyCases := []types.PushSubscriptionKeys{
+			{P256DH: base64.RawURLEncoding.EncodeToString([]byte("short-pub-key")), Auth: validKeys.Auth},
+			{P256DH: base64.RawURLEncoding.EncodeToString(offCurve), Auth: validKeys.Auth},
+			{P256DH: base64.RawURLEncoding.EncodeToString(compressed), Auth: validKeys.Auth},
+			{P256DH: validKeys.P256DH, Auth: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x01}, 15))},
+			{P256DH: validKeys.P256DH, Auth: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x01}, 17))},
+		}
+
+		for _, kc := range invalidKeyCases {
+			body, err := json.Marshal(subscribeRequest{
+				Subscription: types.PushSubscription{
+					Endpoint: "https://fcm.googleapis.com/fcm/send/rfc8291-check",
+					Keys:     kc,
+				},
+			})
+			require.NoError(t, err)
+			req := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(body))
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+		}
+
+		mockS.AssertNotCalled(t, "AddUserPushSubscription", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("SendTestChecksStatusCodesAndPrunesDeadEndpoints", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv, _, _, _ := createTestEndpointsServer(t, mockS)
+		user := createTestPushUser(t, "user-test-push", "https://fcm.googleapis.com/fcm/send/dead-test-sub")
+
+		// 1. HTTP 410 on sendTest prunes dead subscription and logs at DEBUG without WARN or ERROR
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusGone,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+		mockS.On("AddUserPushSubscription", mock.Anything, "user-test-push", mock.Anything).Return(nil).Twice()
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "user-test-push", user.Subscriptions[0].Endpoint).Return(nil).Once()
+
+		subBody, err := json.Marshal(subscribeRequest{
+			Subscription: user.Subscriptions[0],
+			SendTest:     true,
+		})
+		require.NoError(t, err)
+
+		ctx1, logBuf1 := captureDebugJSONLogs(context.Background())
+		ctx1 = context.WithValue(ctx1, userContextKey, types.User{ID: "user-test-push"})
+		req1 := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(subBody)).WithContext(ctx1)
+		rec1 := httptest.NewRecorder()
+		srv.handleSubscribe(rec1, req1)
+		assert.Equal(t, http.StatusOK, rec1.Code)
+		assert.Contains(t, logBuf1.String(), `"level":"DEBUG"`)
+		assert.Contains(t, logBuf1.String(), "pruning dead push subscription")
+		assert.NotContains(t, logBuf1.String(), `"level":"WARN"`)
+		assert.NotContains(t, logBuf1.String(), `"level":"ERROR"`)
+		assert.NotContains(t, logBuf1.String(), "sent test welcome push notification")
+
+		// 2. HTTP 500 on sendTest logs WARN instead of falsely logging INFO success
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusInternalServerError,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+		ctx2, logBuf2 := captureDebugJSONLogs(context.Background())
+		ctx2 = context.WithValue(ctx2, userContextKey, types.User{ID: "user-test-push"})
+		req2 := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(subBody)).WithContext(ctx2)
+		rec2 := httptest.NewRecorder()
+		srv.handleSubscribe(rec2, req2)
+		assert.Equal(t, http.StatusOK, rec2.Code)
+		assert.Contains(t, logBuf2.String(), `"level":"WARN"`)
+		assert.Contains(t, logBuf2.String(), "failed to send test welcome push notification")
+		assert.NotContains(t, logBuf2.String(), "sent test welcome push notification")
 
 		mockS.AssertExpectations(t)
 	})
@@ -1289,20 +1444,18 @@ func TestHandleReplaceSubscription(t *testing.T) {
 
 		prevEndpoint := "https://updates.push.services.mozilla.com/wpush/v2/old-endpoint"
 		prevAuth := "test-prev-auth"
+		newKeys := generateTestPushSubscriptionKeys(t)
 
 		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, mock.MatchedBy(func(sub *types.PushSubscription) bool {
-			return sub != nil && sub.Endpoint == "https://updates.push.services.mozilla.com/wpush/v2/new-endpoint" && sub.Keys.Auth == "test-new-auth"
+			return sub != nil && sub.Endpoint == "https://updates.push.services.mozilla.com/wpush/v2/new-endpoint" && sub.Keys.Auth == newKeys.Auth
 		})).Return(nil).Once()
 
 		reqBody := replaceSubscriptionRequest{
 			PrevEndpoint: prevEndpoint,
 			PrevAuth:     prevAuth,
 			Subscription: &types.PushSubscription{
-				Endpoint: "https://updates.push.services.mozilla.com/wpush/v2/new-endpoint",
-				Keys: types.PushSubscriptionKeys{
-					P256DH: "test-new-p256dh",
-					Auth:   "test-new-auth",
-				},
+				Endpoint:  "https://updates.push.services.mozilla.com/wpush/v2/new-endpoint",
+				Keys:      newKeys,
 				UserAgent: "TestBrowser",
 			},
 		}
@@ -1419,12 +1572,12 @@ func TestHandleReplaceSubscription(t *testing.T) {
 
 	t.Run("StorageForbidden", func(t *testing.T) {
 		mockS := &storagemock.MockDatabase{}
-		_, handler, _, _ := createTestEndpointsServer(t, mockS)
+		srv, _, _, _ := createTestEndpointsServer(t, mockS)
 
 		prevEndpoint := "https://updates.push.services.mozilla.com/wpush/v2/old-endpoint"
 		prevAuth := "invalid-auth"
 
-		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, (*types.PushSubscription)(nil)).Return(errors.New("invalid subscription authentication secret")).Once()
+		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, (*types.PushSubscription)(nil)).Return(storage.ErrPushSubscriptionAuthMismatch).Once()
 
 		reqBody := replaceSubscriptionRequest{
 			PrevEndpoint: prevEndpoint,
@@ -1434,11 +1587,53 @@ func TestHandleReplaceSubscription(t *testing.T) {
 		body, err := json.Marshal(reqBody)
 		require.NoError(t, err)
 
-		req := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(body))
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(body)).WithContext(ctx)
 		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, req)
+		srv.handleReplaceSubscription(rec, req)
 
 		assert.Equal(t, http.StatusForbidden, rec.Code)
+		assert.Contains(t, logBuf.String(), `"level":"WARN"`)
+		assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("StorageNotFoundAndInternalError", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv, _, _, _ := createTestEndpointsServer(t, mockS)
+
+		prevEndpoint := "https://updates.push.services.mozilla.com/wpush/v2/missing-endpoint"
+		prevAuth := "fake-prev-auth"
+
+		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, (*types.PushSubscription)(nil)).Return(fmt.Errorf("%w: subscription missing", storage.ErrUserNotFound)).Once()
+
+		body, err := json.Marshal(replaceSubscriptionRequest{
+			PrevEndpoint: prevEndpoint,
+			PrevAuth:     prevAuth,
+			Subscription: nil,
+		})
+		require.NoError(t, err)
+
+		ctx404, logBuf404 := captureDebugJSONLogs(context.Background())
+		req404 := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(body)).WithContext(ctx404)
+		rec404 := httptest.NewRecorder()
+		srv.handleReplaceSubscription(rec404, req404)
+
+		assert.Equal(t, http.StatusNotFound, rec404.Code)
+		assert.Contains(t, logBuf404.String(), `"level":"DEBUG"`)
+		assert.NotContains(t, logBuf404.String(), `"level":"WARN"`)
+		assert.NotContains(t, logBuf404.String(), `"level":"ERROR"`)
+
+		mockS.On("ReplaceUserPushSubscription", mock.Anything, prevEndpoint, prevAuth, (*types.PushSubscription)(nil)).Return(errors.New("firestore unavailable")).Once()
+
+		ctx500, logBuf500 := captureDebugJSONLogs(context.Background())
+		req500 := httptest.NewRequest(http.MethodPost, "/api/notifications/replace", bytes.NewReader(body)).WithContext(ctx500)
+		rec500 := httptest.NewRecorder()
+		srv.handleReplaceSubscription(rec500, req500)
+
+		assert.Equal(t, http.StatusInternalServerError, rec500.Code)
+		assert.Contains(t, logBuf500.String(), `"level":"ERROR"`)
+		mockS.AssertExpectations(t)
 	})
 
 	t.Run("RejectsInvalidReplacementEndpoints", func(t *testing.T) {
@@ -1522,13 +1717,14 @@ func TestHandleReplaceSubscription(t *testing.T) {
 			return sub != nil
 		})).Return(nil).Once()
 
+		validKeys := generateTestPushSubscriptionKeys(t)
 		reqBody := replaceSubscriptionRequest{
 			PrevEndpoint: prevEndpoint,
 			PrevAuth:     prevAuth,
 			Subscription: &types.PushSubscription{
 				ID:        "client-supplied-shadow-id",
 				Endpoint:  newEndpoint,
-				Keys:      types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "fake-new-auth"},
+				Keys:      validKeys,
 				UserAgent: strings.Repeat("u", 700),
 				AppType:   types.PushSubscriptionAppTypeWebAPK,
 			},
@@ -1563,16 +1759,28 @@ func TestHandleReplaceSubscription(t *testing.T) {
 
 		assertReplaceBadMeta(&types.PushSubscription{
 			Endpoint: newEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "fake-new-auth"},
+			Keys:     validKeys,
 			AppType:  "invalid-container",
 		})
 		assertReplaceBadMeta(&types.PushSubscription{
 			Endpoint: newEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("p", maxPushP256DHLength+1), Auth: "fake-new-auth"},
+			Keys:     types.PushSubscriptionKeys{P256DH: strings.Repeat("p", maxPushP256DHLength+1), Auth: validKeys.Auth},
 		})
 		assertReplaceBadMeta(&types.PushSubscription{
 			Endpoint: newEndpoint,
-			Keys:     types.PushSubscriptionKeys{P256DH: "fake-new-p256dh", Auth: "invalid auth!"},
+			Keys:     types.PushSubscriptionKeys{P256DH: validKeys.P256DH, Auth: "invalid auth!"},
+		})
+		offCurve := make([]byte, 65)
+		offCurve[0] = 0x04
+		offCurve[32] = 0x01
+		offCurve[64] = 0x01
+		assertReplaceBadMeta(&types.PushSubscription{
+			Endpoint: newEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: base64.RawURLEncoding.EncodeToString(offCurve), Auth: validKeys.Auth},
+		})
+		assertReplaceBadMeta(&types.PushSubscription{
+			Endpoint: newEndpoint,
+			Keys:     types.PushSubscriptionKeys{P256DH: validKeys.P256DH, Auth: base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{0x07}, 15))},
 		})
 
 		mockS.AssertExpectations(t)
@@ -1600,7 +1808,7 @@ func TestHandleReplaceSubscription(t *testing.T) {
 			Subscription: types.PushSubscription{
 				ID:       victimPrevID,
 				Endpoint: attackerEndpoint,
-				Keys:     types.PushSubscriptionKeys{P256DH: "fake-att-p256dh", Auth: "fake-att-auth"},
+				Keys:     generateTestPushSubscriptionKeys(t),
 			},
 		})
 		require.NoError(t, err)
@@ -1624,7 +1832,7 @@ func TestHandleReplaceSubscription(t *testing.T) {
 			Subscription: &types.PushSubscription{
 				ID:       "ignored-client-id",
 				Endpoint: rotatedEndpoint,
-				Keys:     types.PushSubscriptionKeys{P256DH: "fake-rot-p256dh", Auth: "fake-rot-auth"},
+				Keys:     generateTestPushSubscriptionKeys(t),
 			},
 		})
 		require.NoError(t, err)
@@ -1962,6 +2170,37 @@ func TestHandleUpdateNotificationSettings(t *testing.T) {
 		handler.ServeHTTP(rec, req)
 
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	})
+
+	t.Run("SiteNotFoundReturns404WithoutErrorLog", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv, _, _, _ := createTestEndpointsServer(t, mockS)
+
+		siteID := "fake-missing-site-123"
+		mockS.On("UpdateSiteNotificationSettings", mock.Anything, siteID, "user-1", mock.Anything).Return(fmt.Errorf("%w: %s", storage.ErrSiteNotFound, siteID)).Once()
+
+		updateReq := updateNotificationSettingsRequest{
+			SiteID: siteID,
+			Settings: types.UserNotificationSettings{
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    8,
+				MorningSummaryFlavor:  "home_planner",
+			},
+		}
+		body, err := json.Marshal(updateReq)
+		require.NoError(t, err)
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		ctx = context.WithValue(ctx, userContextKey, types.User{ID: "user-1"})
+		ctx = context.WithValue(ctx, siteIDContextKey, siteID)
+		req := httptest.NewRequest(http.MethodPost, "/api/settings/notifications", bytes.NewReader(body)).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		srv.handleUpdateNotificationSettings(rec, req)
+
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.Contains(t, logBuf.String(), `"siteID":"fake-missing-site-123"`)
+		assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		mockS.AssertExpectations(t)
 	})
 
 	t.Run("ValidQuietPeriods", func(t *testing.T) {
@@ -2394,8 +2633,8 @@ func TestDispatchPushToUser(t *testing.T) {
 
 		mockS.On("RemoveUserPushSubscription", mock.Anything, "user-multi", endpoints[1]).Return(nil).Once()
 
-		expectedID0 := generateNotificationLogID("site-multi", "user-multi", endpoints[0], now)
-		expectedID3 := generateNotificationLogID("site-multi", "user-multi", endpoints[3], now)
+		expectedID0 := generateNotificationLogID("site-multi", "user-multi", types.NotificationTypeMorningSummary, endpoints[0], now)
+		expectedID3 := generateNotificationLogID("site-multi", "user-multi", types.NotificationTypeMorningSummary, endpoints[3], now)
 		var capturedLogs []types.NotificationLog
 		var pushesDoneAtAppend int32
 		mockS.On("AppendNotificationLogs", mock.Anything, "site-multi", mock.MatchedBy(func(logs []types.NotificationLog) bool {
@@ -2428,6 +2667,406 @@ func TestDispatchPushToUser(t *testing.T) {
 			assert.True(t, capturedLogs[1].Success)
 			assert.Equal(t, http.StatusOK, capturedLogs[1].StatusCode)
 		}
+	})
+
+	t.Run("DeadEndpoints404And410PruneAtDebugWithoutWarnAndAdvanceLastLog", func(t *testing.T) {
+		for _, deadStatus := range []int{http.StatusNotFound, http.StatusGone} {
+			t.Run(fmt.Sprintf("HTTP_%d", deadStatus), func(t *testing.T) {
+				mockS := &storagemock.MockDatabase{}
+				now := time.Date(2026, 9, 4, 8, 0, 0, 0, time.UTC)
+				srv := createTestNotificationServer(t, mockS, now)
+
+				deadEndpoint := fmt.Sprintf("https://fcm.googleapis.com/fcm/send/dead-%d", deadStatus)
+				user := createTestPushUser(t, "user-dead", deadEndpoint)
+
+				srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: deadStatus,
+						Body:       http.NoBody,
+						Header:     make(http.Header),
+						Request:    r,
+					}, nil
+				})
+
+				mockS.On("RemoveUserPushSubscription", mock.Anything, "user-dead", deadEndpoint).Return(nil).Once()
+
+				var persistedLogs []types.NotificationLog
+				mockS.On("AppendNotificationLogs", mock.Anything, "site-dead", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+					persistedLogs = append([]types.NotificationLog(nil), logs...)
+					return len(logs) == 1
+				})).Return(nil).Once()
+
+				ctx, logBuf := captureDebugJSONLogs(context.Background())
+				srv.dispatchPushToUser(
+					ctx,
+					"site-dead",
+					"user-dead",
+					types.NotificationTypeGridRestored,
+					"",
+					"Grid Restored",
+					"Back online",
+					"/dashboard",
+					map[string]string{"currentSOC": "75.0"},
+					mockUserGetter(user),
+				)
+
+				mockS.AssertExpectations(t)
+				assert.Contains(t, logBuf.String(), `"level":"DEBUG"`)
+				assert.Contains(t, logBuf.String(), "pruning dead push subscription")
+				assert.NotContains(t, logBuf.String(), `"level":"WARN"`)
+				assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+
+				require.Len(t, persistedLogs, 1)
+				assert.False(t, persistedLogs[0].Success)
+				assert.Equal(t, deadStatus, persistedLogs[0].StatusCode)
+
+				// Verify the persisted 404/410 log advances lastLog past an earlier outage log
+				state := &siteRecentNotifications{
+					logs: []types.NotificationLog{
+						{
+							ID:        "prior-outage",
+							TSCreated: now.Add(-15 * time.Minute),
+							UserID:    "user-dead",
+							Type:      types.NotificationTypeGridOutage,
+							Success:   true,
+						},
+						persistedLogs[0],
+					},
+				}
+				latest, ok := state.lastLog("user-dead", false, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+				require.True(t, ok)
+				assert.Equal(t, types.NotificationTypeGridRestored, latest.Type)
+				assert.Equal(t, deadStatus, latest.StatusCode)
+			})
+		}
+	})
+
+	t.Run("DetachedPersistenceSurvivesExpiredCallerContext", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 8, 10, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		epOK := "https://fcm.googleapis.com/fcm/send/fast-ok"
+		epGone := "https://fcm.googleapis.com/fcm/send/fast-gone"
+		keys := generateTestPushSubscriptionKeys(t)
+		user := types.User{
+			ID: "user-detached",
+			Subscriptions: []types.PushSubscription{
+				{ID: "sub-ok", Endpoint: epOK, Keys: keys},
+				{ID: "sub-gone", Endpoint: epGone, Keys: keys},
+			},
+		}
+
+		siteCtx, cancelSite := context.WithCancel(context.Background())
+		var pushesCompleted atomic.Int32
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			status := http.StatusCreated
+			if r.URL.String() == epGone {
+				status = http.StatusGone
+			}
+			if pushesCompleted.Add(1) == 2 {
+				// Expire parent siteCtx right as the HTTP pushes complete, before persistence!
+				cancelSite()
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS.On("RemoveUserPushSubscription", mock.MatchedBy(func(c context.Context) bool {
+			dl, hasDL := c.Deadline()
+			return c.Err() == nil && hasDL && time.Until(dl) > 5*time.Second
+		}), "user-detached", epGone).Return(nil).Once()
+
+		mockS.On("AppendNotificationLogs", mock.MatchedBy(func(c context.Context) bool {
+			dl, hasDL := c.Deadline()
+			return c.Err() == nil && hasDL && time.Until(dl) > 5*time.Second
+		}), "site-detached", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Success
+		})).Return(nil).Once()
+
+		srv.dispatchPushToUser(
+			siteCtx,
+			"site-detached",
+			"user-detached",
+			types.NotificationTypeVPPDispatch,
+			"",
+			"VPP Active",
+			"Battery discharging",
+			"/dashboard",
+			nil,
+			mockUserGetter(user),
+		)
+
+		// Also verify logMutedNotification detaches from already-canceled siteCtx
+		mockS.On("AppendNotificationLogs", mock.MatchedBy(func(c context.Context) bool {
+			dl, hasDL := c.Deadline()
+			return c.Err() == nil && hasDL && time.Until(dl) > 5*time.Second
+		}), "site-detached", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Muted
+		})).Return(nil).Once()
+
+		srv.logMutedNotification(siteCtx, "site-detached", "user-detached", types.NotificationTypeVPPDispatch, "", "Muted VPP", "Body", nil)
+
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("MixedPruned410AndTransient500SkipsLogAppendSoLiveSubRetries", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 8, 20, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		epGone := "https://fcm.googleapis.com/fcm/send/mock-mixed-gone"
+		ep500 := "https://fcm.googleapis.com/fcm/send/mock-mixed-500"
+		keys := generateTestPushSubscriptionKeys(t)
+		user := types.User{
+			ID: "mock-user-mixed-500",
+			Subscriptions: []types.PushSubscription{
+				{ID: "mock-sub-gone", Endpoint: epGone, Keys: keys},
+				{ID: "mock-sub-500", Endpoint: ep500, Keys: keys},
+			},
+		}
+
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			status := http.StatusInternalServerError
+			if r.URL.String() == epGone {
+				status = http.StatusGone
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "mock-user-mixed-500", epGone).Return(nil).Once()
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		srv.dispatchPushToUser(
+			ctx,
+			"mock-site-mixed-500",
+			"mock-user-mixed-500",
+			types.NotificationTypeGridRestored,
+			"",
+			"Grid Restored",
+			"Back online",
+			"/dashboard",
+			map[string]string{"currentSOC": "75.0"},
+			mockUserGetter(user),
+		)
+
+		mockS.AssertExpectations(t)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+
+		logsOut := logBuf.String()
+		assert.Contains(t, logsOut, `"level":"DEBUG"`)
+		assert.Contains(t, logsOut, "pruning dead push subscription")
+		assert.Contains(t, logsOut, `"level":"WARN"`)
+		assert.Contains(t, logsOut, "failed to send push notification")
+		assert.Contains(t, logsOut, `"siteID":"mock-site-mixed-500"`)
+		assert.NotContains(t, logsOut, `"level":"ERROR"`)
+
+		state := &siteRecentNotifications{
+			logs: []types.NotificationLog{
+				{
+					ID:        "prior-outage",
+					TSCreated: now.Add(-15 * time.Minute),
+					UserID:    "mock-user-mixed-500",
+					Type:      types.NotificationTypeGridOutage,
+					Success:   true,
+				},
+			},
+		}
+		latest, ok := state.lastLog("mock-user-mixed-500", false, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+		if assert.True(t, ok) {
+			assert.Equal(t, types.NotificationTypeGridOutage, latest.Type)
+		}
+	})
+
+	t.Run("MixedPruned410AndContextTimeoutSkipsLogAppendSoLiveSubRetries", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 8, 25, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+		srv.pushDispatchTimeout = 80 * time.Millisecond
+
+		epGone := "https://fcm.googleapis.com/fcm/send/mock-timeout-gone"
+		epSlow := "https://fcm.googleapis.com/fcm/send/mock-timeout-slow"
+		keys := generateTestPushSubscriptionKeys(t)
+		user := types.User{
+			ID: "mock-user-mixed-timeout",
+			Subscriptions: []types.PushSubscription{
+				{ID: "mock-sub-gone", Endpoint: epGone, Keys: keys},
+				{ID: "mock-sub-slow", Endpoint: epSlow, Keys: keys},
+			},
+		}
+
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() == epGone {
+				return &http.Response{
+					StatusCode: http.StatusGone,
+					Body:       http.NoBody,
+					Header:     make(http.Header),
+					Request:    r,
+				}, nil
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "mock-user-mixed-timeout", epGone).Return(nil).Once()
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		srv.dispatchPushToUser(
+			ctx,
+			"mock-site-mixed-timeout",
+			"mock-user-mixed-timeout",
+			types.NotificationTypeGridRestored,
+			"",
+			"Grid Restored",
+			"Back online",
+			"/dashboard",
+			map[string]string{"currentSOC": "75.0"},
+			mockUserGetter(user),
+		)
+
+		mockS.AssertExpectations(t)
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+
+		logsOut := logBuf.String()
+		assert.Contains(t, logsOut, `"level":"DEBUG"`)
+		assert.Contains(t, logsOut, "pruning dead push subscription")
+		assert.Contains(t, logsOut, `"level":"WARN"`)
+		assert.Contains(t, logsOut, "failed to send push notification")
+		assert.Contains(t, logsOut, `"siteID":"mock-site-mixed-timeout"`)
+		assert.NotContains(t, logsOut, `"level":"ERROR"`)
+
+		state := &siteRecentNotifications{
+			logs: []types.NotificationLog{
+				{
+					ID:        "prior-outage",
+					TSCreated: now.Add(-15 * time.Minute),
+					UserID:    "mock-user-mixed-timeout",
+					Type:      types.NotificationTypeGridOutage,
+					Success:   true,
+				},
+			},
+		}
+		latest, ok := state.lastLog("mock-user-mixed-timeout", false, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+		if assert.True(t, ok) {
+			assert.Equal(t, types.NotificationTypeGridOutage, latest.Type)
+		}
+	})
+
+	t.Run("MultiDeviceAllDead404And410PrunesBothAndAdvancesLastLog", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 8, 30, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		ep404 := "https://fcm.googleapis.com/fcm/send/mock-all-dead-404"
+		ep410 := "https://fcm.googleapis.com/fcm/send/mock-all-dead-410"
+		keys := generateTestPushSubscriptionKeys(t)
+		user := types.User{
+			ID: "mock-user-all-dead",
+			Subscriptions: []types.PushSubscription{
+				{ID: "mock-sub-404", Endpoint: ep404, Keys: keys},
+				{ID: "mock-sub-410", Endpoint: ep410, Keys: keys},
+			},
+		}
+
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			status := http.StatusGone
+			if r.URL.String() == ep404 {
+				status = http.StatusNotFound
+			}
+			return &http.Response{
+				StatusCode: status,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "mock-user-all-dead", ep404).Return(nil).Once()
+		mockS.On("RemoveUserPushSubscription", mock.Anything, "mock-user-all-dead", ep410).Return(nil).Once()
+
+		var persistedLogs []types.NotificationLog
+		mockS.On("AppendNotificationLogs", mock.Anything, "mock-site-all-dead", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			persistedLogs = append([]types.NotificationLog(nil), logs...)
+			return len(logs) == 1
+		})).Return(nil).Once()
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		srv.dispatchPushToUser(
+			ctx,
+			"mock-site-all-dead",
+			"mock-user-all-dead",
+			types.NotificationTypeGridRestored,
+			"",
+			"Grid Restored",
+			"Back online",
+			"/dashboard",
+			map[string]string{"currentSOC": "75.0"},
+			mockUserGetter(user),
+		)
+
+		mockS.AssertExpectations(t)
+		logsOut := logBuf.String()
+		assert.Contains(t, logsOut, `"level":"DEBUG"`)
+		assert.Contains(t, logsOut, "pruning dead push subscription")
+		assert.NotContains(t, logsOut, `"level":"WARN"`)
+		assert.NotContains(t, logsOut, `"level":"ERROR"`)
+
+		if assert.Len(t, persistedLogs, 1) {
+			assert.False(t, persistedLogs[0].Success)
+			assert.Equal(t, http.StatusNotFound, persistedLogs[0].StatusCode)
+
+			state := &siteRecentNotifications{
+				logs: []types.NotificationLog{
+					{
+						ID:        "prior-outage",
+						TSCreated: now.Add(-15 * time.Minute),
+						UserID:    "mock-user-all-dead",
+						Type:      types.NotificationTypeGridOutage,
+						Success:   true,
+					},
+					persistedLogs[0],
+				},
+			}
+			latest, ok := state.lastLog("mock-user-all-dead", false, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+			if assert.True(t, ok) {
+				assert.Equal(t, types.NotificationTypeGridRestored, latest.Type)
+				assert.Equal(t, http.StatusNotFound, latest.StatusCode)
+			}
+		}
+	})
+
+	t.Run("GetUserErrorLogsSiteID", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 8, 35, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		srv.dispatchPushToUser(
+			ctx,
+			"mock-site-user-err",
+			"mock-missing-user",
+			types.NotificationTypeGridOutage,
+			"",
+			"Grid Outage",
+			"Grid down",
+			"/dashboard",
+			nil,
+			mockUserGetter(),
+		)
+
+		logsOut := logBuf.String()
+		assert.Contains(t, logsOut, `"level":"ERROR"`)
+		assert.Contains(t, logsOut, "failed to get user for push notification")
+		assert.Contains(t, logsOut, `"siteID":"mock-site-user-err"`)
 	})
 }
 
@@ -6571,6 +7210,68 @@ func TestHandleNotifications(t *testing.T) {
 		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
 	})
 
+	t.Run("MissingPlanStillDeliversVPPAndOutageAlertsWithZeroErrors", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		srv := createTestNotificationServer(t, mockS, nowMorning)
+		user := createTestPushUser(t, "user1@test.com", testPushBaseURL+"/push/user1")
+
+		notifSettings := settings
+		notifSettings.Notifications = map[string]types.UserNotificationSettings{
+			"user1@test.com": {
+				MorningSummaryEnabled: true,
+				MorningSummaryHour:    7,
+				MorningSummaryFlavor:  "metrics_heavy",
+				GridOutageAlert:       true,
+				VPPDispatchAlert:      true,
+			},
+		}
+
+		// Prior outage log -> grid is now online while VPPActive holds and plan is nil!
+		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{
+			{
+				ID:        "prior-outage-vpp",
+				TSCreated: nowMorning.Add(-15 * time.Minute).UTC(),
+				UserID:    "user1@test.com",
+				Type:      types.NotificationTypeGridOutage,
+				Success:   true,
+			},
+		}, nil).Once()
+		mockS.On("GetUser", mock.Anything, "user1@test.com").Return(user, nil).Once()
+
+		var mu sync.Mutex
+		var appended []types.NotificationLog
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1
+		})).Run(func(args mock.Arguments) {
+			logs := args.Get(2).([]types.NotificationLog)
+			mu.Lock()
+			appended = append(appended, logs...)
+			mu.Unlock()
+		}).Return(nil).Twice()
+
+		vppStatus := statusMorning
+		vppStatus.VPPActive = true
+		vppStatus.GridUnavailable = false
+		vppStatus.BatteryKW = 5.0
+
+		logCtx, logBuf := captureDebugJSONLogs(ctx)
+		data := &dataForNotifications{
+			settings:      notifSettings,
+			status:        vppStatus,
+			energyHistory: mockEnergyHistory,
+			plan:          nil,
+		}
+		srv.handleNotifications(logCtx, siteID, data)
+
+		mockS.AssertExpectations(t)
+		assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		require.Len(t, appended, 2)
+		assert.NotEqual(t, appended[0].ID, appended[1].ID, "concurrent GridRestored and VPPDispatch alerts must have distinct log IDs")
+		gotTypes := []string{appended[0].Type, appended[1].Type}
+		assert.Contains(t, gotTypes, types.NotificationTypeGridRestored)
+		assert.Contains(t, gotTypes, types.NotificationTypeVPPDispatch)
+	})
+
 	t.Run("NotificationsDisabled", func(t *testing.T) {
 		mockS := &storagemock.MockDatabase{}
 		disabledSrv := &Server{
@@ -6709,7 +7410,7 @@ func TestNotificationIDHelpers(t *testing.T) {
 		endpoint := "https://fcm.googleapis.com/fcm/send/abc123"
 		ts := time.Date(2026, 9, 6, 21, 0, 0, 0, time.UTC)
 
-		id := generateNotificationLogID(siteID, userID, endpoint, ts)
+		id := generateNotificationLogID(siteID, userID, types.NotificationTypeMorningSummary, endpoint, ts)
 		assert.True(t, strings.HasPrefix(id, "2026-09_my_home_site_01_"))
 
 		month, parsedSiteID, hash, err := parseNotificationLogID(id)
@@ -6717,6 +7418,9 @@ func TestNotificationIDHelpers(t *testing.T) {
 		assert.Equal(t, "2026-09", month)
 		assert.Equal(t, siteID, parsedSiteID)
 		assert.NotEmpty(t, hash)
+
+		otherID := generateNotificationLogID(siteID, userID, types.NotificationTypeVPPDispatch, endpoint, ts)
+		assert.NotEqual(t, id, otherID, "different notification types at the same timestamp must produce distinct IDs")
 	})
 
 	t.Run("GenerateAndParseWithHyphensInSiteID", func(t *testing.T) {
@@ -6725,7 +7429,7 @@ func TestNotificationIDHelpers(t *testing.T) {
 		endpoint := "https://fcm.googleapis.com/fcm/send/abc123"
 		ts := time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC)
 
-		id := generateNotificationLogID(siteID, userID, endpoint, ts)
+		id := generateNotificationLogID(siteID, userID, types.NotificationTypeEveningSummary, endpoint, ts)
 		assert.True(t, strings.HasPrefix(id, "2026-12_test-site-123_"))
 
 		month, parsedSiteID, hash, err := parseNotificationLogID(id)
@@ -7572,6 +8276,48 @@ func TestSiteRecentNotifications(t *testing.T) {
 		// but ignored when onlyDelivered is true
 		_, foundDelivered := state.lastLog(user1, true, types.NotificationTypeGridRestored)
 		assert.False(t, foundDelivered)
+	})
+
+	t.Run("LastLogAdvancesOnPruned404And410Endpoints", func(t *testing.T) {
+		prunedState := &siteRecentNotifications{
+			logs: []types.NotificationLog{
+				{
+					ID:        "outage-1",
+					TSCreated: now.Add(-30 * time.Minute),
+					UserID:    user1,
+					Type:      types.NotificationTypeGridOutage,
+					Success:   true,
+				},
+				{
+					ID:         "restored-410",
+					TSCreated:  now.Add(-10 * time.Minute),
+					UserID:     user1,
+					Type:       types.NotificationTypeGridRestored,
+					Success:    false,
+					StatusCode: http.StatusGone,
+					Error:      "unexpected push status code: 410",
+				},
+				{
+					ID:         "outage-500",
+					TSCreated:  now.Add(-5 * time.Minute),
+					UserID:     user1,
+					Type:       types.NotificationTypeGridOutage,
+					Success:    false,
+					StatusCode: http.StatusInternalServerError,
+					Error:      "unexpected push status code: 500",
+				},
+			},
+		}
+
+		// onlyDelivered=false advances to restored-410 while ignoring transient outage-500
+		got, found := prunedState.lastLog(user1, false, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+		require.True(t, found)
+		assert.Equal(t, "restored-410", got.ID)
+
+		// onlyDelivered=true ignores both 410 and 500, returning only actually delivered outage-1
+		gotDelivered, foundDelivered := prunedState.lastLog(user1, true, types.NotificationTypeGridOutage, types.NotificationTypeGridRestored)
+		require.True(t, foundDelivered)
+		assert.Equal(t, "outage-1", gotDelivered.ID)
 	})
 }
 

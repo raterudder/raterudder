@@ -973,6 +973,123 @@ func TestHandleUpdate(t *testing.T) {
 		mockES.AssertNotCalled(t, "SetModes")
 	})
 
+	t.Run("Action - VPP Event Active With Failed Plan Delivers VPP And Outage Alerts", func(t *testing.T) {
+		mockS := &mockStorage{}
+		now := time.Date(2026, 9, 4, 17, 15, 0, 0, time.UTC)
+		siteID := "fake-vpp-site"
+		userID := "vpp-owner@example.com"
+		user := createTestPushUser(t, userID, testPushBaseURL+"/push/vpp-owner")
+
+		mockS.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{
+			Features: map[string][]feats.Criteria{
+				"notifications": {{SitePercent: 100, Value: true}},
+			},
+		}, now, nil).Maybe()
+		mockS.On("GetLatestAction", mock.Anything, siteID).Return((*types.Action)(nil), nil).Maybe()
+		mockS.On("GetHistorySummaries", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: truncateDay(now).AddDate(0, 0, -1)},
+				},
+			},
+		}, nil)
+		mockS.On("GetSettings", mock.Anything, siteID).Return(types.Settings{
+			ESSTimeZone:     "UTC",
+			UtilityProvider: "test",
+			MinBatterySOC:   20.0,
+			Notifications: map[string]types.UserNotificationSettings{
+				userID: {
+					MorningSummaryEnabled: true,
+					MorningSummaryHour:    7,
+					MorningSummaryFlavor:  "home_planner",
+					GridOutageAlert:       true,
+					VPPDispatchAlert:      true,
+				},
+			},
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, siteID).Return(time.Time{}, 0, nil)
+		mockS.On("GetLatestPriceHistoryTime", mock.Anything, siteID).Return(time.Time{}, 0, nil)
+		mockS.On("GetEnergyHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockS.On("GetWeather", mock.Anything, siteID, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+		mockS.On("GetPriceHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		mockS.On("InsertAction", mock.Anything, siteID, mock.MatchedBy(func(a types.Action) bool {
+			return a.Reason == types.ActionReasonVPPActive && a.Plan == nil
+		})).Return(nil).Once()
+
+		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{
+			{
+				ID:        "prior-outage",
+				TSCreated: now.Add(-10 * time.Minute),
+				UserID:    userID,
+				Type:      types.NotificationTypeGridOutage,
+				Success:   true,
+			},
+		}, nil).Once()
+		mockS.On("GetUser", mock.Anything, userID).Return(user, nil).Once()
+
+		var mu sync.Mutex
+		var delivered []types.NotificationLog
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1
+		})).Run(func(args mock.Arguments) {
+			logs := args.Get(2).([]types.NotificationLog)
+			mu.Lock()
+			delivered = append(delivered, logs...)
+			mu.Unlock()
+		}).Return(nil).Twice()
+
+		mockES := &mockESS{}
+		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			VPPActive:    true,
+			VPPKW:        4.5,
+			BatteryKW:    4.5,
+			BatterySOC:   65.0,
+			Timestamp:    now,
+			TimeLocation: "UTC",
+		}, nil)
+
+		mockP := ess.NewMap()
+		mockP.SetSystem(siteID, mockES)
+
+		// Zero BatteryCapacityKWH causes controller.Plan to fail while status.VPPActive holds!
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.20, TSStart: now, TSEnd: now.Add(time.Hour)}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return([]types.Price{{DollarsPerKWH: 0.25, TSStart: now.Add(time.Hour), TSEnd: now.Add(2 * time.Hour)}}, nil)
+		mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+
+		mockUMap := utility.NewMap(mockS)
+		mockUMap.SetProvider(siteID, mockU)
+
+		srv := createTestNotificationServer(t, mockS, now)
+		srv.utilities = mockUMap
+		srv.ess = mockP
+		srv.controller = controller.NewController()
+		srv.bypassAuth = true
+		srv.release = "production"
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		ctx = ffNotifications.With(ctx, true)
+		ctx = context.WithValue(ctx, siteIDContextKey, siteID)
+		req := httptest.NewRequest("GET", "/api/update", nil).WithContext(ctx)
+		w := httptest.NewRecorder()
+		srv.handleUpdate(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
+		assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		require.Len(t, delivered, 2)
+		assert.NotEqual(t, delivered[0].ID, delivered[1].ID)
+		assert.ElementsMatch(t,
+			[]string{types.NotificationTypeGridRestored, types.NotificationTypeVPPDispatch},
+			[]string{delivered[0].Type, delivered[1].Type},
+		)
+		mockS.AssertExpectations(t)
+	})
+
 	t.Run("Action - VPP Event Active Generates Plan", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()

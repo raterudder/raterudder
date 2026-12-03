@@ -2032,26 +2032,37 @@ func TestFirestoreProvider(t *testing.T) {
 		assert.NotContains(t, gotSettings.Notifications, userID)
 
 		// Test ReplaceUserPushSubscription (renewal and revocation)
+		sub1.TSCreated = time.Date(2026, 9, 1, 12, 30, 0, 0, time.UTC)
 		require.NoError(t, f.AddUserPushSubscription(ctx, userID, sub1))
 
 		sub1Rotated := types.PushSubscription{
-			ID:        "sub-1-rotated",
-			Endpoint:  "https://fcm.googleapis.com/fcm/send/sub-1-rotated",
-			Keys:      types.PushSubscriptionKeys{P256DH: "key1-rot", Auth: "auth1-rot"},
-			UserAgent: "Chrome Mac",
+			ID:       "sub-1-rotated",
+			Endpoint: "https://fcm.googleapis.com/fcm/send/sub-1-rotated",
+			Keys:     types.PushSubscriptionKeys{P256DH: "key1-rot", Auth: "auth1-rot"},
 		}
 
-		// Wrong auth secret fails
+		// Wrong auth secret fails with ErrPushSubscriptionAuthMismatch
 		err = f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, "wrong-auth", &sub1Rotated)
-		assert.Error(t, err)
+		assert.ErrorIs(t, err, ErrPushSubscriptionAuthMismatch)
 
-		// Valid replacement succeeds
+		// Unknown endpoint fails with ErrUserNotFound
+		err = f.ReplaceUserPushSubscription(ctx, "https://fcm.googleapis.com/fcm/send/nonexistent-endpoint", "any-auth", &sub1Rotated)
+		assert.ErrorIs(t, err, ErrUserNotFound)
+
+		// Valid replacement succeeds and preserves AppType, UserAgent, and TSCreated when omitted
+		sub1WebAPK := sub1
+		sub1WebAPK.AppType = types.PushSubscriptionAppTypeWebAPK
+		sub1WebAPK.TSCreated = time.Time{} // AddUserPushSubscription also preserves existing TSCreated when zero
+		require.NoError(t, f.AddUserPushSubscription(ctx, userID, sub1WebAPK))
 		require.NoError(t, f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, sub1.Keys.Auth, &sub1Rotated))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
 		if assert.Len(t, gotUser.Subscriptions, 1) {
 			assert.Equal(t, "sub-1-rotated", gotUser.Subscriptions[0].ID)
 			assert.Equal(t, "https://fcm.googleapis.com/fcm/send/sub-1-rotated", gotUser.Subscriptions[0].Endpoint)
+			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
+			assert.Equal(t, sub1.UserAgent, gotUser.Subscriptions[0].UserAgent)
+			assert.True(t, sub1.TSCreated.Equal(gotUser.Subscriptions[0].TSCreated))
 		}
 
 		// Revocation with nil newSub removes subscription
@@ -2417,6 +2428,51 @@ func TestFirestoreProvider(t *testing.T) {
 
 		// Removing a user when Notifications is already empty is also a no-op
 		require.NoError(t, f.UpdateSiteNotificationSettings(ctx, siteID, "nonexistent@test.com", types.UserNotificationSettings{}))
+
+		t.Run("UnconfiguredSiteSettingsCreationAndEmptyCleanupNoOp", func(t *testing.T) {
+			// Create an unconfigured site (sites/{id} exists, config/settings does not exist yet)
+			unconfiguredSiteID := "site-unconfigured-notif"
+			require.NoError(t, f.CreateSite(ctx, unconfiguredSiteID, types.Site{
+				ID:          unconfiguredSiteID,
+				Permissions: []types.SitePermissions{{UserID: user1}},
+			}))
+
+			// Deleting empty preferences on an unconfigured site succeeds as a no-op without creating config/settings
+			require.NoError(t, f.UpdateSiteNotificationSettings(ctx, unconfiguredSiteID, user1, types.UserNotificationSettings{}))
+			_, emptyVersion, emptyUpdatedAt, err := f.GetSettings(ctx, unconfiguredSiteID)
+			require.NoError(t, err)
+			assert.Equal(t, 0, emptyVersion)
+			assert.True(t, emptyUpdatedAt.IsZero())
+
+			// Subscription cleanup on a user who owns an unconfigured site logs zero WARN/ERROR entries
+			cleanupUserID := "cleanup-unconfigured@test.com"
+			require.NoError(t, f.CreateUser(ctx, types.User{
+				ID:    cleanupUserID,
+				Email: cleanupUserID,
+				Sites: []types.UserSite{{ID: unconfiguredSiteID, Name: "New Home"}},
+			}))
+			cleanupSub := types.PushSubscription{
+				ID:       "sub-unconfigured",
+				Endpoint: "https://fcm.googleapis.com/fcm/send/sub-unconfigured",
+				Keys:     types.PushSubscriptionKeys{P256DH: "fake-key", Auth: "fake-auth"},
+			}
+			require.NoError(t, f.AddUserPushSubscription(ctx, cleanupUserID, cleanupSub))
+
+			var logBuf bytes.Buffer
+			warnCtx := ctxWithCapturedWarnLogger(&logBuf)
+			require.NoError(t, f.RemoveUserPushSubscription(warnCtx, cleanupUserID, cleanupSub.Endpoint))
+			assert.Empty(t, logBuf.String(), "expected zero WARN/ERROR logs when cleaning up unconfigured site notifications")
+
+			// Saving non-empty preferences when config/settings is absent writes version 0 settings for migration on fetch
+			require.NoError(t, f.UpdateSiteNotificationSettings(ctx, unconfiguredSiteID, user1, settings1))
+			lazySettings, lazyVersion, lazyUpdatedAt, err := f.GetSettings(ctx, unconfiguredSiteID)
+			require.NoError(t, err)
+			assert.Equal(t, 0, lazyVersion)
+			assert.False(t, lazyUpdatedAt.IsZero())
+			if assert.NotNil(t, lazySettings.Notifications) {
+				assert.Equal(t, settings1, lazySettings.Notifications[user1])
+			}
+		})
 	})
 
 	t.Run("NotificationLogs", func(t *testing.T) {

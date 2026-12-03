@@ -2984,16 +2984,20 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 			return nil, fmt.Errorf("failed to unmarshal user %s: %w", userID, err)
 		}
 
-		if sub.ID == "" {
-			h := sha256.Sum256([]byte(sub.Endpoint))
-			sub.ID = hex.EncodeToString(h[:])
+		subCopy := sub
+		if subCopy.ID == "" {
+			h := sha256.Sum256([]byte(subCopy.Endpoint))
+			subCopy.ID = hex.EncodeToString(h[:])
 		}
 
 		// Update existing subscription or append
 		found := false
 		for i, existing := range user.Subscriptions {
-			if existing.Endpoint == sub.Endpoint || (existing.ID != "" && existing.ID == sub.ID) {
-				user.Subscriptions[i] = sub
+			if existing.Endpoint == subCopy.Endpoint || (existing.ID != "" && existing.ID == subCopy.ID) {
+				if subCopy.TSCreated.IsZero() {
+					subCopy.TSCreated = existing.TSCreated
+				}
+				user.Subscriptions[i] = subCopy
 				found = true
 				break
 			}
@@ -3002,7 +3006,7 @@ func (f *FirestoreProvider) AddUserPushSubscription(ctx context.Context, userID 
 			if len(user.Subscriptions) >= MaxUserPushSubscriptions {
 				return nil, ErrMaxPushSubscriptionsExceeded
 			}
-			user.Subscriptions = append(user.Subscriptions, sub)
+			user.Subscriptions = append(user.Subscriptions, subCopy)
 		}
 
 		subIDs := buildSubscriptionIDs(user.Subscriptions)
@@ -3232,6 +3236,15 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 					h := sha256.Sum256([]byte(subCopy.Endpoint))
 					subCopy.ID = hex.EncodeToString(h[:])
 				}
+				if subCopy.AppType == "" {
+					subCopy.AppType = user.Subscriptions[targetIndex].AppType
+				}
+				if subCopy.UserAgent == "" {
+					subCopy.UserAgent = user.Subscriptions[targetIndex].UserAgent
+				}
+				if subCopy.TSCreated.IsZero() {
+					subCopy.TSCreated = user.Subscriptions[targetIndex].TSCreated
+				}
 				user.Subscriptions[targetIndex] = subCopy
 				deduped := make([]types.PushSubscription, 0, len(user.Subscriptions))
 				for i, s := range user.Subscriptions {
@@ -3280,7 +3293,7 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 
 	if updatedCount == 0 {
 		if sawAuthMismatch {
-			return errors.New("invalid subscription authentication secret")
+			return ErrPushSubscriptionAuthMismatch
 		}
 		return fmt.Errorf("%w: subscription %s", ErrUserNotFound, prevID)
 	}
@@ -3563,22 +3576,20 @@ func (f *FirestoreProvider) UpdateSiteNotificationSettings(ctx context.Context, 
 	docRef := coll.Doc("settings")
 
 	_, err = f.readModifyWriteDoc(ctx, docRef, func(doc *firestore.DocumentSnapshot) (map[string]any, error) {
-		if doc == nil {
-			return nil, fmt.Errorf("%w: %s", ErrSiteNotFound, siteID)
-		}
-
-		val, err := doc.DataAt("json")
-		if err != nil {
-			return nil, fmt.Errorf("settings for site %s missing json: %w", siteID, err)
-		}
-		jsonStr, ok := val.(string)
-		if !ok {
-			return nil, fmt.Errorf("settings for site %s json is not a string", siteID)
-		}
-
 		var s types.Settings
-		if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal settings for site %s: %w", siteID, err)
+		if doc != nil {
+			val, err := doc.DataAt("json")
+			if err != nil {
+				return nil, fmt.Errorf("settings for site %s missing json: %w", siteID, err)
+			}
+			jsonStr, ok := val.(string)
+			if !ok {
+				return nil, fmt.Errorf("settings for site %s json is not a string", siteID)
+			}
+
+			if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
+				return nil, fmt.Errorf("failed to unmarshal settings for site %s: %w", siteID, err)
+			}
 		}
 
 		if reflect.DeepEqual(settings, types.UserNotificationSettings{}) {

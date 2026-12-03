@@ -23,6 +23,7 @@ var (
 	ErrSettingsConflict             = errors.New("settings conflict: cannot overwrite")
 	ErrFeatureConfigConflict        = errors.New("feature config conflict: cannot overwrite")
 	ErrMaxPushSubscriptionsExceeded = errors.New("maximum number of push subscriptions exceeded")
+	ErrPushSubscriptionAuthMismatch = errors.New("invalid subscription authentication secret")
 )
 
 // SettingsMutator mutates the current settings and version during an atomic read-modify-write.
