@@ -226,7 +226,7 @@ func (s *Server) handleHistorySavings(w http.ResponseWriter, r *http.Request) {
 	totalSavings.Timestamp = start
 	totalSavings.EndTimestamp = end
 	for _, id := range siteIDs {
-		periodStats, _, err := s.getSiteSavings(ctx, id, start, end, nil)
+		periodStats, _, err := s.getSiteSavings(ctx, id, end, end, []savingsPeriod{{Start: start, End: end}})
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to get site savings", slog.String("siteID", id), slog.Any("error", err))
 			writeJSONError(w, "failed to calculate savings", http.StatusInternalServerError)
@@ -253,10 +253,15 @@ func (s *Server) handleHistorySavings(w http.ResponseWriter, r *http.Request) {
 }
 
 // getCombinedEnergyHistory fetches energy history across [historyStart, historyEnd) by combining
-// monthly history_summary documents with unsummarized daily energy_history documents.
-func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, historyStart, historyEnd time.Time) ([]types.DailyEnergyStats, error) {
+// monthly history_summary documents with unsummarized daily energy_history documents, along with
+// any precomputed DailyActionSummary records from the fetched history_summary documents.
+func (s *Server) getCombinedEnergyHistory(
+	ctx context.Context,
+	siteID string,
+	historyStart, historyEnd time.Time,
+) ([]types.DailyEnergyStats, map[string]types.DailyActionSummary, error) {
 	if !historyStart.Before(historyEnd) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	baseLoc := historyStart.Location()
 	if baseLoc == nil {
@@ -277,6 +282,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 	var combinedEnergy []types.DailyEnergyStats
 	var earliestSummaryStart time.Time
 	var latestSummaryEnd time.Time
+	actionSummaries := make(map[string]types.DailyActionSummary)
 
 	energyDayStart := func(day types.DailyEnergyStats) time.Time {
 		if !day.TSDayStart.IsZero() {
@@ -334,6 +340,17 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 				latestSummaryEnd = dayNextMidnight
 			}
 		}
+		for _, actDay := range summary.Actions {
+			if actDay.TSDayStart.IsZero() {
+				continue
+			}
+			dLoc := common.LoadLocationOr(actDay.TimeLocation, baseLoc)
+			dayInLoc := actDay.TSDayStart.In(dLoc)
+			localTodayStart := truncateDay(s.now().In(dLoc))
+			if dayInLoc.Before(localTodayStart) {
+				actionSummaries[dayInLoc.Format("2006-01-02")] = actDay
+			}
+		}
 	}
 
 	fetchRange := func(rangeStart, rangeEnd time.Time) error {
@@ -363,7 +380,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 
 	if earliestSummaryStart.IsZero() {
 		if err := fetchRange(historyStart, historyEnd); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	} else {
 		// Fill leading unsummarized day gap before earliestSummaryStart.
@@ -373,7 +390,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 				leadingEnd = historyEnd
 			}
 			if err := fetchRange(historyStart, leadingEnd); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		// Fill trailing unsummarized day gap after latestSummaryEnd.
@@ -383,7 +400,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 		}
 		if trailingStart.Before(historyEnd) {
 			if err := fetchRange(trailingStart, historyEnd); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 	}
@@ -411,7 +428,7 @@ func (s *Server) getCombinedEnergyHistory(ctx context.Context, siteID string, hi
 		combinedEnergy = deduped
 	}
 
-	return combinedEnergy, nil
+	return combinedEnergy, actionSummaries, nil
 }
 
 // resolveDirectSolarToHomeKWH returns the solar energy that directly served home load during the interval.
@@ -524,6 +541,7 @@ func inferDailyBaselineReserve(
 	periods []savingsPeriod,
 	siteLoc *time.Location,
 	actions []types.Action,
+	actionSummaries map[string]types.DailyActionSummary,
 	fallbackMinSOC float64,
 ) func(time.Time) float64 {
 	dayBuckets := buildDailySavingsPeriods(lookbackStart, maxEnd, periods, siteLoc)
@@ -549,6 +567,13 @@ func inferDailyBaselineReserve(
 			dayHasObs[i] = true
 			if !foundSeed {
 				seedSOC = med
+				foundSeed = true
+			}
+		} else if sum, ok := actionSummaries[db.Start.In(siteLoc).Format("2006-01-02")]; ok && sum.BaselineReserveSOC > 0 && sum.BaselineReserveSOC <= 100 {
+			dayReserves[i] = sum.BaselineReserveSOC
+			dayHasObs[i] = true
+			if !foundSeed {
+				seedSOC = sum.BaselineReserveSOC
 				foundSeed = true
 			}
 		}
@@ -672,12 +697,12 @@ func (s *Server) getSiteSavingsWithSettings(
 	if fallbackLoc == nil {
 		fallbackLoc = time.UTC
 	}
-	prelimLoc := common.LoadLocationOr(settings.ESSTimeZone, fallbackLoc)
+	siteLoc := common.LoadLocationOr(settings.ESSTimeZone, fallbackLoc)
 
 	// Cap lookback at shadowWarmupLookbackDays prior to the earliest period to warm up shadowSOC.
-	lookbackStart := minStart.In(prelimLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
+	lookbackStart := minStart.In(siteLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
 	// Look ahead nextDayValuationLookaheadDays past maxEnd for next-day stored energy valuation and 24h net metering.
-	fetchEnd := maxEnd.In(prelimLoc).AddDate(0, 0, nextDayValuationLookaheadDays)
+	fetchEnd := maxEnd.In(siteLoc).AddDate(0, 0, nextDayValuationLookaheadDays)
 
 	priceCtx, priceSpan := serverTracer.Start(ctx, "getPriceHistory")
 	prices, err := s.storage.GetPriceHistory(priceCtx, siteID, lookbackStart, fetchEnd)
@@ -711,33 +736,12 @@ func (s *Server) getSiteSavingsWithSettings(
 		}
 	}
 
-	actionQueryEnd := actionEnd
-	if maxEnd.After(actionQueryEnd) {
-		actionQueryEnd = maxEnd
-	}
-	actionCtx, actionSpan := serverTracer.Start(ctx, "getActionHistory")
-	actions, err := s.storage.GetActionHistory(actionCtx, siteID, lookbackStart, actionQueryEnd)
-	actionSpan.SetAttributes(attribute.Int("actionCount", len(actions)))
-	actionSpan.End()
-	if err != nil {
-		log.Ctx(ctx).ErrorContext(ctx, "failed to get action history for new savings", slog.String("siteID", siteID), slog.Any("error", err))
-		return nil, nil, fmt.Errorf("failed to get action history: %w", err)
-	}
-	sort.Slice(actions, func(i, j int) bool {
-		return actions[i].Timestamp.Before(actions[j].Timestamp)
-	})
-
-	siteLoc := prelimLoc
-	if settings.ESSTimeZone == "" && len(actions) > 0 && actions[len(actions)-1].SystemStatus.TimeLocation != "" {
-		siteLoc = common.LoadLocationOr(actions[len(actions)-1].SystemStatus.TimeLocation, siteLoc)
-	}
-
-	energyLookbackStart := minStart.In(siteLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
-	energyFetchEnd := maxEnd.In(siteLoc).AddDate(0, 0, nextDayValuationLookaheadDays)
-
 	energyCtx, energySpan := serverTracer.Start(ctx, "getCombinedEnergyHistory")
-	energyStatsDaily, err := s.getCombinedEnergyHistory(energyCtx, siteID, energyLookbackStart, energyFetchEnd)
-	energySpan.SetAttributes(attribute.Int("dayCount", len(energyStatsDaily)))
+	energyStatsDaily, actionSummaries, err := s.getCombinedEnergyHistory(energyCtx, siteID, lookbackStart, fetchEnd)
+	energySpan.SetAttributes(
+		attribute.Int("dayCount", len(energyStatsDaily)),
+		attribute.Int("actionSummaryDayCount", len(actionSummaries)),
+	)
 	energySpan.End()
 	if err != nil {
 		return nil, nil, err
@@ -746,7 +750,7 @@ func (s *Server) getSiteSavingsWithSettings(
 	var energyStats []types.EnergyStats
 	for _, day := range energyStatsDaily {
 		for _, h := range day.Hourly {
-			if !h.TSHourStart.Before(energyLookbackStart) && h.TSHourStart.Before(energyFetchEnd) {
+			if !h.TSHourStart.Before(lookbackStart) && h.TSHourStart.Before(fetchEnd) {
 				energyStats = append(energyStats, h)
 			}
 		}
@@ -755,22 +759,106 @@ func (s *Server) getSiteSavingsWithSettings(
 		return a.TSHourStart.Compare(b.TSHourStart)
 	})
 
-	var filteredActions []types.Action
+	if settings.ESSTimeZone == "" {
+		for _, day := range energyStatsDaily {
+			if day.TimeLocation != "" {
+				siteLoc = common.LoadLocationOr(day.TimeLocation, siteLoc)
+				break
+			}
+		}
+	}
+
+	actionQueryEnd := actionEnd
+	if maxEnd.After(actionQueryEnd) {
+		actionQueryEnd = maxEnd
+	}
+	// Advance actionQueryStart past any leading days already covered by history_summary.Actions,
+	// while still ensuring we fetch raw actions for the requested [actionStart, actionEnd) timeline.
+	actionQueryStart := lookbackStart
+	if len(actionSummaries) > 0 {
+		dayCursor := truncateDay(lookbackStart.In(siteLoc))
+		endBoundary := actionQueryEnd.In(siteLoc)
+		for dayCursor.Before(endBoundary) {
+			if _, ok := actionSummaries[dayCursor.Format("2006-01-02")]; !ok {
+				break
+			}
+			dayCursor = dayCursor.AddDate(0, 0, 1)
+		}
+		if dayCursor.After(actionQueryStart) {
+			actionQueryStart = dayCursor
+		}
+		if actionStart.Before(actionEnd) && actionStart.Before(actionQueryStart) {
+			actionQueryStart = actionStart
+		}
+		// If every day through actionQueryEnd is summarized, we only need raw actions for [actionStart, actionEnd).
+		if !dayCursor.Before(endBoundary) && actionStart.Before(actionEnd) {
+			actionQueryStart = actionStart
+			actionQueryEnd = actionEnd
+		}
+		// Pad by 1 hour before actionQueryStart so getShadowIgnoredFraction sees
+		// the last action prior to midnight for cross-midnight paused/ignored state.
+		if actionQueryStart.Before(actionQueryEnd) && actionQueryStart.After(lookbackStart) {
+			if padded := actionQueryStart.Add(-time.Hour); padded.After(lookbackStart) {
+				actionQueryStart = padded
+			} else {
+				actionQueryStart = lookbackStart
+			}
+		}
+	}
+
+	var actions []types.Action
+	if actionQueryStart.Before(actionQueryEnd) {
+		actionCtx, actionSpan := serverTracer.Start(ctx, "getActionHistory")
+		actions, err = s.storage.GetActionHistory(actionCtx, siteID, actionQueryStart, actionQueryEnd)
+		actionSpan.SetAttributes(attribute.Int("actionCount", len(actions)))
+		actionSpan.End()
+		if err != nil {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to get action history for new savings", slog.String("siteID", siteID), slog.Any("error", err))
+			return nil, nil, fmt.Errorf("failed to get action history: %w", err)
+		}
+		sort.Slice(actions, func(i, j int) bool {
+			return actions[i].Timestamp.Before(actions[j].Timestamp)
+		})
+	}
+
+	if settings.ESSTimeZone == "" && len(actions) > 0 && actions[len(actions)-1].SystemStatus.TimeLocation != "" {
+		siteLoc = common.LoadLocationOr(actions[len(actions)-1].SystemStatus.TimeLocation, siteLoc)
+	}
+
 	var latestActionWithPlan types.Action
-	var capacityKWH float64
-	for i := range actions {
-		if !actions[i].Timestamp.Before(actionStart) && actions[i].Timestamp.Before(actionEnd) {
-			filteredActions = append(filteredActions, actions[i])
+	for i := len(actions) - 1; i >= 0; i-- {
+		if !actions[i].HasPlan() {
+			continue
+		}
+		if err := actions[i].LoadPlan(); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to load action plan for savings", slog.String("siteID", siteID), slog.Any("error", err))
+			continue
 		}
 		if actions[i].Plan != nil && len(actions[i].Plan.Periods) > 0 {
 			latestActionWithPlan = actions[i]
+			break
+		}
+	}
+
+	var filteredActions []types.Action
+	var capacityKWH float64
+	var latestCapDate string
+	for dayKey, sum := range actionSummaries {
+		if sum.BatteryCapacityKWH > 0 && dayKey > latestCapDate {
+			latestCapDate = dayKey
+			capacityKWH = sum.BatteryCapacityKWH
+		}
+	}
+	for i := range actions {
+		if !actions[i].Timestamp.Before(actionStart) && actions[i].Timestamp.Before(actionEnd) {
+			filteredActions = append(filteredActions, actions[i])
 		}
 		if actions[i].SystemStatus.BatteryCapacityKWH > 0 {
 			capacityKWH = actions[i].SystemStatus.BatteryCapacityKWH
 		}
 	}
 
-	if len(actions) == 0 && len(energyStats) > 0 {
+	if capacityKWH <= 0 && len(actions) == 0 && len(energyStats) > 0 {
 		log.Ctx(ctx).DebugContext(ctx, "no actions in savings window, falling back to latest action for battery capacity",
 			slog.String("siteID", siteID),
 			slog.Time("lookbackStart", lookbackStart),
@@ -813,15 +901,16 @@ func (s *Server) getSiteSavingsWithSettings(
 	oneWayEff := math.Sqrt(rtEff)
 
 	baselineReserveForTime := inferDailyBaselineReserve(
-		energyLookbackStart,
+		lookbackStart,
 		maxEnd,
 		periods,
 		siteLoc,
 		actions,
+		actionSummaries,
 		settings.MinBatterySOC,
 	)
 
-	initialSOC := max(baselineReserveForTime(energyLookbackStart), minDefaultInitialSOC)
+	initialSOC := max(baselineReserveForTime(lookbackStart), minDefaultInitialSOC)
 	for _, stat := range energyStats {
 		if stat.MinBatterySOC > 0 || stat.MaxBatterySOC > 0 {
 			// Hourly EnergyStats only records the min and max SOC reached during the hour, not the
@@ -967,7 +1056,12 @@ func (s *Server) getSiteSavingsWithSettings(
 			directSolarToHomeKWH := resolveDirectSolarToHomeKWH(subStat, effectiveHomeKWH)
 			minSOC := baselineReserveForTime(subTS)
 
-			ignoredFraction := getShadowIgnoredFraction(subTS, time.Duration(interval.duration*float64(time.Hour)), actions)
+			var ignoredFraction float64
+			if !subTS.Before(actionQueryStart) && subTS.Before(actionQueryEnd) {
+				ignoredFraction = getShadowIgnoredFraction(subTS, time.Duration(interval.duration*float64(time.Hour)), actions)
+			} else if sum, ok := actionSummaries[subTS.In(siteLoc).Format("2006-01-02")]; ok && len(sum.HourlyIgnoredFraction) > 0 {
+				ignoredFraction = sum.HourlyIgnoredFraction[stat.TSHourStart.Unix()]
+			}
 			// TODO: We do not specifically account for increased bonus credits/income from VPP event
 			// participation yet; VPP exports are skipped
 			if subStat.VPPExportKWH > 0 {

@@ -2314,9 +2314,15 @@ func (s *Server) syncHistorySummaryWindow(
 		actions, actErr := s.storage.GetActionHistory(ctx, siteID, minEnergyTime, maxEnergyTime)
 		if actErr != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to get action history for history summary", slog.String("siteID", siteID), slog.Any("error", actErr))
-		} else if len(actions) > 0 {
+		} else {
+			slices.SortFunc(actions, func(a, b types.Action) int {
+				return a.Timestamp.Compare(b.Timestamp)
+			})
 			for _, summary := range summariesByMonth {
-				enrichDailyEnergyStatsWithActions(summary.Energy, actions)
+				if len(actions) > 0 {
+					enrichDailyEnergyStatsWithActions(summary.Energy, actions)
+				}
+				summary.Actions = BuildDailyActionSummaries(summary.Energy, actions, loc)
 			}
 		}
 	}
@@ -2327,11 +2333,14 @@ func (s *Server) syncHistorySummaryWindow(
 			continue
 		}
 
-		// Sort energy stats and weather chronologically
+		// Sort energy stats, weather, and action summaries chronologically
 		slices.SortFunc(summary.Energy, func(a, b types.DailyEnergyStats) int {
 			return a.TSDayStart.Compare(b.TSDayStart)
 		})
 		slices.SortFunc(summary.Weather, func(a, b types.Weather) int {
+			return a.TSDayStart.Compare(b.TSDayStart)
+		})
+		slices.SortFunc(summary.Actions, func(a, b types.DailyActionSummary) int {
 			return a.TSDayStart.Compare(b.TSDayStart)
 		})
 
@@ -2343,6 +2352,117 @@ func (s *Server) syncHistorySummaryWindow(
 	}
 
 	return updatedSummaries, nil
+}
+
+// BuildDailyActionSummaries computes compact per-day action summaries for each day
+// in dailyStats from chronologically sorted actions.
+func BuildDailyActionSummaries(dailyStats []types.DailyEnergyStats, sortedActions []types.Action, defaultLoc *time.Location) []types.DailyActionSummary {
+	if len(dailyStats) == 0 {
+		return nil
+	}
+
+	summaries := make([]types.DailyActionSummary, 0, len(dailyStats))
+	for _, day := range dailyStats {
+		if day.TSDayStart.IsZero() {
+			continue
+		}
+		dLoc := common.LoadLocationOr(day.TimeLocation, defaultLoc)
+		if dLoc == nil {
+			dLoc = time.UTC
+		}
+		dayStart := truncateDay(day.TSDayStart.In(dLoc))
+		dayEnd := dayStart.AddDate(0, 0, 1)
+
+		// Binary search to slice only actions for this day (plus 1 prior action for
+		// getShadowIgnoredFraction cross-midnight carry-over).
+		startIdx, _ := slices.BinarySearchFunc(sortedActions, dayStart, func(a types.Action, target time.Time) int {
+			return a.Timestamp.Compare(target)
+		})
+		endIdx, _ := slices.BinarySearchFunc(sortedActions, dayEnd, func(a types.Action, target time.Time) int {
+			return a.Timestamp.Compare(target)
+		})
+		dayActions := sortedActions[startIdx:endIdx]
+		shadowStartIdx := startIdx
+		if shadowStartIdx > 0 {
+			shadowStartIdx--
+		}
+		shadowActions := sortedActions[shadowStartIdx:endIdx]
+
+		var reserveVals []float64
+		var capacityKWH float64
+		var batteryModeCounts map[types.BatteryMode]int
+		var solarModeCounts map[types.SolarMode]int
+		var reasonCounts map[types.ActionReason]int
+		var failedCount, pausedCount int
+		for _, a := range dayActions {
+			if r, ok := actionReserveSOC(a); ok {
+				reserveVals = append(reserveVals, r)
+			}
+			if a.SystemStatus.BatteryCapacityKWH > 0 {
+				capacityKWH = a.SystemStatus.BatteryCapacityKWH
+			}
+			if batteryModeCounts == nil {
+				batteryModeCounts = make(map[types.BatteryMode]int)
+			}
+			batteryModeCounts[a.BatteryMode]++
+			if solarModeCounts == nil {
+				solarModeCounts = make(map[types.SolarMode]int)
+			}
+			solarModeCounts[a.SolarMode]++
+			if a.Reason != "" {
+				if reasonCounts == nil {
+					reasonCounts = make(map[types.ActionReason]int)
+				}
+				reasonCounts[a.Reason]++
+			}
+			if a.Failed {
+				failedCount++
+			}
+			if a.Paused {
+				pausedCount++
+			}
+		}
+
+		var baselineReserve float64
+		if len(reserveVals) > 0 {
+			slices.Sort(reserveVals)
+			baselineReserve = reserveVals[len(reserveVals)/2]
+		}
+
+		var ignoredByHour map[int64]float64
+		for _, h := range day.Hourly {
+			if h.TSHourStart.IsZero() {
+				continue
+			}
+			hStart := h.TSHourStart
+			frac := getShadowIgnoredFraction(hStart, time.Hour, shadowActions)
+			if frac > 0 {
+				if ignoredByHour == nil {
+					ignoredByHour = make(map[int64]float64)
+				}
+				ignoredByHour[hStart.Unix()] = math.Round(frac*10000) / 10000
+			}
+		}
+
+		timeLoc := day.TimeLocation
+		if timeLoc == "" && dLoc != nil && dLoc != time.Local {
+			timeLoc = dLoc.String()
+		}
+
+		summaries = append(summaries, types.DailyActionSummary{
+			TSDayStart:            dayStart,
+			TimeLocation:          timeLoc,
+			BaselineReserveSOC:    baselineReserve,
+			BatteryCapacityKWH:    capacityKWH,
+			HourlyIgnoredFraction: ignoredByHour,
+			BatteryModeCounts:     batteryModeCounts,
+			SolarModeCounts:       solarModeCounts,
+			ReasonCounts:          reasonCounts,
+			FailedCount:           failedCount,
+			PausedCount:           pausedCount,
+		})
+	}
+	return summaries
 }
 
 func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, actions []types.Action) {

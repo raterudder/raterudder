@@ -209,6 +209,7 @@ func (s *Server) handleHistoryActions(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, "failed to get actions", http.StatusInternalServerError)
 		return
 	}
+	loadActionPlans(ctx, actions)
 	s.populateHistoryPlanNotes(ctx, siteID, actions)
 
 	w.Header().Set("Content-Type", "application/json")
@@ -280,7 +281,7 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 				sitePeriodStats, actions, err = s.getSiteSavingsWithSettings(ctx, id, sv, start, end, periods)
 			}
 		} else {
-			sitePeriodStats, actions, err = s.getSiteSavings(ctx, id, start, end, periods)
+			sitePeriodStats, actions, err = s.getSiteSavings(ctx, id, end, end, periods)
 		}
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to get savings for site", slog.String("siteID", id), slog.Any("error", err))
@@ -296,6 +297,7 @@ func (s *Server) handleHistoryActionsAndSavings(w http.ResponseWriter, r *http.R
 	}
 
 	if siteID != SiteIDAll && len(allActions) > 0 {
+		loadActionPlans(ctx, allActions)
 		notesCtx, notesSpan := serverTracer.Start(ctx, "populateHistoryPlanNotes")
 		s.populateHistoryPlanNotesWithSettings(notesCtx, allActions, singleSiteSettings)
 		notesSpan.End()
@@ -424,4 +426,23 @@ func actionsHavePlanNote(actions []types.Action) bool {
 		}
 	}
 	return false
+}
+
+func loadActionPlans(ctx context.Context, actions []types.Action) {
+	if len(actions) == 0 {
+		return
+	}
+	_, span := serverTracer.Start(ctx, "loadActionPlans")
+	defer span.End()
+	loadedCount := 0
+	for i := range actions {
+		if actions[i].Plan == nil && actions[i].HasPlan() {
+			if err := actions[i].LoadPlan(); err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to load action plan", slog.Time("timestamp", actions[i].Timestamp), slog.Any("error", err))
+				continue
+			}
+			loadedCount++
+		}
+	}
+	span.SetAttributes(attribute.Int("loadedCount", loadedCount))
 }

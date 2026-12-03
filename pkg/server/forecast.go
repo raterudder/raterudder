@@ -184,12 +184,18 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 
 	// FAST-PATH: If we have a fresh plan generated within the last hour,
 	// bypass the 35-day historical query, ESS status fetch, and controller simulation.
-	isFreshPlan := !regeneratePlan &&
+	isWithinFreshWindow := !regeneratePlan &&
 		latestAction != nil &&
-		latestAction.Plan != nil &&
-		len(latestAction.Plan.Periods) > 0 &&
 		now.Sub(latestAction.Timestamp) >= 0 &&
 		now.Sub(latestAction.Timestamp) <= time.Hour
+	if isWithinFreshWindow && latestAction.Plan == nil && latestAction.HasPlan() {
+		if err := latestAction.LoadPlan(); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to load latest action plan for forecast", slog.String("siteID", siteID), slog.Any("error", err))
+		}
+	}
+	isFreshPlan := isWithinFreshWindow &&
+		latestAction.Plan != nil &&
+		len(latestAction.Plan.Periods) > 0
 
 	if isFreshPlan {
 		histStart24 := now.AddDate(0, 0, -1).Truncate(time.Hour)

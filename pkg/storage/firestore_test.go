@@ -438,13 +438,16 @@ func TestFirestoreProvider(t *testing.T) {
 			}
 			require.NoError(t, f.InsertAction(ctx, "test-site-plan", act))
 
-			// Verify GetLatestAction returns full domain Action with Plan and restored time.Location
+			// Verify GetLatestAction returns Action with compressed plan lazily loaded on demand
 			latest, err := f.GetLatestAction(ctx, "test-site-plan")
 			require.NoError(t, err)
 			require.NotNil(t, latest)
+			assert.Nil(t, latest.Plan)
+			assert.True(t, latest.HasPlan())
+			require.NoError(t, latest.LoadPlan())
 			assert.Equal(t, act, *latest)
 
-			// Verify direct Firestore document in daily_actions stores "shortPeriods" and "location" and NOT "periods" or "bucket"
+			// Verify direct Firestore document in daily_actions stores "planZstd" and "location" and NOT "plan", "periods", or "bucket"
 			bucketID, _ := actionBucket(now.UTC())
 			docRef := f.client.Collection("sites").Doc("test-site-plan").Collection("daily_actions").Doc(bucketID)
 			snap, err := docRef.Get(ctx)
@@ -462,8 +465,9 @@ func TestFirestoreProvider(t *testing.T) {
 			require.NoError(t, err)
 			rawJSONStr, ok := rawJSON.(string)
 			require.True(t, ok)
-			assert.Contains(t, rawJSONStr, `"shortPeriods"`)
+			assert.Contains(t, rawJSONStr, `"planZstd"`)
 			assert.Contains(t, rawJSONStr, `"location":"America/Chicago"`)
+			assert.NotContains(t, rawJSONStr, `"plan":`)
 			assert.NotContains(t, rawJSONStr, `"periods":`)
 			assert.NotContains(t, rawJSONStr, `"bucket":`)
 		})

@@ -136,6 +136,11 @@ func printPollDetails(
 		if recSim := sitedebug.FormatSimulationParams(recorded.SimulationParams); recSim != "" {
 			_, _ = fmt.Fprintf(w, "  Recorded SimParams: %s\n", recSim)
 		}
+		if recorded.Plan == nil && recorded.HasPlan() {
+			if err := recorded.LoadPlan(); err != nil {
+				_, _ = fmt.Fprintf(w, "  warning: failed to load recorded plan at %s: %v\n", fullTS, err)
+			}
+		}
 		if recorded.Plan != nil && len(recorded.Plan.Periods) > 0 {
 			_, _ = fmt.Fprintf(w, "  --- Recorded Firestore Plan at %s (%d periods) ---\n", fullTS, len(recorded.Plan.Periods))
 			sitedebug.FormatPlan(w, recorded.Plan, loc, maxPeriods)

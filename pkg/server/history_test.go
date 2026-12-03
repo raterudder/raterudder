@@ -1389,6 +1389,180 @@ func TestHandleHistoryActionsAndSavings(t *testing.T) {
 		assert.Empty(t, rr.Header().Get("Cache-Control"))
 		assert.Contains(t, rr.Body.String(), "failed to get savings")
 	})
+
+	t.Run("UsesActionSummariesToSkipHistoricalActionFetches", func(t *testing.T) {
+		mockStore := &mockStorage{}
+		now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+		todayStart := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+		todayEnd := todayStart.Add(24 * time.Hour)
+		weekStart := todayStart.AddDate(0, 0, -6)
+		lookbackStart := weekStart.AddDate(0, 0, -2) // 2 days warmup before weekStart
+
+		// Populate HistorySummary.Energy and HistorySummary.Actions for all days prior to today.
+		var sumEnergy []types.DailyEnergyStats
+		var sumActions []types.DailyActionSummary
+		var prices []types.Price
+		for d := lookbackStart; d.Before(todayStart); d = d.AddDate(0, 0, 1) {
+			sumEnergy = append(sumEnergy, types.DailyEnergyStats{
+				TSDayStart: d,
+				Hourly: []types.EnergyStats{
+					{TSHourStart: d.Add(10 * time.Hour), HomeKWH: 2.0, GridImportKWH: 2.0, MinBatterySOC: 20, MaxBatterySOC: 20},
+				},
+			})
+			sumActions = append(sumActions, types.DailyActionSummary{
+				TSDayStart:         d,
+				BaselineReserveSOC: 20,
+				BatteryCapacityKWH: 13.5,
+			})
+			prices = append(prices, types.Price{
+				TSStart:       d.Add(10 * time.Hour),
+				TSEnd:         d.Add(11 * time.Hour),
+				DollarsPerKWH: 0.20,
+			})
+		}
+		prices = append(prices, types.Price{
+			TSStart:       todayStart.Add(10 * time.Hour),
+			TSEnd:         todayStart.Add(11 * time.Hour),
+			DollarsPerKWH: 0.20,
+		})
+
+		mockStore.On("GetSettings", mock.Anything, "site1").Return(types.Settings{
+			ESSTimeZone:   "UTC",
+			MinBatterySOC: 20,
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockStore.On("GetPriceHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return(prices, nil)
+		mockStore.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				TSMonthStart: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+				Energy:       sumEnergy,
+				Actions:      sumActions,
+			},
+		}, nil)
+		mockStore.On("GetEnergyHistory", mock.Anything, "site1", todayStart, mock.Anything).Return([]types.DailyEnergyStats{
+			{
+				TSDayStart: todayStart,
+				Hourly: []types.EnergyStats{
+					{TSHourStart: todayStart.Add(10 * time.Hour), HomeKWH: 1.5, GridImportKWH: 1.5, MinBatterySOC: 20, MaxBatterySOC: 20},
+				},
+			},
+		}, nil)
+
+		// Crucially, GetActionHistory must only be called starting at todayStart-1h (NOT lookbackStart!).
+		mockStore.On("GetActionHistory", mock.Anything, "site1", todayStart.Add(-time.Hour), todayEnd).Return([]types.Action{
+			{
+				Timestamp:    todayStart.Add(10 * time.Hour),
+				BatteryMode:  types.BatteryModeLoad,
+				ReserveSOC:   20,
+				SystemStatus: types.SystemStatus{BatteryCapacityKWH: 13.5, BatterySOC: 20},
+			},
+		}, nil).Once()
+
+		s := &Server{
+			storage:    mockStore,
+			utilities:  utility.NewMap(mockStore),
+			bypassAuth: true,
+			nowFunc:    func() time.Time { return now },
+		}
+
+		q := make(url.Values)
+		q.Set("siteID", "site1")
+		q.Set("start", todayStart.Format(time.RFC3339))
+		q.Set("end", todayEnd.Format(time.RFC3339))
+		q.Set("savingsPeriods", fmt.Sprintf("%s,%s;%s,%s",
+			todayStart.Format(time.RFC3339), todayEnd.Format(time.RFC3339),
+			weekStart.Format(time.RFC3339), todayEnd.Format(time.RFC3339),
+		))
+		req := httptest.NewRequest("GET", "/api/history/actionsAndSavings?"+q.Encode(), nil)
+		req = req.WithContext(context.WithValue(req.Context(), siteIDContextKey, "site1"))
+		rr := httptest.NewRecorder()
+
+		s.handleHistoryActionsAndSavings(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+
+		var resp struct {
+			Actions        []types.Action       `json:"actions"`
+			Savings        types.SavingsStats   `json:"savings"`
+			SavingsPeriods []types.SavingsStats `json:"savingsPeriods"`
+		}
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &resp))
+		assert.Len(t, resp.Actions, 1)
+		if assert.Len(t, resp.SavingsPeriods, 2) {
+			assert.InDelta(t, 1.5, resp.SavingsPeriods[0].HomeUsed, 0.01)
+			assert.InDelta(t, 13.5, resp.SavingsPeriods[1].HomeUsed, 0.01) // 6 prior days * 2.0 + today 1.5
+		}
+		mockStore.AssertExpectations(t)
+	})
+
+	t.Run("SiteIDAllSkipsGetActionHistoryWhenFullySummarized", func(t *testing.T) {
+		mockStore := &mockStorage{}
+		now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+		pastStart := time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)
+		pastEnd := pastStart.Add(24 * time.Hour)
+		lookbackStart := pastStart.AddDate(0, 0, -2)
+
+		var sumEnergy []types.DailyEnergyStats
+		var sumActions []types.DailyActionSummary
+		var prices []types.Price
+		for d := lookbackStart; d.Before(pastEnd); d = d.AddDate(0, 0, 1) {
+			sumEnergy = append(sumEnergy, types.DailyEnergyStats{
+				TSDayStart: d,
+				Hourly: []types.EnergyStats{
+					{TSHourStart: d.Add(10 * time.Hour), HomeKWH: 2.0, GridImportKWH: 2.0, MinBatterySOC: 20, MaxBatterySOC: 20},
+				},
+			})
+			// Vary capacity across days to also ensure deterministic selection of latest day's capacity.
+			capKWH := 13.5
+			if d.Equal(pastStart) {
+				capKWH = 27.0
+			}
+			sumActions = append(sumActions, types.DailyActionSummary{
+				TSDayStart:         d,
+				BaselineReserveSOC: 20,
+				BatteryCapacityKWH: capKWH,
+			})
+			prices = append(prices, types.Price{
+				TSStart:       d.Add(10 * time.Hour),
+				TSEnd:         d.Add(11 * time.Hour),
+				DollarsPerKWH: 0.20,
+			})
+		}
+
+		mockStore.On("GetSettings", mock.Anything, "site1").Return(types.Settings{
+			ESSTimeZone:   "UTC",
+			MinBatterySOC: 20,
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockStore.On("GetPriceHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return(prices, nil)
+		mockStore.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				TSMonthStart: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
+				Energy:       sumEnergy,
+				Actions:      sumActions,
+			},
+		}, nil)
+		mockStore.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+
+		s := &Server{
+			storage:    mockStore,
+			utilities:  utility.NewMap(mockStore),
+			bypassAuth: true,
+			nowFunc:    func() time.Time { return now },
+		}
+
+		q := make(url.Values)
+		q.Set("siteID", SiteIDAll)
+		q.Set("start", pastStart.Format(time.RFC3339))
+		q.Set("end", pastEnd.Format(time.RFC3339))
+		req := httptest.NewRequest("GET", "/api/history/actionsAndSavings?"+q.Encode(), nil)
+		ctx := context.WithValue(req.Context(), siteIDContextKey, SiteIDAll)
+		ctx = context.WithValue(ctx, allUserSitesContextKey, []types.UserSite{{ID: "site1"}})
+		req = req.WithContext(ctx)
+		rr := httptest.NewRecorder()
+
+		s.handleHistoryActionsAndSavings(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		mockStore.AssertNotCalled(t, "GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		mockStore.AssertExpectations(t)
+	})
 }
 
 func TestHandleHistoryEnergy(t *testing.T) {

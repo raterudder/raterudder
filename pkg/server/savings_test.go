@@ -1701,7 +1701,7 @@ func TestGetCombinedEnergyHistory(t *testing.T) {
 			nowFunc: func() time.Time { return now },
 		}
 
-		got, err := srv.getCombinedEnergyHistory(context.Background(), "site1", historyStart, historyEnd)
+		got, _, err := srv.getCombinedEnergyHistory(context.Background(), "site1", historyStart, historyEnd)
 		require.NoError(t, err)
 		if assert.Len(t, got, 5) {
 			assert.Equal(t, "2026-07-04", got[0].TSDayStart.In(loc).Format("2006-01-02"))
@@ -1758,7 +1758,7 @@ func TestGetCombinedEnergyHistory(t *testing.T) {
 				nowFunc: func() time.Time { return now },
 			}
 
-			got, err := srv.getCombinedEnergyHistory(context.Background(), "site1", jun01, historyEnd)
+			got, _, err := srv.getCombinedEnergyHistory(context.Background(), "site1", jun01, historyEnd)
 			require.NoError(t, err)
 			if assert.Len(t, got, 3) {
 				assert.Equal(t, "2026-06-01", got[0].TSDayStart.In(loc).Format("2006-01-02"))
