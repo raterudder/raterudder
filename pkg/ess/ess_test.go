@@ -218,3 +218,23 @@ func TestSite(t *testing.T) {
 		require.ErrorIs(t, err, expectedErr)
 	})
 }
+
+func TestWithLastAction(t *testing.T) {
+	t.Run("NilAndEmptyContextsReturnNil", func(t *testing.T) {
+		var nilCtx context.Context
+		assert.Nil(t, lastActionFromContext(nilCtx))
+		assert.Nil(t, lastActionFromContext(context.Background()))
+	})
+
+	t.Run("AttachesAndOverridesAction", func(t *testing.T) {
+		act := &types.Action{
+			BatteryMode: types.BatteryModeChargeAny,
+			ChargeToSOC: 65,
+		}
+		ctx := WithLastAction(context.Background(), act)
+		assert.Same(t, act, lastActionFromContext(ctx))
+
+		clearedCtx := WithLastAction(ctx, nil)
+		assert.Nil(t, lastActionFromContext(clearedCtx))
+	})
+}

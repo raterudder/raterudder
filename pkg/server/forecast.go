@@ -174,6 +174,7 @@ func (s *Server) handleForecast(w http.ResponseWriter, r *http.Request) {
 		latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
 		siteLoc = loc
 	}
+	ctx = ess.WithLastAction(ctx, latestAction)
 
 	now := s.now().In(siteLoc)
 

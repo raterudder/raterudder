@@ -332,6 +332,7 @@ type SystemStatus struct {
 	EmergencyMode           bool          `json:"emergencyMode,omitempty"`
 	GridUnavailable         bool          `json:"gridUnavailable,omitempty"`         // True if the grid is unavailable
 	BatteryChargingDisabled bool          `json:"batteryChargingDisabled,omitempty"` // True if battery charging is disabled due to alarms
+	GridChargingDisabled    bool          `json:"gridChargingDisabled,omitempty"`    // True if battery charging from the grid is disabled
 	Alarms                  []SystemAlarm `json:"alarms,omitempty"`
 	Storms                  []Storm       `json:"storms,omitempty"`
 	VPPActive               bool          `json:"vppActive,omitempty"` // True if VPP is currently controlling

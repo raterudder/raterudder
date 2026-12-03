@@ -13,6 +13,7 @@ import (
 
 	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/ess"
+	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/raterudder/raterudder/pkg/utility"
@@ -1618,5 +1619,138 @@ func TestHandleForecast(t *testing.T) {
 		require.NotNil(t, res.Plan)
 		assert.NotEmpty(t, res.Plan.Periods)
 		assert.Empty(t, warnBuf.String(), "empty GetFuturePrices during Octopus publication delay must estimate cleanly without WARN/ERROR logs")
+	})
+
+	t.Run("Franklin Stale Plan Hydrates ColdStart BackupCharge And Preserves Manual Backup", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(time.Minute)
+		hourStart := now.Truncate(time.Hour)
+		freshFuturePrices := make([]types.Price, 24)
+		for i := 0; i < 24; i++ {
+			pStart := hourStart.Add(time.Duration(i) * time.Hour)
+			freshFuturePrices[i] = types.Price{
+				DollarsPerKWH: 0.10,
+				TSStart:       pStart,
+				TSEnd:         pStart.Add(time.Hour),
+			}
+		}
+		origTransport := http.DefaultTransport
+		t.Cleanup(func() {
+			http.DefaultTransport = origTransport
+		})
+		franklinHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/hes-gateway/terminal/initialize/appUserOrInstallerLogin":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
+			case "/hes-gateway/terminal/getDeviceInfoV2":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"totalCap": 15.0, "zoneInfo": "UTC"}})
+			case "/hes-gateway/common/getPowerCapConfigList":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": []map[string]any{}})
+			case "/hes-gateway/terminal/tou/getPowerControlSetting":
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"gridMaxFlag": 1, "gridFeedMaxFlag": 3}})
+			case "/hes-gateway/terminal/tou/getGatewayTouListV2":
+				list := []map[string]any{
+					{"id": 20.0, "workMode": 2, "name": "Self-Consumption", "soc": 20.0, "editSocFlag": true},
+					{"id": 30.0, "workMode": 3, "name": "Emergency Backup", "soc": 100.0},
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"list": list, "currendId": 30.0}})
+			case "/hes-gateway/terminal/getDeviceCompositeInfo":
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"code":    200,
+					"success": true,
+					"result": map[string]any{
+						"valid":           true,
+						"currentWorkMode": 3,
+						"runtimeData":     map[string]any{"soc": 55.0, "mode": 30.0, "timestamp": time.Now().Unix()},
+					},
+				})
+			default:
+				http.Error(w, "not found: "+r.URL.Path, http.StatusNotFound)
+			}
+		})
+		http.DefaultTransport = syncTestRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "energy.franklinwh.com" {
+				rec := httptest.NewRecorder()
+				franklinHandler.ServeHTTP(rec, r)
+				return rec.Result(), nil
+			}
+			return origTransport.RoundTrip(r)
+		})
+
+		const mockEncKey = "mock-key-00000000000000000000000"
+		credsBytes, err := (&Server{encryptionKey: mockEncKey}).encryptCredentials(context.Background(), "site1", types.Credentials{
+			Franklin: &types.FranklinCredentials{
+				Username:  "mock-user",
+				Password:  "mock-pass",
+				Token:     "mock-tok",
+				GatewayID: "mock-gw",
+			},
+		})
+		require.NoError(t, err)
+
+		runForecastCase := func(t *testing.T, staleMode types.BatteryMode) ForecastRes {
+			t.Helper()
+			mockS := &mockStorage{}
+			mockS.On("GetLatestAction", mock.Anything, "site1").Return(&types.Action{
+				Timestamp:   now.Add(-2 * time.Hour),
+				BatteryMode: staleMode,
+			}, nil)
+			mockS.On("GetSite", mock.Anything, "site1").Return(types.Site{}, nil)
+			mockS.On("GetSettings", mock.Anything, "site1").Return(types.Settings{
+				MinBatterySOC:        20.0,
+				UtilityProvider:      "test",
+				ESS:                  "franklin",
+				ESSTimeZone:          "UTC",
+				GridChargeBatteries:  true,
+				EncryptedCredentials: credsBytes,
+			}, types.CurrentSettingsVersion, time.Time{}, nil)
+			mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Maybe()
+			mockS.On("GetPriceHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+			mockS.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil).Maybe()
+			mockS.On("GetWeather", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+
+			mockU := &mockUtility{}
+			mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil).Maybe()
+			mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.10, TSStart: hourStart, TSEnd: hourStart.Add(time.Hour)}, nil).Maybe()
+			mockU.On("GetFuturePrices", mock.Anything).Return(freshFuturePrices, nil).Maybe()
+			mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+			uMap := utility.NewMap(mockS)
+			uMap.SetProvider("site1", mockU)
+
+			srv := &Server{
+				utilities:     uMap,
+				ess:           ess.NewMap(),
+				storage:       mockS,
+				controller:    controller.NewController(),
+				bypassAuth:    true,
+				encryptionKey: mockEncKey,
+				nowFunc:       func() time.Time { return now },
+			}
+
+			req := httptest.NewRequest("GET", "/api/forecast", nil)
+			ctx := context.WithValue(req.Context(), siteIDContextKey, "site1")
+			ctx = feats.Bool("franklinBackupToCharge", false).With(ctx, true)
+			req = req.WithContext(ctx)
+			w := httptest.NewRecorder()
+
+			srv.handleForecast(w, req)
+			require.Equal(t, http.StatusOK, w.Result().StatusCode)
+			var res ForecastRes
+			require.NoError(t, json.NewDecoder(w.Body).Decode(&res))
+			return res
+		}
+
+		t.Run("HydratesColdStartBackupCharge", func(t *testing.T) {
+			res := runForecastCase(t, types.BatteryModeChargeAny)
+			require.NotNil(t, res.LatestAction)
+			assert.False(t, res.LatestAction.Fault, "stale ChargeAny action should hydrate backupChargeActive and avoid emergency fault")
+			require.NotNil(t, res.Plan)
+		})
+
+		t.Run("PreservesManualEmergencyBackup", func(t *testing.T) {
+			res := runForecastCase(t, types.BatteryModeLoad)
+			require.NotNil(t, res.LatestAction)
+			assert.True(t, res.LatestAction.Fault, "manual Emergency Backup should return emergency fault forecast")
+			assert.Equal(t, types.ActionReasonEmergencyMode, res.LatestAction.Reason)
+		})
 	})
 }

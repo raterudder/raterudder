@@ -22,6 +22,22 @@ var ErrUnauthorized = errors.New("unauthorized")
 // ErrAccountLocked is returned when the provider reports the account or password is already locked.
 var ErrAccountLocked = errors.New("account locked")
 
+type lastActionContextKey struct{}
+
+// WithLastAction attaches the most recent site action to ctx so ESS providers
+// can hydrate transient state across restarts.
+func WithLastAction(ctx context.Context, action *types.Action) context.Context {
+	return context.WithValue(ctx, lastActionContextKey{}, action)
+}
+
+func lastActionFromContext(ctx context.Context) *types.Action {
+	if ctx == nil {
+		return nil
+	}
+	action, _ := ctx.Value(lastActionContextKey{}).(*types.Action)
+	return action
+}
+
 // System defines the interface for interacting with an Energy Storage System (like FranklinWH).
 type System interface {
 	// Name returns the name of the system.
