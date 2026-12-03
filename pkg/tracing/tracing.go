@@ -47,7 +47,7 @@ type Provider struct {
 // Configured registers CLI/environment flags for Cloud Trace and initializes the global
 // TracerProvider during lflag.Configure when trace-sample-rate > 0.
 func Configured() *Provider {
-	sampleRateStr := lflag.String("trace-sample-rate", "0", "OpenTelemetry trace sample rate between 0 and 1 (0 disables tracing)")
+	sampleRateStr := lflag.String("trace-sample-rate", "-1", "OpenTelemetry trace sample rate: 0 disables tracing, -1 follows parent sampling only (default), (0,1] samples that fraction even when parent is unsampled")
 	projectID := lflag.String("trace-project-id", "", "Google Cloud Project ID for Cloud Trace (defaults to GOOGLE_CLOUD_PROJECT or metadata)")
 	endpoint := lflag.String("trace-endpoint", defaultEndpoint, "OTLP gRPC endpoint for exporting traces")
 	serviceName := lflag.String("trace-service-name", "", "Service name reported in traces (defaults to K_SERVICE or raterudder)")
@@ -58,7 +58,7 @@ func Configured() *Provider {
 		ctx, cancel := context.WithTimeout(context.Background(), initTimeout)
 		defer cancel()
 
-		var sampleRate float64
+		sampleRate := -1.0
 		rawRate := strings.TrimSpace(*sampleRateStr)
 		if rawRate != "" {
 			parsed, err := strconv.ParseFloat(rawRate, 64)
@@ -84,15 +84,21 @@ func Configured() *Provider {
 }
 
 // Init configures and registers the global OpenTelemetry TracerProvider and propagator.
-// When SampleRate <= 0, Init is a no-op and leaves the default no-op TracerProvider active.
+// SampleRate == 0 disables tracing. SampleRate == -1 enables parent-based sampling only
+// (no-op when no GCP project ID is available, e.g., local dev). SampleRate in (0, 1]
+// samples that fraction even when a remote parent (such as Cloud Run) is unsampled.
 func (p *Provider) Init(ctx context.Context) error {
-	if p.cfg.SampleRate <= 0 {
+	if p.cfg.SampleRate == 0 || p.cfg.SampleRate < -1 {
 		return nil
 	}
 
 	sampleRate := min(p.cfg.SampleRate, 1.0)
 	projectID := resolveProjectID(ctx, p.cfg.ProjectID)
 	if projectID == "" {
+		if sampleRate < 0 {
+			// Default parent-only mode stays a quiet no-op outside GCP (e.g. local dev/tests).
+			return nil
+		}
 		return fmt.Errorf("trace project ID is required when tracing is enabled")
 	}
 
@@ -167,10 +173,25 @@ func newTracerProvider(
 		return nil, fmt.Errorf("failed to create tracing resource: %w", err)
 	}
 
+	var sampler sdktrace.Sampler
+	if sampleRate < 0 {
+		// Parent-only mode (-1): follow the upstream Cloud Run / caller sampling decision.
+		sampler = sdktrace.ParentBased(sdktrace.NeverSample())
+	} else {
+		// Cloud Run injects a remote traceparent with sampled=0 on most requests.
+		// Override RemoteParentNotSampled so an explicit trace-sample-rate still takes effect
+		// while preserving the upstream trace ID for log correlation.
+		ratioSampler := sdktrace.TraceIDRatioBased(sampleRate)
+		sampler = sdktrace.ParentBased(
+			ratioSampler,
+			sdktrace.WithRemoteParentNotSampled(ratioSampler),
+		)
+	}
+
 	return sdktrace.NewTracerProvider(
 		sdktrace.WithBatcher(exporter),
 		sdktrace.WithResource(res),
-		sdktrace.WithSampler(sdktrace.ParentBased(sdktrace.TraceIDRatioBased(sampleRate))),
+		sdktrace.WithSampler(sampler),
 	), nil
 }
 
