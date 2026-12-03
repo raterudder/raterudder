@@ -503,6 +503,67 @@ describe('Service Worker', () => {
       await expect(handleNotificationClick(event, mockSw)).resolves.not.toThrow();
       expect(openWindowMock).toHaveBeenCalledWith('https://example.com/dashboard');
     });
+
+    it('awaits client.navigate before calling client.focus when routing to a site-tagged URL', async () => {
+      const callOrder: string[] = [];
+      let resolveNavigate!: () => void;
+      const navigatePromise = new Promise<void>((resolve) => {
+        resolveNavigate = () => {
+          callOrder.push('navigate-resolved');
+          resolve();
+        };
+      });
+
+      const navigateMock = vi.fn().mockImplementation(() => {
+        callOrder.push('navigate-called');
+        return navigatePromise;
+      });
+      const focusMock = vi.fn().mockImplementation(() => {
+        callOrder.push('focus-called');
+        return Promise.resolve();
+      });
+
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 200 })));
+
+      const mockSw = {
+        location: { origin: 'https://example.com' },
+        clients: {
+          matchAll: vi.fn().mockResolvedValue([
+            {
+              url: 'https://example.com/dashboard',
+              navigate: navigateMock,
+              focus: focusMock,
+            },
+          ]),
+          openWindow: vi.fn(),
+        },
+      } as unknown as ServiceWorkerGlobalScope;
+
+      const event = {
+        notification: {
+          close: vi.fn(),
+          data: {
+            id: 'log-site-route',
+            url: '/forecast?siteID=site-2',
+          },
+        },
+        waitUntil: vi.fn(),
+      } as unknown as NotificationEvent;
+
+      const clickPromise = handleNotificationClick(event, mockSw);
+
+      // Flush microtasks before resolving navigate: focus must NOT have been called yet
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(navigateMock).toHaveBeenCalledWith('https://example.com/forecast?siteID=site-2');
+      expect(focusMock).not.toHaveBeenCalled();
+
+      resolveNavigate();
+      await clickPromise;
+
+      expect(focusMock).toHaveBeenCalledTimes(1);
+      expect(callOrder).toEqual(['navigate-called', 'navigate-resolved', 'focus-called']);
+    });
   });
 
   describe('handlePushSubscriptionChange', () => {
@@ -730,6 +791,60 @@ describe('Service Worker', () => {
       );
 
       globalThis.Notification = originalNotification;
+    });
+
+    it('forwards appType metadata when present on oldSubscription during rotation', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
+      vi.stubGlobal('fetch', mockFetch);
+
+      const oldSub = {
+        endpoint: 'https://push.example.com/old-webapk',
+        appType: 'webapk',
+        toJSON: () => ({
+          keys: {
+            auth: 'old-auth-key',
+            p256dh: 'old-p256dh-key',
+          },
+        }),
+      } as unknown as PushSubscription;
+
+      const newSub = {
+        endpoint: 'https://push.example.com/new-webapk',
+        toJSON: () => ({
+          keys: {
+            auth: 'new-auth-key',
+            p256dh: 'new-p256dh-key',
+          },
+        }),
+      } as unknown as PushSubscription;
+
+      const event = {
+        oldSubscription: oldSub,
+        newSubscription: newSub,
+        waitUntil: vi.fn(),
+      } as unknown as PushSubscriptionChangeEvent;
+
+      await handlePushSubscriptionChange(event, {} as ServiceWorkerGlobalScope);
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        '/api/notifications/replace',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            prevEndpoint: 'https://push.example.com/old-webapk',
+            prevAuth: 'old-auth-key',
+            subscription: {
+              endpoint: 'https://push.example.com/new-webapk',
+              keys: {
+                p256dh: 'new-p256dh-key',
+                auth: 'new-auth-key',
+              },
+              userAgent: navigator.userAgent,
+              appType: 'webapk',
+            },
+          }),
+        })
+      );
     });
 
     it('treats HTTP 404 on revocation cleanup as idempotent without touching IndexedDB or CacheStorage', async () => {

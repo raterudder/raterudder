@@ -201,12 +201,16 @@ export async function handleNotificationClick(
 
   const navPromise = sw.clients
     .matchAll({ type: 'window', includeUncontrolled: true })
-    .then((windowClients) => {
+    .then(async (windowClients) => {
       for (let i = 0; i < windowClients.length; i++) {
         const client = windowClients[i];
         if (client.url && new URL(client.url).origin === sw.location.origin && 'focus' in client) {
-          if ('navigate' in client) {
-            client.navigate(targetUrl);
+          if ('navigate' in client && typeof client.navigate === 'function') {
+            try {
+              await client.navigate(targetUrl);
+            } catch (err) {
+              console.warn('[SW] Failed to navigate window client:', err);
+            }
           }
           return client.focus();
         }
@@ -235,6 +239,9 @@ export async function handlePushSubscriptionChange(
     const oldSubJSON = oldSub.toJSON();
     const prevEndpoint = oldSub.endpoint;
     const prevAuth = oldSubJSON.keys?.auth;
+    const preservedAppType =
+      (oldSub as unknown as { appType?: string }).appType ||
+      (oldSubJSON as { appType?: string }).appType;
 
     if (!prevAuth) {
       throw new Error('oldSubscription missing keys.auth required for verification');
@@ -286,6 +293,7 @@ export async function handlePushSubscriptionChange(
               auth: newSubJSON.keys?.auth || '',
             },
             userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : '',
+            ...(preservedAppType ? { appType: preservedAppType } : {}),
           },
         }),
       });

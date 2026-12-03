@@ -925,6 +925,8 @@ export interface UserNotificationSettings {
     quietPeriods?: TimePeriod[];
 }
 
+export const MAX_PUSH_SUBSCRIPTIONS = 10;
+
 export interface PushSubscriptionKeys {
     p256dh: string;
     auth: string;

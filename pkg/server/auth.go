@@ -679,6 +679,23 @@ func (s *Server) clearCookie(w http.ResponseWriter) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	var logoutReq struct {
+		Endpoint string `json:"endpoint"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&logoutReq); err != nil && !errors.Is(err, io.EOF) {
+			log.Ctx(r.Context()).DebugContext(r.Context(), "ignoring invalid logout request body", slog.Any("error", err))
+		}
+	}
+
+	if logoutReq.Endpoint != "" && s.storage != nil {
+		if logoutUserID := s.getUser(r).ID; logoutUserID != "" {
+			if err := s.storage.RemoveUserPushSubscription(r.Context(), logoutUserID, logoutReq.Endpoint); err != nil && !errors.Is(err, storage.ErrUserNotFound) {
+				log.Ctx(r.Context()).WarnContext(r.Context(), "failed to remove push subscription on logout", slog.String("userID", logoutUserID), slog.Any("error", err))
+			}
+		}
+	}
+
 	if sess, ok := r.Context().Value(sessionDataContextKey).(*SessionData); ok && sess != nil && sess.nonce != "" && sess.UserID != "" {
 		// Note: we explicitly do not handle revoking sessions if a user logs out before
 		// creating/joining a site (when they do not yet have a User record in storage).
