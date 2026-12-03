@@ -54,6 +54,8 @@ github.com/googleapis/gax-go/v2 v2.27.0 h1:qe2iQOUzxb3fd6x6ewpIEixPQhJ+0Ihc/RRZh
 github.com/googleapis/gax-go/v2 v2.27.0/go.mod h1:RofiqDw3ehcG4L0H1zO3D2Itpwd3/uS/7wdmbNDF1DE=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0 h1:/Tnpcb2E0Pz/tN9s3bfEY2Q8ePCEX9iuS+cneUwncnw=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.30.0/go.mod h1:zOBXOsUaBSjKgmH4OGzV1esUpR3oUSCPYVd2cUBjKYY=
+github.com/klauspost/compress v1.20.5 h1:rJj5VjH4xQxbnLphg6eqUcDxRFCw1jpMdDY9qXlrwSs=
+github.com/klauspost/compress v1.20.5/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/levenlabs/errctx v1.0.0/go.mod h1:UKdYjXLD45plblDJozQsqqeUji87GVQyrv+1IIBoEtg=
 github.com/levenlabs/errctx v1.1.0 h1:/NhtbmubD13leXqJe/w2JjhzOxuWoOSb1tf6B3Apgus=
 github.com/levenlabs/errctx v1.1.0/go.mod h1:fPBXzNrxQD+qNhF8mhQdqSuJygiTCyKpWEPAhq+hhG8=

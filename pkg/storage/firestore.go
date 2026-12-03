@@ -571,7 +571,7 @@ func (f *FirestoreProvider) upsertActions(ctx context.Context, siteID string, ac
 				actionMap[a.Timestamp.UTC().UnixNano()] = a
 			}
 			for _, a := range incoming {
-				actionMap[a.Timestamp.UTC().UnixNano()] = a.CompactForStorage()
+				actionMap[a.Timestamp.UTC().UnixNano()] = a.CompactForStorage(ctx)
 			}
 
 			merged := make([]types.Action, 0, len(actionMap))
@@ -2768,6 +2768,24 @@ func (f *FirestoreProvider) UpdateHistorySummary(ctx context.Context, siteID str
 			return a.TSDayStart.Compare(b.TSDayStart)
 		})
 
+		// Merge Actions summary data, favoring the newSummary's days.
+		actionSummaryMap := make(map[string]types.DailyActionSummary)
+		for _, a := range existing.Actions {
+			aLoc := common.LoadLocationOr(a.TimeLocation, a.TSDayStart.Location())
+			actionSummaryMap[a.TSDayStart.In(aLoc).Format("2006-01-02")] = a
+		}
+		for _, a := range newSummary.Actions {
+			aLoc := common.LoadLocationOr(a.TimeLocation, a.TSDayStart.Location())
+			actionSummaryMap[a.TSDayStart.In(aLoc).Format("2006-01-02")] = a
+		}
+		var mergedActions []types.DailyActionSummary
+		for _, a := range actionSummaryMap {
+			mergedActions = append(mergedActions, a)
+		}
+		slices.SortFunc(mergedActions, func(a, b types.DailyActionSummary) int {
+			return a.TSDayStart.Compare(b.TSDayStart)
+		})
+
 		var monthStart time.Time
 		if monthTime, err := time.Parse("2006-01", month); err == nil {
 			monthStart = monthTime
@@ -2777,6 +2795,7 @@ func (f *FirestoreProvider) UpdateHistorySummary(ctx context.Context, siteID str
 			TSMonthStart: monthStart,
 			Energy:       mergedEnergy,
 			Weather:      mergedWeather,
+			Actions:      mergedActions,
 		}
 
 		// Intentionally compute earliestDate and latestDate from Energy only, ignoring Weather.

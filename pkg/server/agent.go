@@ -188,6 +188,12 @@ func (s *Server) buildAgentSummary(ctx context.Context, siteID string) (AgentSum
 	var exportDollarsPerKWH float64
 	var priceSetFromPlan bool
 
+	if latestAction.Plan == nil && latestAction.HasPlan() {
+		if err := latestAction.LoadPlan(); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to load latest action plan for agent summary", slog.String("siteID", siteID), slog.Any("error", err))
+		}
+	}
+
 	planPeriods := make([]agentPlanPeriod, 0)
 	if latestAction.Plan != nil && len(latestAction.Plan.Periods) > 0 {
 		periods := latestAction.Plan.Periods

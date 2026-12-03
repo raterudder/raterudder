@@ -1,10 +1,16 @@
 package types
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
 	"math"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/raterudder/raterudder/pkg/common"
+	"github.com/raterudder/raterudder/pkg/log"
 )
 
 const (
@@ -18,6 +24,32 @@ const (
 
 // CurrentTermsDate is the effective UTC date of the latest Terms of Service and Privacy Policy update.
 var CurrentTermsDate = time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+
+var (
+	planZstdEnc *zstd.Encoder
+	planZstdDec *zstd.Decoder
+)
+
+func init() {
+	var err error
+	planZstdEnc, err = zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedFastest),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithLowerEncoderMem(true),
+		zstd.WithWindowSize(64<<10),
+	)
+	if err != nil {
+		panic(fmt.Errorf("failed to initialize zstd encoder: %w", err))
+	}
+	planZstdDec, err = zstd.NewReader(nil,
+		zstd.WithDecoderConcurrency(1),
+		zstd.WithDecoderLowmem(true),
+		zstd.WithDecoderMaxMemory(2<<20),
+	)
+	if err != nil {
+		panic(fmt.Errorf("failed to initialize zstd decoder: %w", err))
+	}
+}
 
 // Site represents a household or location that has a battery and solar panels.
 type Site struct {
@@ -168,9 +200,16 @@ type Action struct {
 	Error                   string           `json:"error,omitempty"`
 	SimulationParams        SimulationParams `json:"simulationParams,omitempty"`
 	Plan                    *Plan            `json:"plan,omitempty"`
+	PlanZstd                []byte           `json:"planZstd,omitempty"`
 	RecentHomeUsageKWH      float64          `json:"recentHomeUsageKWH,omitempty"`
 	Q3HomeUsageKWH          float64          `json:"q3HomeUsageKWH,omitempty"`
 	RecentHomeUsageAbnormal bool             `json:"recentHomeUsageAbnormal,omitempty"`
+
+	// compressedPlan holds the zstd-compressed Plan JSON after ExpandFromStorage
+	// so callers can lazily inflate Action.Plan via LoadPlan without leaking
+	// storage-only fields into HTTP JSON responses.
+	compressedPlan []byte
+	planLocation   *time.Location
 
 	// Deprecated: use HitDeficitAt
 	HitBufferedDeficitAt time.Time `json:"hitBufferedDeficitAt,omitempty,omitzero"`
@@ -382,10 +421,29 @@ type Weather struct {
 }
 
 // HistorySummary represents the monthly history data stored in the history_summary Firestore collection.
+// DailyActionSummary holds compact per-day action metadata derived from daily_actions
+// so multi-week savings calculations can read historical reserve SOC, battery capacity,
+// and shadow-ignored fractions from monthly history_summary docs instead of scanning
+// weeks of 12-hour daily_actions rollups.
+type DailyActionSummary struct {
+	TSDayStart            time.Time            `json:"tsDayStart"`
+	TimeLocation          string               `json:"timeLocation,omitempty"`
+	BaselineReserveSOC    float64              `json:"baselineReserveSOC,omitempty"`
+	BatteryCapacityKWH    float64              `json:"batteryCapacityKWH,omitempty"`
+	HourlyIgnoredFraction map[int64]float64    `json:"hourlyIgnoredFraction,omitempty"`
+	BatteryModeCounts     map[BatteryMode]int  `json:"batteryModeCounts,omitempty"`
+	SolarModeCounts       map[SolarMode]int    `json:"solarModeCounts,omitempty"`
+	ReasonCounts          map[ActionReason]int `json:"reasonCounts,omitempty"`
+	FailedCount           int                  `json:"failedCount,omitempty"`
+	PausedCount           int                  `json:"pausedCount,omitempty"`
+}
+
+// HistorySummary aggregates a calendar month of completed daily energy, weather, and action summaries.
 type HistorySummary struct {
-	TSMonthStart time.Time          `json:"tsMonthStart"`
-	Energy       []DailyEnergyStats `json:"energy"`
-	Weather      []Weather          `json:"weather"`
+	TSMonthStart time.Time            `json:"tsMonthStart"`
+	Energy       []DailyEnergyStats   `json:"energy"`
+	Weather      []Weather            `json:"weather"`
+	Actions      []DailyActionSummary `json:"actions,omitempty"`
 }
 
 // PushSubscriptionKeys holds the client P256DH and Auth secrets from PushSubscription.toJSON().
@@ -654,8 +712,9 @@ func (sp ShortPlanPeriod) toPlanPeriod(loc *time.Location) PlanPeriod {
 }
 
 // CompactForStorage returns a copy of the Action optimized for Firestore storage,
-// setting Location from SystemTimestamp and converting Plan.Periods into Plan.ShortPeriods.
-func (a Action) CompactForStorage() Action {
+// setting Location from SystemTimestamp, converting Plan.Periods into Plan.ShortPeriods,
+// and zstd-compressing the Plan JSON into PlanZstd.
+func (a Action) CompactForStorage(ctx context.Context) Action {
 	if !a.SystemTimestamp.IsZero() {
 		a.Location = a.SystemTimestamp.Location().String()
 	}
@@ -668,7 +727,23 @@ func (a Action) CompactForStorage() Action {
 			}
 		}
 		planCopy.Periods = nil
-		a.Plan = &planCopy
+		if raw, err := json.Marshal(planCopy); err == nil {
+			a.PlanZstd = planZstdEnc.EncodeAll(raw, make([]byte, 0, len(raw)/4))
+			a.Plan = nil
+			a.compressedPlan = nil
+			a.planLocation = nil
+		} else {
+			log.Ctx(ctx).ErrorContext(ctx, "failed to marshal action plan for storage compression",
+				slog.Time("timestamp", a.Timestamp),
+				slog.Any("error", err),
+			)
+			a.PlanZstd = nil
+			a.Plan = &planCopy
+		}
+	} else if len(a.compressedPlan) > 0 && len(a.PlanZstd) == 0 {
+		a.PlanZstd = a.compressedPlan
+		a.compressedPlan = nil
+		a.planLocation = nil
 	}
 	return a
 }
@@ -680,8 +755,68 @@ func inLoc(t time.Time, loc *time.Location) time.Time {
 	return t.In(loc)
 }
 
-// ExpandFromStorage restores the Action's time.Location on all local timestamps
-// and expands Plan.ShortPeriods back into Plan.Periods in place.
+func expandPlan(plan *Plan, loc *time.Location) {
+	if plan == nil {
+		return
+	}
+	if plan.Note != nil {
+		plan.Note.WindowStart = inLoc(plan.Note.WindowStart, loc)
+		plan.Note.WindowEnd = inLoc(plan.Note.WindowEnd, loc)
+	}
+	if len(plan.ShortPeriods) > 0 {
+		plan.Periods = make([]PlanPeriod, len(plan.ShortPeriods))
+		for i, sp := range plan.ShortPeriods {
+			plan.Periods[i] = sp.toPlanPeriod(loc)
+		}
+		plan.ShortPeriods = nil
+	}
+}
+
+// HasPlan reports whether this Action has either an already-loaded Plan
+// or a compressed Plan waiting to be lazily loaded via LoadPlan.
+func (a Action) HasPlan() bool {
+	return a.Plan != nil || len(a.compressedPlan) > 0 || len(a.PlanZstd) > 0
+}
+
+// LoadPlan lazily decompresses and unmarshals the stored zstd-compressed Plan
+// into Action.Plan if it has not already been loaded. It is safe to call
+// repeatedly and is a no-op when no compressed plan is present.
+func (a *Action) LoadPlan() error {
+	if a == nil || a.Plan != nil {
+		return nil
+	}
+	raw := a.compressedPlan
+	if len(raw) == 0 {
+		raw = a.PlanZstd
+	}
+	if len(raw) == 0 {
+		return nil
+	}
+	decompressed, err := planZstdDec.DecodeAll(raw, nil)
+	if err != nil {
+		return fmt.Errorf("failed to decompress action plan: %w", err)
+	}
+	var plan Plan
+	if err := json.Unmarshal(decompressed, &plan); err != nil {
+		return fmt.Errorf("failed to unmarshal action plan: %w", err)
+	}
+	loc := a.planLocation
+	if loc == nil && a.Location != "" {
+		loc = common.LoadLocationOr(a.Location, nil)
+	}
+	expandPlan(&plan, loc)
+	a.Plan = &plan
+	a.compressedPlan = nil
+	a.PlanZstd = nil
+	a.planLocation = nil
+	return nil
+}
+
+// ExpandFromStorage restores the Action's time.Location on all local timestamps.
+// For legacy uncompressed actions with Plan populated, it expands Plan.ShortPeriods
+// into Plan.Periods in place. For compressed actions with PlanZstd populated, it
+// moves PlanZstd into an unexported field so callers can lazily inflate Plan via
+// LoadPlan without decompressing every historical action on read.
 func (a *Action) ExpandFromStorage() {
 	var loc *time.Location
 	if a.Location != "" {
@@ -713,17 +848,11 @@ func (a *Action) ExpandFromStorage() {
 		a.SystemStatus.VPPEvents[i].TSStart = inLoc(a.SystemStatus.VPPEvents[i].TSStart, loc)
 		a.SystemStatus.VPPEvents[i].TSEnd = inLoc(a.SystemStatus.VPPEvents[i].TSEnd, loc)
 	}
-	if a.Plan != nil {
-		if a.Plan.Note != nil {
-			a.Plan.Note.WindowStart = inLoc(a.Plan.Note.WindowStart, loc)
-			a.Plan.Note.WindowEnd = inLoc(a.Plan.Note.WindowEnd, loc)
-		}
-		if len(a.Plan.ShortPeriods) > 0 {
-			a.Plan.Periods = make([]PlanPeriod, len(a.Plan.ShortPeriods))
-			for i, sp := range a.Plan.ShortPeriods {
-				a.Plan.Periods[i] = sp.toPlanPeriod(loc)
-			}
-			a.Plan.ShortPeriods = nil
-		}
+	if len(a.PlanZstd) > 0 {
+		a.compressedPlan = a.PlanZstd
+		a.PlanZstd = nil
+		a.planLocation = loc
+	} else if a.Plan != nil {
+		expandPlan(a.Plan, loc)
 	}
 }

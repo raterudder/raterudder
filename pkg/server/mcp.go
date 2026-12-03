@@ -664,7 +664,7 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error {
 		var err error
-		energyDaily, err = s.getCombinedEnergyHistory(gctx, siteID, dayStart, dayEnd)
+		energyDaily, _, err = s.getCombinedEnergyHistory(gctx, siteID, dayStart, dayEnd)
 		return err
 	})
 	g.Go(func() error {
@@ -819,6 +819,7 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 	sort.Slice(actions, func(i, j int) bool {
 		return actions[i].Timestamp.Before(actions[j].Timestamp)
 	})
+	loadActionPlans(ctx, actions)
 	if ffPlanNotes.Enabled(ctx) {
 		populateActionPlanNotes(actions, settings.Settings, loc, s.now())
 	} else {

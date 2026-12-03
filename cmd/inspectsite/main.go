@@ -96,6 +96,11 @@ func main() {
 			fmt.Printf("Latest SimParams: %s (at %s)\n", simStr, latestAction.Timestamp.In(loc).Format("2006-01-02 15:04 MST"))
 		}
 		if showPlan {
+			if latestAction.Plan == nil && latestAction.HasPlan() {
+				if err := latestAction.LoadPlan(); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: failed to load latest action plan: %v\n", err)
+				}
+			}
 			fmt.Printf("\n=== LATEST ACTION PLAN (%s) ===\n", latestAction.Timestamp.In(loc).Format("2006-01-02 15:04 MST"))
 			sitedebug.FormatPlan(os.Stdout, latestAction.Plan, loc, maxPeriods)
 		}

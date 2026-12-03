@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -254,7 +255,7 @@ func TestActionStorageCompaction(t *testing.T) {
 			},
 		}
 
-		compacted := act.CompactForStorage()
+		compacted := act.CompactForStorage(t.Context())
 		assert.Equal(t, "America/Chicago", compacted.Location)
 		assert.Nil(t, compacted.Plan)
 
@@ -342,10 +343,10 @@ func TestActionStorageCompaction(t *testing.T) {
 			Plan: plan,
 		}
 
-		compacted := act.CompactForStorage()
-		require.NotNil(t, compacted.Plan)
-		assert.Nil(t, compacted.Plan.Periods)
-		assert.Len(t, compacted.Plan.ShortPeriods, 1)
+		compacted := act.CompactForStorage(t.Context())
+		assert.Nil(t, compacted.Plan)
+		assert.NotEmpty(t, compacted.PlanZstd)
+		assert.True(t, compacted.HasPlan())
 		assert.Equal(t, "America/Chicago", compacted.Location)
 		// Ensure original action's Plan.Periods was not mutated
 		assert.Len(t, act.Plan.Periods, 1)
@@ -355,25 +356,70 @@ func TestActionStorageCompaction(t *testing.T) {
 		require.NoError(t, err)
 		jsonStr := string(data)
 
-		assert.Contains(t, jsonStr, `"shortPeriods"`)
+		assert.Contains(t, jsonStr, `"planZstd"`)
+		assert.NotContains(t, jsonStr, `"plan":`)
 		assert.NotContains(t, jsonStr, `"periods"`)
-		assert.Contains(t, jsonStr, `"us":`)
-		assert.Contains(t, jsonStr, `"ue":`)
-		assert.Contains(t, jsonStr, `"bm":-1`)
-		assert.Contains(t, jsonStr, `"sm":2`)
-		assert.Contains(t, jsonStr, `"r":"deficitSaveForPeak"`)
 
 		var restored Action
 		require.NoError(t, json.Unmarshal(data, &restored))
 		restored.ExpandFromStorage()
 
 		assert.Empty(t, restored.Location)
+		assert.Nil(t, restored.PlanZstd)
+		assert.Nil(t, restored.Plan, "ExpandFromStorage must not eagerly decompress PlanZstd")
+		assert.True(t, restored.HasPlan())
+
+		// Re-marshaling an expanded action for HTTP responses must not leak planZstd
+		apiJSON, err := json.Marshal(restored)
+		require.NoError(t, err)
+		assert.NotContains(t, string(apiJSON), `"planZstd"`)
+
+		// Calling LoadPlan lazily inflates Plan with restored timezone
+		require.NoError(t, restored.LoadPlan())
 		if assert.NotNil(t, restored.Plan) {
 			assert.Nil(t, restored.Plan.ShortPeriods)
 			assert.Len(t, restored.Plan.Periods, 1)
 		}
 		assert.True(t, reflect.DeepEqual(act, restored))
 		assert.Equal(t, act, restored)
+
+		// LoadPlan is idempotent
+		require.NoError(t, restored.LoadPlan())
+	})
+
+	t.Run("LegacyUncompressedPlanStillExpands", func(t *testing.T) {
+		t.Parallel()
+		plan := &Plan{
+			TSCreated:    nowUTC,
+			HorizonHours: 1,
+			ShortPeriods: []ShortPlanPeriod{
+				{
+					UnixStart:   nowLocal.Unix(),
+					UnixEnd:     nowLocal.Add(time.Hour).Unix(),
+					BatteryMode: BatteryModeLoad,
+				},
+			},
+		}
+		legacy := Action{
+			Timestamp:       nowUTC,
+			SystemTimestamp: nowLocal,
+			Location:        "America/Chicago",
+			Plan:            plan,
+		}
+		data, err := json.Marshal(legacy)
+		require.NoError(t, err)
+
+		var restored Action
+		require.NoError(t, json.Unmarshal(data, &restored))
+		restored.ExpandFromStorage()
+
+		assert.True(t, restored.HasPlan())
+		if assert.NotNil(t, restored.Plan) {
+			assert.Nil(t, restored.Plan.ShortPeriods)
+			if assert.Len(t, restored.Plan.Periods, 1) {
+				assert.Equal(t, "America/Chicago", restored.Plan.Periods[0].TSStart.Location().String())
+			}
+		}
 	})
 
 	t.Run("TwelveHourRollupSizeUnder720KB", func(t *testing.T) {
@@ -473,7 +519,7 @@ func TestActionStorageCompaction(t *testing.T) {
 					Periods:            periods,
 				},
 			}
-			actions = append(actions, act.CompactForStorage())
+			actions = append(actions, act.CompactForStorage(t.Context()))
 		}
 
 		rollup := SiteActionBucket{
@@ -509,20 +555,58 @@ func TestActionStorageCompaction(t *testing.T) {
 				},
 			},
 		}
-		compacted := act.CompactForStorage()
-		require.Len(t, compacted.Plan.ShortPeriods, 1)
-		assert.InDelta(t, 1.235, compacted.Plan.ShortPeriods[0].SolarUncertaintyKWH, 1e-6)
+		compacted := act.CompactForStorage(t.Context())
+		require.Nil(t, compacted.Plan)
+		require.NotEmpty(t, compacted.PlanZstd)
 
 		raw, err := json.Marshal(compacted)
 		require.NoError(t, err)
-		assert.Contains(t, string(raw), `"su":1.235`)
+		assert.Contains(t, string(raw), `"planZstd"`)
 
 		var decoded Action
 		require.NoError(t, json.Unmarshal(raw, &decoded))
 		decoded.ExpandFromStorage()
+		assert.Nil(t, decoded.Plan)
+		require.NoError(t, decoded.LoadPlan())
 		require.Len(t, decoded.Plan.Periods, 1)
 		assert.InDelta(t, 5.25, decoded.Plan.Periods[0].SolarKWH, 1e-6)
 		assert.InDelta(t, 1.235, decoded.Plan.Periods[0].SolarUncertaintyKWH, 1e-6)
+	})
+
+	t.Run("CompactForStorageClearsPlanZstdOnMarshalError", func(t *testing.T) {
+		act := Action{
+			Timestamp: nowUTC,
+			PlanZstd:  []byte("stale-bytes"),
+			Plan: &Plan{
+				TSCreated:          nowUTC,
+				TotalProjectedCost: math.NaN(),
+			},
+		}
+		compacted := act.CompactForStorage(t.Context())
+		assert.Nil(t, compacted.PlanZstd)
+		assert.NotNil(t, compacted.Plan)
+	})
+
+	t.Run("LoadPlanWithoutExpandFromStorageRestoresLocation", func(t *testing.T) {
+		act := Action{
+			Timestamp:       nowUTC,
+			SystemTimestamp: nowLocal,
+			Plan: &Plan{
+				TSCreated: nowUTC,
+				Periods: []PlanPeriod{
+					{TSStart: nowLocal, TSEnd: nowLocal.Add(time.Hour), BatteryMode: BatteryModeLoad},
+				},
+			},
+		}
+		data, err := json.Marshal(act.CompactForStorage(t.Context()))
+		require.NoError(t, err)
+
+		var raw Action
+		require.NoError(t, json.Unmarshal(data, &raw))
+		require.NoError(t, raw.LoadPlan())
+		if assert.NotNil(t, raw.Plan) && assert.Len(t, raw.Plan.Periods, 1) {
+			assert.Equal(t, "America/Chicago", raw.Plan.Periods[0].TSStart.Location().String())
+		}
 	})
 }
 
@@ -539,7 +623,7 @@ func TestExpandFromStorageLocationCache(t *testing.T) {
 				Timestamp:    ts,
 				TimeLocation: loc.String(),
 			},
-		}).CompactForStorage()
+		}).CompactForStorage(t.Context())
 
 		a1 := compacted
 		a2 := compacted

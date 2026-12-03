@@ -7106,3 +7106,109 @@ func TestGetSummaryLatestDate(t *testing.T) {
 		assert.Equal(t, d4, getSummaryLatestDate(energyNewer))
 	})
 }
+
+func TestBuildDailyActionSummaries(t *testing.T) {
+	t.Run("AggregatesCountsReserveCapacityAndIgnoredFractions", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		dayStart := time.Date(2026, 11, 20, 0, 0, 0, 0, loc)
+		h10 := dayStart.Add(10 * time.Hour)
+		h11 := dayStart.Add(11 * time.Hour)
+
+		dailyStats := []types.DailyEnergyStats{
+			{
+				TSDayStart:   dayStart,
+				TimeLocation: "America/Chicago",
+				Hourly: []types.EnergyStats{
+					{TSHourStart: h10},
+					{TSHourStart: h11},
+				},
+			},
+		}
+
+		actions := []types.Action{
+			{
+				Timestamp:    h10.Add(10 * time.Minute),
+				BatteryMode:  types.BatteryModeChargeAny,
+				SolarMode:    types.SolarModeAny,
+				Reason:       types.ActionReasonArbitrageChargeSave,
+				ReserveSOC:   20,
+				SystemStatus: types.SystemStatus{BatteryCapacityKWH: 13.5},
+			},
+			{
+				Timestamp:    h10.Add(30 * time.Minute),
+				BatteryMode:  types.BatteryModeLoad,
+				SolarMode:    types.SolarModeAny,
+				Reason:       types.ActionReasonDischargeAtPeak,
+				ReserveSOC:   30,
+				Failed:       true,
+				SystemStatus: types.SystemStatus{BatteryCapacityKWH: 13.5},
+			},
+			{
+				Timestamp:    h11,
+				BatteryMode:  types.BatteryModeLoad,
+				SolarMode:    types.SolarModeNoExport,
+				ReserveSOC:   30,
+				Paused:       true,
+				SystemStatus: types.SystemStatus{BatteryCapacityKWH: 13.5},
+			},
+		}
+
+		got := BuildDailyActionSummaries(dailyStats, actions, loc)
+		if !assert.Len(t, got, 1) {
+			return
+		}
+		s := got[0]
+		assert.Equal(t, dayStart, s.TSDayStart)
+		assert.Equal(t, "America/Chicago", s.TimeLocation)
+		assert.InDelta(t, 30.0, s.BaselineReserveSOC, 0.001)
+		assert.InDelta(t, 13.5, s.BatteryCapacityKWH, 0.001)
+		assert.Equal(t, map[types.BatteryMode]int{
+			types.BatteryModeChargeAny: 1,
+			types.BatteryModeLoad:      2,
+		}, s.BatteryModeCounts)
+		assert.Equal(t, map[types.SolarMode]int{
+			types.SolarModeAny:      2,
+			types.SolarModeNoExport: 1,
+		}, s.SolarModeCounts)
+		assert.Equal(t, map[types.ActionReason]int{
+			types.ActionReasonArbitrageChargeSave: 1,
+			types.ActionReasonDischargeAtPeak:     1,
+		}, s.ReasonCounts)
+		assert.Equal(t, 1, s.FailedCount)
+		assert.Equal(t, 1, s.PausedCount)
+		if assert.Contains(t, s.HourlyIgnoredFraction, h11.Unix()) {
+			assert.InDelta(t, 1.0, s.HourlyIgnoredFraction[h11.Unix()], 0.001)
+		}
+		assert.NotContains(t, s.HourlyIgnoredFraction, h10.Unix())
+	})
+
+	t.Run("HalfHourTimezoneAndEmptyTimeLocationAndMidnightCarryover", func(t *testing.T) {
+		adl, err := time.LoadLocation("Australia/Adelaide") // UTC+10:30 in Nov (DST)
+		require.NoError(t, err)
+		dayStart := time.Date(2026, 11, 20, 0, 0, 0, 0, adl)
+		h00 := dayStart // 13:30Z on Nov 19
+
+		dailyStats := []types.DailyEnergyStats{
+			{
+				TSDayStart:   dayStart,
+				TimeLocation: "", // intentionally empty to verify fallback to defaultLoc.String()
+				Hourly:       []types.EnergyStats{{TSHourStart: h00}},
+			},
+		}
+		actions := []types.Action{
+			// Prior day 23:45 (paused) -> carries over into 00:00..00:30
+			{Timestamp: dayStart.Add(-15 * time.Minute), Paused: true},
+			{Timestamp: h00.Add(30 * time.Minute), Paused: false, BatteryMode: types.BatteryModeLoad},
+		}
+
+		got := BuildDailyActionSummaries(dailyStats, actions, adl)
+		if !assert.Len(t, got, 1) {
+			return
+		}
+		assert.Equal(t, "Australia/Adelaide", got[0].TimeLocation)
+		if assert.Contains(t, got[0].HourlyIgnoredFraction, h00.Unix()) {
+			assert.InDelta(t, 0.5, got[0].HourlyIgnoredFraction[h00.Unix()], 0.001)
+		}
+	})
+}
