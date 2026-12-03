@@ -382,6 +382,62 @@ func TestListUtilities(t *testing.T) {
 func TestGetSettingsWarning(t *testing.T) {
 	m := NewMap(nil)
 
+	t.Run("PGE SBP without applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "pg_e_e_elec",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "PG&E Solar Billing Plan")
+		assert.Contains(t, warning.Message, "2023/2024")
+	})
+
+	t.Run("PGE empty netMeteringScheme with UtilityRate set and empty applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "pg_e_e_tou_c",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "PG&E Solar Billing Plan")
+	})
+
+	t.Run("PGE empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("PGE SBP with applicationYear returns no warning", func(t *testing.T) {
+		for _, appYear := range []string{"2023", "2024", "2025", "2026", "2027", "non_locked"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "pg_e",
+				UtilityRate:     "pg_e_e_elec",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: "sbp",
+					ApplicationYear:   appYear,
+				},
+			})
+			assert.False(t, ok, "expected no warning for applicationYear %q", appYear)
+		}
+	})
+
+	t.Run("PGE nem2 and net return no warning", func(t *testing.T) {
+		for _, scheme := range []string{"nem2", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "pg_e",
+				UtilityRate:     "pg_e_e_elec",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
 	t.Run("SDGE SBP without applicationYear returns warning", func(t *testing.T) {
 		warning, ok := m.GetSettingsWarning(types.Settings{
 			UtilityProvider: "sdge",
