@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/time/rate"
 )
 
@@ -1814,5 +1815,59 @@ func TestCrossOriginProtectionMiddleware(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Empty(t, decodeLogLines(t, logBuf))
 		mockS.AssertExpectations(t)
+	})
+}
+
+func TestTraceResponseHeaderMiddleware(t *testing.T) {
+	srv := &Server{}
+	okHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := srv.traceResponseHeaderMiddleware(okHandler)
+
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	require.NoError(t, err)
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	require.NoError(t, err)
+
+	t.Run("SetsHeaderWhenSampled", func(t *testing.T) {
+		sc := trace.NewSpanContext(trace.SpanContextConfig{
+			TraceID:    traceID,
+			SpanID:     spanID,
+			TraceFlags: trace.FlagsSampled,
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/history/actionsAndSavings", nil)
+		req = req.WithContext(trace.ContextWithSpanContext(req.Context(), sc))
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Equal(t, "4bf92f3577b34da6a3ce929d0e0e4736", w.Header().Get("X-Trace-Id"))
+	})
+
+	t.Run("OmitsHeaderWhenUnsampled", func(t *testing.T) {
+		sc := trace.NewSpanContext(trace.SpanContextConfig{
+			TraceID: traceID,
+			SpanID:  spanID,
+		})
+		req := httptest.NewRequest(http.MethodGet, "/api/history/actionsAndSavings", nil)
+		req = req.WithContext(trace.ContextWithSpanContext(req.Context(), sc))
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Empty(t, w.Header().Get("X-Trace-Id"))
+	})
+
+	t.Run("OmitsHeaderWhenNoSpanContext", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/history/actionsAndSavings", nil)
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Empty(t, w.Header().Get("X-Trace-Id"))
 	})
 }

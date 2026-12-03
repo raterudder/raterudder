@@ -34,6 +34,7 @@ import (
 	"github.com/raterudder/raterudder/web"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 )
@@ -360,15 +361,17 @@ func (s *Server) setupHandler() http.Handler {
 	mux := http.NewServeMux()
 	// limit request body to 1MB to prevent DoS
 	mux.Handle("/api/", otelhttp.NewHandler(
-		http.MaxBytesHandler(
-			s.rateLimitMiddleware(
-				common.CtxFromRequestMiddleware(
-					s.crossOriginProtectionMiddleware(
-						s.authMiddleware(apiMux),
+		s.traceResponseHeaderMiddleware(
+			http.MaxBytesHandler(
+				s.rateLimitMiddleware(
+					common.CtxFromRequestMiddleware(
+						s.crossOriginProtectionMiddleware(
+							s.authMiddleware(apiMux),
+						),
 					),
 				),
+				1048576,
 			),
-			1048576,
 		),
 		"api",
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
@@ -433,6 +436,15 @@ func (s *Server) setupHandler() http.Handler {
 	}
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	return s.revisionMiddleware(gziphandler.GzipHandler(s.securityHeadersMiddleware(mux)))
+}
+
+func (s *Server) traceResponseHeaderMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if sc := trace.SpanContextFromContext(r.Context()); sc.HasTraceID() && sc.IsSampled() {
+			w.Header().Set("X-Trace-Id", sc.TraceID().String())
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) getSiteID(r *http.Request) string {
