@@ -31,15 +31,36 @@ func CtxFromRequestMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// CtxWithWaitGroup returns a new context with the provided WaitGroup.
+type waitGroupContext struct {
+	wg     *sync.WaitGroup
+	parent context.Context
+}
+
+// CtxWithWaitGroup returns a new context with the provided WaitGroup and
+// records ctx as the parent lifecycle context for background tasks.
 func CtxWithWaitGroup(ctx context.Context, wg *sync.WaitGroup) context.Context {
-	return context.WithValue(ctx, waitGroupKey, wg)
+	if wg == nil {
+		return context.WithValue(ctx, waitGroupKey, waitGroupContext{})
+	}
+	return context.WithValue(ctx, waitGroupKey, waitGroupContext{
+		wg:     wg,
+		parent: ctx,
+	})
 }
 
 // CtxWaitGroup returns the WaitGroup stored in the context, if any.
 func CtxWaitGroup(ctx context.Context) *sync.WaitGroup {
-	if wg, ok := ctx.Value(waitGroupKey).(*sync.WaitGroup); ok {
-		return wg
+	if data, ok := ctx.Value(waitGroupKey).(waitGroupContext); ok {
+		return data.wg
+	}
+	return nil
+}
+
+// CtxWaitGroupParent returns the parent context captured when CtxWithWaitGroup
+// was called, if any.
+func CtxWaitGroupParent(ctx context.Context) context.Context {
+	if data, ok := ctx.Value(waitGroupKey).(waitGroupContext); ok {
+		return data.parent
 	}
 	return nil
 }

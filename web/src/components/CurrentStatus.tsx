@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Meter } from '@base-ui/react/meter';
 import { type Action, BatteryMode, SolarMode, ActionReason } from '../api';
 import { getBatteryModeLabel, isZeroTime, getPlanStatusSubvalue, getActionLoadSubType, formatTime } from '../utils/dashboardUtils';
+import { HelpButton } from './HelpButton';
 
 interface CurrentStatusProps {
     action: Action;
@@ -288,6 +289,8 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
         ? 'Rely on Solar & Battery'
         : getBatteryModeLabel(mode);
 
+    const planNote = !isAbnormalUsage && action.plan?.note?.summary ? action.plan.note : undefined;
+
     return (
         <div className={`current-status-card ${state}${isSolarCharging ? ' solar-charging' : ''}${isEVChargingStandby ? ' ev-charging' : ''}`}>
             {renderUpdatedTimestamp()}
@@ -316,6 +319,18 @@ const CurrentStatus: React.FC<CurrentStatusProps> = ({ action, currencySymbol = 
                     <span className="status-value">{statusValue}</span>
                     {statusSubvalueText && (
                         <span className="status-subvalue">{statusSubvalueText}</span>
+                    )}
+                    {planNote && (
+                        <span className="status-plan-note" data-testid="current-status-plan-note">
+                            <span>{planNote.summary}</span>
+                            {planNote.description && (
+                                <HelpButton
+                                    title="Plan Note"
+                                    description={planNote.description}
+                                    ariaLabel="Plan note details"
+                                />
+                            )}
+                        </span>
                     )}
                 </div>
             </div>

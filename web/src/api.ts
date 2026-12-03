@@ -184,6 +184,28 @@ export interface PlanPeriod {
     costDollars?: number;
 }
 
+export type PlanNoteKind =
+    | 'skippedPeakCharge'
+    | 'solarExpectedForPeak'
+    | 'skippedBatteryExport'
+    | 'partialPeakCharge';
+
+export type PlanNoteCause =
+    | 'efficiency'
+    | 'wear'
+    | 'margin'
+    | 'neededForLoad';
+
+export interface PlanNote {
+    kind: PlanNoteKind;
+    cause?: PlanNoteCause;
+    windowStart?: string;
+    windowEnd?: string;
+    targetSoc?: number;
+    summary?: string;
+    description?: string;
+}
+
 export interface Plan {
     tsCreated: string;
     horizonHours: number;
@@ -191,6 +213,7 @@ export interface Plan {
     totalExportCredits?: number;
     netEconomicBenefit?: number;
     periods?: PlanPeriod[];
+    note?: PlanNote;
 }
 
 export const fetchActions = async (start: Date, end: Date, siteID?: string): Promise<Action[]|null> => {
@@ -355,6 +378,9 @@ export interface Settings {
         [key: string]: boolean;
     };
     features?: Record<string, boolean>;
+    utilitySettingsWarning?: {
+        message: string;
+    };
     notifications?: Record<string, UserNotificationSettings>;
     essAuthStatus?: ESSAuthStatus;
     updateGroup?: number;

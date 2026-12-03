@@ -275,6 +275,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         region: 'Australia',
         category: 'international',
         blurb: 'Models ENGIE Australia Solar Flat Rate and Solar Time-of-Use tariffs with state-specific feed-in tariffs.'
+    },
+    agl: {
+        region: 'Australia (QLD • NSW • VIC • SA)',
+        category: 'international',
+        blurb: 'Supports AGL Night Saver EV (8c/kWh 12-6 AM), Three for Free (3 hours free midday + 15c/kWh evening FiT), and Battery Rewards (evening peak export credits) across all 10 NEM distributors.'
     }
 };
 

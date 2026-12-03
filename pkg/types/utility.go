@@ -6,13 +6,19 @@ import (
 	"time"
 )
 
+// UtilitySettingsWarning represents a warning about a site's utility settings that needs attention.
+type UtilitySettingsWarning struct {
+	Message string `json:"message"`
+}
+
 // UtilityProviderInfo provides metadata about a utility provider.
 type UtilityProviderInfo struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	RatesNotice string            `json:"ratesNotice,omitempty"`
-	Rates       []UtilityRateInfo `json:"rates"`
-	Hidden      bool              `json:"hidden,omitempty"`
+	ID                 string                                        `json:"id"`
+	Name               string                                        `json:"name"`
+	RatesNotice        string                                        `json:"ratesNotice,omitempty"`
+	Rates              []UtilityRateInfo                             `json:"rates"`
+	Hidden             bool                                          `json:"hidden,omitempty"`
+	GetSettingsWarning func(Settings) (UtilitySettingsWarning, bool) `json:"-"`
 }
 
 // UtilityRateInfo provides metadata about a specific utility rate.

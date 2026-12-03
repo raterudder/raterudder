@@ -1,6 +1,7 @@
 package ess
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -2857,6 +2858,189 @@ func TestEnphase(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "csrf-2", tok3)
 		assert.Equal(t, 2, fetchCalls)
+	})
+
+	t.Run("Auth Sentinels And Write Log Guards", func(t *testing.T) {
+		t.Run("Expired OTP Session And Redirect Return ErrUnauthorized", func(t *testing.T) {
+			var otpCalls int
+			mode := "401"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/app-api/generate_login_otp.json":
+					otpCalls++
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{"success":true,"isBlocked":false}`))
+				case "/app-api/777888/data.json":
+					switch mode {
+					case "401":
+						w.WriteHeader(http.StatusUnauthorized)
+					case "403":
+						w.WriteHeader(http.StatusForbidden)
+					case "redirect":
+						http.Redirect(w, r, "/login", http.StatusFound)
+					}
+				case "/login":
+					w.WriteHeader(http.StatusOK)
+					w.Write([]byte(`{}`))
+				default:
+					t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			for _, tcMode := range []string{"401", "403", "redirect"} {
+				mode = tcMode
+				e := newEnphase()
+				e.baseURL, _ = url.Parse(server.URL)
+
+				creds := types.Credentials{
+					Enphase: &types.EnphaseCredentials{
+						Username:     "test@example.com",
+						SessionID:    "mock-expired-session",
+						ManagerToken: "mock-expired-mgr",
+						SystemID:     777888,
+					},
+				}
+				_, changed, err := e.Authenticate(context.Background(), creds)
+				require.ErrorIs(t, err, ErrUnauthorized, "mode=%s", tcMode)
+				assert.False(t, changed)
+				assert.Equal(t, 0, otpCalls)
+			}
+		})
+
+		t.Run("Login OTP Validation And Blocked OTP Wrap Auth And Lockout Sentinels", func(t *testing.T) {
+			otpBlocked := true
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/login/login.json":
+					json.NewEncoder(w).Encode(enphaseLoginResponse{Message: "Invalid email or password"})
+				case "/app-api/validate_login_otp.json":
+					json.NewEncoder(w).Encode(enphaseLoginResponse{Message: "Invalid OTP"})
+				case "/app-api/generate_login_otp.json":
+					json.NewEncoder(w).Encode(map[string]any{
+						"success":   false,
+						"isBlocked": otpBlocked,
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			e := newEnphase()
+			e.baseURL, _ = url.Parse(server.URL)
+
+			// 1. Password login failure wraps ErrUnauthorized (not ErrAccountLocked)
+			_, _, err := e.Authenticate(context.Background(), types.Credentials{
+				Enphase: &types.EnphaseCredentials{Username: "test@example.com", Password: "mock-bad-password"},
+			})
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotErrorIs(t, err, ErrAccountLocked)
+			assert.ErrorContains(t, err, "enphase login failed")
+
+			// 2. OTP validation failure wraps ErrUnauthorized
+			_, _, err = e.Authenticate(context.Background(), types.Credentials{
+				Enphase: &types.EnphaseCredentials{Username: "test@example.com", Code: "000000"},
+			})
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotErrorIs(t, err, ErrAccountLocked)
+			assert.ErrorContains(t, err, "enphase otp validation failed")
+
+			// 3. Blocked OTP generation wraps both ErrAccountLocked and ErrUnauthorized
+			_, _, err = e.Authenticate(context.Background(), types.Credentials{
+				Enphase: &types.EnphaseCredentials{Username: "test@example.com"},
+			})
+			require.ErrorIs(t, err, ErrAccountLocked)
+			assert.ErrorIs(t, err, ErrUnauthorized)
+			assert.ErrorContains(t, err, "blocked: true")
+
+			// 4. Non-blocked OTP generation failure wraps neither sentinel
+			otpBlocked = false
+			_, _, err = e.Authenticate(context.Background(), types.Credentials{
+				Enphase: &types.EnphaseCredentials{Username: "test@example.com"},
+			})
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrAccountLocked)
+			assert.NotErrorIs(t, err, ErrUnauthorized)
+			assert.ErrorContains(t, err, "blocked: false")
+		})
+
+		t.Run("SetModes Write Helpers Suppress Failure Logs On ErrUnauthorized", func(t *testing.T) {
+			profilePutStatus := http.StatusUnauthorized
+			settingsPutStatus := http.StatusOK
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/app-api/123/data.json":
+					json.NewEncoder(w).Encode(enphaseDataResult{
+						State: enphaseState{
+							SiteID: 123,
+							BatteryConfig: enphaseBatteryConfig{
+								BatteryBackupPercentage: 30,
+								Usage:                   "self-consumption",
+								ChargeFromGrid:          false,
+								EnvStorageSettings: map[string]enphaseEnvStorageSettings{
+									"envoy1": {SOC: 80},
+								},
+							},
+						},
+					})
+				case r.URL.Path == "/pv/systems/123/today":
+					w.Write([]byte(`{"start_date":"2026-06-06","battery_details":{"aggregate_soc":80},"stats":[]}`))
+				case r.URL.Path == "/service/batteryConfig/api/v1/batterySettings/123" && r.Method == "GET":
+					w.Header().Set("X-Csrf-Token", "mock-settings-csrf")
+					w.Write([]byte(`{"data":{"chargeFromGrid":false,"chargeFromGridScheduleEnabled":false,"profile":"self-consumption","batteryBackupPercentage":30}}`))
+				case r.URL.Path == "/service/batteryConfig/api/v1/batterySettings/123" && r.Method == "PUT":
+					w.WriteHeader(settingsPutStatus)
+					if settingsPutStatus == http.StatusOK {
+						w.Write([]byte(`{"message":"success"}`))
+					}
+				case r.URL.Path == "/service/batteryConfig/api/v1/profile/123" && r.Method == "GET":
+					w.Header().Set("X-Csrf-Token", "mock-profile-csrf")
+					w.Write([]byte(`{"data":{}}`))
+				case r.URL.Path == "/service/batteryConfig/api/v1/profile/123" && r.Method == "PUT":
+					w.WriteHeader(profilePutStatus)
+					if profilePutStatus == http.StatusOK {
+						w.Write([]byte(`{"message":"success"}`))
+					}
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer server.Close()
+
+			var logBuf bytes.Buffer
+			warnCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+
+			e := newEnphase()
+			e.baseURL, _ = url.Parse(server.URL)
+			e.systemID = 123
+			e.settings = types.Settings{MinBatterySOC: 20, GridChargeBatteries: true}
+
+			// 1. Profile PUT 401 returns ErrUnauthorized and suppresses profile failure log
+			_, err := e.SetModes(warnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 90})
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotContains(t, logBuf.String(), "failed to update enphase battery profile")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+
+			// 2. BatterySettings PUT 403 returns ErrUnauthorized and suppresses settings failure log
+			logBuf.Reset()
+			profilePutStatus = http.StatusOK
+			settingsPutStatus = http.StatusForbidden
+			_, err = e.SetModes(warnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 90})
+			require.ErrorIs(t, err, ErrUnauthorized)
+			assert.NotContains(t, logBuf.String(), "failed to set enphase battery settings")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+
+			// 3. Non-auth 500 error logs WARN failure (and zero ERROR logs)
+			logBuf.Reset()
+			settingsPutStatus = http.StatusInternalServerError
+			_, err = e.SetModes(warnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 90})
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrUnauthorized)
+			assert.Contains(t, logBuf.String(), "failed to set enphase battery settings")
+			assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		})
 	})
 }
 

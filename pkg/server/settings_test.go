@@ -202,6 +202,61 @@ func TestHandleGetSettings(t *testing.T) {
 		assert.Empty(t, resp.EncryptedCredentials, "encrypted credentials should not be leaked in the response")
 	})
 
+	t.Run("Get Settings includes UtilitySettingsWarning when utility requires attention", func(t *testing.T) {
+		mockSWarn := &mockStorage{}
+		srv, _ := newAuthServer("", nil, nil)
+		srv.storage = mockSWarn
+
+		mockSWarn.On("GetSettings", mock.Anything, "site-sdge").Return(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+			},
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+
+		req := httptest.NewRequest("GET", "/api/settings", nil)
+		req = req.WithContext(context.WithValue(req.Context(), siteIDContextKey, "site-sdge"))
+		w := httptest.NewRecorder()
+
+		srv.handleGetSettings(w, req)
+		require.Equal(t, http.StatusOK, w.Result().StatusCode)
+
+		var resp SettingsRes
+		err := json.NewDecoder(w.Body).Decode(&resp)
+		require.NoError(t, err)
+		if assert.NotNil(t, resp.UtilitySettingsWarning) {
+			assert.Contains(t, resp.UtilitySettingsWarning.Message, "Solar Billing Plan")
+		}
+	})
+
+	t.Run("Get Settings omits UtilitySettingsWarning when utility is properly configured", func(t *testing.T) {
+		mockSNoWarn := &mockStorage{}
+		srv, _ := newAuthServer("", nil, nil)
+		srv.storage = mockSNoWarn
+
+		mockSNoWarn.On("GetSettings", mock.Anything, "site-sdge-ok").Return(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+				ApplicationYear:   "2026",
+			},
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+
+		req := httptest.NewRequest("GET", "/api/settings", nil)
+		req = req.WithContext(context.WithValue(req.Context(), siteIDContextKey, "site-sdge-ok"))
+		w := httptest.NewRecorder()
+
+		srv.handleGetSettings(w, req)
+		require.Equal(t, http.StatusOK, w.Result().StatusCode)
+
+		var raw map[string]any
+		err := json.NewDecoder(w.Body).Decode(&raw)
+		require.NoError(t, err)
+		assert.NotContains(t, raw, "utilitySettingsWarning")
+	})
+
 }
 
 func TestHandleUpdateSettings(t *testing.T) {

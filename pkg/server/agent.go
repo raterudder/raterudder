@@ -82,6 +82,7 @@ type AgentSummaryRes struct {
 	UpdatedAt     time.Time          `json:"updatedAt"`
 	Status        AgentSummaryStatus `json:"status"`
 	SolarForecast AgentSolarForecast `json:"solarForecast"`
+	PlanNote      *types.PlanNote    `json:"planNote,omitempty"`
 	Plan          []agentPlanPeriod  `json:"plan"`
 }
 
@@ -285,6 +286,11 @@ func (s *Server) buildAgentSummary(ctx context.Context, siteID string) (AgentSum
 		gridExportKW = roundSummaryFloat(-latestAction.SystemStatus.GridKW, 2)
 	}
 
+	var planNote *types.PlanNote
+	if !settings.Pause && ffPlanNotes.Enabled(ctx) {
+		planNote = resolveActivePlanNote(latestAction, nil, settings.Settings, loc, now)
+	}
+
 	return AgentSummaryRes{
 		SiteTime:  now,
 		TimeZone:  loc.String(),
@@ -319,7 +325,8 @@ func (s *Server) buildAgentSummary(ctx context.Context, siteID string) (AgentSum
 			TodayTotalEstimatedSolarKWH:    todayTotalRounded,
 			TomorrowForecastSolarKWH:       tomorrowForecastRounded,
 		},
-		Plan: planPeriods,
+		PlanNote: planNote,
+		Plan:     planPeriods,
 	}, nil
 }
 
@@ -360,6 +367,9 @@ func formatAgentSummaryText(summary AgentSummaryRes) string {
 	fmt.Fprintf(&b, "- **Tomorrow Forecast:** %.2f kWh\n", sf.TomorrowForecastSolarKWH)
 
 	b.WriteString("\n## Next 24-Hour Plan\n\n")
+	if summary.PlanNote != nil && summary.PlanNote.Description != "" {
+		fmt.Fprintf(&b, "> **Plan Note:** %s\n\n", summary.PlanNote.Description)
+	}
 	if len(summary.Plan) == 0 {
 		b.WriteString("No upcoming schedule periods available.\n")
 	} else {
@@ -426,6 +436,9 @@ func formatAgentSummaryHTML(summary AgentSummaryRes) string {
 	b.WriteString("</ul>\n")
 
 	b.WriteString("<h2>Next 24-Hour Plan</h2>\n")
+	if summary.PlanNote != nil && summary.PlanNote.Description != "" {
+		fmt.Fprintf(&b, "<p><strong>Plan Note:</strong> %s</p>\n", html.EscapeString(summary.PlanNote.Description))
+	}
 	if len(summary.Plan) == 0 {
 		b.WriteString("<p>No upcoming schedule periods available.</p>\n")
 	} else {

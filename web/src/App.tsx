@@ -141,6 +141,15 @@ function AppContent() {
     const prevLocationRef = React.useRef(location);
 
     useEffect(() => {
+        if (typeof document === 'undefined') return;
+        document.documentElement.classList.toggle('route-marketing', isHome);
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta) {
+            themeMeta.setAttribute('content', isHome ? '#0284c7' : '#0B0F19');
+        }
+    }, [isHome]);
+
+    useEffect(() => {
         if (prevLocationRef.current !== location) {
             prevLocationRef.current = location;
             if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {

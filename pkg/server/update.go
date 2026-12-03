@@ -26,6 +26,8 @@ import (
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/raterudder/raterudder/pkg/utility"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -106,7 +108,9 @@ func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for any background verification goroutines before writing the HTTP response
 	// so Cloud Run considers the HTTP request active and does not throttle CPU.
+	_, waitSpan := serverTracer.Start(ctx, "waitBackgroundVerifications")
 	wg.Wait()
+	waitSpan.End()
 
 	w.WriteHeader(http.StatusOK)
 	var result updateResult
@@ -205,12 +209,22 @@ func (s *Server) handleUpdateSites(w http.ResponseWriter, r *http.Request) {
 		slog.Int("total", total),
 		slog.Any("groups", groups),
 	)
-	settingsMap, versionsMap, updatedTimesMap, err := s.storage.ListSitesSettings(ctx, s.release, groups)
+	listCtx, listSpan := serverTracer.Start(ctx, "listSitesSettings")
+	settingsMap, versionsMap, updatedTimesMap, err := s.storage.ListSitesSettings(listCtx, s.release, groups)
+	listSpan.SetAttributes(attribute.Int("siteCount", len(settingsMap)))
+	listSpan.End()
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to list sites settings", slog.Any("error", err))
 		writeJSONError(w, "failed to list sites settings", http.StatusInternalServerError)
 		return
 	}
+
+	trace.SpanFromContext(ctx).SetAttributes(
+		attribute.String("kind", kind),
+		attribute.Int("idx", idx),
+		attribute.Int("total", total),
+		attribute.Int("siteCount", len(settingsMap)),
+	)
 
 	results := make(map[string]string)
 	var mu sync.Mutex
@@ -303,7 +317,9 @@ func (s *Server) handleUpdateSites(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for any background verification goroutines before writing the HTTP response
 	// so Cloud Run considers the HTTP request active and does not throttle CPU.
+	_, waitSpan := serverTracer.Start(ctx, "waitBackgroundVerifications")
 	wg.Wait()
+	waitSpan.End()
 
 	log.Ctx(ctx).InfoContext(ctx, "site update heartbeat",
 		slog.String("event", eventSiteUpdateHeartbeat),
@@ -325,8 +341,25 @@ func (s *Server) performSiteUpdate(
 	settings settingsWithVersion,
 	creds types.Credentials,
 	skipIfRecent bool,
-) (*types.Action, string, error) {
-	latestAction := s.getLatestAction(ctx, siteID)
+) (_ *types.Action, finalStatus string, retErr error) {
+	ctx, siteSpan := serverTracer.Start(ctx, "updateSite", trace.WithAttributes(
+		attribute.String("siteID", siteID),
+		attribute.String("ess", settings.ESS),
+		attribute.String("utility", settings.UtilityProvider),
+	))
+	defer func() {
+		if finalStatus != "" {
+			siteSpan.SetAttributes(attribute.String("status", finalStatus))
+		}
+		if retErr != nil {
+			siteSpan.RecordError(retErr)
+		}
+		siteSpan.End()
+	}()
+
+	latestCtx, latestSpan := serverTracer.Start(ctx, "getLatestAction")
+	latestAction := s.getLatestAction(latestCtx, siteID)
+	latestSpan.End()
 	if skipIfRecent && latestAction != nil && !latestAction.Timestamp.IsZero() && s.now().Sub(latestAction.Timestamp) < 5*time.Minute {
 		log.Ctx(ctx).DebugContext(ctx, "site update skipped: recently updated", slog.Time("lastActionTime", latestAction.Timestamp))
 		return nil, "skipped: recently updated", nil
@@ -337,7 +370,9 @@ func (s *Server) performSiteUpdate(
 	}
 
 	// get ESS System
-	essSystem, settings, err := s.getESSSystem(ctx, siteID, settings, creds)
+	essCtx, essSpan := serverTracer.Start(ctx, "getESSSystem")
+	essSystem, settings, err := s.getESSSystem(essCtx, siteID, settings, creds)
+	essSpan.End()
 	if err != nil {
 		// TODO: how should we alert the user when this fails?
 		return nil, "", fmt.Errorf("failed to get ESS system: %w", err)
@@ -346,7 +381,9 @@ func (s *Server) performSiteUpdate(
 	notifData.essSystem = essSystem
 
 	// get utility
-	utility, err := s.utilities.Site(ctx, siteID, settings.Settings)
+	utilCtx, utilSpan := serverTracer.Start(ctx, "getUtilitySystem")
+	utility, err := s.utilities.Site(utilCtx, siteID, settings.Settings)
+	utilSpan.End()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get utility system (%s): %w", settings.UtilityProvider, err)
 	}
@@ -371,16 +408,23 @@ func (s *Server) performSiteUpdate(
 	defer cancelSync()
 
 	if runOptionalSyncs {
+		syncSpanCtx, syncSpan := serverTracer.Start(syncCtx, "optionalHistorySyncs")
 		var syncWG sync.WaitGroup
 		syncWG.Go(func() {
-			if err := s.updateEnergyHistory(syncCtx, siteID, essSystem); err != nil {
+			eCtx, eSpan := serverTracer.Start(syncSpanCtx, "updateEnergyHistory")
+			if err := s.updateEnergyHistory(eCtx, siteID, essSystem); err != nil {
+				eSpan.RecordError(err)
 				log.Ctx(ctx).WarnContext(ctx, "failed to sync energy history", slog.Any("error", err))
 			}
+			eSpan.End()
 		})
 		syncWG.Go(func() {
-			if err := s.updatePriceHistory(syncCtx, siteID, utility, false); err != nil {
+			pCtx, pSpan := serverTracer.Start(syncSpanCtx, "updatePriceHistory")
+			if err := s.updatePriceHistory(pCtx, siteID, utility, false); err != nil {
+				pSpan.RecordError(err)
 				log.Ctx(ctx).WarnContext(ctx, "failed to update price history", slog.Any("error", err))
 			}
+			pSpan.End()
 		})
 		// Weather sync intentionally requires ESSTimeZone so Open-Meteo always receives an IANA zone.
 		// New sites populate ESSTimeZone and backfill weather during handleUpdateSettings; legacy
@@ -389,19 +433,25 @@ func (s *Server) performSiteUpdate(
 			loc := *settings.Location
 			timeLoc := settings.TimeLocation()
 			syncWG.Go(func() {
-				if err := s.updateWeatherHistory(syncCtx, siteID, loc, timeLoc); err != nil {
+				wCtx, wSpan := serverTracer.Start(syncSpanCtx, "updateWeatherHistory")
+				if err := s.updateWeatherHistory(wCtx, siteID, loc, timeLoc); err != nil {
+					wSpan.RecordError(err)
 					log.Ctx(ctx).WarnContext(ctx, "failed to update weather history", slog.Any("error", err))
 				}
+				wSpan.End()
 			})
 		}
 		syncWG.Wait()
+		syncSpan.End()
 	}
 	cancelSync()
 
 	log.Ctx(ctx).DebugContext(ctx, "update: energy and weather history synced")
 
 	// fetch current ESS status
-	status, err := essSystem.GetStatus(ctx)
+	statusCtx, statusSpan := serverTracer.Start(ctx, "ess.GetStatus")
+	status, err := essSystem.GetStatus(statusCtx)
+	statusSpan.End()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get ess status: %w", err)
 	}
@@ -452,7 +502,9 @@ func (s *Server) performSiteUpdate(
 	log.Ctx(ctx).DebugContext(ctx, "update: ess status fetched", slog.Any("status", status))
 
 	// get current price (fetched early so all actions can include the latest price)
-	currentPrice, err := utility.GetCurrentPrice(ctx)
+	priceCtx, priceSpan := serverTracer.Start(ctx, "utility.GetCurrentPrice")
+	currentPrice, err := utility.GetCurrentPrice(priceCtx)
+	priceSpan.End()
 	if err != nil {
 		return nil, "", fmt.Errorf("failed to get price: %w", err)
 	}
@@ -461,7 +513,9 @@ func (s *Server) performSiteUpdate(
 	log.Ctx(ctx).DebugContext(ctx, "update: current price fetched", slog.Any("price", currentPrice))
 
 	// merge utility mandatory VPP events and finalize VPP pricing
-	vppInfo, err := utility.GetVPPInfo(ctx)
+	vppCtx, vppSpan := serverTracer.Start(ctx, "utility.GetVPPInfo")
+	vppInfo, err := utility.GetVPPInfo(vppCtx)
+	vppSpan.End()
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to get utility VPP info", slog.Any("error", err))
 	}
@@ -491,7 +545,9 @@ func (s *Server) performSiteUpdate(
 	latestEnergyDay, latestWeatherDay := getSummaryLatestDates(existingSummaries, siteLoc)
 	if len(existingSummaries) == 0 || (latestEnergyDay.IsZero() && latestWeatherDay.IsZero()) {
 		// Trigger initial backfill only when no summarized energy or weather exists yet
-		newSummaries, err = s.backfillHistorySummaries(ctx, siteID, now, settings.Location != nil, existingSummaries)
+		bfCtx, bfSpan := serverTracer.Start(ctx, "backfillHistorySummaries")
+		newSummaries, err = s.backfillHistorySummaries(bfCtx, siteID, now, settings.Location != nil, existingSummaries)
+		bfSpan.End()
 		if err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to backfill summaries", slog.Any("error", err))
 		} else if len(newSummaries) > 0 {
@@ -521,8 +577,9 @@ func (s *Server) performSiteUpdate(
 		}
 
 		if (needEnergy && !energyStart.After(yesterdayStart)) || (needWeather && !weatherStart.After(yesterdayStart)) {
+			updCtx, updSpan := serverTracer.Start(ctx, "updateHistorySummary")
 			newSummaries, err = s.syncHistorySummaryWindow(
-				ctx,
+				updCtx,
 				siteID,
 				energyStart,
 				needEnergy,
@@ -532,6 +589,7 @@ func (s *Server) performSiteUpdate(
 				false,
 				existingSummaries,
 			)
+			updSpan.End()
 			if err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to update history summary", slog.Any("error", err))
 			} else if len(newSummaries) > 0 {
@@ -564,7 +622,9 @@ func (s *Server) performSiteUpdate(
 		existingSummaries = merged
 	}
 
-	energyHistory, weatherHistory, err := s.getCombinedHistory(ctx, siteID, settings, historyStart, now, existingSummaries)
+	combCtx, combSpan := serverTracer.Start(ctx, "getCombinedHistory")
+	energyHistory, weatherHistory, err := s.getCombinedHistory(combCtx, siteID, settings, historyStart, now, existingSummaries)
+	combSpan.End()
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get combined history", slog.Any("error", err))
 		return nil, "failed to get history", fmt.Errorf("failed to get combined history: %w", err)
@@ -645,7 +705,10 @@ func (s *Server) performSiteUpdate(
 	flatEnergyHistory := flattenDailyEnergyStats(energyHistory)
 
 	// get Future Prices for controller and plan
-	futurePrices, err := s.getFuturePrices(ctx, siteID, utility)
+	fpCtx, fpSpan := serverTracer.Start(ctx, "getFuturePrices")
+	futurePrices, err := s.getFuturePrices(fpCtx, siteID, utility)
+	fpSpan.SetAttributes(attribute.Int("priceCount", len(futurePrices)))
+	fpSpan.End()
 	if err != nil {
 		return nil, "", err
 	}
@@ -655,16 +718,21 @@ func (s *Server) performSiteUpdate(
 	var planErr error
 	var hasPlan bool
 	func() {
+		planCtx, planSpan := serverTracer.Start(ctx, "controller.Plan")
+		defer planSpan.End()
 		defer func() {
 			if r := recover(); r != nil {
 				planErr = fmt.Errorf("controller plan panicked: %v", r)
+				planSpan.RecordError(planErr)
 				log.Ctx(ctx).ErrorContext(ctx, "controller plan panicked", slog.Any("panic", r))
 			}
 		}()
-		planDecision, _, planErr = s.controller.Plan(ctx, status, currentPrice, futurePrices, flatEnergyHistory, weatherHistory, settings.Settings, latestAction)
+		planDecision, _, planErr = s.controller.Plan(planCtx, status, currentPrice, futurePrices, flatEnergyHistory, weatherHistory, settings.Settings, latestAction)
 		if planErr == nil {
 			hasPlan = true
 			notifData.plan = planDecision.Action.Plan
+		} else {
+			planSpan.RecordError(planErr)
 		}
 	}()
 
@@ -761,11 +829,21 @@ func (s *Server) performSiteUpdate(
 	if settings.ManageTOUSchedules && hasPlan && action.Plan != nil {
 		sched = controller.BuildTOUSchedule(action.Plan, s.now(), status.Timestamp.Location())
 	}
-	modesChanged, err := s.setESSModes(ctx, siteID, essSystem, action.BatteryMode, action.SolarMode, types.ModesOptions{
+	modesCtx, modesSpan := serverTracer.Start(ctx, "setESSModes", trace.WithAttributes(
+		attribute.Int("batteryMode", int(action.BatteryMode)),
+		attribute.Int("solarMode", int(action.SolarMode)),
+		attribute.Bool("dryRun", settings.DryRun),
+	))
+	modesChanged, err := s.setESSModes(modesCtx, siteID, essSystem, action.BatteryMode, action.SolarMode, types.ModesOptions{
 		ChargeToSOC: action.ChargeToSOC,
 		MinimumSOC:  minSOC,
 		Schedule:    sched,
 	}, settings)
+	modesSpan.SetAttributes(attribute.Bool("modesChanged", modesChanged))
+	if err != nil {
+		modesSpan.RecordError(err)
+	}
+	modesSpan.End()
 	if err != nil {
 		if errors.Is(err, ess.ErrUnauthorized) || errors.Is(err, errESSRateLimited) {
 			log.Ctx(ctx).WarnContext(ctx, "failed to set mode", slog.Any("error", err))
@@ -789,7 +867,9 @@ func (s *Server) performSiteUpdate(
 	}
 
 	// evaluate & send notifications (e.g. morning summary, evening summary, anomalies)
-	s.handleNotifications(ctx, siteID, notifData)
+	notifCtx, notifSpan := serverTracer.Start(ctx, "handleNotifications")
+	s.handleNotifications(notifCtx, siteID, notifData)
+	notifSpan.End()
 
 	return &action, "", nil
 }
@@ -797,6 +877,8 @@ func (s *Server) performSiteUpdate(
 func (s *Server) insertAction(ctx context.Context, siteID string, action types.Action) error {
 	insertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
+	insertCtx, span := serverTracer.Start(insertCtx, "insertAction")
+	defer span.End()
 	return s.storage.InsertAction(insertCtx, siteID, action)
 }
 

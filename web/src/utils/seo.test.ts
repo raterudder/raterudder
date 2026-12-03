@@ -12,6 +12,8 @@ describe('seo utilities', () => {
         const expectedDesc = seo.description;
         const expectedUrl = 'https://raterudder.com/utilities';
 
+        expect(out).toContain('<html lang="en" class="route-marketing">');
+        expect(out).toContain('<meta name="theme-color" content="#0284c7" />');
         expect(out).toContain(`<title>${expectedTitle}</title>`);
         expect(out).toContain(`<meta name="title" content="${expectedTitle}" />`);
         expect(out).toContain(`<meta name="description" content="${expectedDesc}" />`);

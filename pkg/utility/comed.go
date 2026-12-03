@@ -25,7 +25,6 @@ import (
 	"os"
 	"sort"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/levenlabs/go-lflag"
@@ -101,17 +100,9 @@ type baseComEdHourly struct {
 	client    *http.Client
 	db        storage.Database
 
-	mu                  sync.Mutex
-	lastFetchTime       time.Time
-	cachedPrices        []types.Price
-	lastFutureFetch     time.Time
-	cachedFuture        []types.Price
-	historicalPrices    map[int64]types.Price      // Cache for historical prices (key: unix timestamp of start)
-	unconfirmedFetch    map[int64]time.Time        // Last API fetch time for unconfirmed past hours awaiting samples (key: unix timestamp of start)
-	recentPriceStates   map[int64]types.PriceState // Recent hourly PriceStates (key: unix timestamp of start) for short-horizon future error adjustment
-	lastRecentFetchTime time.Time
-	nowFunc             func() time.Time
-	sfGroup             singleflight.Group
+	cache   *priceStateCache
+	nowFunc func() time.Time
+	sfGroup singleflight.Group
 }
 
 func (c *baseComEdHourly) now() time.Time {
@@ -121,16 +112,32 @@ func (c *baseComEdHourly) now() time.Time {
 	return time.Now()
 }
 
+func newBaseComEdHourly(db storage.Database) *baseComEdHourly {
+	c := &baseComEdHourly{
+		client: common.HTTPClient(10 * time.Second),
+		db:     db,
+	}
+	c.cache = newPriceStateCache(
+		db,
+		func(string) string { return "comed" },
+		ctLocation,
+		time.Hour,
+		c.now,
+	)
+	// ComEd's GetCurrentPrice and GetConfirmedPrices use Firestore TSUpdated (< 2m)
+	// as a cross-instance cooldown while waiting for delayed 5-minute samples.
+	c.cache.unconfirmedRefreshInterval = 2 * time.Minute
+	return c
+}
+
+func comedUnconfirmedKey(h time.Time) string {
+	return "unconfirmed_" + strconv.FormatInt(h.Unix(), 10)
+}
+
 // configuredComEd sets up flags for ComEd and returns the instance.
 // It uses lflag to register command-line flags for configuration.
 func configuredComEdHourly(db storage.Database) *baseComEdHourly {
-	c := &baseComEdHourly{
-		client:            common.HTTPClient(10 * time.Second),
-		historicalPrices:  make(map[int64]types.Price),
-		unconfirmedFetch:  make(map[int64]time.Time),
-		recentPriceStates: make(map[int64]types.PriceState),
-		db:                db,
-	}
+	c := newBaseComEdHourly(db)
 	apiURL := lflag.String("comed-api-url", "https://hourlypricing.comed.com/api", "URL for the ComEd Hourly Pricing API")
 	pjmURL := lflag.String("pjm-api-url", "https://api.pjm.com/api/v1/da_hrl_lmps", "URL for the PJM API")
 	pjmKey := lflag.String("pjm-api-key", "", "API Key for PJM Data Miner 2 (optional)")
@@ -265,36 +272,32 @@ func predictWholeHourPrice(rawMeanDollarsPerKWH float64, subDollarsPerKWH []floa
 	return (sumSoFar + rem*predRem) / 12.0
 }
 
-// recordRecentPriceStates caches recent PriceState records (from the last 12 hours) in memory
+// markRecentCooldown marks the "recent" cooldown if states includes nowHour or prevHour.
+func (c *baseComEdHourly) markRecentCooldown(states []types.PriceState) {
+	if len(states) == 0 {
+		return
+	}
+	now := c.now().In(ctLocation)
+	nowHourUnix := now.Truncate(time.Hour).Unix()
+	prevHourUnix := now.Truncate(time.Hour).Add(-time.Hour).Unix()
+	for _, s := range states {
+		ts := s.TSStart.Unix()
+		if ts == nowHourUnix || ts == prevHourUnix {
+			c.cache.MarkCooldownAt("recent", now)
+			return
+		}
+	}
+}
+
+// recordRecentPriceStates caches recent PriceState records in the shared priceStateCache
 // so that GetFuturePrices can compute the real-time forecast error from the previous hour (t-1)
 // and current in-progress hour (t) without extra DB round-trips.
 func (c *baseComEdHourly) recordRecentPriceStates(states []types.PriceState) {
 	if len(states) == 0 {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.recentPriceStates == nil {
-		c.recentPriceStates = make(map[int64]types.PriceState)
-	}
-	now := c.now().In(ctLocation)
-	nowHourUnix := now.Truncate(time.Hour).Unix()
-	prevHourUnix := now.Truncate(time.Hour).Add(-time.Hour).Unix()
-	cutoff := now.Add(-12 * time.Hour).Unix()
-	for k := range c.recentPriceStates {
-		if k < cutoff {
-			delete(c.recentPriceStates, k)
-		}
-	}
-	for _, s := range states {
-		ts := s.TSStart.Unix()
-		if ts >= cutoff {
-			c.recentPriceStates[ts] = s
-		}
-		if ts == nowHourUnix || ts == prevHourUnix {
-			c.lastRecentFetchTime = now
-		}
-	}
+	c.cache.StoreMemory("", states)
+	c.markRecentCooldown(states)
 }
 
 // adjustFuturePrices returns a copy of rawPrices with short-horizon (L = 0..4h) real-time
@@ -308,7 +311,7 @@ func (c *baseComEdHourly) recordRecentPriceStates(states []types.PriceState) {
 //     OrigEstDollarsPerKWH and causing compounding adjustments on subsequent updates.
 //   - Furthermore, PJM Day-Ahead prices are fetched once per day (after 1:30 PM ET), while the
 //     real-time error evolves every 5 minutes as new ComEd 5-minute samples arrive. Keeping raw
-//     PJM prices in Firestore and c.cachedFuture and adjusting on the fly ensures every call to
+//     PJM prices in Firestore and c.cache and adjusting on the fly ensures every call to
 //     GetFuturePrices dynamically reflects the latest real-time error without mutating the stored
 //     day-ahead baseline.
 //
@@ -321,7 +324,10 @@ func (c *baseComEdHourly) recordRecentPriceStates(states []types.PriceState) {
 //     frequently revert within 1-2 hours.
 //   - We estimate the current hour's real-time error e_0 by combining:
 //     1. The 1-step propagated error prior from the previous hour (t-1 = nowHour - 1h):
-//     e_0^prior = 0.35 * min(e_{-1}, $0.08) if e_{-1} >= 0, or 0.75 * e_{-1} if e_{-1} < 0.
+//     e_0^prior = 0.35 * min(e_{-1}, $0.08) if e_{-1} >= 0, or 0.75 * e_{-1} if e_{-1} < 0,
+//     scaled to nowHour's Day-Ahead reference level by min(1.0, max(E_0, $0.030) / max(E_{-1}, $0.030))
+//     so an over-estimated peak in t-1 does not carry an unscaled error into a lower-priced nowHour
+//     and subsequent off-peak hours.
 //     2. The observed intra-hour error e_0(k) = rawMean(sub_0) - E_0 from the k 5-minute samples
 //     collected so far in nowHour, weighted by sample credibility w_k = k / (k + 3.0):
 //     e_0 = w_k * e_0(k) + (1 - w_k) * e_0^prior.
@@ -342,32 +348,18 @@ func (c *baseComEdHourly) adjustFuturePrices(ctx context.Context, nowHour time.T
 		return copied
 	}
 
-	c.mu.Lock()
-	var prevState, curState types.PriceState
-	var hasPrev, hasCur bool
-	if c.recentPriceStates != nil {
-		prevState, hasPrev = c.recentPriceStates[nowHour.Add(-time.Hour).Unix()]
-		curState, hasCur = c.recentPriceStates[nowHour.Unix()]
-	}
-	alreadyFetchedRecent := !c.lastRecentFetchTime.IsZero() && time.Since(c.lastRecentFetchTime) < 2*time.Minute
-	c.mu.Unlock()
+	prevState, hasPrev := c.cache.GetSlot("", nowHour.Add(-time.Hour))
+	curState, hasCur := c.cache.GetSlot("", nowHour)
+	_, alreadyFetchedRecent := c.cache.InCooldown("recent", 2*time.Minute)
 
 	if (!hasPrev || !hasCur) && !alreadyFetchedRecent && c.db != nil {
-		dbPrices, err := c.db.GetUtilityPrices(ctx, "comed", nowHour.Add(-time.Hour), nowHour.Add(time.Hour))
-		if err != nil {
+		if _, err := c.cache.LoadDB(ctx, "", nowHour.Add(-time.Hour), nowHour.Add(time.Hour)); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to get recent utility prices from database", slog.Any("error", err))
 		} else {
-			c.recordRecentPriceStates(dbPrices)
-			c.mu.Lock()
-			// Set lastRecentFetchTime unconditionally here as well because recordRecentPriceStates
-			// is a no-op when dbPrices is empty (e.g. if Firestore has no records for [nowHour-1h, nowHour+1h)),
-			// and we want to avoid repeatedly querying Firestore for missing hours within the 2-minute window.
-			c.lastRecentFetchTime = time.Now()
-			if c.recentPriceStates != nil {
-				prevState, hasPrev = c.recentPriceStates[nowHour.Add(-time.Hour).Unix()]
-				curState, hasCur = c.recentPriceStates[nowHour.Unix()]
-			}
-			c.mu.Unlock()
+			// Mark recent cooldown unconditionally so missing hours don't hammer Firestore within 2 minutes.
+			c.cache.MarkCooldown("recent")
+			prevState, hasPrev = c.cache.GetSlot("", nowHour.Add(-time.Hour))
+			curState, hasCur = c.cache.GetSlot("", nowHour)
 		}
 	}
 
@@ -404,6 +396,16 @@ func (c *baseComEdHourly) adjustFuturePrices(ctx context.Context, nowHour time.T
 		}
 	}
 
+	// Scale e0Prior from prevHour's Day-Ahead reference level to nowHour's reference level so that
+	// both e0Prior and e0Obs are on the same scale (max(e0OrigEst, $0.030)) before blending into e0
+	// and before L=0..4 scale by max(E_L, $0.015) / max(eRef, $0.030). Using the $0.030 baseline
+	// floor on both numerator and denominator ensures exact telescoping without double-dampening
+	// when both hours are at or below $0.030.
+	if e0Prior != 0 && ePrevOrigEst != 0 && e0OrigEst != 0 {
+		priorScale := min(1.0, max(e0OrigEst, 0.030)/max(ePrevOrigEst, 0.030))
+		e0Prior *= priorScale
+	}
+
 	// 3. Combine intra-hour error from nowHour's k samples with e0Prior
 	e0 := e0Prior
 	k := 0
@@ -435,9 +437,9 @@ func (c *baseComEdHourly) adjustFuturePrices(ctx context.Context, nowHour time.T
 				} else {
 					p.DollarsPerKWH = predictWholeHourPrice(rawMean, curState.SubDollarsPerKWH, e0OrigEst)
 				}
-			} else if k == 0 && e0Prior != 0 && ePrevOrigEst != 0 {
+			} else if k == 0 && e0Prior != 0 && eRef != 0 {
 				// Scale the prior error by the Day-Ahead price ratio (see comment below for L = 1..4).
-				scale := min(1.0, max(p.DollarsPerKWH, 0.015)/max(ePrevOrigEst, 0.030))
+				scale := min(1.0, max(p.DollarsPerKWH, 0.015)/max(eRef, 0.030))
 				p.DollarsPerKWH += e0Prior * scale
 			}
 		} else if p.TSStart.After(nowHour) {
@@ -494,30 +496,31 @@ type comedPriceEntry struct {
 }
 
 // cachedConfirmedPrefix returns the contiguous prefix of confirmed prices starting at start
-// up to end, advancing past any unconfirmed past hour that is within its 2-minute delayed-sample
-// fetch cooldown. It returns the cached confirmed prices and the first hour that still requires
-// a database or API lookup (equal to end when no lookup is needed).
-func (c *baseComEdHourly) cachedConfirmedPrefix(start, end, nowCT time.Time) ([]types.Price, time.Time) {
+// up to end, along with the first hour that is not confirmed in memory (equal to end when
+// the entire range is confirmed in memory).
+func (c *baseComEdHourly) cachedConfirmedPrefix(start, end time.Time) ([]types.Price, time.Time) {
 	var cached []types.Price
 	curr := start
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	for curr.Before(end) {
-		if p, ok := c.historicalPrices[curr.Unix()]; ok {
-			cached = append(cached, p)
+		if ps, ok := c.cache.GetSlot("", curr); ok && ps.Confirmed {
+			cached = append(cached, ps.Price)
 			curr = curr.Add(time.Hour)
 			continue
-		}
-		if fetchedAt, ok := c.unconfirmedFetch[curr.Unix()]; ok {
-			if curr.Add(time.Hour).After(nowCT.Add(-45*time.Minute)) && nowCT.Sub(fetchedAt) < 2*time.Minute {
-				curr = curr.Add(time.Hour)
-				continue
-			}
-			delete(c.unconfirmedFetch, curr.Unix())
 		}
 		break
 	}
 	return cached, curr
+}
+
+// isTrailingHourCooling reports whether the only remaining uncached hour in [curr, end) is
+// a recent past hour (ended within 45 minutes) still inside its 2-minute delayed-sample
+// fetch cooldown, so we should skip DB and API reads until the cooldown elapses.
+func (c *baseComEdHourly) isTrailingHourCooling(curr, end, nowCT time.Time) bool {
+	if !curr.Add(time.Hour).Equal(end) || !end.After(nowCT.Add(-45*time.Minute)) {
+		return false
+	}
+	_, cooling := c.cache.InCooldown(comedUnconfirmedKey(curr), 2*time.Minute)
+	return cooling
 }
 
 // GetConfirmedPrices returns confirmed prices for a specific time range.
@@ -545,9 +548,9 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 		return []types.Price{}, nil
 	}
 
-	// Check if all needed hours are in cache (or within 2-minute delayed-sample cooldown)
-	cached, curr := c.cachedConfirmedPrefix(start, end, nowCT)
-	if !curr.Before(end) {
+	// Check if all needed hours are in cache (or only the trailing recent hour is in cooldown)
+	cached, curr := c.cachedConfirmedPrefix(start, end)
+	if !curr.Before(end) || c.isTrailingHourCooling(curr, end, nowCT) {
 		log.Ctx(ctx).DebugContext(ctx, "confirmed prices found in cache")
 		if cached == nil {
 			return []types.Price{}, nil
@@ -559,53 +562,42 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 	res, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
 		nowInner := c.now().In(ctLocation)
 		// Recheck the cache inside the singleflight block
-		cachedInner, currInner := c.cachedConfirmedPrefix(curr, end, nowInner)
-		if !currInner.Before(end) {
+		cachedInner, currInner := c.cachedConfirmedPrefix(curr, end)
+		if !currInner.Before(end) || c.isTrailingHourCooling(currInner, end, nowInner) {
 			log.Ctx(ctx).DebugContext(ctx, "confirmed prices found in cache (singleflight)")
 			return cachedInner, nil
 		}
 
 		// Then check database
-		var origEstByHour map[int64]float64
+		origEstByHour := extractOrigEstPrices(c.cache.GetRange("", currInner, end))
+		var dbByHour map[int64]types.PriceState
+		var dbReadErr error
 		if c.db != nil {
 			log.Ctx(ctx).DebugContext(ctx,
 				"confirmed prices not found in cache, checking database",
 				slog.Time("dbStart", currInner),
 				slog.Time("dbEnd", end),
 			)
-			dbPrices, err := c.db.GetUtilityPrices(ctx, "comed", currInner, end)
+			dbPrices, err := c.cache.LoadDB(ctx, "", currInner, end)
+			dbReadErr = err
 			if err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to get confirmed prices from database", slog.Any("error", err))
 			} else if len(dbPrices) > 0 {
-				c.recordRecentPriceStates(dbPrices)
-				origEstByHour = extractOrigEstPrices(dbPrices)
-
-				dbByHour := make(map[int64]types.PriceState, len(dbPrices))
-				for _, p := range dbPrices {
-					dbByHour[p.TSStart.Unix()] = p
+				c.markRecentCooldown(dbPrices)
+				for ts, est := range extractOrigEstPrices(dbPrices) {
+					origEstByHour[ts] = est
 				}
 
-				var dbConfirmedPrefix []types.Price
+				dbByHour = statesByUnix(dbPrices)
+
 				for currInner.Before(end) {
 					p, ok := dbByHour[currInner.Unix()]
 					if !ok || !p.Confirmed {
 						break
 					}
-					dbConfirmedPrefix = append(dbConfirmedPrefix, p.Price)
+					c.cache.ClearCooldown(comedUnconfirmedKey(currInner))
 					cachedInner = append(cachedInner, p.Price)
 					currInner = currInner.Add(time.Hour)
-				}
-
-				if len(dbConfirmedPrefix) > 0 {
-					c.mu.Lock()
-					if c.historicalPrices == nil {
-						c.historicalPrices = make(map[int64]types.Price)
-					}
-					for _, p := range dbConfirmedPrefix {
-						c.historicalPrices[p.TSStart.Unix()] = p
-						delete(c.unconfirmedFetch, p.TSStart.Unix())
-					}
-					c.mu.Unlock()
 				}
 
 				if !currInner.Before(end) {
@@ -617,7 +609,7 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 				// unconfirmed past hours awaiting delayed 5-minute samples updated within 2 minutes.
 				allCovered := true
 				var trailingConfirmed []types.Price
-				pendingCooldown := make(map[int64]time.Time)
+				pendingCooldown := make(map[time.Time]time.Time)
 				for h := currInner; h.Before(end); h = h.Add(time.Hour) {
 					p, ok := dbByHour[h.Unix()]
 					if !ok {
@@ -633,7 +625,7 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 						h.Add(time.Hour).After(nowInner.Add(-45*time.Minute)) &&
 						!p.TSUpdated.IsZero() &&
 						nowInner.Sub(p.TSUpdated) < 2*time.Minute {
-						pendingCooldown[h.Unix()] = p.TSUpdated
+						pendingCooldown[h] = p.TSUpdated
 						continue
 					}
 					allCovered = false
@@ -642,22 +634,13 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 
 				if allCovered {
 					log.Ctx(ctx).DebugContext(ctx, "confirmed prices satisfied from database with delayed-sample cooldown")
-					c.mu.Lock()
-					if c.historicalPrices == nil {
-						c.historicalPrices = make(map[int64]types.Price)
-					}
-					if c.unconfirmedFetch == nil {
-						c.unconfirmedFetch = make(map[int64]time.Time)
-					}
 					for _, p := range trailingConfirmed {
-						c.historicalPrices[p.TSStart.Unix()] = p
-						delete(c.unconfirmedFetch, p.TSStart.Unix())
+						c.cache.ClearCooldown(comedUnconfirmedKey(p.TSStart))
 						cachedInner = append(cachedInner, p)
 					}
-					for ts, updatedAt := range pendingCooldown {
-						c.unconfirmedFetch[ts] = updatedAt
+					for h, updatedAt := range pendingCooldown {
+						c.cache.MarkCooldownAt(comedUnconfirmedKey(h), updatedAt)
 					}
-					c.mu.Unlock()
 					return cachedInner, nil
 				}
 			}
@@ -676,6 +659,7 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 		confirmedSet := make(map[int64]bool, len(prices))
 		var earliest time.Time
 		var latest time.Time
+		allStates := make([]types.PriceState, 0, len(prices))
 		toUpsert := make([]types.PriceState, 0, len(prices))
 		for _, p := range prices {
 			if p.TSStart.Before(currInner) || !p.TSStart.Before(end) {
@@ -735,15 +719,27 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 				}
 			}
 
-			toUpsert = append(toUpsert, types.PriceState{
+			ps := types.PriceState{
 				Price:                priceToStore,
 				Confirmed:            confirmed,
 				TSUpdated:            now,
 				OrigEstDollarsPerKWH: origEst,
 				SubDollarsPerKWH:     p.subDollarsPerKWH,
-			})
+			}
+			allStates = append(allStates, ps)
+
+			if existingDB, ok := dbByHour[p.TSStart.Unix()]; ok && existingDB.Confirmed {
+				// Already confirmed in DB; avoid redundant overwrite.
+				continue
+			}
+			if dbReadErr != nil && origEst == 0 {
+				// Avoid wiping an existing OrigEstDollarsPerKWH in Firestore when the DB read failed.
+				continue
+			}
+
+			toUpsert = append(toUpsert, ps)
 		}
-		c.recordRecentPriceStates(toUpsert)
+		c.recordRecentPriceStates(allStates)
 
 		log.Ctx(ctx).DebugContext(
 			ctx,
@@ -753,29 +749,18 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 			slog.Int("count", len(confirmedPrices)),
 		)
 
-		// Update cache with confirmed prices and 2-minute cooldown for unconfirmed recent past hours
-		c.mu.Lock()
-		if c.historicalPrices == nil {
-			c.historicalPrices = make(map[int64]types.Price)
-		}
-		if c.unconfirmedFetch == nil {
-			c.unconfirmedFetch = make(map[int64]time.Time)
-		}
+		// Clear cooldowns for newly confirmed hours and set 2-minute cooldown for unconfirmed recent past hours
 		for _, p := range newlyConfirmed {
-			c.historicalPrices[p.TSStart.Unix()] = p
-			delete(c.unconfirmedFetch, p.TSStart.Unix())
+			c.cache.ClearCooldown(comedUnconfirmedKey(p.TSStart))
 		}
 		for h := currInner; h.Before(end); h = h.Add(time.Hour) {
 			if !confirmedSet[h.Unix()] && h.Add(time.Hour).After(now.Add(-45*time.Minute)) {
-				c.unconfirmedFetch[h.Unix()] = now
+				c.cache.MarkCooldownAt(comedUnconfirmedKey(h), now)
 			}
 		}
-		c.mu.Unlock()
 
-		if c.db != nil && len(toUpsert) > 0 {
-			if err := c.db.UpsertUtilityPrices(ctx, "comed", toUpsert, 0); err != nil {
-				log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed prices to database", slog.Any("error", err))
-			}
+		if err := c.cache.Persist(ctx, "", toUpsert); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed prices to database", slog.Any("error", err))
 		}
 
 		return confirmedPrices, nil
@@ -938,97 +923,92 @@ func (c *baseComEdHourly) fetchPricesRange(ctx context.Context, start, end time.
 	return prices, nil
 }
 
+// latestCachedRealtimePrice returns the most recent cached real-time price (confirmed or with
+// observed 5-minute samples) within the last 6 hours, skipping day-ahead-only future estimates.
+func (c *baseComEdHourly) latestCachedRealtimePrice(now time.Time) (types.Price, bool) {
+	start := now.Add(-6 * time.Hour).Truncate(time.Hour)
+	end := now.Truncate(time.Hour).Add(time.Hour)
+	states := c.cache.GetRange("", start, end)
+	for i := len(states) - 1; i >= 0; i-- {
+		if states[i].Confirmed || len(states[i].SubDollarsPerKWH) > 0 {
+			return states[i].Price, true
+		}
+	}
+	return types.Price{}, false
+}
+
 // GetCurrentPrice returns the latest hourly-averaged price.
 func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, error) {
-	now := time.Now().In(ctLocation)
+	now := c.now().In(ctLocation)
 
-	c.mu.Lock()
 	// we only need to fetch if it's been a new 5 minute block
-	if !c.lastFetchTime.IsZero() && !now.Truncate(5*time.Minute).After(c.lastFetchTime) {
-		if len(c.cachedPrices) > 0 {
-			latest := c.cachedPrices[len(c.cachedPrices)-1]
-			c.mu.Unlock()
+	if lastFetch := c.cache.LastCooldown("current"); !lastFetch.IsZero() && !now.Truncate(5*time.Minute).After(lastFetch) {
+		if latest, ok := c.latestCachedRealtimePrice(now); ok {
 			return latest, nil
 		}
 	}
-	c.mu.Unlock()
 
 	key := fmt.Sprintf("current-%s", now.Truncate(5*time.Minute).Format(time.RFC3339))
 	res, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+		nowInner := c.now().In(ctLocation)
 		// Recheck the cache inside the singleflight block
-		c.mu.Lock()
-		if !c.lastFetchTime.IsZero() && !now.Truncate(5*time.Minute).After(c.lastFetchTime) {
-			if len(c.cachedPrices) > 0 {
-				latest := c.cachedPrices[len(c.cachedPrices)-1]
-				c.mu.Unlock()
+		if lastFetch := c.cache.LastCooldown("current"); !lastFetch.IsZero() && !nowInner.Truncate(5*time.Minute).After(lastFetch) {
+			if latest, ok := c.latestCachedRealtimePrice(nowInner); ok {
 				return latest, nil
 			}
 		}
-		c.mu.Unlock()
 
 		// Fetch enough history to get at least the last few hours complete.
 		// 6 hours back should be plenty to get full hours even with delays.
-		start := now.Add(-6 * time.Hour).Truncate(time.Hour)
-		dbEnd := now.Truncate(time.Hour).Add(time.Hour)
+		start := nowInner.Add(-6 * time.Hour).Truncate(time.Hour)
+		dbEnd := nowInner.Truncate(time.Hour).Add(time.Hour)
+
+		cache := c.cache
+		// Seed origEstByHour from in-memory cache so a transient DB read error
+		// doesn't lose known original day-ahead estimates.
+		origEstByHour := extractOrigEstPrices(cache.GetRange("", start, dbEnd))
 
 		// Then check database
 		var dbPrices []types.PriceState
-		var origEstByHour map[int64]float64
+		var dbByHour map[int64]types.PriceState
+		var dbReadErr error
 		if c.db != nil {
-			var err error
-			dbPrices, err = c.db.GetUtilityPrices(ctx, "comed", start, dbEnd)
-			if err != nil {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to get current price from database", slog.Any("error", err))
+			dbPrices, dbReadErr = cache.LoadDB(ctx, "", start, dbEnd)
+			if dbReadErr != nil {
+				log.Ctx(ctx).ErrorContext(ctx, "failed to get current price from database", slog.Any("error", dbReadErr))
 			} else {
-				c.mu.Lock()
-				c.lastRecentFetchTime = now
-				c.mu.Unlock()
+				cache.MarkCooldownAt("recent", nowInner)
 				if len(dbPrices) > 0 {
-					origEstByHour = extractOrigEstPrices(dbPrices)
+					dbByHour = statesByUnix(dbPrices)
+					for ts, est := range extractOrigEstPrices(dbPrices) {
+						origEstByHour[ts] = est
+					}
 					sort.Slice(dbPrices, func(i, j int) bool {
 						return dbPrices[i].TSStart.Before(dbPrices[j].TSStart)
 					})
-					c.recordRecentPriceStates(dbPrices)
 					// use the latest price in the range
 					latest := dbPrices[len(dbPrices)-1]
 					// if it was updated recently and contains the current time (and has real-time 5-min samples
 					// rather than just an unconfirmed day-ahead estimate) then use it.
 					// we chose 2 minutes because the price should update every 5 minutes and
 					// we don't want to have cached a stale price that just recently updated
-					if latest.Contains(now) && len(latest.SubDollarsPerKWH) > 0 && time.Since(latest.TSUpdated) < 2*time.Minute {
+					if latest.Contains(nowInner) && len(latest.SubDollarsPerKWH) > 0 && nowInner.Sub(latest.TSUpdated) < 2*time.Minute {
 						log.Ctx(ctx).DebugContext(ctx, "current price found in database and is fresh")
-						c.mu.Lock()
-						// Update memory cache since we found a fresh one in DB
-						// But we need more than one price for the cache normally, or do we?
-						// getCachedCurrentPrices fetched 6 hours. Let's just cache this one if that's all we have.
-						c.cachedPrices = []types.Price{latest.Price}
-						c.lastFetchTime = now
-						c.mu.Unlock()
+						c.cache.MarkCooldownAt("current", nowInner)
 						return latest.Price, nil
 					}
 				}
 			}
 		}
 
-		prices, err := c.fetchPricesRange(ctx, start, now)
+		prices, err := c.fetchPricesRange(ctx, start, nowInner)
 		if err != nil || len(prices) == 0 {
 			fetchErr := err
 			if fetchErr == nil {
 				fetchErr = fmt.Errorf("no prices returned for current window")
 			}
 
-			var hasLatest bool
-			var latest types.Price
-			c.mu.Lock()
-			if len(c.cachedPrices) > 0 {
-				latest = c.cachedPrices[len(c.cachedPrices)-1]
-				if now.Sub(latest.TSEnd) <= time.Hour {
-					hasLatest = true
-				}
-			}
-			c.mu.Unlock()
-
-			if hasLatest {
+			if latest, ok := c.latestCachedRealtimePrice(nowInner); ok && nowInner.Sub(latest.TSEnd) <= time.Hour {
 				log.Ctx(ctx).WarnContext(ctx, "comed api down or empty, falling back to memory cached price",
 					slog.Any("error", fetchErr),
 					slog.Time("cachedStart", latest.TSStart),
@@ -1039,7 +1019,7 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 
 			if len(dbPrices) > 0 {
 				latest := dbPrices[len(dbPrices)-1]
-				if now.Sub(latest.TSEnd) <= time.Hour {
+				if nowInner.Sub(latest.TSEnd) <= time.Hour {
 					log.Ctx(ctx).WarnContext(ctx, "comed api down or empty, falling back to database cached price",
 						slog.Any("error", fetchErr),
 						slog.Time("cachedStart", latest.TSStart),
@@ -1052,11 +1032,12 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 			return types.Price{}, fetchErr
 		}
 
-		rawPrices := make([]types.Price, len(prices))
-		nowUpsert := time.Now()
+		nowUpsert := c.now()
+		var allStates []types.PriceState
 		var toUpsert []types.PriceState
-		for i, p := range prices {
-			confirmed := p.isConfirmed(now)
+		var newlyConfirmed []types.Price
+		for _, p := range prices {
+			confirmed := p.isConfirmed(nowInner)
 			origEst := origEstByHour[p.TSStart.Unix()]
 			priceToUse := p.Price
 			// For unconfirmed in-progress hours, predict the final whole-hour average from the
@@ -1087,30 +1068,41 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 						)
 					}
 				}
+			} else {
+				newlyConfirmed = append(newlyConfirmed, priceToUse)
 			}
-			rawPrices[i] = priceToUse
-			toUpsert = append(toUpsert, types.PriceState{
+			ps := types.PriceState{
 				Price:                priceToUse,
 				Confirmed:            confirmed,
 				TSUpdated:            nowUpsert,
 				OrigEstDollarsPerKWH: origEst,
 				SubDollarsPerKWH:     p.subDollarsPerKWH,
-			})
-		}
-		c.recordRecentPriceStates(toUpsert)
-
-		c.mu.Lock()
-		c.cachedPrices = rawPrices
-		c.lastFetchTime = now
-		c.mu.Unlock()
-
-		if c.db != nil {
-			if err := c.db.UpsertUtilityPrices(ctx, "comed", toUpsert, 0); err != nil {
-				log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed current prices to database", slog.Any("error", err))
 			}
+			allStates = append(allStates, ps)
+
+			// Skip upserting hours already confirmed in DB, and if the DB read failed and we lack
+			// origEst, avoid wiping an existing OrigEstDollarsPerKWH in Firestore.
+			if existingDB, ok := dbByHour[p.TSStart.Unix()]; ok && existingDB.Confirmed {
+				continue
+			}
+			if dbReadErr != nil && origEst == 0 {
+				continue
+			}
+			toUpsert = append(toUpsert, ps)
+		}
+		c.recordRecentPriceStates(allStates)
+
+		for _, p := range newlyConfirmed {
+			cache.ClearCooldown(comedUnconfirmedKey(p.TSStart))
 		}
 
-		latest := rawPrices[len(rawPrices)-1]
+		c.cache.MarkCooldownAt("current", nowInner)
+
+		if err := cache.Persist(ctx, "", toUpsert); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed current prices to database", slog.Any("error", err))
+		}
+
+		latest := allStates[len(allStates)-1].Price
 		log.Ctx(ctx).DebugContext(
 			ctx,
 			"got current price from api",
@@ -1127,29 +1119,36 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 
 // GetFuturePrices returns predicted or day-ahead prices.
 // Prefers PJM API if configured, otherwise returns nothing.
-// Raw PJM Day-Ahead prices are stored in the database and c.cachedFuture, while short-horizon
+// Raw PJM Day-Ahead prices are stored in the database and c.cache, while short-horizon
 // (L = 0..4h) real-time error adjustments are applied on the fly before returning.
 func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, error) {
 	if c.pjmAPIKey == "" {
 		return nil, nil
 	}
 
-	nowHour := time.Now().In(ctLocation).Truncate(time.Hour)
+	nowTime := c.now()
+	nowHour := nowTime.In(ctLocation).Truncate(time.Hour)
+	futureEnd := nowHour.Add(48 * time.Hour)
 
 	checkCache := func() ([]types.Price, time.Time, time.Time) {
+		states := c.cache.GetRange("", nowHour, futureEnd)
 		var futurePrices []types.Price
 		var latestFutureHour time.Time
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		for _, p := range c.cachedFuture {
-			if !p.TSStart.Before(nowHour) {
-				futurePrices = append(futurePrices, p)
-				if p.TSStart.After(latestFutureHour) {
-					latestFutureHour = p.TSStart
-				}
+		for _, ps := range states {
+			// Skip real-time-only slots that have no PJM day-ahead estimate.
+			if (ps.Confirmed || len(ps.SubDollarsPerKWH) > 0) && ps.OrigEstDollarsPerKWH == 0 {
+				continue
+			}
+			rawPrice := ps.Price
+			if ps.OrigEstDollarsPerKWH != 0 {
+				rawPrice.DollarsPerKWH = ps.OrigEstDollarsPerKWH
+			}
+			futurePrices = append(futurePrices, rawPrice)
+			if rawPrice.TSStart.After(latestFutureHour) {
+				latestFutureHour = rawPrice.TSStart
 			}
 		}
-		return futurePrices, latestFutureHour, c.lastFutureFetch
+		return futurePrices, latestFutureHour, c.cache.LastCooldown("future")
 	}
 	futurePrices, latestFutureHour, lastFutureFetch := checkCache()
 
@@ -1167,7 +1166,7 @@ func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, e
 		return c.adjustFuturePrices(ctx, nowHour, futurePrices), nil
 	}
 
-	if !lastFutureFetch.IsZero() && time.Since(lastFutureFetch) < 15*time.Minute {
+	if !lastFutureFetch.IsZero() && nowTime.Sub(lastFutureFetch) < 15*time.Minute {
 		log.Ctx(ctx).DebugContext(
 			ctx,
 			"future prices not stale enough to fetch",
@@ -1194,7 +1193,7 @@ func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, e
 			return futurePricesInner, nil
 		}
 
-		if !lastFutureFetchInner.IsZero() && time.Since(lastFutureFetchInner) < 15*time.Minute {
+		if !lastFutureFetchInner.IsZero() && c.now().Sub(lastFutureFetchInner) < 15*time.Minute {
 			log.Ctx(ctx).DebugContext(
 				ctx,
 				"future prices not stale enough to fetch (singleflight)",
@@ -1210,55 +1209,43 @@ func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, e
 		// nowHour - 1h so that a cold Cloud Run instance also loads the previous hour's PriceState
 		// for on-the-fly real-time error adjustment in a single DB query.
 		dbPriceMap := make(map[int64]types.PriceState)
+		var dbReadErr error
 		dbStart := nowHour.Add(-time.Hour)
 		if latestFutureHourInner.After(nowHour) {
 			dbStart = latestFutureHourInner.Add(time.Hour)
 		}
 		if c.db != nil {
 			// we want prices from now until at least tomorrow night
-			end := nowHour.Add(48 * time.Hour)
 			log.Ctx(ctx).DebugContext(
 				ctx,
 				"checking database for future prices",
 				slog.Time("dbStart", dbStart),
-				slog.Time("dbEnd", end),
+				slog.Time("dbEnd", futureEnd),
 				slog.Time("nowHour", nowHour),
 				slog.Time("latestFutureHour", latestFutureHourInner),
 				slog.Time("lastFutureFetch", lastFutureFetchInner),
 			)
-			dbPrices, err := c.db.GetUtilityPrices(ctx, "comed", dbStart, end)
+			dbPrices, err := c.cache.LoadDB(ctx, "", dbStart, futureEnd)
+			dbReadErr = err
 			if err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to get future prices from database", slog.Any("error", err))
 			} else {
 				if !dbStart.After(nowHour.Add(-time.Hour)) {
-					c.mu.Lock()
-					c.lastRecentFetchTime = time.Now()
-					c.mu.Unlock()
+					c.cache.MarkCooldown("recent")
 				}
 				if len(dbPrices) > 0 {
-					c.recordRecentPriceStates(dbPrices)
+					c.markRecentCooldown(dbPrices)
 					for _, p := range dbPrices {
 						dbPriceMap[p.TSStart.Unix()] = p
-						if !p.TSStart.Before(nowHour) {
-							// Keep the raw PJM Day-Ahead estimate in c.cachedFuture even if nowHour's
-							// DB record has already been updated by GetCurrentPrice with an intra-hour prediction.
-							rawPrice := p.Price
-							if p.OrigEstDollarsPerKWH != 0 {
-								rawPrice.DollarsPerKWH = p.OrigEstDollarsPerKWH
-							}
-							futurePricesInner = append(futurePricesInner, rawPrice)
-						}
 					}
+					futurePricesInner, _, _ = checkCache()
 
 					// PJM updates the day-ahead prices at 1:30pm ET at which point we would
 					// have 11 hours of prices, so if we have less than 11 we are past 1:30pm ET
 					// and should fetch new prices
 					if len(futurePricesInner) >= 11 {
 						log.Ctx(ctx).DebugContext(ctx, "future prices found in database")
-						c.mu.Lock()
-						c.cachedFuture = futurePricesInner
-						c.lastFutureFetch = time.Now()
-						c.mu.Unlock()
+						c.cache.MarkCooldown("future")
 						return futurePricesInner, nil
 					}
 				}
@@ -1271,42 +1258,50 @@ func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, e
 		}
 
 		var prices []types.Price
+		var allStates []types.PriceState
 		var toUpsert []types.PriceState
-		nowUpsert := time.Now()
+		nowUpsert := c.now()
 		for _, p := range fetchedPrices {
 			if !p.TSStart.Before(nowHour) {
 				prices = append(prices, p)
 			}
 			if !p.TSStart.Before(dbStart) {
-				// backfill estimated price on existing confirmed or in-progress real-time records
-				if existing, ok := dbPriceMap[p.TSStart.Unix()]; ok && (existing.Confirmed || len(existing.SubDollarsPerKWH) > 0) {
+				// Check L1 cache first (which merges DB loads without regressing newer in-memory state),
+				// falling back to dbPriceMap so an in-progress real-time hour (with SubDollarsPerKWH)
+				// or confirmed hour is never overwritten by a raw PJM day-ahead record.
+				existing, hasExisting := c.cache.GetSlot("", p.TSStart)
+				if !hasExisting {
+					existing, hasExisting = dbPriceMap[p.TSStart.Unix()]
+				}
+				if hasExisting && (existing.Confirmed || len(existing.SubDollarsPerKWH) > 0) {
 					if existing.OrigEstDollarsPerKWH == 0 {
 						existing.OrigEstDollarsPerKWH = p.DollarsPerKWH
+						allStates = append(allStates, existing)
 						toUpsert = append(toUpsert, existing)
 					}
 					continue
 				}
-				// Store the raw unadjusted PJM Day-Ahead price in the DB for nowHour and future hours.
 				if !p.TSStart.Before(nowHour) {
-					toUpsert = append(toUpsert, types.PriceState{
+					ps := types.PriceState{
 						Price:     p,
 						Confirmed: false, // not confirmed for ComEd future prices
 						TSUpdated: nowUpsert,
-					})
+					}
+					allStates = append(allStates, ps)
+					// On a transient DB read error, avoid overwriting nowHour in Firestore in case
+					// another instance already persisted 5-minute samples for nowHour.
+					if dbReadErr != nil && !p.TSStart.After(nowHour) {
+						continue
+					}
+					toUpsert = append(toUpsert, ps)
 				}
 			}
 		}
-		c.recordRecentPriceStates(toUpsert)
+		c.recordRecentPriceStates(allStates)
+		c.cache.MarkCooldown("future")
 
-		c.mu.Lock()
-		c.cachedFuture = prices
-		c.lastFutureFetch = time.Now()
-		c.mu.Unlock()
-
-		if c.db != nil && len(toUpsert) > 0 {
-			if err := c.db.UpsertUtilityPrices(ctx, "comed", toUpsert, 0); err != nil {
-				log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed future prices to database", slog.Any("error", err))
-			}
+		if err := c.cache.Persist(ctx, "", toUpsert); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to upsert comed future prices to database", slog.Any("error", err))
 		}
 
 		return prices, nil
@@ -1326,7 +1321,7 @@ type pjmItem struct {
 }
 
 func (c *baseComEdHourly) fetchPJMDayAhead(ctx context.Context, pnodeID string) ([]types.Price, error) {
-	now := time.Now().In(etLocation)
+	now := c.now().In(etLocation)
 	today := now.Format("2006-01-02")
 	tomorrow := now.AddDate(0, 0, 1).Format("2006-01-02")
 	dateRange := fmt.Sprintf("%s 00:00 to %s 23:59", today, tomorrow)

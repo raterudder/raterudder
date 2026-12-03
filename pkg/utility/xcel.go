@@ -4,18 +4,19 @@ package utility
 // - Provider(s): xcel (Xcel Energy)
 // - Official Sources:
 //   - Rate Books Portal: https://www.xcelenergy.com/company/rates_and_regulations/rates/rate_books
-//   - TX (SPS): 2026 Secondary Fuel Cost Factors https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000IdXwE/.1W6sow_Mk0ZuGumdOqwoyxA6WgdzkPcur4oOO.O8pU; Sheet IV-69 Rev. 61 Fuel Cost Recovery Factor https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000X0qBk/drFfHREWUzzeZbfu4ZDH16ohltajKcuCG3ZWyXv1fNQ; Sheet IV-195 Rev. 15 EECRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000ITaH4/gbo33gIfz7N.2QfZmNOFjImEmujrs9N2hQS9EfSeDOU; Sheet IV-231 Rev. 3 DCRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000003BcVk/HZUvHpmAxv1or9dCBChoQZ6gxtib5S.o7dMHmOndiYM; Sheet IV-236 Original GCRR https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000SXhSh/ji4CGmU1J8ioZ6cjTxSJgVSV1nRqx3.qUHy1fdYpjtc; Sheet IV-234 Rev. 1 TCRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000TVtty/Fgh4DZtcgCwt_DWR1MqPmfc1ZxhqJOMHtmrPpIrDklY
-//   - CO (PSCo): Colo. PUC No. 8 Electric Schedule RE-TOU Sheets 33B-33C https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002Y8xL/kYe61yf.9xyigvh2701Az49XLgU2izDS8ShGaCXiwsQ; Summary of Electric Rates eff. 2026-07-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000RlUER/5G4ru_.jqcaA1xENmOJaXHZ1xgEeRfm5coulNeJ2Wz4, eff. 2026-10-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000X5c02/KPScvoWaY94FdMUkdkOQP5absPAn08ZRRTHeCCKlqPA, and eff. 2026-10-19 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000YLSLv/pSAmvUy.Aj2efQEs2fh8MVzV4TzrQ6j1JkmLbs3w0js
-//   - SD (NSP): SDPUC No. 2 Section 5 Sheets 5-1.1 & 5-2 (Docket EL25-024, eff. 2026-07-01) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002yLby/bvZvXKZo01_QDFUYHpzwG181OQuyK5oE3qLcA2xjUyQ
-//   - MI (NSP-W): M.P.S.C. No. 2 Section D Sheets D-2.0 (PSCR), D-3.1 (EWR, Case U-22013), D-4.0 (MR-1), D-5.0 (MR-2), and D-52.3 (DG-1) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002gW33/I5GWTbv9zPNXnLlUjb3GEyNpAYUJ6j8oPCRQjf4EAfg
-//   - MN (NSP): MPUC No. 2 Section 5 Sheets 5-91.1 (2026 Monthly Fuel Cost Factors) & 5-94 (7.14% Interim Rate Surcharge) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e89p/6CCLEW5S0IzVq.omDH.mYhUSD0E_R2DThBnsFiWShaY; Section 9 33rd Rev. Sheet 9-3 (Rate Codes A51 & A52, Docket E002/PR-26-9, eff. 2026-04-01) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e6zE/WgTa73fgm8j3hO9iNY0sPPBKh0hZNRq5cFu7RWrXSoM
-//   - ND (NSP): NDPSC No. 2 Section 5 12th Rev. Sheet 5-2 (Case PU-24-376) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002zMEp/6OSkctgmQy7WLZuJ._IuvzEmeneZwoG1YOfY7e9nGQc
-//   - WI (NSP-W): PSCW Vol. 8 Schedule Pg-2B Rev. 4 Sheet E 56.6 & Rev. 2 Sheet E 56.61 (Amendment 787, Docket 4220-TE-2026, eff. 2026-01-01) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000003BF6D/KWwCDj3uMqk2klcrd9kHb0WRgMm1s6O55xoIIp_FVPM
-// - Effective Window: 2026-01-01 through 2027-12-31 (monthly TX/MN fuel and MI PSCR factors carried forward until superseded)
-// - Revision Cadence: Monthly (TX Fuel, MN Fuel, MI PSCR) & Quarterly/Periodic (CO ECA/GRSA-E, State Riders & Solar Export Credits)
-// - Next Audit Due: 2026-12-05 (December 2026 TX Secondary Fuel Factor, MI PSCR factor, and Q1 2027 CO/MN/WI rate book updates)
-// - Last Verified: 2026-11-20
-// - Modeling Notes: Preserves pre-effective 2026 tariff windows for historical price determinism; models Tier 1 (<1,000 kWh in SD) volumetric energy charges and excludes fixed monthly customer/meter fees; credits Supply + PSCR under Michigan DG-1 (`mi_dg`) and secondary loss-adjusted avoided energy + transmission credits under Wisconsin Schedule Pg-2B (`wi_pg2b`).
+//   - Fuel Cost Charges (ND/SD): https://www.xcelenergy.com/company/rates_and_regulations/rates/fuel_cost_charge
+//   - TX (SPS): 2026 Secondary Fuel Cost Factors https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000IdXwE/.1W6sow_Mk0ZuGumdOqwoyxA6WgdzkPcur4oOO.O8pU; Sheet IV-69 Rev. 61 Fuel Cost Recovery Factor https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000X0qBk/drFfHREWUzzeZbfu4ZDH16ohltajKcuCG3ZWyXv1fNQ; Sheet IV-195 Rev. 15 EECRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000ITaH4/gbo33gIfz7N.2QfZmNOFjImEmujrs9N2hQS9EfSeDOU; Sheet IV-231 Rev. 3 DCRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000003BcVk/HZUvHpmAxv1or9dCBChoQZ6gxtib5S.o7dMHmOndiYM; Sheet IV-236 Original GCRR https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000SXhSh/ji4CGmU1J8ioZ6cjTxSJgVSV1nRqx3.qUHy1fdYpjtc; Sheet IV-234 Rev. 1 TCRF https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000TVtty/Fgh4DZtcgCwt_DWR1MqPmfc1ZxhqJOMHtmrPpIrDklY; PUCT Docket No. 59422 Original Sheet IV-239 TCRF Refund https://interchange.puc.texas.gov/Documents/59422_59_1701511.PDF
+//   - CO (PSCo): Colo. PUC No. 8 Electric Schedule RE-TOU Sheets 33B-33C https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002Y8xL/kYe61yf.9xyigvh2701Az49XLgU2izDS8ShGaCXiwsQ; Summary of Electric Rates (Schedules R, R-OO, RE-TOU) eff. 2026-07-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000RlUER/5G4ru_.jqcaA1xENmOJaXHZ1xgEeRfm5coulNeJ2Wz4, eff. 2026-10-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000X5c02/KPScvoWaY94FdMUkdkOQP5absPAn08ZRRTHeCCKlqPA, and eff. 2026-10-19 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000YLSLv/pSAmvUy.Aj2efQEs2fh8MVzV4TzrQ6j1JkmLbs3w0js
+//   - SD (NSP): SDPUC No. 2 Section 5 Sheets 5-1.1, 5-2, 5-64, 5-71 (TCR), 5-73 (DSM), & 5-74 (Infrastructure Rider, Docket EL25-024) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002yLby/bvZvXKZo01_QDFUYHpzwG181OQuyK5oE3qLcA2xjUyQ
+//   - MI (NSP-W): M.P.S.C. No. 2 Section D Sheets D-2.0 (PSCR), D-3.1 (EWR, Case U-22013), D-4.0 (MR-1), D-5.0 (MR-2), and D-52.3 (DG-1) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002gW33/I5GWTbv9zPNXnLlUjb3GEyNpAYUJ6j8oPCRQjf4EAfg; MPSC Case No. U-22084 2027 PSCR Plan https://mi-psc.my.site.com/s/case/500cs00001hotckAAA/in-the-matter-of-the-application-of-northern-states-power-company-a-wisconsin-corporation-and-wholly-owned-subsidiary-of-xcel-energy-inc-for-approval-to-implement-a-power-supply-cost-recovery-plan-for-the-twelve-months-ending-december-31-2027
+//   - MN (NSP): MPUC No. 2 Section 5 6th Rev. Sheet 5-4.1 (Rate Codes A72 & A74) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009eD7q/dG8j89hN0JiO6SAKQKFHcNhiXf0Osoz7XMTYXy0qV2o; Sheets 5-91.1 (2026 Monthly Fuel), 5-92 (CIP), 5-94 (7.14% Interim Surcharge), & 5-118.1 (STUR) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e89p/6CCLEW5S0IzVq.omDH.mYhUSD0E_R2DThBnsFiWShaY; Sheets 5-143 (RDF), 5-144 (TCR), & 5-146–5-147 (RES) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e3DN/aTr4AtBhOStSP5symY_0MDt4hVbAzxoN3crNQ3NWMK0; Section 9 Sheets 9-2 (A50/A60), 9-3 (A51/A52/A57), & 9-4 (A53/A54/A58) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e6zE/WgTa73fgm8j3hO9iNY0sPPBKh0hZNRq5cFu7RWrXSoM
+//   - ND (NSP): NDPSC No. 2 Section 5 Sheets 5-2, 5-76 (FCR), 5-86 (TCR), & 5-87 (RER) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002zMEp/6OSkctgmQy7WLZuJ._IuvzEmeneZwoG1YOfY7e9nGQc
+//   - WI (NSP-W): PSCW Docket 4220-UR-127 Final Decision (PSC Ref 571113) 2027 step rates https://apps.psc.wi.gov/ERF/ERFview/viewdoc.aspx?docid=571113; Schedule Rg-2.1 Sheet E 12 peak options https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000I2qxr/6o9Ens_VpasJVJ.vJlHdEMOLFd6kRfOnSGoLwJbbB1Q; Schedules Pg-1 (Sheet E 55) & Pg-2B (Sheets E 56.6–56.61) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000003BF6D/KWwCDj3uMqk2klcrd9kHb0WRgMm1s6O55xoIIp_FVPM
+// - Effective Window: 2026-01-01 through 2027-12-31 (monthly TX/MN/ND/SD fuel factors carried forward until superseded; 2027 MI PSCR and WI step rates effective 2027-01-01)
+// - Revision Cadence: Monthly (TX/MN/ND/SD Fuel & MI PSCR) & Quarterly/Periodic (CO ECA/GRSA-E, State Riders & Solar Export Credits)
+// - Next Audit Due: 2026-12-15 (December 2026 ND/SD Fuel Cost Charges, January 2027 MN/TX Fuel Factors, and Q1 2027 CO/ND/SD rider updates)
+// - Last Verified: 2026-11-29
+// - Modeling Notes: Preserves pre-effective 2026 tariff windows (including pre-2026-10-01 ND/SD periods) for historical price determinism; models Tier 1 (<1,000 kWh in SD) volumetric energy charges and excludes fixed monthly customer/meter fees and sub-mill 2027 TX EECRF delta; steps in MN riders (TCR/RDF 2026-04-01, RES 2.463% 2026-05-01 without compounding on 7.14% interim surcharge, STUR 2026-06-01, CIP 2026-08-01); credits Supply + PSCR under Michigan DG-1 (`mi_dg`), secondary loss-adjusted avoided energy + transmission credits under Wisconsin Schedule Pg-2B (`wi_pg2b`), and 1:1 retail net energy billing under MN Section 9 (`net` A53, `tou_net` A54/A58) and WI Schedule Pg-1 (`net`, `tou_net`).
 
 import (
 	"fmt"
@@ -24,7 +25,16 @@ import (
 	"github.com/raterudder/raterudder/pkg/types"
 )
 
-const xcelMNInterimSurchargeMultiplier = 1.0714
+const (
+	xcelMNInterimSurchargeMultiplier = 1.0714
+	xcelMNRESRiderRate               = 0.02463
+	xcelMNTCRRiderDollarsPerKWH      = 0.006415
+	xcelMNRDFRiderDollarsPerKWH      = 0.001371
+	xcelMNSTURRiderDollarsPerKWH     = 0.000410
+	xcelMNCIPRiderDollarsPerKWH      = 0.001397
+	xcelNDRidersDollarsPerKWH        = 0.004962  // $0.003913 TCR (Sheet 5-86) + $0.001049 RER (Sheet 5-87)
+	xcelSDRidersDollarsPerKWH        = -0.005125 // $0.001067 TCR (Sheet 5-71) + $0.000427 DSM (Sheet 5-73) - $0.006619 Infrastructure (Sheet 5-74)
+)
 
 // Xcel Energy Texas Net Billing and Secondary Fuel Cost Factors by year and month.
 // Link to Texas rate books: https://www.xcelenergy.com/company/rates_and_regulations/rates/rate_books
@@ -41,6 +51,7 @@ var xcelTXNetBillingRates = map[int]map[time.Month]float64{
 		time.September: 0.018083,
 		time.October:   0.018083,
 		time.November:  0.018083,
+		time.December:  0.018083,
 	},
 }
 
@@ -59,6 +70,24 @@ var xcelMNFuelDollarsPerKWH = map[int]map[time.Month]float64{
 		time.October:   -0.00179,
 		time.November:  0.01926,
 		time.December:  0.02162,
+	},
+}
+
+// Xcel Energy North Dakota Residential Fuel Cost Charges ($/kWh) from October 2026 onward.
+// Do not call lookupXcelMonthlyDollarsPerKWH before October 2026 because partial maps fall back to later months.
+var xcelNDFuelDollarsPerKWH = map[int]map[time.Month]float64{
+	2026: {
+		time.October:  0.02341,
+		time.November: 0.03332,
+	},
+}
+
+// Xcel Energy South Dakota Residential Fuel Cost Charges ($/kWh) from October 2026 onward.
+// Do not call lookupXcelMonthlyDollarsPerKWH before October 2026 because partial maps fall back to later months.
+var xcelSDFuelDollarsPerKWH = map[int]map[time.Month]float64{
+	2026: {
+		time.October:  0.01449,
+		time.November: 0.02026,
 	},
 }
 
@@ -118,8 +147,31 @@ func getXcelMNFuelDollarsPerKWH(year int, m time.Month) float64 {
 	return lookupXcelMonthlyDollarsPerKWH(xcelMNFuelDollarsPerKWH, year, m)
 }
 
-func xcelMNTotalDollarsPerKWH(baseDollarsPerKWH, fuelDollarsPerKWH float64) float64 {
-	return baseDollarsPerKWH*xcelMNInterimSurchargeMultiplier + fuelDollarsPerKWH
+func getXcelNDFuelDollarsPerKWH(year int, m time.Month) float64 {
+	return lookupXcelMonthlyDollarsPerKWH(xcelNDFuelDollarsPerKWH, year, m)
+}
+
+func getXcelSDFuelDollarsPerKWH(year int, m time.Month) float64 {
+	return lookupXcelMonthlyDollarsPerKWH(xcelSDFuelDollarsPerKWH, year, m)
+}
+
+func xcelMNTotalDollarsPerKWH(baseDollarsPerKWH, fuelDollarsPerKWH float64, year int, month time.Month) float64 {
+	multiplier := xcelMNInterimSurchargeMultiplier
+	var ridersDollarsPerKWH float64
+	if year > 2026 || (year == 2026 && month >= time.April) {
+		ridersDollarsPerKWH += xcelMNTCRRiderDollarsPerKWH + xcelMNRDFRiderDollarsPerKWH
+	}
+	if year > 2026 || (year == 2026 && month >= time.May) {
+		// Per MPUC Sheets 5-94 and 5-146, RES (2.463%) and Interim Rate Surcharge (7.14%) both apply to base energy without compounding.
+		multiplier += xcelMNRESRiderRate
+	}
+	if year > 2026 || (year == 2026 && month >= time.June) {
+		ridersDollarsPerKWH += xcelMNSTURRiderDollarsPerKWH
+	}
+	if year > 2026 || (year == 2026 && month >= time.August) {
+		ridersDollarsPerKWH += xcelMNCIPRiderDollarsPerKWH
+	}
+	return baseDollarsPerKWH*multiplier + fuelDollarsPerKWH + ridersDollarsPerKWH
 }
 
 func clipXcelPeriods(periods []types.UtilityFeesPeriod, windowStart, windowEnd time.Time) []types.UtilityFeesPeriod {
@@ -145,6 +197,8 @@ func defaultXcelNetMeteringScheme(plan, scheme string) string {
 	switch plan {
 	case "xcel_mn_standard", "xcel_mn_standard_heating", "xcel_mn_tou", "xcel_mn_tou_heating":
 		return "mn_occasional"
+	case "xcel_mn_tou_3p", "xcel_mn_tou_3p_heating":
+		return "mn_time_of_delivery"
 	case "xcel_nd_standard", "xcel_nd_standard_heating", "xcel_nd_tou", "xcel_nd_tou_heating":
 		return "nd_net_energy_billing"
 	case "xcel_sd_standard", "xcel_sd_tou", "xcel_sd_tou_heating":
@@ -242,6 +296,142 @@ func getXcelMIPeakHours(option string) types.UtilityHourPeriod {
 	default: // Option 1: 9:00 AM - 9:00 PM
 		return types.UtilityHourPeriod{HourStart: 9, HourEnd: 21}
 	}
+}
+
+func getXcelWIPeakHours(option string) types.UtilityHourPeriod {
+	// PSCW Vol. 7 Schedule Rg-2.1 Sheet E 12 optional 12-hour peak periods:
+	switch option {
+	case "2": // Option 2 (8:30 a.m. - 8:30 p.m.)
+		return types.UtilityHourPeriod{HourStart: 8, MinuteStart: 30, HourEnd: 20, MinuteEnd: 30}
+	case "3": // Option 3 (8:00 a.m. - 8:00 p.m.)
+		return types.UtilityHourPeriod{HourStart: 8, HourEnd: 20}
+	case "4": // Option 4 (7:30 a.m. - 7:30 p.m.)
+		return types.UtilityHourPeriod{HourStart: 7, MinuteStart: 30, HourEnd: 19, MinuteEnd: 30}
+	case "5": // Option 5 (7:00 a.m. - 7:00 p.m.)
+		return types.UtilityHourPeriod{HourStart: 7, HourEnd: 19}
+	default: // Option 1 (9:00 a.m. - 9:00 p.m.)
+		return types.UtilityHourPeriod{HourStart: 9, HourEnd: 21}
+	}
+}
+
+func buildXcelCOFlatPeriods(
+	year int,
+	summerDollarsPerKWH float64,
+	winterDollarsPerKWH float64,
+	summerDescription string,
+	winterDescription string,
+) []types.UtilityFeesPeriod {
+	return buildPeriods(mtLocation, []touSimplifiedPeriod{
+		{
+			Year:               year,
+			MonthStart:         time.June,
+			MonthEnd:           time.September,
+			OtherDollarsPerKWH: summerDollarsPerKWH,
+			OtherDescription:   summerDescription,
+		},
+		{
+			Year:               year,
+			MonthStart:         time.October,
+			MonthEnd:           time.May,
+			OtherDollarsPerKWH: winterDollarsPerKWH,
+			OtherDescription:   winterDescription,
+		},
+	})
+}
+
+func buildXcelMN3PExportPeriods(
+	year int,
+	nspHolidays []string,
+	summerOnPeakDollarsPerKWH float64,
+	summerMidPeakDollarsPerKWH float64,
+	summerOffPeakDollarsPerKWH float64,
+	winterOnPeakDollarsPerKWH float64,
+	winterMidPeakDollarsPerKWH float64,
+	winterOffPeakDollarsPerKWH float64,
+	codeLabel string,
+) []types.UtilityFeesPeriod {
+	// MPUC No. 2 Sheet 9-1.1 Definition of Peak Periods - Time of Use Service:
+	// Off-Peak: 00:00-06:00 daily; On-Peak: 18:00-21:00 Mon-Fri excl. NSP holidays; Mid-Peak: all other hours.
+	return buildPeriods(ctLocation, []touSimplifiedPeriod{
+		{
+			Year:                         year,
+			MonthStart:                   time.June,
+			MonthEnd:                     time.September,
+			SpecificDates:                nspHolidays,
+			OnlySeparateGenerationCredit: true,
+			HoursAndDays: []touSimplifiedHoursAndDays{
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+					GenerationCreditDollarsPerKWH: summerOffPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Summer Export Credit (Holiday Off-Peak)", codeLabel),
+				},
+			},
+			OtherGenerationCreditDollarsPerKWH: summerMidPeakDollarsPerKWH,
+			OtherDescription:                   fmt.Sprintf("Minnesota %s Summer Export Credit (Holiday Mid-Peak)", codeLabel),
+		},
+		{
+			Year:                         year,
+			MonthStart:                   time.June,
+			MonthEnd:                     time.September,
+			SpecificDates:                nspHolidays,
+			SpecificDatesNot:             true,
+			OnlySeparateGenerationCredit: true,
+			HoursAndDays: []touSimplifiedHoursAndDays{
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+					GenerationCreditDollarsPerKWH: summerOffPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Summer Export Credit (Off-Peak)", codeLabel),
+				},
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
+					Weekday:                       true,
+					GenerationCreditDollarsPerKWH: summerOnPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Summer Export Credit (On-Peak)", codeLabel),
+				},
+			},
+			OtherGenerationCreditDollarsPerKWH: summerMidPeakDollarsPerKWH,
+			OtherDescription:                   fmt.Sprintf("Minnesota %s Summer Export Credit (Mid-Peak)", codeLabel),
+		},
+		{
+			Year:                         year,
+			MonthStart:                   time.October,
+			MonthEnd:                     time.May,
+			SpecificDates:                nspHolidays,
+			OnlySeparateGenerationCredit: true,
+			HoursAndDays: []touSimplifiedHoursAndDays{
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+					GenerationCreditDollarsPerKWH: winterOffPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Winter Export Credit (Holiday Off-Peak)", codeLabel),
+				},
+			},
+			OtherGenerationCreditDollarsPerKWH: winterMidPeakDollarsPerKWH,
+			OtherDescription:                   fmt.Sprintf("Minnesota %s Winter Export Credit (Holiday Mid-Peak)", codeLabel),
+		},
+		{
+			Year:                         year,
+			MonthStart:                   time.October,
+			MonthEnd:                     time.May,
+			SpecificDates:                nspHolidays,
+			SpecificDatesNot:             true,
+			OnlySeparateGenerationCredit: true,
+			HoursAndDays: []touSimplifiedHoursAndDays{
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+					GenerationCreditDollarsPerKWH: winterOffPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Winter Export Credit (Off-Peak)", codeLabel),
+				},
+				{
+					Hours:                         []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
+					Weekday:                       true,
+					GenerationCreditDollarsPerKWH: winterOnPeakDollarsPerKWH,
+					Description:                   fmt.Sprintf("Minnesota %s Winter Export Credit (On-Peak)", codeLabel),
+				},
+			},
+			OtherGenerationCreditDollarsPerKWH: winterMidPeakDollarsPerKWH,
+			OtherDescription:                   fmt.Sprintf("Minnesota %s Winter Export Credit (Mid-Peak)", codeLabel),
+		},
+	})
 }
 
 func buildXcelCOTOUPeriods(
@@ -390,6 +580,49 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 
 		switch plan {
 		// --- COLORADO (America/Denver) ---
+		case "xcel_co_r", "xcel_co_r_oo":
+			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, mtLocation)
+			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, mtLocation)
+			jul1 := time.Date(2026, time.July, 1, 0, 0, 0, 0, mtLocation)
+			oct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, mtLocation)
+			oct19 := time.Date(2026, time.October, 19, 0, 0, 0, 0, mtLocation)
+
+			julSummer, julWinter := 0.17253, 0.15371
+			oct1Summer, oct1Winter := 0.17577, 0.15695
+			oct19Summer, oct19Winter := 0.17705, 0.15823
+			summerDesc := "Colorado Schedule R Summer Energy"
+			winterDesc := "Colorado Schedule R Winter Energy"
+			if plan == "xcel_co_r_oo" {
+				julSummer, julWinter = 0.17666, 0.14575
+				oct1Summer, oct1Winter = 0.18462, 0.15493
+				oct19Summer, oct19Winter = 0.18590, 0.15621
+				summerDesc = "Colorado Schedule R-OO Summer Energy"
+				winterDesc = "Colorado Schedule R-OO Winter Energy"
+			}
+
+			if year < 2026 {
+				periods = append(periods, buildXcelCOFlatPeriods(year, julSummer, julWinter, summerDesc, winterDesc)...)
+			} else if year == 2026 {
+				periods = append(periods, clipXcelPeriods(
+					buildXcelCOFlatPeriods(year, julSummer, julWinter, summerDesc, winterDesc),
+					yearStart, jul1,
+				)...)
+				periods = append(periods, clipXcelPeriods(
+					buildXcelCOFlatPeriods(year, julSummer, julWinter, summerDesc, winterDesc),
+					jul1, oct1,
+				)...)
+				periods = append(periods, clipXcelPeriods(
+					buildXcelCOFlatPeriods(year, oct1Summer, oct1Winter, summerDesc, winterDesc),
+					oct1, oct19,
+				)...)
+				periods = append(periods, clipXcelPeriods(
+					buildXcelCOFlatPeriods(year, oct19Summer, oct19Winter, summerDesc, winterDesc),
+					oct19, yearEnd,
+				)...)
+			} else {
+				periods = append(periods, buildXcelCOFlatPeriods(year, oct19Summer, oct19Winter, summerDesc, winterDesc)...)
+			}
+
 		case "xcel_co_tou":
 			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, mtLocation)
 			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, mtLocation)
@@ -425,7 +658,8 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			}
 
 		// --- MINNESOTA (America/Chicago) ---
-		// MPUC No. 2 Sheet 5-94 applies a 7.14% Interim Rate Surcharge to base energy, plus Sheet 5-91.1 monthly Fuel Cost Factors.
+		// MPUC No. 2 Sheet 5-94 applies a 7.14% Interim Rate Surcharge to base energy, plus Sheet 5-91.1 monthly Fuel Cost Factors
+		// and mandatory volumetric riders stepped in on their 2026 effective dates (TCR/RDF Apr 1, RES May 1, STUR Jun 1, CIP Aug 1).
 		case "xcel_mn_standard", "xcel_mn_standard_heating":
 			winterBaseDollarsPerKWH := 0.11364
 			winterDescription := "Winter Standard Rate"
@@ -445,7 +679,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					{
 						Year:               year,
 						Months:             []time.Month{month},
-						OtherDollarsPerKWH: xcelMNTotalDollarsPerKWH(baseDollarsPerKWH, fuelDollarsPerKWH),
+						OtherDollarsPerKWH: xcelMNTotalDollarsPerKWH(baseDollarsPerKWH, fuelDollarsPerKWH, year, month),
 						OtherDescription:   desc,
 					},
 				})...)
@@ -460,7 +694,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			}
 			for month := time.January; month <= time.December; month++ {
 				fuelDollarsPerKWH := getXcelMNFuelDollarsPerKWH(year, month)
-				offPeakTotalDollarsPerKWH := xcelMNTotalDollarsPerKWH(0.05171, fuelDollarsPerKWH)
+				offPeakTotalDollarsPerKWH := xcelMNTotalDollarsPerKWH(0.05171, fuelDollarsPerKWH, year, month)
 				onPeakBaseDollarsPerKWH := winterOnPeakBaseDollarsPerKWH
 				onPeakDesc := winterOnPeakDescription
 				offPeakDesc := "Winter Off-Peak"
@@ -471,7 +705,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					offPeakDesc = "Summer Off-Peak"
 					holidayOffPeakDesc = "Summer Holiday Off-Peak"
 				}
-				onPeakTotalDollarsPerKWH := xcelMNTotalDollarsPerKWH(onPeakBaseDollarsPerKWH, fuelDollarsPerKWH)
+				onPeakTotalDollarsPerKWH := xcelMNTotalDollarsPerKWH(onPeakBaseDollarsPerKWH, fuelDollarsPerKWH, year, month)
 
 				periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
 					{
@@ -503,9 +737,92 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				})...)
 			}
 
+		case "xcel_mn_tou_3p", "xcel_mn_tou_3p_heating":
+			// MPUC No. 2 6th Rev. Sheet 5-4.1 (Rate Codes A72 & A74):
+			// Off-Peak: 00:00-06:00 daily; On-Peak: 18:00-21:00 Mon-Fri excl. NSP holidays; Mid-Peak: all other hours.
+			winterOnPeakBaseDollarsPerKWH := 0.17314
+			winterMidPeakBaseDollarsPerKWH := 0.11485
+			winterOffPeakBaseDollarsPerKWH := 0.07479
+			winterPrefix := "Winter"
+			if plan == "xcel_mn_tou_3p_heating" {
+				winterOnPeakBaseDollarsPerKWH = 0.06537
+				winterMidPeakBaseDollarsPerKWH = 0.06537
+				winterOffPeakBaseDollarsPerKWH = 0.06537
+				winterPrefix = "Winter Heating"
+			}
+			for month := time.January; month <= time.December; month++ {
+				fuelDollarsPerKWH := getXcelMNFuelDollarsPerKWH(year, month)
+				onPeakBase := winterOnPeakBaseDollarsPerKWH
+				midPeakBase := winterMidPeakBaseDollarsPerKWH
+				offPeakBase := winterOffPeakBaseDollarsPerKWH
+				seasonPrefix := winterPrefix
+				if month >= time.June && month <= time.September {
+					onPeakBase = 0.21329
+					midPeakBase = 0.13468
+					offPeakBase = 0.07479
+					seasonPrefix = "Summer"
+				}
+				onPeakTotal := xcelMNTotalDollarsPerKWH(onPeakBase, fuelDollarsPerKWH, year, month)
+				midPeakTotal := xcelMNTotalDollarsPerKWH(midPeakBase, fuelDollarsPerKWH, year, month)
+				offPeakTotal := xcelMNTotalDollarsPerKWH(offPeakBase, fuelDollarsPerKWH, year, month)
+
+				periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+					{
+						Year:          year,
+						Months:        []time.Month{month},
+						SpecificDates: nspHolidays,
+						HoursAndDays: []touSimplifiedHoursAndDays{
+							{
+								Name:          "Off-Peak",
+								Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+								DollarsPerKWH: offPeakTotal,
+								Description:   seasonPrefix + " Holiday Off-Peak",
+							},
+						},
+						OtherName:          "Mid-Peak",
+						OtherDollarsPerKWH: midPeakTotal,
+						OtherDescription:   seasonPrefix + " Holiday Mid-Peak",
+					},
+					{
+						Year:             year,
+						Months:           []time.Month{month},
+						SpecificDates:    nspHolidays,
+						SpecificDatesNot: true,
+						HoursAndDays: []touSimplifiedHoursAndDays{
+							{
+								Name:          "Off-Peak",
+								Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
+								DollarsPerKWH: offPeakTotal,
+								Description:   seasonPrefix + " Off-Peak",
+							},
+							{
+								Name:          "On-Peak",
+								Hours:         []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
+								Weekday:       true,
+								DollarsPerKWH: onPeakTotal,
+								Description:   seasonPrefix + " On-Peak",
+							},
+						},
+						OtherName:          "Mid-Peak",
+						OtherDollarsPerKWH: midPeakTotal,
+						OtherDescription:   seasonPrefix + " Mid-Peak",
+					},
+				})...)
+			}
+
 		// --- NORTH DAKOTA (America/Chicago) ---
-		case "xcel_nd_standard":
-			periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+		// Pre-2026-10-01 periods are preserved; from 2026-10-01 onward, monthly Fuel Cost Charges plus
+		// $0.004962/kWh mandatory riders ($0.003913 TCR Sheet 5-86 + $0.001049 RER Sheet 5-87) apply.
+		case "xcel_nd_standard", "xcel_nd_standard_heating":
+			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
+			ndOct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation)
+			winterBase := 0.07937
+			winterDesc := "Winter Standard Rate"
+			if plan == "xcel_nd_standard_heating" {
+				winterBase = 0.07236
+				winterDesc = "Winter Heating Standard Rate"
+			}
+			preOctPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
 				{
 					Year:               year,
 					MonthStart:         time.June,
@@ -517,155 +834,144 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					Year:               year,
 					MonthStart:         time.October,
 					MonthEnd:           time.May,
-					OtherDollarsPerKWH: 0.07937,
-					OtherDescription:   "Winter Standard Rate",
+					OtherDollarsPerKWH: winterBase,
+					OtherDescription:   winterDesc,
 				},
-			})...)
+			})
 
-		case "xcel_nd_standard_heating":
-			periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
-				{
-					Year:               year,
-					MonthStart:         time.June,
-					MonthEnd:           time.September,
-					OtherDollarsPerKWH: 0.09536,
-					OtherDescription:   "Summer Standard Rate",
-				},
-				{
-					Year:               year,
-					MonthStart:         time.October,
-					MonthEnd:           time.May,
-					OtherDollarsPerKWH: 0.07236,
-					OtherDescription:   "Winter Heating Standard Rate",
-				},
-			})...)
+			if year < 2026 {
+				periods = append(periods, preOctPeriods...)
+			} else if year == 2026 {
+				periods = append(periods, clipXcelPeriods(preOctPeriods, yearStart, ndOct1)...)
+				for month := time.October; month <= time.December; month++ {
+					adder := getXcelNDFuelDollarsPerKWH(year, month) + xcelNDRidersDollarsPerKWH
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							OtherDollarsPerKWH: winterBase + adder,
+							OtherDescription:   winterDesc,
+						},
+					})...)
+				}
+			} else {
+				for month := time.January; month <= time.December; month++ {
+					adder := getXcelNDFuelDollarsPerKWH(year, month) + xcelNDRidersDollarsPerKWH
+					base := winterBase
+					desc := winterDesc
+					if month >= time.June && month <= time.September {
+						base = 0.09536
+						desc = "Summer Standard Rate"
+					}
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							OtherDollarsPerKWH: base + adder,
+							OtherDescription:   desc,
+						},
+					})...)
+				}
+			}
 
-		case "xcel_nd_tou":
-			periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
-				{
-					Year:               year,
-					MonthStart:         time.June,
-					MonthEnd:           time.September,
-					SpecificDates:      nspHolidays,
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Summer Holiday Off-Peak",
-				},
-				{
-					Year:             year,
-					MonthStart:       time.June,
-					MonthEnd:         time.September,
-					SpecificDates:    nspHolidays,
-					SpecificDatesNot: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{
-						{
-							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-							Weekday:       true,
-							DollarsPerKWH: 0.18180,
-							Description:   "Summer On-Peak",
-						},
-					},
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Summer Off-Peak",
-				},
-				{
-					Year:               year,
-					MonthStart:         time.October,
-					MonthEnd:           time.May,
-					SpecificDates:      nspHolidays,
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Winter Holiday Off-Peak",
-				},
-				{
-					Year:             year,
-					MonthStart:       time.October,
-					MonthEnd:         time.May,
-					SpecificDates:    nspHolidays,
-					SpecificDatesNot: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{
-						{
-							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-							Weekday:       true,
-							DollarsPerKWH: 0.13908,
-							Description:   "Winter On-Peak",
-						},
-					},
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Winter Off-Peak",
-				},
-			})...)
+		case "xcel_nd_tou", "xcel_nd_tou_heating":
+			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
+			ndOct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation)
+			winterOnPeakBase := 0.13908
+			winterOnPeakDesc := "Winter On-Peak"
+			if plan == "xcel_nd_tou_heating" {
+				winterOnPeakBase = 0.12418
+				winterOnPeakDesc = "Winter Heating On-Peak"
+			}
+			preOctPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.18180, winterOnPeakBase, 0.04365, winterOnPeakDesc)
 
-		case "xcel_nd_tou_heating":
-			periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
-				{
-					Year:               year,
-					MonthStart:         time.June,
-					MonthEnd:           time.September,
-					SpecificDates:      nspHolidays,
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Summer Holiday Off-Peak",
-				},
-				{
-					Year:             year,
-					MonthStart:       time.June,
-					MonthEnd:         time.September,
-					SpecificDates:    nspHolidays,
-					SpecificDatesNot: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{
+			if year < 2026 {
+				periods = append(periods, preOctPeriods...)
+			} else if year == 2026 {
+				periods = append(periods, clipXcelPeriods(preOctPeriods, yearStart, ndOct1)...)
+				for month := time.October; month <= time.December; month++ {
+					adder := getXcelNDFuelDollarsPerKWH(year, month) + xcelNDRidersDollarsPerKWH
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
 						{
-							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-							Weekday:       true,
-							DollarsPerKWH: 0.18180,
-							Description:   "Summer On-Peak",
+							Year:               year,
+							Months:             []time.Month{month},
+							SpecificDates:      nspHolidays,
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.04365 + adder,
+							OtherDescription:   "Winter Holiday Off-Peak",
 						},
-					},
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Summer Off-Peak",
-				},
-				{
-					Year:               year,
-					MonthStart:         time.October,
-					MonthEnd:           time.May,
-					SpecificDates:      nspHolidays,
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Winter Holiday Off-Peak",
-				},
-				{
-					Year:             year,
-					MonthStart:       time.October,
-					MonthEnd:         time.May,
-					SpecificDates:    nspHolidays,
-					SpecificDatesNot: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{
 						{
-							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-							Weekday:       true,
-							DollarsPerKWH: 0.12418,
-							Description:   "Winter Heating On-Peak",
+							Year:             year,
+							Months:           []time.Month{month},
+							SpecificDates:    nspHolidays,
+							SpecificDatesNot: true,
+							HoursAndDays: []touSimplifiedHoursAndDays{
+								{
+									Name:          "On-Peak",
+									Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+									Weekday:       true,
+									DollarsPerKWH: winterOnPeakBase + adder,
+									Description:   winterOnPeakDesc,
+								},
+							},
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.04365 + adder,
+							OtherDescription:   "Winter Off-Peak",
 						},
-					},
-					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.04365,
-					OtherDescription:   "Winter Off-Peak",
-				},
-			})...)
+					})...)
+				}
+			} else {
+				for month := time.January; month <= time.December; month++ {
+					adder := getXcelNDFuelDollarsPerKWH(year, month) + xcelNDRidersDollarsPerKWH
+					onPeakBase := winterOnPeakBase
+					onPeakDesc := winterOnPeakDesc
+					offPeakDesc := "Winter Off-Peak"
+					holidayOffPeakDesc := "Winter Holiday Off-Peak"
+					if month >= time.June && month <= time.September {
+						onPeakBase = 0.18180
+						onPeakDesc = "Summer On-Peak"
+						offPeakDesc = "Summer Off-Peak"
+						holidayOffPeakDesc = "Summer Holiday Off-Peak"
+					}
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							SpecificDates:      nspHolidays,
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.04365 + adder,
+							OtherDescription:   holidayOffPeakDesc,
+						},
+						{
+							Year:             year,
+							Months:           []time.Month{month},
+							SpecificDates:    nspHolidays,
+							SpecificDatesNot: true,
+							HoursAndDays: []touSimplifiedHoursAndDays{
+								{
+									Name:          "On-Peak",
+									Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+									Weekday:       true,
+									DollarsPerKWH: onPeakBase + adder,
+									Description:   onPeakDesc,
+								},
+							},
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.04365 + adder,
+							OtherDescription:   offPeakDesc,
+						},
+					})...)
+				}
+			}
 
 		// --- SOUTH DAKOTA (America/Chicago) ---
 		// SDPUC No. 2 Docket EL25-024 updates residential Standard and TOD schedules effective 2026-07-01.
+		// Pre-2026-10-01 periods are preserved; from 2026-10-01 onward, monthly Fuel Cost Charges plus
+		// -$0.005125/kWh net riders ($0.001067 TCR + $0.000427 DSM - $0.006619 Infrastructure Rider) apply.
 		case "xcel_sd_standard":
 			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
-			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
 			sdJul1 := time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation)
+			sdOct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation)
 
 			preJulPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
 				{
@@ -704,49 +1010,139 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				periods = append(periods, preJulPeriods...)
 			} else if year == 2026 {
 				periods = append(periods, clipXcelPeriods(preJulPeriods, yearStart, sdJul1)...)
-				periods = append(periods, clipXcelPeriods(postJulPeriods, sdJul1, yearEnd)...)
+				periods = append(periods, clipXcelPeriods(postJulPeriods, sdJul1, sdOct1)...)
+				for month := time.October; month <= time.December; month++ {
+					adder := getXcelSDFuelDollarsPerKWH(year, month) + xcelSDRidersDollarsPerKWH
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							OtherDollarsPerKWH: 0.12096 + adder,
+							OtherDescription:   "Winter Standard Rate (<1000 kWh)",
+						},
+					})...)
+				}
 			} else {
-				periods = append(periods, postJulPeriods...)
+				for month := time.January; month <= time.December; month++ {
+					adder := getXcelSDFuelDollarsPerKWH(year, month) + xcelSDRidersDollarsPerKWH
+					base := 0.12096
+					desc := "Winter Standard Rate (<1000 kWh)"
+					if month >= time.June && month <= time.September {
+						base = 0.13655
+						desc = "Summer Standard Rate"
+					}
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							OtherDollarsPerKWH: base + adder,
+							OtherDescription:   desc,
+						},
+					})...)
+				}
 			}
 
-		case "xcel_sd_tou":
+		case "xcel_sd_tou", "xcel_sd_tou_heating":
 			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
-			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
 			sdJul1 := time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation)
+			sdOct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation)
 
-			preJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.21806, 0.17590, 0.04610, "Winter On-Peak")
-			postJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.24724, 0.20738, 0.06210, "Winter On-Peak")
+			preJulWinterOnPeak := 0.17590
+			postJulWinterOnPeak := 0.20738
+			winterOnPeakDesc := "Winter On-Peak"
+			if plan == "xcel_sd_tou_heating" {
+				preJulWinterOnPeak = 0.15839
+				postJulWinterOnPeak = 0.19427
+				winterOnPeakDesc = "Winter Heating On-Peak"
+			}
+
+			preJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.21806, preJulWinterOnPeak, 0.04610, winterOnPeakDesc)
+			postJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.24724, postJulWinterOnPeak, 0.06210, winterOnPeakDesc)
 
 			if year < 2026 {
 				periods = append(periods, preJulPeriods...)
 			} else if year == 2026 {
 				periods = append(periods, clipXcelPeriods(preJulPeriods, yearStart, sdJul1)...)
-				periods = append(periods, clipXcelPeriods(postJulPeriods, sdJul1, yearEnd)...)
+				periods = append(periods, clipXcelPeriods(postJulPeriods, sdJul1, sdOct1)...)
+				for month := time.October; month <= time.December; month++ {
+					adder := getXcelSDFuelDollarsPerKWH(year, month) + xcelSDRidersDollarsPerKWH
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							SpecificDates:      nspHolidays,
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.06210 + adder,
+							OtherDescription:   "Winter Holiday Off-Peak",
+						},
+						{
+							Year:             year,
+							Months:           []time.Month{month},
+							SpecificDates:    nspHolidays,
+							SpecificDatesNot: true,
+							HoursAndDays: []touSimplifiedHoursAndDays{
+								{
+									Name:          "On-Peak",
+									Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+									Weekday:       true,
+									DollarsPerKWH: postJulWinterOnPeak + adder,
+									Description:   winterOnPeakDesc,
+								},
+							},
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.06210 + adder,
+							OtherDescription:   "Winter Off-Peak",
+						},
+					})...)
+				}
 			} else {
-				periods = append(periods, postJulPeriods...)
-			}
-
-		case "xcel_sd_tou_heating":
-			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
-			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
-			sdJul1 := time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation)
-
-			preJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.21806, 0.15839, 0.04610, "Winter Heating On-Peak")
-			postJulPeriods := buildXcelSDTOUPeriods(year, nspHolidays, 0.24724, 0.19427, 0.06210, "Winter Heating On-Peak")
-
-			if year < 2026 {
-				periods = append(periods, preJulPeriods...)
-			} else if year == 2026 {
-				periods = append(periods, clipXcelPeriods(preJulPeriods, yearStart, sdJul1)...)
-				periods = append(periods, clipXcelPeriods(postJulPeriods, sdJul1, yearEnd)...)
-			} else {
-				periods = append(periods, postJulPeriods...)
+				for month := time.January; month <= time.December; month++ {
+					adder := getXcelSDFuelDollarsPerKWH(year, month) + xcelSDRidersDollarsPerKWH
+					onPeakBase := postJulWinterOnPeak
+					onPeakDesc := winterOnPeakDesc
+					offPeakDesc := "Winter Off-Peak"
+					holidayOffPeakDesc := "Winter Holiday Off-Peak"
+					if month >= time.June && month <= time.September {
+						onPeakBase = 0.24724
+						onPeakDesc = "Summer On-Peak"
+						offPeakDesc = "Summer Off-Peak"
+						holidayOffPeakDesc = "Summer Holiday Off-Peak"
+					}
+					periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+						{
+							Year:               year,
+							Months:             []time.Month{month},
+							SpecificDates:      nspHolidays,
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.06210 + adder,
+							OtherDescription:   holidayOffPeakDesc,
+						},
+						{
+							Year:             year,
+							Months:           []time.Month{month},
+							SpecificDates:    nspHolidays,
+							SpecificDatesNot: true,
+							HoursAndDays: []touSimplifiedHoursAndDays{
+								{
+									Name:          "On-Peak",
+									Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+									Weekday:       true,
+									DollarsPerKWH: onPeakBase + adder,
+									Description:   onPeakDesc,
+								},
+							},
+							OtherName:          "Off-Peak",
+							OtherDollarsPerKWH: 0.06210 + adder,
+							OtherDescription:   offPeakDesc,
+						},
+					})...)
+				}
 			}
 
 		// --- MICHIGAN (America/Chicago) ---
 		// M.P.S.C. No. 2 Section D:
 		// Delivery = $0.0581/kWh; EWR = $0.0000/kWh before 2026-10-01 and $0.0080/kWh from 2026-10-01 (Sheet D-3.1);
-		// PSCR = -$0.01009/kWh before 2026-11-01 and -$0.02500/kWh from 2026-11-01 (Sheet D-2.0, carried forward until superseded).
+		// PSCR = -$0.01009/kWh before 2026-11-01, -$0.02500/kWh in Nov–Dec 2026 (Sheet D-2.0), and -$0.00740/kWh from 2027-01-01 (Case U-22084).
 		case "xcel_mi_standard":
 			miLocPtr := ctLocation
 			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, miLocPtr)
@@ -796,7 +1192,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
 					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
-					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.02500,
+					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.00740,
 					GridAdditional: true,
 					Description:    "Michigan Standard Delivery, EWR & PSCR Charge",
 				})
@@ -841,7 +1237,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
 					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
-					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.02500,
+					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.00740,
 					GridAdditional: true,
 					Description:    "Michigan TOU Delivery, EWR & PSCR Charge",
 				})
@@ -881,14 +1277,25 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			}})...)
 
 		// --- WISCONSIN (America/Chicago) ---
+		// PSCW Docket 4220-UR-127 sets 2027 step rates effective 2027-01-01 ($0.077400 delivery,
+		// $0.101300/$0.088500 Rg-1 supply, and $0.190900/$0.163100/$0.037700 Rg-2 supply).
 		case "xcel_wi_standard":
+			wiDeliveryDollarsPerKWH := 0.065500
+			wiSummerSupplyDollarsPerKWH := 0.097900
+			wiWinterSupplyDollarsPerKWH := 0.085400
+			if year >= 2027 {
+				wiDeliveryDollarsPerKWH = 0.077400
+				wiSummerSupplyDollarsPerKWH = 0.101300
+				wiWinterSupplyDollarsPerKWH = 0.088500
+			}
+
 			periods = append(periods, types.UtilityFeesPeriod{
 				TimePeriod: types.TimePeriod{
 					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
 					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
 					LocationPtr: ctLocation,
 				},
-				DollarsPerKWH:  0.065500,
+				DollarsPerKWH:  wiDeliveryDollarsPerKWH,
 				GridAdditional: true,
 				Description:    "Wisconsin Delivery Charge",
 			})
@@ -898,30 +1305,50 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					Year:               year,
 					MonthStart:         time.June,
 					MonthEnd:           time.September,
-					OtherDollarsPerKWH: 0.097900,
+					OtherDollarsPerKWH: wiSummerSupplyDollarsPerKWH,
 					OtherDescription:   "Wisconsin Supply Summer Rate",
 				},
 				{
 					Year:               year,
 					MonthStart:         time.October,
 					MonthEnd:           time.May,
-					OtherDollarsPerKWH: 0.085400,
+					OtherDollarsPerKWH: wiWinterSupplyDollarsPerKWH,
 					OtherDescription:   "Wisconsin Supply Winter Rate",
 				},
 			})...)
 
 		case "xcel_wi_tou":
-			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
-				DollarsPerKWH:  0.065500,
-				GridAdditional: true,
-				Description:    "Wisconsin Delivery Charge",
-			})
+			wiDeliveryDollarsPerKWH := 0.065500
+			wiSummerOnPeakDollarsPerKWH := 0.185500
+			wiWinterOnPeakDollarsPerKWH := 0.158300
+			wiOffPeakDollarsPerKWH := 0.037500
+			if year >= 2027 {
+				wiDeliveryDollarsPerKWH = 0.077400
+				wiSummerOnPeakDollarsPerKWH = 0.190900
+				wiWinterOnPeakDollarsPerKWH = 0.163100
+				wiOffPeakDollarsPerKWH = 0.037700
+			}
 
+			// Under Schedule Pg-1 TOU net energy billing (tou_net), fold delivery into the single base period
+			// so ExportRateDollars credits full retail (supply + delivery) within each TOU bucket while keeping 1 base period.
+			wiScheme := defaultXcelNetMeteringScheme(plan, options.NetMeteringScheme)
+			baseDeliveryAdder := 0.0
+			if wiScheme == "tou_net" {
+				baseDeliveryAdder = wiDeliveryDollarsPerKWH
+			} else {
+				periods = append(periods, types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+						End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+						LocationPtr: ctLocation,
+					},
+					DollarsPerKWH:  wiDeliveryDollarsPerKWH,
+					GridAdditional: true,
+					Description:    "Wisconsin Delivery Charge",
+				})
+			}
+
+			wiPeakHours := getXcelWIPeakHours(options.PeakPeriodOption)
 			periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
 				{
 					Year:               year,
@@ -929,7 +1356,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					MonthEnd:           time.September,
 					SpecificDates:      nspHolidays,
 					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.037500,
+					OtherDollarsPerKWH: wiOffPeakDollarsPerKWH + baseDeliveryAdder,
 					OtherDescription:   "Wisconsin Supply Holiday Off-Peak",
 				},
 				{
@@ -941,14 +1368,14 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					HoursAndDays: []touSimplifiedHoursAndDays{
 						{
 							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+							Hours:         []types.UtilityHourPeriod{wiPeakHours},
 							Weekday:       true,
-							DollarsPerKWH: 0.185500,
+							DollarsPerKWH: wiSummerOnPeakDollarsPerKWH + baseDeliveryAdder,
 							Description:   "Wisconsin Supply Summer On-Peak",
 						},
 					},
 					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.037500,
+					OtherDollarsPerKWH: wiOffPeakDollarsPerKWH + baseDeliveryAdder,
 					OtherDescription:   "Wisconsin Supply Summer Off-Peak",
 				},
 				{
@@ -957,7 +1384,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					MonthEnd:           time.May,
 					SpecificDates:      nspHolidays,
 					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.037500,
+					OtherDollarsPerKWH: wiOffPeakDollarsPerKWH + baseDeliveryAdder,
 					OtherDescription:   "Wisconsin Supply Holiday Off-Peak",
 				},
 				{
@@ -969,14 +1396,14 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					HoursAndDays: []touSimplifiedHoursAndDays{
 						{
 							Name:          "On-Peak",
-							Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+							Hours:         []types.UtilityHourPeriod{wiPeakHours},
 							Weekday:       true,
-							DollarsPerKWH: 0.158300,
+							DollarsPerKWH: wiWinterOnPeakDollarsPerKWH + baseDeliveryAdder,
 							Description:   "Wisconsin Supply Winter On-Peak",
 						},
 					},
 					OtherName:          "Off-Peak",
-					OtherDollarsPerKWH: 0.037500,
+					OtherDollarsPerKWH: wiOffPeakDollarsPerKWH + baseDeliveryAdder,
 					OtherDescription:   "Wisconsin Supply Winter Off-Peak",
 				},
 			})...)
@@ -1106,6 +1533,20 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					Description:    "Texas TCRF Rider",
 				},
 			}, txJul10, time.Time{})...)
+
+			// PUCT Docket No. 59422 Original Sheet IV-239: -$0.005140/kWh TCRF Refund across December 1–31, 2026.
+			if year == 2026 {
+				periods = append(periods, types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+						End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+						LocationPtr: ctLocation,
+					},
+					DollarsPerKWH:  -0.005140,
+					GridAdditional: true,
+					Description:    "Texas TCRF Refund Rider (Docket 59422)",
+				})
+			}
 		}
 	}
 
@@ -1162,110 +1603,160 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 		}
 
 	case "mn_time_of_delivery":
-		// Pre-2026-04-01: On-Peak $0.0527/kWh, Off-Peak $0.0302/kWh.
-		// Effective 2026-04-01 (MPUC No. 2 33rd Rev. Sheet 9-3 Rate Code A52, 09:00-21:00 weekdays excl. NSP holidays):
-		// Summer (Jun-Sep): On-Peak $0.05143/kWh, Off-Peak $0.03065/kWh.
-		// Winter (Oct-May): On-Peak $0.04307/kWh, Off-Peak $0.03186/kWh.
-		mnApr1 := time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation)
+		if plan == "xcel_mn_tou_3p" || plan == "xcel_mn_tou_3p_heating" {
+			// MPUC No. 2 33rd Rev. Sheet 9-3 Rate Code A57 (Sale to Company After Customer Self-Use for 3-Period TOU):
+			// Summer (Jun-Sep): On-Peak $0.05262, Mid-Peak $0.04171, Off-Peak $0.02330/kWh.
+			// Winter (Oct-May): On-Peak $0.04354, Mid-Peak $0.03840, Off-Peak $0.02629/kWh.
+			for _, year := range years {
+				holidays := getXcelNSPHolidays(year)
+				periods = append(periods, buildXcelMN3PExportPeriods(
+					year, holidays,
+					0.05262, 0.04171, 0.02330,
+					0.04354, 0.03840, 0.02629,
+					"TOU Delivery (A57)",
+				)...)
+			}
+		} else {
+			// Pre-2026-04-01: On-Peak $0.0527/kWh, Off-Peak $0.0302/kWh.
+			// Effective 2026-04-01 (MPUC No. 2 33rd Rev. Sheet 9-3 Rate Code A52, 09:00-21:00 weekdays excl. NSP holidays):
+			// Summer (Jun-Sep): On-Peak $0.05143/kWh, Off-Peak $0.03065/kWh.
+			// Winter (Oct-May): On-Peak $0.04307/kWh, Off-Peak $0.03186/kWh.
+			mnApr1 := time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation)
+			for _, year := range years {
+				holidays := getXcelNSPHolidays(year)
+				yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
+				yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
+
+				preAprPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
+					{
+						Year:                               year,
+						MonthStart:                         time.January,
+						MonthEnd:                           time.December,
+						SpecificDates:                      holidays,
+						OtherGenerationCreditDollarsPerKWH: 0.0302,
+						OnlySeparateGenerationCredit:       true,
+						OtherDescription:                   "Minnesota TOD Export Credit (Holiday Off-Peak)",
+					},
+					{
+						Year:                         year,
+						MonthStart:                   time.January,
+						MonthEnd:                     time.December,
+						SpecificDates:                holidays,
+						SpecificDatesNot:             true,
+						OnlySeparateGenerationCredit: true,
+						HoursAndDays: []touSimplifiedHoursAndDays{{
+							Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+							Weekday:                       true,
+							GenerationCreditDollarsPerKWH: 0.0527,
+							Description:                   "Minnesota TOD Export Credit (On-Peak)",
+						}},
+						OtherGenerationCreditDollarsPerKWH: 0.0302,
+						OtherDescription:                   "Minnesota TOD Export Credit (Off-Peak)",
+					},
+				})
+
+				postAprPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
+					{
+						Year:                               year,
+						MonthStart:                         time.June,
+						MonthEnd:                           time.September,
+						SpecificDates:                      holidays,
+						OtherGenerationCreditDollarsPerKWH: 0.03065,
+						OnlySeparateGenerationCredit:       true,
+						OtherDescription:                   "Minnesota TOD Summer Export Credit (Holiday Off-Peak)",
+					},
+					{
+						Year:                         year,
+						MonthStart:                   time.June,
+						MonthEnd:                     time.September,
+						SpecificDates:                holidays,
+						SpecificDatesNot:             true,
+						OnlySeparateGenerationCredit: true,
+						HoursAndDays: []touSimplifiedHoursAndDays{{
+							Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+							Weekday:                       true,
+							GenerationCreditDollarsPerKWH: 0.05143,
+							Description:                   "Minnesota TOD Summer Export Credit (On-Peak)",
+						}},
+						OtherGenerationCreditDollarsPerKWH: 0.03065,
+						OtherDescription:                   "Minnesota TOD Summer Export Credit (Off-Peak)",
+					},
+					{
+						Year:                               year,
+						MonthStart:                         time.October,
+						MonthEnd:                           time.May,
+						SpecificDates:                      holidays,
+						OtherGenerationCreditDollarsPerKWH: 0.03186,
+						OnlySeparateGenerationCredit:       true,
+						OtherDescription:                   "Minnesota TOD Winter Export Credit (Holiday Off-Peak)",
+					},
+					{
+						Year:                         year,
+						MonthStart:                   time.October,
+						MonthEnd:                     time.May,
+						SpecificDates:                holidays,
+						SpecificDatesNot:             true,
+						OnlySeparateGenerationCredit: true,
+						HoursAndDays: []touSimplifiedHoursAndDays{{
+							Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
+							Weekday:                       true,
+							GenerationCreditDollarsPerKWH: 0.04307,
+							Description:                   "Minnesota TOD Winter Export Credit (On-Peak)",
+						}},
+						OtherGenerationCreditDollarsPerKWH: 0.03186,
+						OtherDescription:                   "Minnesota TOD Winter Export Credit (Off-Peak)",
+					},
+				})
+
+				if year < 2026 {
+					periods = append(periods, preAprPeriods...)
+				} else if year == 2026 {
+					periods = append(periods, clipXcelPeriods(preAprPeriods, yearStart, mnApr1)...)
+					periods = append(periods, clipXcelPeriods(postAprPeriods, mnApr1, yearEnd)...)
+				} else {
+					periods = append(periods, postAprPeriods...)
+				}
+			}
+		}
+
+	case "mn_average_retail":
+		// MPUC No. 2 35th Rev. Sheet 9-2 Excess Generation - Average Retail Utility Energy Service (<40 kW QF):
+		// A50 (non-TOU residential): Summer $0.17656/kWh, Winter $0.14998/kWh.
+		// A60 (3-period TOU residential): Summer $0.31910/$0.15634/$0.08231/kWh, Winter $0.28919/$0.13770/$0.07568/kWh.
 		for _, year := range years {
-			holidays := getXcelNSPHolidays(year)
-			yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation)
-			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
-
-			preAprPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
-				{
-					Year:                               year,
-					MonthStart:                         time.January,
-					MonthEnd:                           time.December,
-					SpecificDates:                      holidays,
-					OtherGenerationCreditDollarsPerKWH: 0.0302,
-					OnlySeparateGenerationCredit:       true,
-					OtherDescription:                   "Minnesota TOD Export Credit (Holiday Off-Peak)",
-				},
-				{
-					Year:                         year,
-					MonthStart:                   time.January,
-					MonthEnd:                     time.December,
-					SpecificDates:                holidays,
-					SpecificDatesNot:             true,
-					OnlySeparateGenerationCredit: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{{
-						Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-						Weekday:                       true,
-						GenerationCreditDollarsPerKWH: 0.0527,
-						Description:                   "Minnesota TOD Export Credit (On-Peak)",
-					}},
-					OtherGenerationCreditDollarsPerKWH: 0.0302,
-					OtherDescription:                   "Minnesota TOD Export Credit (Off-Peak)",
-				},
-			})
-
-			postAprPeriods := buildPeriods(ctLocation, []touSimplifiedPeriod{
-				{
-					Year:                               year,
-					MonthStart:                         time.June,
-					MonthEnd:                           time.September,
-					SpecificDates:                      holidays,
-					OtherGenerationCreditDollarsPerKWH: 0.03065,
-					OnlySeparateGenerationCredit:       true,
-					OtherDescription:                   "Minnesota TOD Summer Export Credit (Holiday Off-Peak)",
-				},
-				{
-					Year:                         year,
-					MonthStart:                   time.June,
-					MonthEnd:                     time.September,
-					SpecificDates:                holidays,
-					SpecificDatesNot:             true,
-					OnlySeparateGenerationCredit: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{{
-						Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-						Weekday:                       true,
-						GenerationCreditDollarsPerKWH: 0.05143,
-						Description:                   "Minnesota TOD Summer Export Credit (On-Peak)",
-					}},
-					OtherGenerationCreditDollarsPerKWH: 0.03065,
-					OtherDescription:                   "Minnesota TOD Summer Export Credit (Off-Peak)",
-				},
-				{
-					Year:                               year,
-					MonthStart:                         time.October,
-					MonthEnd:                           time.May,
-					SpecificDates:                      holidays,
-					OtherGenerationCreditDollarsPerKWH: 0.03186,
-					OnlySeparateGenerationCredit:       true,
-					OtherDescription:                   "Minnesota TOD Winter Export Credit (Holiday Off-Peak)",
-				},
-				{
-					Year:                         year,
-					MonthStart:                   time.October,
-					MonthEnd:                     time.May,
-					SpecificDates:                holidays,
-					SpecificDatesNot:             true,
-					OnlySeparateGenerationCredit: true,
-					HoursAndDays: []touSimplifiedHoursAndDays{{
-						Hours:                         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-						Weekday:                       true,
-						GenerationCreditDollarsPerKWH: 0.04307,
-						Description:                   "Minnesota TOD Winter Export Credit (On-Peak)",
-					}},
-					OtherGenerationCreditDollarsPerKWH: 0.03186,
-					OtherDescription:                   "Minnesota TOD Winter Export Credit (Off-Peak)",
-				},
-			})
-
-			if year < 2026 {
-				periods = append(periods, preAprPeriods...)
-			} else if year == 2026 {
-				periods = append(periods, clipXcelPeriods(preAprPeriods, yearStart, mnApr1)...)
-				periods = append(periods, clipXcelPeriods(postAprPeriods, mnApr1, yearEnd)...)
+			if plan == "xcel_mn_tou_3p" || plan == "xcel_mn_tou_3p_heating" {
+				holidays := getXcelNSPHolidays(year)
+				periods = append(periods, buildXcelMN3PExportPeriods(
+					year, holidays,
+					0.31910, 0.15634, 0.08231,
+					0.28919, 0.13770, 0.07568,
+					"Average Retail (A60)",
+				)...)
 			} else {
-				periods = append(periods, postAprPeriods...)
+				periods = append(periods, buildPeriods(ctLocation, []touSimplifiedPeriod{
+					{
+						Year:                               year,
+						MonthStart:                         time.June,
+						MonthEnd:                           time.September,
+						OnlySeparateGenerationCredit:       true,
+						OtherGenerationCreditDollarsPerKWH: 0.17656,
+						OtherDescription:                   "Minnesota Average Retail Summer Export Credit (A50)",
+					},
+					{
+						Year:                               year,
+						MonthStart:                         time.October,
+						MonthEnd:                           time.May,
+						OnlySeparateGenerationCredit:       true,
+						OtherGenerationCreditDollarsPerKWH: 0.14998,
+						OtherDescription:                   "Minnesota Average Retail Winter Export Credit (A50)",
+					},
+				})...)
 			}
 		}
 
 	case "mi_dg":
 		// M.P.S.C. No. 2 Sheet D-52.3 Distributed Generation Program (DG-1):
-		// Outflow is credited at Supply Energy Charge + PSCR factor (-$0.01009/kWh before 2026-11-01; -$0.02500/kWh from 2026-11-01).
+		// Outflow is credited at Supply Energy Charge + PSCR factor (-$0.01009/kWh before 2026-11-01; -$0.02500/kWh Nov–Dec 2026; -$0.00740/kWh from 2027-01-01).
 		miNov1 := time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation)
 		peakHours := getXcelMIPeakHours(options.PeakPeriodOption)
 
@@ -1323,7 +1814,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				periods = append(periods, clipXcelPeriods(buildMIDGPeriods(year, -0.01009), yearStart, miNov1)...)
 				periods = append(periods, clipXcelPeriods(buildMIDGPeriods(year, -0.02500), miNov1, yearEnd)...)
 			} else {
-				periods = append(periods, buildMIDGPeriods(year, -0.02500)...)
+				periods = append(periods, buildMIDGPeriods(year, -0.00740)...)
 			}
 		}
 
@@ -1551,23 +2042,75 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 
 // xcelUtilityInfo returns the UtilityProviderInfo for Xcel Energy
 func xcelUtilityInfo() types.UtilityProviderInfo {
+	coNetMeteringOption := types.UtilityRateOption{
+		Field:       "netMeteringCredits",
+		Name:        "Net Metering",
+		Type:        types.UtilityOptionTypeSwitch,
+		Description: "Enable if you are enrolled in net metering.",
+		Default:     true,
+		Hidden:      true,
+	}
+
+	mnStandardNetMeteringChoices := []types.UtilityOptionChoice{
+		{Value: "mn_occasional", Name: "Minnesota Occasional Delivery (A51)"},
+		{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery (A52)"},
+		{Value: "mn_average_retail", Name: "Average Retail Utility Energy Rate (A50)"},
+		{Value: "net", Name: "Monthly Net Metering (1:1, A53)"},
+	}
+
+	mnTODNetMeteringChoices := []types.UtilityOptionChoice{
+		{Value: "mn_occasional", Name: "Minnesota Occasional Delivery (A51)"},
+		{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery (A52)"},
+		{Value: "mn_average_retail", Name: "Average Retail Utility Energy Rate (A50)"},
+		{Value: "tou_net", Name: "Monthly Net Metering (1:1 TOU, A54)"},
+	}
+
+	mn3PTOUNetMeteringChoices := []types.UtilityOptionChoice{
+		{Value: "mn_time_of_delivery", Name: "Minnesota Time of Use Delivery (A57)"},
+		{Value: "mn_average_retail", Name: "Average Retail Utility Energy Rate (A60)"},
+		{Value: "tou_net", Name: "Monthly Net Metering (1:1 TOU, A58)"},
+		{Value: "mn_occasional", Name: "Minnesota Occasional Delivery (A51)"},
+	}
+
+	nspPeakPeriodOption := types.UtilityRateOption{
+		Field:       "peakPeriodOption",
+		Name:        "On-Peak Period Option",
+		Type:        types.UtilityOptionTypeSelect,
+		Description: "Select your chosen 12-hour peak period option.",
+		Choices: []types.UtilityOptionChoice{
+			{Value: "1", Name: "Option 1 (9:00 a.m. - 9:00 p.m.)"},
+			{Value: "2", Name: "Option 2 (8:30 a.m. - 8:30 p.m.)"},
+			{Value: "3", Name: "Option 3 (8:00 a.m. - 8:00 p.m.)"},
+			{Value: "4", Name: "Option 4 (7:30 a.m. - 7:30 p.m.)"},
+			{Value: "5", Name: "Option 5 (7:00 a.m. - 7:00 p.m.)"},
+		},
+		Default: "1",
+	}
+
 	return types.UtilityProviderInfo{
 		ID:   "xcel",
 		Name: "Xcel Energy",
 		Rates: []types.UtilityRateInfo{
 			{
-				ID:   "xcel_co_tou",
-				Name: "Colorado Residential Time-of-Use",
-				Options: []types.UtilityRateOption{
-					{
-						Field:       "netMeteringCredits",
-						Name:        "Net Metering",
-						Type:        types.UtilityOptionTypeSwitch,
-						Description: "Enable if you are enrolled in net metering.",
-						Default:     true,
-						Hidden:      true,
-					},
+				ID:      "xcel_co_r",
+				Name:    "Colorado Residential Service (Schedule R)",
+				Options: []types.UtilityRateOption{coNetMeteringOption},
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return xcelPeriods("xcel_co_r", opts, []int{2026, 2027}), nil
 				},
+			},
+			{
+				ID:      "xcel_co_r_oo",
+				Name:    "Colorado Residential General Opt-Out (Schedule R-OO)",
+				Options: []types.UtilityRateOption{coNetMeteringOption},
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return xcelPeriods("xcel_co_r_oo", opts, []int{2026, 2027}), nil
+				},
+			},
+			{
+				ID:      "xcel_co_tou",
+				Name:    "Colorado Residential Time-of-Use",
+				Options: []types.UtilityRateOption{coNetMeteringOption},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 					return xcelPeriods("xcel_co_tou", opts, []int{2026, 2027}), nil
 				},
@@ -1581,11 +2124,8 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Name:        "Net Metering / Export Scheme",
 						Type:        types.UtilityOptionTypeSelect,
 						Description: "Select your solar billing plan or export credit program.",
-						Choices: []types.UtilityOptionChoice{
-							{Value: "mn_occasional", Name: "Minnesota Occasional Delivery"},
-							{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery"},
-						},
-						Default: "mn_occasional",
+						Choices:     mnStandardNetMeteringChoices,
+						Default:     "mn_occasional",
 					},
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
@@ -1601,11 +2141,8 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Name:        "Net Metering / Export Scheme",
 						Type:        types.UtilityOptionTypeSelect,
 						Description: "Select your solar billing plan or export credit program.",
-						Choices: []types.UtilityOptionChoice{
-							{Value: "mn_occasional", Name: "Minnesota Occasional Delivery"},
-							{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery"},
-						},
-						Default: "mn_occasional",
+						Choices:     mnStandardNetMeteringChoices,
+						Default:     "mn_occasional",
 					},
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
@@ -1621,11 +2158,8 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Name:        "Net Metering / Export Scheme",
 						Type:        types.UtilityOptionTypeSelect,
 						Description: "Select your solar billing plan or export credit program.",
-						Choices: []types.UtilityOptionChoice{
-							{Value: "mn_occasional", Name: "Minnesota Occasional Delivery"},
-							{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery"},
-						},
-						Default: "mn_occasional",
+						Choices:     mnTODNetMeteringChoices,
+						Default:     "mn_occasional",
 					},
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
@@ -1641,15 +2175,46 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Name:        "Net Metering / Export Scheme",
 						Type:        types.UtilityOptionTypeSelect,
 						Description: "Select your solar billing plan or export credit program.",
-						Choices: []types.UtilityOptionChoice{
-							{Value: "mn_occasional", Name: "Minnesota Occasional Delivery"},
-							{Value: "mn_time_of_delivery", Name: "Minnesota Time of Delivery"},
-						},
-						Default: "mn_occasional",
+						Choices:     mnTODNetMeteringChoices,
+						Default:     "mn_occasional",
 					},
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 					return xcelPeriods("xcel_mn_tou_heating", opts, []int{2026, 2027}), nil
+				},
+			},
+			{
+				ID:   "xcel_mn_tou_3p",
+				Name: "Minnesota Residential 3-Period Time-of-Use",
+				Options: []types.UtilityRateOption{
+					{
+						Field:       "netMeteringScheme",
+						Name:        "Net Metering / Export Scheme",
+						Type:        types.UtilityOptionTypeSelect,
+						Description: "Select your solar billing plan or export credit program.",
+						Choices:     mn3PTOUNetMeteringChoices,
+						Default:     "mn_time_of_delivery",
+					},
+				},
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return xcelPeriods("xcel_mn_tou_3p", opts, []int{2026, 2027}), nil
+				},
+			},
+			{
+				ID:   "xcel_mn_tou_3p_heating",
+				Name: "Minnesota Residential 3-Period Time-of-Use Space Heating",
+				Options: []types.UtilityRateOption{
+					{
+						Field:       "netMeteringScheme",
+						Name:        "Net Metering / Export Scheme",
+						Type:        types.UtilityOptionTypeSelect,
+						Description: "Select your solar billing plan or export credit program.",
+						Choices:     mn3PTOUNetMeteringChoices,
+						Default:     "mn_time_of_delivery",
+					},
+				},
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return xcelPeriods("xcel_mn_tou_3p_heating", opts, []int{2026, 2027}), nil
 				},
 			},
 			{
@@ -1827,20 +2392,7 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						},
 						Default: "mi_dg",
 					},
-					{
-						Field:       "peakPeriodOption",
-						Name:        "On-Peak Period Option",
-						Type:        types.UtilityOptionTypeSelect,
-						Description: "Select your chosen 12-hour peak period option.",
-						Choices: []types.UtilityOptionChoice{
-							{Value: "1", Name: "Option 1 (9:00 a.m. - 9:00 p.m.)"},
-							{Value: "2", Name: "Option 2 (8:30 a.m. - 8:30 p.m.)"},
-							{Value: "3", Name: "Option 3 (8:00 a.m. - 8:00 p.m.)"},
-							{Value: "4", Name: "Option 4 (7:30 a.m. - 7:30 p.m.)"},
-							{Value: "5", Name: "Option 5 (7:00 a.m. - 7:00 p.m.)"},
-						},
-						Default: "1",
-					},
+					nspPeakPeriodOption,
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 					return xcelPeriods("xcel_mi_tou", opts, []int{2026, 2027}), nil
@@ -1857,6 +2409,7 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Description: "Select your solar billing plan or export credit program.",
 						Choices: []types.UtilityOptionChoice{
 							{Value: "wi_pg2b", Name: "Parallel Generation (PG-2B)"},
+							{Value: "net", Name: "Net Energy Billing (1:1, PG-1)"},
 						},
 						Default: "wi_pg2b",
 					},
@@ -1876,9 +2429,11 @@ func xcelUtilityInfo() types.UtilityProviderInfo {
 						Description: "Select your solar billing plan or export credit program.",
 						Choices: []types.UtilityOptionChoice{
 							{Value: "wi_pg2b", Name: "Parallel Generation (PG-2B)"},
+							{Value: "tou_net", Name: "Net Energy Billing (1:1 TOU, PG-1)"},
 						},
 						Default: "wi_pg2b",
 					},
+					nspPeakPeriodOption,
 				},
 				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 					return xcelPeriods("xcel_wi_tou", opts, []int{2026, 2027}), nil

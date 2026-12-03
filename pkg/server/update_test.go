@@ -973,6 +973,123 @@ func TestHandleUpdate(t *testing.T) {
 		mockES.AssertNotCalled(t, "SetModes")
 	})
 
+	t.Run("Action - VPP Event Active With Failed Plan Delivers VPP And Outage Alerts", func(t *testing.T) {
+		mockS := &mockStorage{}
+		now := time.Date(2026, 9, 4, 17, 15, 0, 0, time.UTC)
+		siteID := "fake-vpp-site"
+		userID := "vpp-owner@example.com"
+		user := createTestPushUser(t, userID, testPushBaseURL+"/push/vpp-owner")
+
+		mockS.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{
+			Features: map[string][]feats.Criteria{
+				"notifications": {{SitePercent: 100, Value: true}},
+			},
+		}, now, nil).Maybe()
+		mockS.On("GetLatestAction", mock.Anything, siteID).Return((*types.Action)(nil), nil).Maybe()
+		mockS.On("GetHistorySummaries", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: truncateDay(now).AddDate(0, 0, -1)},
+				},
+			},
+		}, nil)
+		mockS.On("GetSettings", mock.Anything, siteID).Return(types.Settings{
+			ESSTimeZone:     "UTC",
+			UtilityProvider: "test",
+			MinBatterySOC:   20.0,
+			Notifications: map[string]types.UserNotificationSettings{
+				userID: {
+					MorningSummaryEnabled: true,
+					MorningSummaryHour:    7,
+					MorningSummaryFlavor:  "home_planner",
+					GridOutageAlert:       true,
+					VPPDispatchAlert:      true,
+				},
+			},
+		}, types.CurrentSettingsVersion, time.Time{}, nil)
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, siteID).Return(time.Time{}, 0, nil)
+		mockS.On("GetLatestPriceHistoryTime", mock.Anything, siteID).Return(time.Time{}, 0, nil)
+		mockS.On("GetEnergyHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockS.On("GetWeather", mock.Anything, siteID, mock.Anything).Return([]types.Weather{}, nil).Maybe()
+		mockS.On("GetPriceHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		mockS.On("InsertAction", mock.Anything, siteID, mock.MatchedBy(func(a types.Action) bool {
+			return a.Reason == types.ActionReasonVPPActive && a.Plan == nil
+		})).Return(nil).Once()
+
+		mockS.On("GetNotificationLogs", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.NotificationLog{
+			{
+				ID:        "prior-outage",
+				TSCreated: now.Add(-10 * time.Minute),
+				UserID:    userID,
+				Type:      types.NotificationTypeGridOutage,
+				Success:   true,
+			},
+		}, nil).Once()
+		mockS.On("GetUser", mock.Anything, userID).Return(user, nil).Once()
+
+		var mu sync.Mutex
+		var delivered []types.NotificationLog
+		mockS.On("AppendNotificationLogs", mock.Anything, siteID, mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1
+		})).Run(func(args mock.Arguments) {
+			logs := args.Get(2).([]types.NotificationLog)
+			mu.Lock()
+			delivered = append(delivered, logs...)
+			mu.Unlock()
+		}).Return(nil).Twice()
+
+		mockES := &mockESS{}
+		mockES.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockES.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
+		mockES.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			VPPActive:    true,
+			VPPKW:        4.5,
+			BatteryKW:    4.5,
+			BatterySOC:   65.0,
+			Timestamp:    now,
+			TimeLocation: "UTC",
+		}, nil)
+
+		mockP := ess.NewMap()
+		mockP.SetSystem(siteID, mockES)
+
+		// Zero BatteryCapacityKWH causes controller.Plan to fail while status.VPPActive holds!
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{DollarsPerKWH: 0.20, TSStart: now, TSEnd: now.Add(time.Hour)}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return([]types.Price{{DollarsPerKWH: 0.25, TSStart: now.Add(time.Hour), TSEnd: now.Add(2 * time.Hour)}}, nil)
+		mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil)
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+
+		mockUMap := utility.NewMap(mockS)
+		mockUMap.SetProvider(siteID, mockU)
+
+		srv := createTestNotificationServer(t, mockS, now)
+		srv.utilities = mockUMap
+		srv.ess = mockP
+		srv.controller = controller.NewController()
+		srv.bypassAuth = true
+		srv.release = "production"
+
+		ctx, logBuf := captureDebugJSONLogs(context.Background())
+		ctx = ffNotifications.With(ctx, true)
+		ctx = context.WithValue(ctx, siteIDContextKey, siteID)
+		req := httptest.NewRequest("GET", "/api/update", nil).WithContext(ctx)
+		w := httptest.NewRecorder()
+		srv.handleUpdate(w, req)
+
+		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
+		assert.NotContains(t, logBuf.String(), `"level":"ERROR"`)
+		require.Len(t, delivered, 2)
+		assert.NotEqual(t, delivered[0].ID, delivered[1].ID)
+		assert.ElementsMatch(t,
+			[]string{types.NotificationTypeGridRestored, types.NotificationTypeVPPDispatch},
+			[]string{delivered[0].Type, delivered[1].Type},
+		)
+		mockS.AssertExpectations(t)
+	})
+
 	t.Run("Action - VPP Event Active Generates Plan", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
@@ -3606,6 +3723,459 @@ func TestHandleUpdateSites(t *testing.T) {
 		assert.LessOrEqual(t, maxInFlight.Load(), int32(maxConcurrentUserPushes))
 		assert.GreaterOrEqual(t, maxInFlight.Load(), int32(2))
 		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+	})
+
+	t.Run("DeferredSetModesAndGridOutageChecksCompleteAfterSiteUpdateReturns", func(t *testing.T) {
+		now := time.Now().UTC()
+		hourStart := now.Truncate(time.Hour)
+		futurePrices := make([]types.Price, 48)
+		for i := range futurePrices {
+			ts := hourStart.Add(time.Duration(i+1) * time.Hour)
+			futurePrices[i] = types.Price{
+				DollarsPerKWH: 0.05,
+				TSStart:       ts,
+				TSEnd:         ts.Add(time.Hour),
+			}
+		}
+
+		var site1InsertDone atomic.Bool
+		var site2InsertDone atomic.Bool
+		var deferredSetModesCompletedAfterSiteReturn atomic.Bool
+		var deferredSetModesSawCanceledSiteCtx atomic.Bool
+		var deferredSetModesRetainedFeats atomic.Bool
+
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{
+			DollarsPerKWH: 0.50,
+			TSStart:       hourStart,
+			TSEnd:         hourStart.Add(time.Hour),
+		}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Maybe()
+		mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+
+		outageUser := createTestPushUser(t, "user-outage", "https://fcm.googleapis.com/fcm/send/mock-outage-sub")
+
+		privB64, _ := generateTestVAPIDKeys(t)
+		privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
+		require.NoError(t, err)
+
+		var pushDispatched atomic.Int32
+		pushClient := newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			pushDispatched.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS := &mockStorage{}
+		srv := &Server{
+			storage:         mockS,
+			controller:      controller.NewController(),
+			bypassAuth:      true,
+			release:         "production",
+			vapidKey:        privKey,
+			vapidPublicKey:  pubKey,
+			vapidSubject:    "mailto:support@raterudder.com",
+			pushHTTPClient:  pushClient,
+			gridOutageDelay: 40 * time.Millisecond,
+			nowFunc:         func() time.Time { return now },
+		}
+
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{
+			Features: map[string][]feats.Criteria{
+				"notifications": {{SitePercent: 100, Value: true}},
+			},
+		}, now, nil).Maybe()
+		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(map[string]types.Settings{
+			"site1": {
+				ESS:                 "mock",
+				ESSTimeZone:         "UTC",
+				UtilityProvider:     "test",
+				Release:             "production",
+				MinBatterySOC:       10.0,
+				GridChargeBatteries: true,
+			},
+			"site2": {
+				ESS:             "mock",
+				ESSTimeZone:     "UTC",
+				UtilityProvider: "test",
+				Release:         "production",
+				MinBatterySOC:   20.0,
+				Notifications: map[string]types.UserNotificationSettings{
+					"user-outage": {
+						GridOutageAlert: true,
+					},
+				},
+			},
+		}, map[string]int{
+			"site1": types.CurrentSettingsVersion,
+			"site2": types.CurrentSettingsVersion,
+		}, map[string]time.Time{}, nil).Once()
+
+		for _, sid := range []string{"site1", "site2"} {
+			mockS.On("GetLatestAction", mock.Anything, sid).Return((*types.Action)(nil), nil).Maybe()
+			mockS.On("GetHistorySummaries", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.HistorySummary{
+				{
+					Energy: []types.DailyEnergyStats{
+						{TSDayStart: truncateDay(now).AddDate(0, 0, -1)},
+					},
+				},
+			}, nil).Once()
+			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, sid).Return(now, types.CurrentEnergyStatsVersion, nil).Once()
+			mockS.On("GetLatestPriceHistoryTime", mock.Anything, sid).Return(now, types.CurrentPriceHistoryVersion, nil).Once()
+			mockS.On("GetEnergyHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Once()
+			mockS.On("GetPriceHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		}
+
+		mockS.On("InsertAction", mock.Anything, "site1", mock.Anything).Run(func(args mock.Arguments) {
+			site1InsertDone.Store(true)
+		}).Return(nil).Once()
+		mockS.On("InsertAction", mock.Anything, "site2", mock.Anything).Run(func(args mock.Arguments) {
+			site2InsertDone.Store(true)
+		}).Return(nil).Once()
+		mockS.On("GetNotificationLogs", mock.Anything, "site2", mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
+		mockS.On("GetUser", mock.Anything, "user-outage").Return(outageUser, nil).Maybe()
+		mockS.On("AppendNotificationLogs", mock.Anything, "site2", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Type == types.NotificationTypeGridOutage && logs[0].Success
+		})).Return(nil).Once()
+
+		site1ESS := &mockESS{}
+		site1ESS.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		site1ESS.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		site1ESS.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "UTC",
+			BatterySOC:         50.0,
+			BatteryCapacityKWH: 13.5,
+			HomeKW:             1.5,
+			GridKW:             1.5,
+		}, nil)
+		site1ESS.On("SetModes", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			callCtx := args.Get(0).(context.Context)
+			wg := common.CtxWaitGroup(callCtx)
+			if wg == nil {
+				return
+			}
+			parentCtx := common.CtxWaitGroupParent(callCtx)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), time.Second)
+				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
+				select {
+				case <-time.After(40 * time.Millisecond):
+					deferredSetModesSawCanceledSiteCtx.Store(callCtx.Err() != nil)
+					deferredSetModesRetainedFeats.Store(ffNotifications.Enabled(asyncCtx) && asyncCtx.Err() == nil)
+					deferredSetModesCompletedAfterSiteReturn.Store(site1InsertDone.Load())
+					log.Ctx(asyncCtx).InfoContext(asyncCtx, "deferred setModes verification finished")
+				case <-asyncCtx.Done():
+				}
+			}()
+		}).Return(true, nil).Once()
+
+		var outageStatusCalls atomic.Int32
+		var outageRetainedFeats atomic.Bool
+		var outageCheckedAfterSiteReturn atomic.Bool
+		outageESS := &mockESS{}
+		outageESS.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		outageESS.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		outageESS.On("GetStatus", mock.Anything).Run(func(args mock.Arguments) {
+			callIdx := outageStatusCalls.Add(1)
+			if callIdx == 2 {
+				callCtx := args.Get(0).(context.Context)
+				outageRetainedFeats.Store(ffNotifications.Enabled(callCtx) && callCtx.Err() == nil)
+				outageCheckedAfterSiteReturn.Store(site2InsertDone.Load())
+			}
+		}).Return(types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "UTC",
+			GridUnavailable:    true,
+			BatterySOC:         72.0,
+			BatteryCapacityKWH: 13.5,
+			HomeKW:             1.5,
+		}, nil).Times(2)
+
+		essMap := ess.NewMap()
+		essMap.SetSystem("site1", site1ESS)
+		essMap.SetSystem("site2", outageESS)
+		uMap := utility.NewMap(mockS)
+		uMap.SetProvider("site1", mockU)
+		uMap.SetProvider("site2", mockU)
+		srv.ess = essMap
+		srv.utilities = uMap
+
+		logBuf := &lockedLogBuffer{}
+		reqCtx := log.With(context.Background(), slog.New(slog.NewJSONHandler(logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		req := httptest.NewRequest(http.MethodPost, "/api/updateSites", nil).WithContext(reqCtx)
+		w := httptest.NewRecorder()
+
+		srv.handleUpdateSites(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		var results map[string]string
+		require.NoError(t, json.NewDecoder(w.Body).Decode(&results))
+		assert.Equal(t, "success", results["site1"])
+		assert.Equal(t, "grid unavailable", results["site2"])
+
+		assert.True(t, deferredSetModesCompletedAfterSiteReturn.Load(), "SetModes background goroutine should complete after performSiteUpdate returns")
+		assert.True(t, deferredSetModesSawCanceledSiteCtx.Load(), "per-site context should be canceled while detached asyncCtx remains live")
+		assert.True(t, deferredSetModesRetainedFeats.Load(), "detached SetModes asyncCtx must retain evaluated feature flags")
+		assert.Equal(t, int32(2), outageStatusCalls.Load(), "handleGridOutageNotifications should re-check ESS status after performSiteUpdate returns")
+		assert.True(t, outageCheckedAfterSiteReturn.Load(), "outage status re-check should occur after performSiteUpdate finished")
+		assert.True(t, outageRetainedFeats.Load(), "deferred outage check context must retain evaluated feature flags")
+		assert.Equal(t, int32(1), pushDispatched.Load(), "outage push notification should be delivered")
+
+		var sawSite1DeferredLog, sawSite2OutageLog bool
+		for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+			if line == "" {
+				continue
+			}
+			var entry map[string]any
+			require.NoError(t, json.Unmarshal([]byte(line), &entry))
+			assert.NotEqual(t, "ERROR", entry["level"])
+			updateGroup, _ := entry["update"].(map[string]any)
+			if entry["msg"] == "deferred setModes verification finished" && updateGroup != nil && updateGroup["siteID"] == "site1" {
+				sawSite1DeferredLog = true
+			}
+			if entry["msg"] == "sending grid outage notification" && updateGroup != nil && updateGroup["siteID"] == "site2" {
+				sawSite2OutageLog = true
+			}
+		}
+		assert.True(t, sawSite1DeferredLog, "expected deferred SetModes log to retain update.siteID=site1")
+		assert.True(t, sawSite2OutageLog, "expected grid outage notification log to retain update.siteID=site2")
+
+		site1ESS.AssertExpectations(t)
+		outageESS.AssertExpectations(t)
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("OuterRequestCancelAbortsDeferredSetModesAndOutageChecksPromptly", func(t *testing.T) {
+		now := time.Now().UTC()
+		hourStart := now.Truncate(time.Hour)
+		futurePrices := make([]types.Price, 48)
+		for i := range futurePrices {
+			ts := hourStart.Add(time.Duration(i+1) * time.Hour)
+			futurePrices[i] = types.Price{
+				DollarsPerKWH: 0.05,
+				TSStart:       ts,
+				TSEnd:         ts.Add(time.Hour),
+			}
+		}
+
+		var deferredSetModesFired atomic.Bool
+		var deferredSetModesAborted atomic.Bool
+
+		mockU := &mockUtility{}
+		mockU.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		mockU.On("GetCurrentPrice", mock.Anything).Return(types.Price{
+			DollarsPerKWH: 0.50,
+			TSStart:       hourStart,
+			TSEnd:         hourStart.Add(time.Hour),
+		}, nil)
+		mockU.On("GetFuturePrices", mock.Anything).Return(futurePrices, nil).Maybe()
+		mockU.On("GetConfirmedPrices", mock.Anything, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
+
+		outageUser := createTestPushUser(t, "user-outage", "https://fcm.googleapis.com/fcm/send/mock-outage-sub")
+		privB64, _ := generateTestVAPIDKeys(t)
+		privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
+		require.NoError(t, err)
+
+		var pushDispatched atomic.Int32
+		pushClient := newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			pushDispatched.Add(1)
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS := &mockStorage{}
+		srv := &Server{
+			storage:         mockS,
+			controller:      controller.NewController(),
+			bypassAuth:      true,
+			release:         "production",
+			vapidKey:        privKey,
+			vapidPublicKey:  pubKey,
+			vapidSubject:    "mailto:support@raterudder.com",
+			pushHTTPClient:  pushClient,
+			gridOutageDelay: 5 * time.Second,
+			nowFunc:         func() time.Time { return now },
+		}
+
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{
+			Features: map[string][]feats.Criteria{
+				"notifications": {{SitePercent: 100, Value: true}},
+			},
+		}, now, nil).Maybe()
+		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(map[string]types.Settings{
+			"site1": {
+				ESS:                 "mock",
+				ESSTimeZone:         "UTC",
+				UtilityProvider:     "test",
+				Release:             "production",
+				MinBatterySOC:       10.0,
+				GridChargeBatteries: true,
+			},
+			"site2": {
+				ESS:             "mock",
+				ESSTimeZone:     "UTC",
+				UtilityProvider: "test",
+				Release:         "production",
+				MinBatterySOC:   20.0,
+				Notifications: map[string]types.UserNotificationSettings{
+					"user-outage": {
+						GridOutageAlert: true,
+					},
+				},
+			},
+		}, map[string]int{
+			"site1": types.CurrentSettingsVersion,
+			"site2": types.CurrentSettingsVersion,
+		}, map[string]time.Time{}, nil).Once()
+
+		for _, sid := range []string{"site1", "site2"} {
+			mockS.On("GetLatestAction", mock.Anything, sid).Return((*types.Action)(nil), nil).Maybe()
+			mockS.On("GetHistorySummaries", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.HistorySummary{
+				{
+					Energy: []types.DailyEnergyStats{
+						{TSDayStart: truncateDay(now).AddDate(0, 0, -1)},
+					},
+				},
+			}, nil).Once()
+			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, sid).Return(now, types.CurrentEnergyStatsVersion, nil).Once()
+			mockS.On("GetLatestPriceHistoryTime", mock.Anything, sid).Return(now, types.CurrentPriceHistoryVersion, nil).Once()
+			mockS.On("GetEnergyHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil).Once()
+			mockS.On("GetPriceHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.Price{}, nil).Maybe()
+		}
+
+		var completedInserts atomic.Int32
+		bothSitesInserted := make(chan struct{})
+		onInsert := func(args mock.Arguments) {
+			if completedInserts.Add(1) == 2 {
+				close(bothSitesInserted)
+			}
+		}
+		mockS.On("InsertAction", mock.Anything, "site1", mock.Anything).Run(onInsert).Return(nil).Once()
+		mockS.On("InsertAction", mock.Anything, "site2", mock.Anything).Run(onInsert).Return(nil).Once()
+		mockS.On("GetNotificationLogs", mock.Anything, "site2", mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
+		mockS.On("GetUser", mock.Anything, "user-outage").Return(outageUser, nil).Once()
+
+		site1ESS := &mockESS{}
+		site1ESS.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		site1ESS.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		site1ESS.On("GetStatus", mock.Anything).Return(types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "UTC",
+			BatterySOC:         50.0,
+			BatteryCapacityKWH: 13.5,
+			HomeKW:             1.5,
+			GridKW:             1.5,
+		}, nil)
+		site1ESS.On("SetModes", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
+			callCtx := args.Get(0).(context.Context)
+			wg := common.CtxWaitGroup(callCtx)
+			if wg == nil {
+				return
+			}
+			parentCtx := common.CtxWaitGroupParent(callCtx)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), 5*time.Second)
+				defer cancel()
+				if parentCtx != nil {
+					stop := context.AfterFunc(parentCtx, cancel)
+					defer stop()
+					if parentCtx.Err() != nil {
+						cancel()
+					}
+				}
+				select {
+				case <-time.After(5 * time.Second):
+					deferredSetModesFired.Store(true)
+				case <-asyncCtx.Done():
+					deferredSetModesAborted.Store(true)
+				}
+			}()
+		}).Return(true, nil).Once()
+
+		var outageStatusCalls atomic.Int32
+		outageESS := &mockESS{}
+		outageESS.On("ApplySettings", mock.Anything, mock.Anything).Return(nil)
+		outageESS.On("Authenticate", mock.Anything, mock.Anything).Return(types.Credentials{}, false, nil)
+		outageESS.On("GetStatus", mock.Anything).Run(func(args mock.Arguments) {
+			outageStatusCalls.Add(1)
+		}).Return(types.SystemStatus{
+			Timestamp:          now,
+			TimeLocation:       "UTC",
+			GridUnavailable:    true,
+			BatterySOC:         72.0,
+			BatteryCapacityKWH: 13.5,
+			HomeKW:             1.5,
+		}, nil).Once()
+
+		essMap := ess.NewMap()
+		essMap.SetSystem("site1", site1ESS)
+		essMap.SetSystem("site2", outageESS)
+		uMap := utility.NewMap(mockS)
+		uMap.SetProvider("site1", mockU)
+		uMap.SetProvider("site2", mockU)
+		srv.ess = essMap
+		srv.utilities = uMap
+
+		reqCtx, cancelReq := context.WithCancel(context.Background())
+		defer cancelReq()
+		req := httptest.NewRequest(http.MethodPost, "/api/updateSites", nil).WithContext(reqCtx)
+		w := httptest.NewRecorder()
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			srv.handleUpdateSites(w, req)
+		}()
+
+		select {
+		case <-bothSitesInserted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for synchronous site updates to finish")
+		}
+		// Give g.Go workers a brief moment to return and defer-cancel their siteCtx while wg.Wait() blocks.
+		time.Sleep(30 * time.Millisecond)
+
+		cancelStart := time.Now()
+		cancelReq()
+
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("handleUpdateSites did not unblock promptly after outer request context cancellation")
+		}
+
+		assert.Less(t, time.Since(cancelStart), 500*time.Millisecond)
+		assert.False(t, deferredSetModesFired.Load(), "deferred SetModes task should not fire after outer request cancellation")
+		assert.True(t, deferredSetModesAborted.Load(), "deferred SetModes task should abort via CtxWaitGroupParent cancellation")
+		assert.Equal(t, int32(1), outageStatusCalls.Load(), "outage re-check should not fire after outer request cancellation")
+		assert.Equal(t, int32(0), pushDispatched.Load())
+		mockS.AssertNotCalled(t, "AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything)
+		site1ESS.AssertExpectations(t)
+		outageESS.AssertExpectations(t)
+		mockS.AssertExpectations(t)
 	})
 }
 

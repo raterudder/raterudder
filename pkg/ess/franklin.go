@@ -325,7 +325,10 @@ func isFranklinAccountLockedMessage(msgLower string) bool {
 
 func (e *FranklinAPIError) Unwrap() []error {
 	msgLower := strings.ToLower(e.Message)
-	if strings.Contains(msgLower, "invalid token") || e.Code == 1001 || e.Code == http.StatusTooManyRequests || (e.Code >= 500 && e.Code < 600) {
+	if strings.Contains(msgLower, "invalid token") {
+		return []error{ErrUnauthorized}
+	}
+	if e.Code == 1001 || e.Code == http.StatusTooManyRequests || (e.Code >= 500 && e.Code < 600) {
 		return nil
 	}
 	if isFranklinAccountLockedMessage(msgLower) {
@@ -489,13 +492,19 @@ func (f *Franklin) doRequest(req *http.Request, dest any) error {
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		if len(body) == 0 {
-			return fmt.Errorf("unexpected franklin status code %d", resp.StatusCode)
-		}
 		if len(body) > 256 {
 			body = body[:256]
 		}
-		return fmt.Errorf("unexpected franklin status code %d: %s", resp.StatusCode, string(body))
+		var statusErr error
+		if len(body) == 0 {
+			statusErr = fmt.Errorf("unexpected franklin status code %d", resp.StatusCode)
+		} else {
+			statusErr = fmt.Errorf("unexpected franklin status code %d: %s", resp.StatusCode, string(body))
+		}
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			return fmt.Errorf("%w: %w", ErrUnauthorized, statusErr)
+		}
+		return statusErr
 	}
 
 	var fr franklinResponse
@@ -1867,7 +1876,9 @@ func (f *Franklin) provisionMissingTOUMode(
 		)
 		refreshedModes, err := f.getAvailableModes(ctx, rd)
 		if err != nil {
-			log.Ctx(ctx).WarnContext(ctx, "failed to re-fetch available modes after saving tou dispatch", slog.Any("error", err))
+			if !errors.Is(err, ErrUnauthorized) {
+				log.Ctx(ctx).WarnContext(ctx, "failed to re-fetch available modes after saving tou dispatch", slog.Any("error", err))
+			}
 			return err
 		}
 		*modes = refreshedModes

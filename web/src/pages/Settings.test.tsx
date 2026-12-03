@@ -239,6 +239,53 @@ describe('App & Settings', () => {
         });
     });
 
+    it('hides Dry Run Mode toggle when dryRun is disabled', async () => {
+        (fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            dryRun: false
+        });
+        await navigateToSettings();
+
+        const advancedBtn = await screen.findByText('Show Advanced Settings');
+        fireEvent.click(advancedBtn);
+
+        await waitFor(() => {
+            expect(screen.getByLabelText(/Optimization Profile/i)).toBeInTheDocument();
+        });
+        expect(screen.queryByLabelText(/Dry Run Mode/i)).not.toBeInTheDocument();
+    });
+
+    it('shows Dry Run Mode toggle when dryRun is enabled and hides it after disabling and saving', async () => {
+        (fetchSettings as any).mockResolvedValue({
+            ...defaultSettings,
+            dryRun: true
+        });
+        await navigateToSettings();
+
+        const advancedBtn = await screen.findByText('Show Advanced Settings');
+        fireEvent.click(advancedBtn);
+
+        const dryRunSwitch = await screen.findByRole('switch', { name: /Dry Run Mode/i });
+        expect(dryRunSwitch).toHaveAttribute('aria-checked', 'true');
+
+        // Turning it off keeps it visible until saved
+        fireEvent.click(dryRunSwitch);
+        expect(screen.getByRole('switch', { name: /Dry Run Mode/i })).toHaveAttribute('aria-checked', 'false');
+
+        (updateSettings as any).mockResolvedValue(undefined);
+        fireEvent.click(screen.getByText('Save Settings'));
+
+        await waitFor(() => {
+            expect(updateSettings).toHaveBeenCalledWith(expect.objectContaining({
+                dryRun: false
+            }), expect.any(String), undefined);
+        });
+
+        await waitFor(() => {
+            expect(screen.queryByLabelText(/Dry Run Mode/i)).not.toBeInTheDocument();
+        });
+    });
+
     it('can update home load prediction strategy', async () => {
         const user = userEvent.setup();
         (fetchSettings as any).mockResolvedValue({

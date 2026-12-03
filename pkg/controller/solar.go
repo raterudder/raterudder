@@ -56,6 +56,21 @@ const (
 	// Because evalHours uses flat horizontal irradiance (tilt=0) before roof orientation is known, a stricter
 	// 45% threshold ensures only severely throttled hours are dropped from orientation MAE scoring.
 	dcCurtailmentEvalMaxHorizEffRatio = 0.45
+
+	// clippingMinDayPeakRatio is the minimum fraction of the historical window maximum (maxSolarKWH)
+	// that a day's peak hourly output must exceed to be considered for inverter clipping plateau detection.
+	// Requiring > 85% of maxSolarKWH ignores cloudy or curtailed days whose flat midday output sits well
+	// below the inverter's true AC capacity.
+	clippingMinDayPeakRatio = 0.85
+
+	// clippingThreeHourPlateauRatio is the minimum ratio of a day's 3rd-highest hourly reading to its
+	// daily peak (within 4% of peak) needed to classify the day as having a 3-hour inverter clipping plateau.
+	clippingThreeHourPlateauRatio = 0.96
+
+	// clippingTwoHourPlateauRatio is the stricter minimum ratio of a day's 2nd-highest hourly reading to
+	// its daily peak (within 1.5% of peak) needed to classify a narrower 2-hour inverter clipping plateau
+	// without mistaking symmetric clear-sky bell-curve hours straddling solar noon for clipping.
+	clippingTwoHourPlateauRatio = 0.985
 )
 
 // solarPredictionRecencyDecay represents the exponential recency decay factor applied as Pow(solarPredictionRecencyDecay, ageDays)
@@ -380,25 +395,33 @@ func calculateGTI(dni, dhi, elevation, sunAzimuth, arrayTilt, arrayAzimuth float
 		return 0.0
 	}
 
+	const rad = math.Pi / 180.0
+	sinEl, cosEl := math.Sincos(elevation * rad)
+	sinTilt, cosTilt := math.Sincos(arrayTilt * rad)
+
+	// Diffuse Component (Isotropic Sky View Model)
+	diffuse := dhi * (1.0 + cosTilt) / 2.0
+
 	if arrayAzimuth < 0 {
 		// East-West Split.
 		// The absolute value of arrayAzimuth is the fraction of panels facing East.
 		// (e.g. -0.5 is 50% East / 50% West, -0.4 is 40% East / 60% West)
 		eastFraction := -arrayAzimuth
 		westFraction := 1.0 - eastFraction
-		gtiEast := calculateGTI(dni, dhi, elevation, sunAzimuth, arrayTilt, 90.0)
-		gtiWest := calculateGTI(dni, dhi, elevation, sunAzimuth, arrayTilt, 270.0)
+		baseProj := sinEl * cosTilt
+		eastProj := cosEl * sinTilt * math.Sin(sunAzimuth*rad)
+
+		cosEast := min(1.0, max(0.0, baseProj+eastProj))
+		cosWest := min(1.0, max(0.0, baseProj-eastProj))
+		gtiEast := dni*cosEast + diffuse
+		gtiWest := dni*cosWest + diffuse
 		return eastFraction*gtiEast + westFraction*gtiWest
 	}
 
-	// Diffuse Component (Isotropic Sky View Model)
-	const rad = math.Pi / 180.0
-	tiltRad := arrayTilt * rad
-	diffuse := dhi * (1.0 + math.Cos(tiltRad)) / 2.0
-
-	aoi := calculateAngleOfIncidence(elevation, sunAzimuth, arrayTilt, arrayAzimuth)
-	cosAOI := math.Cos(aoi)
-	if cosAOI < 0 {
+	cosAOI := sinEl*cosTilt + cosEl*sinTilt*math.Cos((sunAzimuth-arrayAzimuth)*rad)
+	if cosAOI > 1.0 {
+		cosAOI = 1.0
+	} else if cosAOI < 0.0 {
 		cosAOI = 0.0
 	}
 
@@ -416,30 +439,92 @@ func calculateGTI(dni, dhi, elevation, sunAzimuth, arrayTilt, arrayAzimuth float
 	return direct + diffuse
 }
 
-type sunPosition struct {
-	Elevation float64
-	Azimuth   float64
+// solarSlotVec holds a pointer-free 3D unit vector for a single intra-hour sun position.
+// When the sun is at or below the horizon (elevation <= 0), sinEl is 0.
+type solarSlotVec struct {
+	sinEl float64
+	east  float64
+	north float64
 }
 
-// calculateHourlyPositions computes 4 intra-hour sun positions (+7m30s, +22m30s, +37m30s, +52m30s)
-// across the 1-hour window starting at hourStart.
-func calculateHourlyPositions(hourStart time.Time, lat, lon float64) [4]sunPosition {
-	var positions [4]sunPosition
+// calculateHourlySlotVectors computes 4 intra-hour 3D unit sun vectors (+7m30s, +22m30s, +37m30s, +52m30s)
+// across the 1-hour window starting at hourStart and reports whether any slot is above the horizon.
+func calculateHourlySlotVectors(hourStart time.Time, lat, lon float64) ([4]solarSlotVec, bool) {
+	const rad = math.Pi / 180.0
+	var vecs [4]solarSlotVec
+	var hasSun bool
 	for i := 0; i < 4; i++ {
 		offset := time.Duration(450+i*900) * time.Second
 		el, az := calculateSunPosition(hourStart.Add(offset), lat, lon)
-		positions[i] = sunPosition{Elevation: el, Azimuth: az}
+		if el > 0 {
+			sinEl, cosEl := math.Sincos(el * rad)
+			sinAz, cosAz := math.Sincos(az * rad)
+			vecs[i] = solarSlotVec{
+				sinEl: sinEl,
+				east:  cosEl * sinAz,
+				north: cosEl * cosAz,
+			}
+			hasSun = true
+		}
 	}
-	return positions
+	return vecs, hasSun
 }
 
-// calculateHourlyGTI blends the Global Tilted Irradiance across the 4 intra-hour sun positions.
-func calculateHourlyGTI(dni, dhi float64, positions [4]sunPosition, arrayTilt, arrayAzimuth float64) float64 {
+// calculateHourlyGTIFromVec blends the Global Tilted Irradiance across 4 precomputed intra-hour sun unit vectors.
+// A negative arrayAzimuth signals an East-West split array, where -arrayAzimuth is the fraction of panels facing
+// East (90°) and 1+arrayAzimuth is the fraction facing West (270°), e.g. -0.5 is 50% East / 50% West.
+func calculateHourlyGTIFromVec(dni, dhi float64, sunVec [4]solarSlotVec, arrayTilt, arrayAzimuth float64) float64 {
+	const rad = math.Pi / 180.0
+	sinTilt, cosTilt := math.Sincos(arrayTilt * rad)
+	diffuse := dhi * (1.0 + cosTilt) * 0.5
+
+	if arrayAzimuth < 0 {
+		eastFraction := -arrayAzimuth
+		westFraction := 1.0 - eastFraction
+		var sumEast, sumWest float64
+		for i := 0; i < 4; i++ {
+			v := sunVec[i]
+			if v.sinEl <= 0 {
+				continue
+			}
+			baseProj := v.sinEl * cosTilt
+			eastProj := v.east * sinTilt
+			cosEast := min(1.0, max(0.0, baseProj+eastProj))
+			cosWest := min(1.0, max(0.0, baseProj-eastProj))
+			sumEast += dni*cosEast + diffuse
+			sumWest += dni*cosWest + diffuse
+		}
+		return eastFraction*(sumEast*0.25) + westFraction*(sumWest*0.25)
+	}
+
+	sinAz, cosAz := math.Sincos(arrayAzimuth * rad)
+	nx := sinTilt * sinAz
+	ny := sinTilt * cosAz
+	nz := cosTilt
+
 	var sum float64
 	for i := 0; i < 4; i++ {
-		sum += calculateGTI(dni, dhi, positions[i].Elevation, positions[i].Azimuth, arrayTilt, arrayAzimuth)
+		v := sunVec[i]
+		if v.sinEl <= 0 {
+			continue
+		}
+		cosAOI := v.sinEl*nz + v.east*nx + v.north*ny
+		if cosAOI > 1.0 {
+			cosAOI = 1.0
+		} else if cosAOI < 0.0 {
+			cosAOI = 0.0
+		}
+		sum += dni*cosAOI + diffuse
 	}
-	return sum / 4.0
+	return sum * 0.25
+}
+
+type dailySolarPeaks struct {
+	dayKey int
+	count  int
+	top1   float64
+	top2   float64
+	top3   float64
 }
 
 // calculateSolarClippingCap estimates the inverter's clipping limit in kWh based on historical production.
@@ -455,69 +540,129 @@ func calculateSolarClippingCap(ctx context.Context, history []types.EnergyStats,
 	// Identify days where production plateaus at the peak (Hybrid Plateau & Frequency approach).
 	var hourlyClippingCap float64
 	if maxSolarKWH > 2.0 { // only consider clipping if production is significant
-		// 1. Group hourly values by day
-		byDay := make(map[string][]float64)
+		// 1. Track top-3 hourly solar readings per local calendar day (YYYYMMDD) without heap map or string allocations.
+		var daysBuf [128]dailySolarPeaks
+		days := daysBuf[:0]
 		for _, s := range history {
-			if s.TSHourStart.IsZero() {
+			if s.SolarKWH <= 0.5 || s.TSHourStart.IsZero() {
 				continue
 			}
 			ts := s.TSHourStart
 			if timeLoc != nil {
 				ts = ts.In(timeLoc)
 			}
-			dayStr := ts.Format("2006-01-02")
-			if s.SolarKWH > 0.5 {
-				byDay[dayStr] = append(byDay[dayStr], s.SolarKWH)
-			}
-		}
+			y, m, d := ts.Date()
+			dayKey := y*10000 + int(m)*100 + d
 
-		var dayPlateaus []float64
-		for _, dayVals := range byDay {
-			if len(dayVals) < 3 {
-				continue
-			}
-			sort.Float64s(dayVals)
-			// Sort descending
-			for i, j := 0, len(dayVals)-1; i < j; i, j = i+1, j-1 {
-				dayVals[i], dayVals[j] = dayVals[j], dayVals[i]
-			}
-
-			// If the day's peak is near the historical window max
-			if dayVals[0] > maxSolarKWH*0.85 {
-				// Check for plateau: 3rd highest is within 4% of peak, OR 2nd highest is within 1.5%
-				if dayVals[2]/dayVals[0] >= 0.96 {
-					dayPlateaus = append(dayPlateaus, dayVals[0])
-				} else if dayVals[1]/dayVals[0] >= 0.985 {
-					dayPlateaus = append(dayPlateaus, (dayVals[0]+dayVals[1])/2.0)
+			dayIdx := -1
+			if n := len(days); n > 0 && days[n-1].dayKey == dayKey {
+				dayIdx = n - 1
+			} else {
+				for i := n - 2; i >= 0; i-- {
+					if days[i].dayKey == dayKey {
+						dayIdx = i
+						break
+					}
 				}
 			}
+			if dayIdx < 0 {
+				days = append(days, dailySolarPeaks{
+					dayKey: dayKey,
+					count:  1,
+					top1:   s.SolarKWH,
+				})
+				continue
+			}
+
+			dp := &days[dayIdx]
+			dp.count++
+			v := s.SolarKWH
+			if v > dp.top1 {
+				dp.top3 = dp.top2
+				dp.top2 = dp.top1
+				dp.top1 = v
+			} else if v > dp.top2 {
+				dp.top3 = dp.top2
+				dp.top2 = v
+			} else if v > dp.top3 {
+				dp.top3 = v
+			}
 		}
 
-		if len(dayPlateaus) > 0 {
-			sort.Float64s(dayPlateaus)
-			hourlyClippingCap = dayPlateaus[len(dayPlateaus)-1] // return the max of the detected plateaus
+		plateauDays := 0
+		peakMin := maxSolarKWH * clippingMinDayPeakRatio
+		for i := range days {
+			dp := days[i]
+			if dp.count < 3 || dp.top1 <= peakMin {
+				continue
+			}
+			// Check for plateau: 3rd highest is within 4% of peak, OR 2nd highest is within 1.5%
+			var plateau float64
+			var ok bool
+			if dp.top3/dp.top1 >= clippingThreeHourPlateauRatio {
+				plateau = dp.top1
+				ok = true
+			} else if dp.top2/dp.top1 >= clippingTwoHourPlateauRatio {
+				plateau = (dp.top1 + dp.top2) / 2.0
+				ok = true
+			}
+			if ok {
+				if plateauDays == 0 || plateau > hourlyClippingCap {
+					hourlyClippingCap = plateau
+				}
+				plateauDays++
+			}
+		}
+
+		if plateauDays > 0 {
 			log.Ctx(ctx).DebugContext(
 				ctx,
 				"learned hourly inverter clipping cap via daily plateaus",
 				slog.Float64("capKWH", hourlyClippingCap),
-				slog.Int("plateauDays", len(dayPlateaus)),
+				slog.Int("plateauDays", plateauDays),
 			)
 		} else {
 			// 2. Fall back to frequency count with a threshold of 3 occurrences
-			usageCounts := make(map[int]int)
-			for _, s := range history {
-				if s.SolarKWH > maxSolarKWH*0.9 {
-					// Round to 1 decimal place to group similar peak values
-					val := int(math.Round(s.SolarKWH * 10))
-					usageCounts[val]++
-				}
-			}
+			threshold := maxSolarKWH * 0.9
 			mostFreqVal := -1
 			mostFreqCount := 0
-			for val, count := range usageCounts {
-				if count > mostFreqCount || (count == mostFreqCount && val > mostFreqVal) {
-					mostFreqVal = val
-					mostFreqCount = count
+			minBucket := int(math.Floor(threshold * 10))
+			maxBucket := int(math.Ceil(maxSolarKWH * 10))
+			span := maxBucket - minBucket + 1
+			if maxSolarKWH < 1e9 && span > 0 && span < 128 {
+				var counts [128]int
+				for _, s := range history {
+					if s.SolarKWH > threshold {
+						val := int(math.Round(s.SolarKWH * 10))
+						if idx := val - minBucket; idx >= 0 && idx < span {
+							counts[idx]++
+						}
+					}
+				}
+				for idx, count := range counts[:span] {
+					if count == 0 {
+						continue
+					}
+					val := minBucket + idx
+					if count > mostFreqCount || (count == mostFreqCount && val > mostFreqVal) {
+						mostFreqVal = val
+						mostFreqCount = count
+					}
+				}
+			} else {
+				usageCounts := make(map[int]int)
+				for _, s := range history {
+					if s.SolarKWH > threshold {
+						// Round to 1 decimal place to group similar peak values
+						val := int(math.Round(s.SolarKWH * 10))
+						usageCounts[val]++
+					}
+				}
+				for val, count := range usageCounts {
+					if count > mostFreqCount || (count == mostFreqCount && val > mostFreqVal) {
+						mostFreqVal = val
+						mostFreqCount = count
+					}
 				}
 			}
 			if mostFreqVal > 0 && mostFreqCount >= 3 {
@@ -782,15 +927,25 @@ func calibrateSolarScaleFactor(
 }
 
 type indexedWeatherHour struct {
-	ts             int64
-	hw             types.HourlyWeather
-	sunPos         [4]sunPosition
-	localHour      int
-	snowFactor     float64
-	horizGTI       float64
-	diffuseFrac    float64 // DHI/GHI clamped to [0, 1], or -1 when GHI < minDiffuseFractionGHI
-	hasCloudLayers bool
-	modelGHISpread float64 // max-min GHI across ModelForecasts (W/m²), or -1 when <2 models present
+	ts                    int64
+	tsNano                int64
+	localHour             int
+	hasCloudLayers        bool
+	ghi                   float64
+	gti                   float64
+	dhi                   float64
+	dni                   float64
+	temperatureC          float64
+	snowDepthCM           float64
+	cloudCoverPercent     float64
+	cloudCoverLowPercent  float64
+	cloudCoverMidPercent  float64
+	cloudCoverHighPercent float64
+	snowFactor            float64
+	horizGTI              float64
+	diffuseFrac           float64 // DHI/GHI clamped to [0, 1], or -1 when GHI < minDiffuseFractionGHI
+	modelGHISpread        float64 // max-min GHI across ModelForecasts (W/m²), or -1 when <2 models present
+	sunVec                [4]solarSlotVec
 }
 
 func computeDiffuseFraction(hw types.HourlyWeather) float64 {
@@ -889,7 +1044,7 @@ func populateHistoricalCache(
 	for i := range hist {
 		wIdx := hist[i].weatherIdx
 		gti := candidateGTI[wIdx]
-		tempFactor := calculateTempFactor(indexedWeather[wIdx].hw.TemperatureC, gti)
+		tempFactor := calculateTempFactor(indexedWeather[wIdx].temperatureC, gti)
 		snowFactor := indexedWeather[wIdx].snowFactor
 
 		denom := gti * tempFactor * snowFactor
@@ -914,10 +1069,10 @@ func populateHistoricalCache(
 			ts:              hist[i].ts,
 			hourOfDay:       hOfDay,
 			gti:             gti,
-			cloudCover:      indexedWeather[wIdx].hw.CloudCoverPercent,
-			cloudLow:        indexedWeather[wIdx].hw.CloudCoverLowPercent,
-			cloudMid:        indexedWeather[wIdx].hw.CloudCoverMidPercent,
-			cloudHigh:       indexedWeather[wIdx].hw.CloudCoverHighPercent,
+			cloudCover:      indexedWeather[wIdx].cloudCoverPercent,
+			cloudLow:        indexedWeather[wIdx].cloudCoverLowPercent,
+			cloudMid:        indexedWeather[wIdx].cloudCoverMidPercent,
+			cloudHigh:       indexedWeather[wIdx].cloudCoverHighPercent,
 			hasCloudLayers:  indexedWeather[wIdx].hasCloudLayers,
 			diffuseFrac:     indexedWeather[wIdx].diffuseFrac,
 			solarKWH:        hist[i].solarKWH,
@@ -1036,31 +1191,58 @@ func CalculateWeatherSolar(
 				}
 			}
 			ts := hw.TSHourStart.Unix()
+			entry := indexedWeatherHour{
+				ts:                    ts,
+				tsNano:                int64(hw.TSHourStart.Nanosecond()),
+				hasCloudLayers:        hasHourlyCloudLayers(hw),
+				ghi:                   hw.GHI,
+				gti:                   hw.GTI,
+				dhi:                   hw.DHI,
+				dni:                   hw.DNI,
+				temperatureC:          hw.TemperatureC,
+				snowDepthCM:           hw.SnowDepthCM,
+				cloudCoverPercent:     hw.CloudCoverPercent,
+				cloudCoverLowPercent:  hw.CloudCoverLowPercent,
+				cloudCoverMidPercent:  hw.CloudCoverMidPercent,
+				cloudCoverHighPercent: hw.CloudCoverHighPercent,
+				diffuseFrac:           computeDiffuseFraction(hw),
+				modelGHISpread:        modelSpread,
+			}
 			if idx, exists := weatherIdxByTS[ts]; exists {
-				indexedWeather[idx].hw = hw
-				indexedWeather[idx].modelGHISpread = modelSpread
+				indexedWeather[idx] = entry
 			} else {
 				weatherIdxByTS[ts] = len(indexedWeather)
-				indexedWeather = append(indexedWeather, indexedWeatherHour{
-					ts:             ts,
-					hw:             hw,
-					modelGHISpread: modelSpread,
-				})
+				indexedWeather = append(indexedWeather, entry)
 			}
 		}
 	}
 	useGTI := anyGTI || !anyGHI
 
-	// Pre-compute localHour, snowFactor, diffuseFrac, cloud-layer availability, 4 intra-hour sun positions
-	// (+7m30s, +22m30s, +37m30s, +52m30s), and flat horizontal GTI once per unique weather hour.
+	// Pre-compute localHour, snowFactor, 4 intra-hour 3D sun unit vectors (+7m30s, +22m30s, +37m30s, +52m30s),
+	// flat horizontal GTI, and active daylight weather indices once per unique weather hour.
+	activeWeatherIdx := make([]int, 0, len(indexedWeather))
+	var horizDaylightHours [24]bool
 	for i := range indexedWeather {
-		indexedWeather[i].localHour = indexedWeather[i].hw.TSHourStart.In(timeLoc).Hour()
-		indexedWeather[i].snowFactor = calculateSnowFactor(indexedWeather[i].hw.SnowDepthCM)
-		indexedWeather[i].diffuseFrac = computeDiffuseFraction(indexedWeather[i].hw)
-		indexedWeather[i].hasCloudLayers = hasHourlyCloudLayers(indexedWeather[i].hw)
-		if indexedWeather[i].hw.DNI != 0 || indexedWeather[i].hw.DHI != 0 {
-			indexedWeather[i].sunPos = calculateHourlyPositions(indexedWeather[i].hw.TSHourStart, locInfo.Latitude, locInfo.Longitude)
-			indexedWeather[i].horizGTI = calculateHourlyGTI(indexedWeather[i].hw.DNI, indexedWeather[i].hw.DHI, indexedWeather[i].sunPos, 0.0, 0.0)
+		iw := &indexedWeather[i]
+		hourStart := time.Unix(iw.ts, iw.tsNano)
+		iw.localHour = hourStart.In(timeLoc).Hour()
+		iw.snowFactor = calculateSnowFactor(iw.snowDepthCM)
+		if iw.dni != 0 || iw.dhi != 0 {
+			var hasSun bool
+			iw.sunVec, hasSun = calculateHourlySlotVectors(hourStart, locInfo.Latitude, locInfo.Longitude)
+			if hasSun {
+				var sumHoriz float64
+				for k := 0; k < 4; k++ {
+					if iw.sunVec[k].sinEl > 0 {
+						sumHoriz += iw.dni*iw.sunVec[k].sinEl + iw.dhi
+					}
+				}
+				iw.horizGTI = sumHoriz * 0.25
+				if iw.horizGTI >= 50 {
+					horizDaylightHours[iw.localHour] = true
+				}
+				activeWeatherIdx = append(activeWeatherIdx, i)
+			}
 		}
 	}
 
@@ -1115,7 +1297,7 @@ func CalculateWeatherSolar(
 			isClipped:           clippingCap > 0 && st.SolarKWH >= clippingCap-clippingEps,
 			matchesHomeLoad:     matchesHome,
 			evalMatchesHomeLoad: (st.MaxBatterySOC == 0 || st.MaxBatterySOC >= 15.0) && matchesHome,
-			baseValid:           st.SolarKWH > 0.02 && !isSolarCurtailed(st) && indexedWeather[wIdx].hw.SnowDepthCM <= 0.2,
+			baseValid:           st.SolarKWH > 0.02 && !isSolarCurtailed(st) && indexedWeather[wIdx].snowDepthCM <= 0.2,
 		})
 	}
 	if needsSortOrDedup {
@@ -1189,7 +1371,7 @@ func CalculateWeatherSolar(
 		}
 		snowFactor := indexedWeather[wIdx].snowFactor
 		// horizDenom is the temperature- and snow-adjusted horizontal irradiance (at tilt=0).
-		horizDenom := horizGTI * calculateTempFactor(indexedWeather[wIdx].hw.TemperatureC, horizGTI) * snowFactor
+		horizDenom := horizGTI * calculateTempFactor(indexedWeather[wIdx].temperatureC, horizGTI) * snowFactor
 		if horizDenom <= 0 {
 			continue
 		}
@@ -1232,8 +1414,8 @@ func CalculateWeatherSolar(
 	nEval := 0
 	for _, pt := range evalHours {
 		refEff := refHorizEffByHour[pt.localHour]
-		iw := indexedWeather[pt.weatherIdx]
-		isHeavyOvercast := iw.hw.CloudCoverPercent >= dcCurtailmentOvercastCloudPercent && iw.horizGTI < dcCurtailmentHighGTI
+		iw := &indexedWeather[pt.weatherIdx]
+		isHeavyOvercast := iw.cloudCoverPercent >= dcCurtailmentOvercastCloudPercent && iw.horizGTI < dcCurtailmentHighGTI
 		if refEff > 0 && pt.matchesHomeLoad && !isHeavyOvercast && pt.horizEff < dcCurtailmentEvalMaxHorizEffRatio*refEff {
 			continue
 		}
@@ -1314,18 +1496,20 @@ func CalculateWeatherSolar(
 	nSearchHist := len(searchHist)
 
 	var currGTI, bestGTI, bestSplitGTI []float64
-	var currCacheAll, bestCacheAll, bestSplitCacheAll []historicalHourCache
+	var cacheBuf []historicalHourCache
 
 	if len(evalHours) >= 5 {
-		gtiBuf := make([]float64, 3*nWeather)
+		gtiBuf := make([]float64, 5*nWeather)
 		currGTI = gtiBuf[0*nWeather : 1*nWeather]
 		bestGTI = gtiBuf[1*nWeather : 2*nWeather]
 		bestSplitGTI = gtiBuf[2*nWeather : 3*nWeather]
+		eastGTI := gtiBuf[3*nWeather : 4*nWeather]
+		westGTI := gtiBuf[4*nWeather : 5*nWeather]
+		var hasEastGTI, hasWestGTI bool
+		var eastDaylightHours, westDaylightHours [24]bool
 
-		cacheBuf := make([]historicalHourCache, 3*nAllHist)
-		currCacheAll = cacheBuf[0*nAllHist : 1*nAllHist]
-		bestCacheAll = cacheBuf[1*nAllHist : 2*nAllHist]
-		bestSplitCacheAll = cacheBuf[2*nAllHist : 3*nAllHist]
+		cacheBuf = make([]historicalHourCache, 2*nAllHist)
+		currSearchCache := cacheBuf[:nSearchHist]
 
 		evalPointBuf := make([]evalCandidatePoint, 4*nEval)
 		currEval := evalPointBuf[0*nEval : 1*nEval]
@@ -1333,31 +1517,98 @@ func CalculateWeatherSolar(
 		southEval := evalPointBuf[2*nEval : 3*nEval]
 		bestSplitEval := evalPointBuf[3*nEval : 4*nEval]
 
+		computeCandidateGTI := func(dst []float64, tilt, az float64) [24]bool {
+			const rad = math.Pi / 180.0
+			sinTilt, cosTilt := math.Sincos(tilt * rad)
+			sinAz, cosAz := math.Sincos(az * rad)
+			nx := sinTilt * sinAz
+			ny := sinTilt * cosAz
+			nz := cosTilt
+			skyView := (1.0 + cosTilt) * 0.5
+
+			var dlHours [24]bool
+			for _, idx := range activeWeatherIdx {
+				iw := &indexedWeather[idx]
+				diffuse := iw.dhi * skyView
+				var sum float64
+				for k := 0; k < 4; k++ {
+					v := iw.sunVec[k]
+					if v.sinEl <= 0 {
+						continue
+					}
+					cosAOI := v.sinEl*nz + v.east*nx + v.north*ny
+					if cosAOI > 1.0 {
+						cosAOI = 1.0
+					} else if cosAOI < 0.0 {
+						cosAOI = 0.0
+					}
+					sum += iw.dni*cosAOI + diffuse
+				}
+				gti := sum * 0.25
+				dst[idx] = gti
+				if gti >= 50 {
+					dlHours[iw.localHour] = true
+				}
+			}
+			return dlHours
+		}
+
+		ensureEastWestGTI := func(needEast, needWest bool) {
+			if needEast && !hasEastGTI {
+				eastDaylightHours = computeCandidateGTI(eastGTI, defaultSolarTilt, 90.0)
+				hasEastGTI = true
+			}
+			if needWest && !hasWestGTI {
+				westDaylightHours = computeCandidateGTI(westGTI, defaultSolarTilt, 270.0)
+				hasWestGTI = true
+			}
+		}
+
 		// Helper to evaluate daylight MAE for a candidate azimuth and tilt using reusable GTI and cache buffers.
 		evaluateAzimuthWithTilt := func(testAz, testTilt float64) evalResult {
 			var daylightHours [24]bool
-			if testTilt == 0.0 && testAz == 0.0 {
-				for i := range indexedWeather {
-					gti := indexedWeather[i].horizGTI
-					currGTI[i] = gti
+			switch {
+			case testTilt == 0.0 && testAz == 0.0:
+				for _, idx := range activeWeatherIdx {
+					currGTI[idx] = indexedWeather[idx].horizGTI
+				}
+				daylightHours = horizDaylightHours
+			case testTilt == defaultSolarTilt && testAz == 90.0:
+				ensureEastWestGTI(true, false)
+				for _, idx := range activeWeatherIdx {
+					currGTI[idx] = eastGTI[idx]
+				}
+				daylightHours = eastDaylightHours
+			case testTilt == defaultSolarTilt && testAz == 270.0:
+				ensureEastWestGTI(false, true)
+				for _, idx := range activeWeatherIdx {
+					currGTI[idx] = westGTI[idx]
+				}
+				daylightHours = westDaylightHours
+			case testTilt == defaultSolarTilt && testAz < 0:
+				ensureEastWestGTI(true, true)
+				eastFraction := -testAz
+				westFraction := 1.0 - eastFraction
+				for _, idx := range activeWeatherIdx {
+					gti := eastFraction*eastGTI[idx] + westFraction*westGTI[idx]
+					currGTI[idx] = gti
 					if gti >= 50 {
-						daylightHours[indexedWeather[i].localHour] = true
+						daylightHours[indexedWeather[idx].localHour] = true
 					}
 				}
-			} else {
-				for i := range indexedWeather {
-					var gti float64
-					if indexedWeather[i].hw.DNI != 0 || indexedWeather[i].hw.DHI != 0 {
-						gti = calculateHourlyGTI(indexedWeather[i].hw.DNI, indexedWeather[i].hw.DHI, indexedWeather[i].sunPos, testTilt, testAz)
-					}
-					currGTI[i] = gti
+			case testAz < 0:
+				for _, idx := range activeWeatherIdx {
+					iw := &indexedWeather[idx]
+					gti := calculateHourlyGTIFromVec(iw.dni, iw.dhi, iw.sunVec, testTilt, testAz)
+					currGTI[idx] = gti
 					if gti >= 50 {
-						daylightHours[indexedWeather[i].localHour] = true
+						daylightHours[iw.localHour] = true
 					}
 				}
+			default:
+				daylightHours = computeCandidateGTI(currGTI, testTilt, testAz)
 			}
 
-			currSearchCache := currCacheAll[:nSearchHist]
 			populateHistoricalCache(currSearchCache, searchHist, indexedWeather, currGTI, &unconstrainedScratch)
 			calib := calibrateFromHistoricalCache(currSearchCache, daylightHours, clippingCap)
 			if calib.StaticEff <= 0 {
@@ -1369,7 +1620,7 @@ func CalculateWeatherSolar(
 				gti := currGTI[wIdx]
 				currEval[i] = evalCandidatePoint{
 					gti:        gti,
-					tempFactor: calculateTempFactor(indexedWeather[wIdx].hw.TemperatureC, gti),
+					tempFactor: calculateTempFactor(indexedWeather[wIdx].temperatureC, gti),
 				}
 			}
 
@@ -1403,7 +1654,6 @@ func CalculateWeatherSolar(
 			bestCalib = res.calib
 			gotCalib = true
 			bestGTI, currGTI = currGTI, bestGTI
-			bestCacheAll, currCacheAll = currCacheAll, bestCacheAll
 			bestEval, currEval = currEval, bestEval
 		}
 
@@ -1464,7 +1714,6 @@ func CalculateWeatherSolar(
 			bestSplitCalib = res.calib
 			hasEnoughSplit = true
 			bestSplitGTI, currGTI = currGTI, bestSplitGTI
-			bestSplitCacheAll, currCacheAll = currCacheAll, bestSplitCacheAll
 			bestSplitEval, currEval = currEval, bestSplitEval
 		}
 
@@ -1503,7 +1752,6 @@ func CalculateWeatherSolar(
 			bestCalib = bestSplitCalib
 			gotCalib = true
 			bestGTI, bestSplitGTI = bestSplitGTI, bestGTI
-			bestCacheAll, bestSplitCacheAll = bestSplitCacheAll, bestCacheAll
 		}
 
 		if resFlat.ok && resFlat.mae < bestMae {
@@ -1513,7 +1761,6 @@ func CalculateWeatherSolar(
 			bestCalib = resFlat.calib
 			gotCalib = true
 			bestGTI, currGTI = currGTI, bestGTI
-			bestCacheAll, currCacheAll = currCacheAll, bestCacheAll
 		}
 	}
 
@@ -1532,11 +1779,11 @@ func CalculateWeatherSolar(
 		slog.Float64("clippingCapKWH", clippingCap),
 	)
 
-	getForecastIrr := func(hw types.HourlyWeather) float64 {
+	getForecastIrr := func(iw *indexedWeatherHour) float64 {
 		if useGTI {
-			return hw.GTI
+			return iw.gti
 		}
-		return hw.GHI
+		return iw.ghi
 	}
 
 	var finalGTI []float64
@@ -1553,10 +1800,10 @@ func CalculateWeatherSolar(
 		var finalDaylightHours [24]bool
 		for i := range indexedWeather {
 			var gti float64
-			if indexedWeather[i].hw.DNI > 0 || indexedWeather[i].hw.DHI > 0 {
-				gti = calculateHourlyGTI(indexedWeather[i].hw.DNI, indexedWeather[i].hw.DHI, indexedWeather[i].sunPos, bestTilt, bestAzimuth)
+			if indexedWeather[i].dni > 0 || indexedWeather[i].dhi > 0 {
+				gti = calculateHourlyGTIFromVec(indexedWeather[i].dni, indexedWeather[i].dhi, indexedWeather[i].sunVec, bestTilt, bestAzimuth)
 			} else {
-				gti = getForecastIrr(indexedWeather[i].hw)
+				gti = getForecastIrr(&indexedWeather[i])
 			}
 			finalGTI[i] = gti
 			if gti >= 50 {
@@ -1564,9 +1811,9 @@ func CalculateWeatherSolar(
 			}
 		}
 
-		if currCacheAll != nil {
-			finalCache = currCacheAll[:nAllHist]
-			bucketBacking = bestCacheAll[:nAllHist]
+		if cacheBuf != nil {
+			finalCache = cacheBuf[:nAllHist]
+			bucketBacking = cacheBuf[nAllHist : 2*nAllHist]
 		} else if nAllHist > 0 {
 			pairBuf := make([]historicalHourCache, 2*nAllHist)
 			finalCache = pairBuf[:nAllHist]
@@ -1580,29 +1827,31 @@ func CalculateWeatherSolar(
 		finalGTI = bestGTI
 		var finalDaylightHours [24]bool
 		for i := range indexedWeather {
-			if indexedWeather[i].hw.DNI <= 0 && indexedWeather[i].hw.DHI <= 0 {
-				finalGTI[i] = getForecastIrr(indexedWeather[i].hw)
+			if indexedWeather[i].dni <= 0 && indexedWeather[i].dhi <= 0 {
+				finalGTI[i] = getForecastIrr(&indexedWeather[i])
 			}
 			if finalGTI[i] >= 50 {
 				finalDaylightHours[indexedWeather[i].localHour] = true
 			}
 		}
-		finalCache = currCacheAll[:nAllHist]
-		bucketBacking = bestCacheAll[:nAllHist]
+		finalCache = cacheBuf[:nAllHist]
+		bucketBacking = cacheBuf[nAllHist : 2*nAllHist]
 		populateHistoricalCache(finalCache, matchedHistory, indexedWeather, finalGTI, &unconstrainedScratch)
 		finalCalib = calibrateFromHistoricalCache(finalCache, finalDaylightHours, clippingCap)
 		hourlyEffs = finalCalib.HourlyEffs
 	} else {
+		finalCache = cacheBuf[:nSearchHist]
+		bucketBacking = cacheBuf[nAllHist : nAllHist+nSearchHist]
+		populateHistoricalCache(finalCache, searchHist, indexedWeather, bestGTI, &unconstrainedScratch)
+
 		finalGTI = bestGTI
 		for i := range indexedWeather {
-			if indexedWeather[i].hw.DNI <= 0 && indexedWeather[i].hw.DHI <= 0 {
-				finalGTI[i] = getForecastIrr(indexedWeather[i].hw)
+			if indexedWeather[i].dni <= 0 && indexedWeather[i].dhi <= 0 {
+				finalGTI[i] = getForecastIrr(&indexedWeather[i])
 			}
 		}
 		finalCalib = bestCalib
 		hourlyEffs = bestCalib.HourlyEffs
-		finalCache = bestCacheAll[:nSearchHist]
-		bucketBacking = currCacheAll[:nSearchHist]
 	}
 
 	log.Ctx(ctx).DebugContext(
@@ -1646,8 +1895,8 @@ func CalculateWeatherSolar(
 	for i := range indexedWeather {
 		iw := &indexedWeather[i]
 		gti := finalGTI[i]
-		tempFactor := calculateTempFactor(iw.hw.TemperatureC, gti)
-		snowDepth := iw.hw.SnowDepthCM
+		tempFactor := calculateTempFactor(iw.temperatureC, gti)
+		snowDepth := iw.snowDepthCM
 		snowFactor := iw.snowFactor
 
 		var improved float64
@@ -1656,10 +1905,10 @@ func CalculateWeatherSolar(
 			localHour := iw.localHour
 			target := forecastSimilarityTarget{
 				gti:            gti,
-				cloudCover:     iw.hw.CloudCoverPercent,
-				cloudLow:       iw.hw.CloudCoverLowPercent,
-				cloudMid:       iw.hw.CloudCoverMidPercent,
-				cloudHigh:      iw.hw.CloudCoverHighPercent,
+				cloudCover:     iw.cloudCoverPercent,
+				cloudLow:       iw.cloudCoverLowPercent,
+				cloudMid:       iw.cloudCoverMidPercent,
+				cloudHigh:      iw.cloudCoverHighPercent,
 				hasCloudLayers: iw.hasCloudLayers,
 				diffuseFrac:    iw.diffuseFrac,
 			}
@@ -1676,7 +1925,7 @@ func CalculateWeatherSolar(
 			// Compute downside uncertainty on the unclipped DC-equivalent generation and then apply
 			// inverter clipping to the downside floor. For an oversized array well above clippingCap,
 			// moderate irradiance drops remain clipped at clippingCap and produce zero AC downside risk.
-			unclippedUnc := calculateSolarUncertaintyKWH(unclipped, iw.hw.DHI, iw.modelGHISpread, iw.hw.CloudCoverPercent)
+			unclippedUnc := calculateSolarUncertaintyKWH(unclipped, iw.dhi, iw.modelGHISpread, iw.cloudCoverPercent)
 			downside := max(0.0, unclipped-unclippedUnc)
 			if clippingCap > 0 && downside > clippingCap {
 				downside = clippingCap

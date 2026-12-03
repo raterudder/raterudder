@@ -15,6 +15,7 @@ import (
 	"github.com/raterudder/raterudder/pkg/common"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 const (
@@ -678,7 +679,10 @@ func (s *Server) getSiteSavingsWithSettings(
 	// Look ahead nextDayValuationLookaheadDays past maxEnd for next-day stored energy valuation and 24h net metering.
 	fetchEnd := maxEnd.In(prelimLoc).AddDate(0, 0, nextDayValuationLookaheadDays)
 
-	prices, err := s.storage.GetPriceHistory(ctx, siteID, lookbackStart, fetchEnd)
+	priceCtx, priceSpan := serverTracer.Start(ctx, "getPriceHistory")
+	prices, err := s.storage.GetPriceHistory(priceCtx, siteID, lookbackStart, fetchEnd)
+	priceSpan.SetAttributes(attribute.Int("priceCount", len(prices)))
+	priceSpan.End()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -693,15 +697,17 @@ func (s *Server) getSiteSavingsWithSettings(
 			}
 		}
 		if needFuture && s.utilities != nil {
-			u, err := s.utilities.Site(ctx, siteID, settings.Settings)
+			futureCtx, futureSpan := serverTracer.Start(ctx, "getFuturePrices")
+			u, err := s.utilities.Site(futureCtx, siteID, settings.Settings)
 			if err != nil {
-				log.Ctx(ctx).ErrorContext(ctx, "failed to get utility for site", slog.String("siteID", siteID), slog.Any("error", err))
+				log.Ctx(futureCtx).ErrorContext(futureCtx, "failed to get utility for site", slog.String("siteID", siteID), slog.Any("error", err))
 			} else {
-				futurePrices, err := u.GetFuturePrices(ctx)
+				futurePrices, err := u.GetFuturePrices(futureCtx)
 				if err == nil {
 					prices = append(prices, futurePrices...)
 				}
 			}
+			futureSpan.End()
 		}
 	}
 
@@ -709,7 +715,10 @@ func (s *Server) getSiteSavingsWithSettings(
 	if maxEnd.After(actionQueryEnd) {
 		actionQueryEnd = maxEnd
 	}
-	actions, err := s.storage.GetActionHistory(ctx, siteID, lookbackStart, actionQueryEnd)
+	actionCtx, actionSpan := serverTracer.Start(ctx, "getActionHistory")
+	actions, err := s.storage.GetActionHistory(actionCtx, siteID, lookbackStart, actionQueryEnd)
+	actionSpan.SetAttributes(attribute.Int("actionCount", len(actions)))
+	actionSpan.End()
 	if err != nil {
 		log.Ctx(ctx).ErrorContext(ctx, "failed to get action history for new savings", slog.String("siteID", siteID), slog.Any("error", err))
 		return nil, nil, fmt.Errorf("failed to get action history: %w", err)
@@ -726,7 +735,10 @@ func (s *Server) getSiteSavingsWithSettings(
 	energyLookbackStart := minStart.In(siteLoc).AddDate(0, 0, -shadowWarmupLookbackDays)
 	energyFetchEnd := maxEnd.In(siteLoc).AddDate(0, 0, nextDayValuationLookaheadDays)
 
-	energyStatsDaily, err := s.getCombinedEnergyHistory(ctx, siteID, energyLookbackStart, energyFetchEnd)
+	energyCtx, energySpan := serverTracer.Start(ctx, "getCombinedEnergyHistory")
+	energyStatsDaily, err := s.getCombinedEnergyHistory(energyCtx, siteID, energyLookbackStart, energyFetchEnd)
+	energySpan.SetAttributes(attribute.Int("dayCount", len(energyStatsDaily)))
+	energySpan.End()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -787,6 +799,15 @@ func (s *Server) getSiteSavingsWithSettings(
 		}
 		return results, filteredActions, nil
 	}
+	_, simSpan := serverTracer.Start(ctx, "simulateSavings")
+	simSpan.SetAttributes(
+		attribute.Int("periodCount", len(periods)),
+		attribute.Int("hourCount", len(energyStats)),
+		attribute.Int("actionCount", len(actions)),
+		attribute.Int("filteredActionCount", len(filteredActions)),
+	)
+	defer simSpan.End()
+
 	optParams := settings.GetOptimizationParams()
 	rtEff := inferRoundTripEfficiency(energyStats, capacityKWH, optParams.RoundTripEfficiency)
 	oneWayEff := math.Sqrt(rtEff)

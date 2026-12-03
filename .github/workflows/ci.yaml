@@ -13,6 +13,7 @@ jobs:
   secret-scan:
     name: Secret & Privacy Scan
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -25,7 +26,7 @@ jobs:
           GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
         run: |
           set -euo pipefail
-          curl -sSfL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o "${RUNNER_TEMP}/gitleaks.tar.gz"
+          curl -sSfL --connect-timeout 10 --max-time 60 --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o "${RUNNER_TEMP}/gitleaks.tar.gz"
           echo "${GITLEAKS_SHA256}  ${RUNNER_TEMP}/gitleaks.tar.gz" | sha256sum -c -
           mkdir -p "${RUNNER_TEMP}/gitleaks-bin"
           tar -xzf "${RUNNER_TEMP}/gitleaks.tar.gz" -C "${RUNNER_TEMP}/gitleaks-bin" gitleaks
@@ -67,6 +68,7 @@ jobs:
   test-go:
     name: Run Go Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
@@ -93,7 +95,7 @@ jobs:
           gcloud emulators firestore start --host-port=127.0.0.1:8087 --quiet &
           # Wait for the emulator to be ready
           count=0
-          until curl -s http://127.0.0.1:8087/ > /dev/null; do
+          until curl -s --max-time 2 http://127.0.0.1:8087/ > /dev/null; do
             echo "Waiting for Firestore Emulator..."
             sleep 1
             count=$((count+1))
@@ -121,14 +123,15 @@ jobs:
       - name: Run Go Tests
         env:
           FIRESTORE_EMULATOR_HOST: "127.0.0.1:8087"
-        run: go test -race -short -skip '^Test(Plan|Energy)History$' ./...
+        run: go test -race -short -timeout=5m -skip '^Test(Plan|Energy)History$' ./...
 
       - name: Run Controller History Replays
-        run: go test ./pkg/controller -run '^Test(Plan|Energy)History$'
+        run: go test -timeout=8m ./pkg/controller -run '^Test(Plan|Energy)History$'
 
   test-web:
     name: Run Web Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: ./web
@@ -163,6 +166,7 @@ jobs:
           for file in \
             dist/index.html \
             dist/sw.js \
+            dist/.well-known/assetlinks.json \
             dist/how-it-works.html \
             dist/getting-started.html \
             dist/utilities.html \
@@ -184,12 +188,14 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 1
 
   build-go:
     name: Build Go Binaries
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     needs: [test-web]
     steps:
       - name: Checkout code
@@ -214,6 +220,7 @@ jobs:
         run: |
           test -s web/dist/index.html
           test -s web/dist/sw.js
+          test -s web/dist/.well-known/assetlinks.json
           test ! -e web/dist/stats.html
 
       - name: Build raterudder server binary
@@ -238,6 +245,7 @@ jobs:
   smoke-container:
     name: Build & Smoke Test Container
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout code
         uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0

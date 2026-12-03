@@ -227,7 +227,7 @@ func (m *Map) buildUtility(ctx context.Context, siteID string, settings types.Se
 			if err != nil {
 				return nil, err
 			}
-			zoneProvider, err := m.baseERCOT.Zone(loadZone)
+			zoneProvider, err := m.baseERCOT.ExportZone(loadZone)
 			if err != nil {
 				return nil, err
 			}
@@ -302,6 +302,13 @@ var (
 		comEdUtilityInfo(),
 		amerenUtilityInfo(),
 	}, touUtilities...)
+	allUtilitiesMap = func() map[string]types.UtilityProviderInfo {
+		out := make(map[string]types.UtilityProviderInfo, len(allUtilities))
+		for _, u := range allUtilities {
+			out[u.ID] = u
+		}
+		return out
+	}()
 	utilityRateFeesMap = func() map[string]func(types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 		out := make(map[string]func(types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error))
 		for _, u := range allUtilities {
@@ -370,6 +377,15 @@ func getUtilityVPPInfo(rate string, options types.UtilityRateOptions) (types.Uti
 // ListUtilities returns metadata for all supported utility providers.
 func (m *Map) ListUtilities() []types.UtilityProviderInfo {
 	return allUtilities
+}
+
+// GetSettingsWarning returns a warning if the site's utility settings need user attention.
+func (m *Map) GetSettingsWarning(settings types.Settings) (types.UtilitySettingsWarning, bool) {
+	u, ok := allUtilitiesMap[settings.UtilityProvider]
+	if !ok || u.GetSettingsWarning == nil {
+		return types.UtilitySettingsWarning{}, false
+	}
+	return u.GetSettingsWarning(settings)
 }
 
 func truncateDay(t time.Time) time.Time {

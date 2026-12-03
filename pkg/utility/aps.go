@@ -659,6 +659,15 @@ func apsUtilityInfo() types.UtilityProviderInfo {
 	return types.UtilityProviderInfo{
 		ID:   "aps",
 		Name: "Arizona Public Service (APS)",
+		GetSettingsWarning: func(settings types.Settings) (types.UtilitySettingsWarning, bool) {
+			scheme := settings.UtilityRateOptions.NetMeteringScheme
+			if scheme == "rcp" || (scheme == "" && settings.UtilityRate != "") {
+				return types.UtilitySettingsWarning{
+					Message: "APS Rate Rider RCP export credits vary significantly by interconnection year (e.g., 2017-2026 tranches). Please select your RCP cohort for accurate export pricing.",
+				}, true
+			}
+			return types.UtilitySettingsWarning{}, false
+		},
 		Rates: []types.UtilityRateInfo{
 			{
 				ID:      "aps_r_1",

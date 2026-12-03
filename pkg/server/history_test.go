@@ -1709,4 +1709,103 @@ func TestHandleHistoryEnergy(t *testing.T) {
 		assert.Len(t, res.Weather, 1)
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("LoadModelMatchesEnergyModelAndPreservesSolar", func(t *testing.T) {
+		handler, mockS := setupTestEnergyServer(t)
+		targetDate := "2026-06-04"
+		d, err := time.Parse("2006-01-02", targetDate)
+		require.NoError(t, err)
+
+		siteLoc := types.SiteLocation{
+			Latitude:  41.88,
+			Longitude: -87.63,
+		}
+		settings := types.Settings{
+			ESSTimeZone: "UTC",
+			Location:    &siteLoc,
+		}
+		mockS.On("GetSettings", mock.Anything, types.SiteIDNone).Return(settings, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+
+		var energyDays []types.DailyEnergyStats
+		var weatherDays []types.Weather
+		var priorEnergy []types.EnergyStats
+		for offset := -10; offset <= 0; offset++ {
+			dayStart := d.AddDate(0, 0, offset)
+			var dayHourly []types.EnergyStats
+			var forecastHours []types.HourlyWeather
+			for h := 0; h < 24; h++ {
+				ts := dayStart.Add(time.Duration(h) * time.Hour)
+				var solar, dni, dhi float64
+				if h >= 14 && h <= 21 { // daytime in Chicago (UTC hours 14..21)
+					solar = 5.4
+					dni = 700.0
+					dhi = 120.0
+				}
+				st := types.EnergyStats{
+					TSHourStart:   ts,
+					TimeLocation:  "UTC",
+					HomeKWH:       1.4 + 0.2*float64(h%6),
+					SolarKWH:      solar,
+					GridExportKWH: max(0.0, solar-1.8),
+					MaxBatterySOC: 80.0,
+				}
+				dayHourly = append(dayHourly, st)
+				if offset < 0 {
+					priorEnergy = append(priorEnergy, st)
+				}
+				forecastHours = append(forecastHours, types.HourlyWeather{
+					TSHourStart:  ts,
+					TemperatureC: 24.0,
+					DNI:          dni,
+					DHI:          dhi,
+				})
+			}
+			energyDays = append(energyDays, types.DailyEnergyStats{
+				TSDayStart:   dayStart,
+				TimeLocation: "UTC",
+				Hourly:       dayHourly,
+			})
+			weatherDays = append(weatherDays, types.Weather{
+				TSDayStart:    dayStart,
+				TimeLocation:  "UTC",
+				Latitude:      siteLoc.Latitude,
+				Longitude:     siteLoc.Longitude,
+				ForecastHours: forecastHours,
+			})
+		}
+
+		mockS.On("GetHistorySummaries", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.HistorySummary{
+			{
+				Energy:  energyDays,
+				Weather: weatherDays,
+			},
+		}, nil).Once()
+		mockS.On("GetEnergyHistory", mock.Anything, types.SiteIDNone, d.AddDate(0, 0, 1), d.AddDate(0, 0, 2)).Return([]types.DailyEnergyStats{}, nil).Once()
+		mockS.On("GetWeather", mock.Anything, types.SiteIDNone, d.AddDate(0, 0, 1), d.AddDate(0, 0, 3)).Return([]types.Weather{}, nil).Once()
+
+		req := httptest.NewRequest("GET", "/api/history/energy?date="+targetDate, nil)
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+
+		require.Equal(t, http.StatusOK, w.Code)
+		var res HistoryEnergyRes
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &res))
+
+		ctrl := controller.NewController()
+		fullModel, _, _, _ := ctrl.BuildHourlyEnergyModel(context.Background(), d, priorEnergy, weatherDays, settings)
+		loadModel := ctrl.BuildHourlyLoadModel(context.Background(), d, priorEnergy, weatherDays, settings)
+		require.Len(t, loadModel, 24)
+
+		if assert.Len(t, res.Weather, 24) {
+			hasPositiveSolar := false
+			for h := 0; h < 24; h++ {
+				assert.Equal(t, fullModel[h].AvgHomeLoadKWH, loadModel[h].AvgHomeLoadKWH)
+				assert.InDelta(t, fullModel[h].AvgHomeLoadKWH, res.Weather[h].ImprovedHomeLoad, 1e-9)
+				if res.Weather[h].ImprovedSolarGeneration > 0 {
+					hasPositiveSolar = true
+				}
+			}
+			assert.True(t, hasPositiveSolar, "expected ImprovedSolarGeneration to remain populated from CalculateWeatherSolar")
+		}
+	})
 }

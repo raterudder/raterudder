@@ -500,6 +500,33 @@ describe('dashboardUtils', () => {
             expect(abnormalText).toContain('Recent home usage (7.5 kWh) was well above your normal usage (2.7 kWh)');
             expect(abnormalText).toContain('depleting the reserve buffer');
         });
+
+        it('appends plan.note.description when present', () => {
+            const actionWithNote = {
+                ...baseAction,
+                reason: ActionReason.BatteryAtReserve,
+                batteryMode: BatteryMode.Load,
+                plan: {
+                    tsCreated: '2026-11-30T15:00:00Z',
+                    horizonHours: 24,
+                    note: {
+                        kind: 'skippedPeakCharge' as const,
+                        cause: 'wear' as const,
+                        summary: "No 12 PM peak pre-charge — savings don't outweigh losses & wear",
+                        description: "Grid pre-charge for the 12–8 PM peak isn't scheduled because estimated savings don't outweigh efficiency losses and battery wear under your Balanced profile.",
+                    },
+                },
+            };
+            expect(getReasonText(actionWithNote)).toContain("Grid pre-charge for the 12–8 PM peak isn't scheduled");
+
+            const abnormalWithNote = {
+                ...actionWithNote,
+                recentHomeUsageAbnormal: true,
+                recentHomeUsageKWH: 7.5,
+                q3HomeUsageKWH: 2.7,
+            };
+            expect(getReasonText(abnormalWithNote)).not.toContain("Grid pre-charge for the 12–8 PM peak");
+        });
     });
 
     describe('formatTime & offset helpers', () => {

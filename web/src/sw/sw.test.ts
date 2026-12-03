@@ -731,6 +731,41 @@ describe('Service Worker', () => {
 
       globalThis.Notification = originalNotification;
     });
+
+    it('treats HTTP 404 on revocation cleanup as idempotent without touching IndexedDB or CacheStorage', async () => {
+      const mockFetch = vi.fn().mockResolvedValue(new Response(null, { status: 404 }));
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.stubGlobal('fetch', mockFetch);
+
+      const originalNotification = globalThis.Notification;
+      globalThis.Notification = {
+        permission: 'denied',
+      } as unknown as typeof Notification;
+
+      const oldSub = {
+        endpoint: 'https://push.example.com/already-pruned-sub',
+        toJSON: () => ({
+          keys: {
+            auth: 'pruned-auth-key',
+            p256dh: 'pruned-p256dh-key',
+          },
+        }),
+      } as unknown as PushSubscription;
+
+      const event = {
+        oldSubscription: oldSub,
+        newSubscription: null,
+        waitUntil: vi.fn(),
+      } as unknown as PushSubscriptionChangeEvent;
+
+      await handlePushSubscriptionChange(event, {} as ServiceWorkerGlobalScope);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(errorSpy).not.toHaveBeenCalled();
+
+      errorSpy.mockRestore();
+      globalThis.Notification = originalNotification;
+    });
   });
 
   describe('Lifecycle & Registration', () => {

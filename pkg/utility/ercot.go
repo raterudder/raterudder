@@ -27,25 +27,36 @@ const (
 	defaultERCOTTokenURL = "https://ercotb2c.b2clogin.com/ercotb2c.onmicrosoft.com/B2C_1_PUBAPI-ROPC-FLOW/oauth2/v2.0/token" //nolint:gosec // public OAuth token endpoint URL, not a credential
 )
 
+var ercotSupportedLoadZones = map[string]bool{
+	"LZ_HOUSTON": true,
+	"LZ_NORTH":   true,
+	"LZ_SOUTH":   true,
+	"LZ_WEST":    true,
+}
+
+type ercotDayMeta struct {
+	cachedAt     time.Time
+	confirmedEnd time.Time
+}
+
 // baseERCOT implements the wholesale pricing provider for ERCOT Settlement Point Prices (SPP).
 type baseERCOT struct {
-	apiURL             string
-	apiKey             string
-	tokenURL           string
-	clientID           string
-	username           string
-	password           string
-	token              string // static token override
-	client             *http.Client
-	db                 storage.Database
-	mu                 sync.Mutex
-	cachedPrices       map[string][]types.Price // Key: loadZone_YYYYMMDD (RTM prices)
-	cachedPricesTime   map[string]time.Time     // Key: loadZone_YYYYMMDD (timestamp when cached)
-	cachedConfirmedEnd map[string]time.Time     // Key: loadZone_YYYYMMDD (latest published RTM TSEnd)
-	cachedDAMPrices    map[string][]types.Price // Key: loadZone_YYYYMMDD (DAM prices)
-	lastFutureFetch    time.Time
-	nowFunc            func() time.Time
-	sfGroup            singleflight.Group
+	apiURL   string
+	apiKey   string
+	tokenURL string
+	clientID string
+	username string
+	password string
+	token    string // static token override
+	client   *http.Client
+	db       storage.Database
+	nowFunc  func() time.Time
+	sfGroup  singleflight.Group
+
+	mu         sync.Mutex
+	rtmDayMeta map[string]ercotDayMeta // Key: loadZone_YYYYMMDD (protected by mu; lock order: mu -> rtmCache.mu)
+	rtmCache   *priceStateCache
+	damCache   *priceStateCache
 
 	tokenMu     sync.Mutex
 	cachedToken string
@@ -57,6 +68,68 @@ func (c *baseERCOT) now() time.Time {
 		return c.nowFunc()
 	}
 	return time.Now()
+}
+
+func newBaseERCOT(db storage.Database) *baseERCOT {
+	c := &baseERCOT{
+		client:     common.HTTPClient(10 * time.Second),
+		rtmDayMeta: make(map[string]ercotDayMeta),
+		db:         db,
+		tokenURL:   defaultERCOTTokenURL,
+		clientID:   defaultERCOTClientID,
+	}
+	c.rtmCache = newPriceStateCache(
+		db,
+		func(zone string) string { return "ercot_rtm_" + strings.ToLower(zone) },
+		ctLocation,
+		time.Hour,
+		c.now,
+	)
+	c.damCache = newPriceStateCache(
+		db,
+		func(zone string) string { return "ercot_dam_" + strings.ToLower(zone) },
+		ctLocation,
+		time.Hour,
+		c.now,
+	)
+	return c
+}
+
+func (c *baseERCOT) pruneDayMetaLocked(now time.Time) {
+	// Prune <= cutoffStr (not just <) so a day whose earlier hours were evicted by
+	// priceStateCache's exact 30*24h cutoff is never left behind in rtmDayMeta.
+	cutoffStr := now.In(ctLocation).AddDate(0, 0, -30).Format("20060102")
+	for k := range c.rtmDayMeta {
+		idx := strings.LastIndexByte(k, '_')
+		if idx >= 0 && idx+1 < len(k) {
+			datePart := k[idx+1:]
+			if len(datePart) == 8 && datePart <= cutoffStr {
+				delete(c.rtmDayMeta, k)
+			}
+		}
+	}
+}
+
+// seedRTMCache is a test helper to pre-seed the RTM cache atomically with day metadata.
+func (c *baseERCOT) seedRTMCache(loadZone string, date time.Time, prices []types.Price, cachedAt, confirmedEnd time.Time) {
+	dateStr := date.In(ctLocation).Format("20060102")
+	key := loadZone + "_" + dateStr
+	states := make([]types.PriceState, len(prices))
+	for i, p := range prices {
+		confirmed := confirmedEnd.IsZero() || !p.TSEnd.After(confirmedEnd)
+		states[i] = types.PriceState{
+			Price:     p,
+			Confirmed: confirmed,
+			TSUpdated: cachedAt,
+		}
+	}
+	c.mu.Lock()
+	c.rtmCache.StoreMemory(loadZone, states)
+	if c.rtmDayMeta == nil {
+		c.rtmDayMeta = make(map[string]ercotDayMeta)
+	}
+	c.rtmDayMeta[key] = ercotDayMeta{cachedAt: cachedAt, confirmedEnd: confirmedEnd}
+	c.mu.Unlock()
 }
 
 func hoursInDay(dayStart time.Time) int {
@@ -213,16 +286,7 @@ func (c *baseERCOT) getToken(ctx context.Context) (string, error) {
 }
 
 func configuredERCOT(db storage.Database) *baseERCOT {
-	c := &baseERCOT{
-		client:             common.HTTPClient(10 * time.Second),
-		cachedPrices:       make(map[string][]types.Price),
-		cachedPricesTime:   make(map[string]time.Time),
-		cachedConfirmedEnd: make(map[string]time.Time),
-		cachedDAMPrices:    make(map[string][]types.Price),
-		db:                 db,
-		tokenURL:           defaultERCOTTokenURL,
-		clientID:           defaultERCOTClientID,
-	}
+	c := newBaseERCOT(db)
 	apiURL := lflag.String("ercot-api-url", "https://api.ercot.com/api/public-reports", "URL for the ERCOT Public Reports API")
 	apiKey := lflag.String("ercot-api-key", "", "API Subscription Key for ERCOT Public Reports API (Ocp-Apim-Subscription-Key)")
 	tokenURL := lflag.String("ercot-token-url", defaultERCOTTokenURL, "URL for the ERCOT B2C OAuth2 Token API")
@@ -301,6 +365,63 @@ func (z *baseERCOTZone) GetConfirmedPrices(ctx context.Context, start, end time.
 		return nil, fmt.Errorf("ercot load zone is required")
 	}
 	return z.base.GetConfirmedPrices(ctx, z.loadZone, start, end)
+}
+
+// ExportZone returns an export-only UtilityPrices provider for a specific ERCOT Load Zone,
+// clearing import DollarsPerKWH while exposing wholesale SPP via GenerationCreditDollarsPerKWH.
+func (c *baseERCOT) ExportZone(loadZone string) (*baseERCOTExportZone, error) {
+	zone, err := c.Zone(loadZone)
+	if err != nil {
+		return nil, err
+	}
+	return &baseERCOTExportZone{
+		baseERCOTZone: *zone,
+	}, nil
+}
+
+// baseERCOTExportZone binds baseERCOT to a specific LoadZone and implements UtilityPrices
+// for tariffs where live ERCOT wholesale prices apply only to export generation credits.
+type baseERCOTExportZone struct {
+	baseERCOTZone
+}
+
+func exportOnlyERCOTPrice(p types.Price) types.Price {
+	if !p.SeparateGenerationCredit {
+		p.GenerationCreditDollarsPerKWH = p.DollarsPerKWH
+		p.SeparateGenerationCredit = true
+	}
+	p.DollarsPerKWH = 0
+	return p
+}
+
+func (z *baseERCOTExportZone) GetCurrentPrice(ctx context.Context) (types.Price, error) {
+	p, err := z.baseERCOTZone.GetCurrentPrice(ctx)
+	if err != nil {
+		return types.Price{}, err
+	}
+	return exportOnlyERCOTPrice(p), nil
+}
+
+func (z *baseERCOTExportZone) GetFuturePrices(ctx context.Context) ([]types.Price, error) {
+	prices, err := z.baseERCOTZone.GetFuturePrices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range prices {
+		prices[i] = exportOnlyERCOTPrice(prices[i])
+	}
+	return prices, nil
+}
+
+func (z *baseERCOTExportZone) GetConfirmedPrices(ctx context.Context, start, end time.Time) ([]types.Price, error) {
+	prices, err := z.baseERCOTZone.GetConfirmedPrices(ctx, start, end)
+	if err != nil {
+		return nil, err
+	}
+	for i := range prices {
+		prices[i] = exportOnlyERCOTPrice(prices[i])
+	}
+	return prices, nil
 }
 
 type ercotSPPEntry struct {
@@ -454,57 +575,74 @@ func (c *baseERCOT) getPricesForDate(ctx context.Context, date time.Time, loadZo
 		return cachedAt.IsZero() || c.now().Sub(cachedAt) < 5*time.Minute
 	}
 
-	c.mu.Lock()
-	if prices, ok := c.cachedPrices[key]; ok {
-		var cachedAt, confirmedEnd time.Time
-		if c.cachedPricesTime != nil {
-			cachedAt = c.cachedPricesTime[key]
+	readFreshCache := func() ([]types.Price, time.Time, bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		meta, ok := c.rtmDayMeta[key]
+		if !ok || !isCacheFresh(meta.cachedAt, meta.confirmedEnd) {
+			return nil, time.Time{}, false
 		}
-		if c.cachedConfirmedEnd != nil {
-			confirmedEnd = c.cachedConfirmedEnd[key]
+		// Verify full slot coverage over the expected confirmed window so partial L1
+		// eviction near the 30-day retention boundary never returns truncated days.
+		if !isToday && (meta.confirmedEnd.IsZero() || !meta.confirmedEnd.Before(dayEnd)) {
+			prices, allCovered := c.rtmCache.GetPricesInRange(loadZone, dayStart, dayEnd, dayStart, dayEnd, false)
+			if !allCovered || len(prices) == 0 {
+				return nil, time.Time{}, false
+			}
+			return prices, meta.confirmedEnd, true
 		}
-		// Past days with full coverage are immutable once cached; incomplete or today's cache is valid for 5 minutes (or if pre-seeded)
-		if isCacheFresh(cachedAt, confirmedEnd) {
-			copied := copyPrices(prices)
-			c.mu.Unlock()
-			return copied, confirmedEnd, nil
+		if !meta.confirmedEnd.IsZero() && meta.confirmedEnd.After(dayStart) && meta.confirmedEnd.Before(dayEnd) {
+			prices, allCovered := c.rtmCache.GetPricesInRange(loadZone, dayStart, dayEnd, dayStart, meta.confirmedEnd, false)
+			if !allCovered || len(prices) == 0 {
+				return nil, time.Time{}, false
+			}
+			return prices, meta.confirmedEnd, true
+		}
+		states := c.rtmCache.GetRange(loadZone, dayStart, dayEnd)
+		if len(states) == 0 {
+			return nil, time.Time{}, false
+		}
+		prices := make([]types.Price, len(states))
+		for i, ps := range states {
+			prices[i] = ps.Price
+		}
+		return prices, meta.confirmedEnd, true
+	}
+
+	if prices, confirmedEnd, ok := readFreshCache(); ok {
+		return prices, confirmedEnd, nil
+	}
+
+	failCooldownKey := "rtm_fail_" + key
+	if isToday {
+		if _, cooling := c.rtmCache.InCooldown(failCooldownKey, 5*time.Minute); cooling {
+			return nil, time.Time{}, fmt.Errorf("ercot rtm fetch in cooldown for %s in zone %s", dateStr, loadZone)
 		}
 	}
-	c.mu.Unlock()
 
 	// Singleflight per (loadZone, date) so callers get their own zone's prices
 	sfKey := fmt.Sprintf("rtm_%s_%s", loadZone, dateStr)
 	res, err, _ := c.sfGroup.Do(sfKey, func() (any, error) {
-		c.mu.Lock()
-		if prices, ok := c.cachedPrices[key]; ok {
-			var cachedAt, confirmedEnd time.Time
-			if c.cachedPricesTime != nil {
-				cachedAt = c.cachedPricesTime[key]
-			}
-			if c.cachedConfirmedEnd != nil {
-				confirmedEnd = c.cachedConfirmedEnd[key]
-			}
-			if isCacheFresh(cachedAt, confirmedEnd) {
-				copied := copyPrices(prices)
-				c.mu.Unlock()
-				return rtmDateResult{
-					prices:       copied,
-					confirmedEnd: confirmedEnd,
-				}, nil
+		if prices, confirmedEnd, ok := readFreshCache(); ok {
+			return rtmDateResult{
+				prices:       prices,
+				confirmedEnd: confirmedEnd,
+			}, nil
+		}
+		if isToday {
+			if _, cooling := c.rtmCache.InCooldown(failCooldownKey, 5*time.Minute); cooling {
+				return nil, fmt.Errorf("ercot rtm fetch in cooldown for %s in zone %s", dateStr, loadZone)
 			}
 		}
-		c.mu.Unlock()
 
 		// 1. Check Firestore database cache first (ercot_rtm_<loadZone> ID)
+		rtmCache := c.rtmCache
 		if c.db != nil {
-			start := dayStart
-			end := dayEnd
-			expectedHours := hoursInDay(start)
-			dbUtilityID := "ercot_rtm_" + strings.ToLower(loadZone)
-			dbPrices, err := c.db.GetUtilityPrices(ctx, dbUtilityID, start, end)
+			expectedHours := hoursInDay(dayStart)
+			dbPrices, err := rtmCache.LoadDB(ctx, loadZone, dayStart, dayEnd)
 			if err != nil {
 				log.Ctx(ctx).WarnContext(ctx, "failed to get ercot rtm prices from database",
-					slog.String("utilityID", dbUtilityID),
+					slog.String("utilityID", "ercot_rtm_"+strings.ToLower(loadZone)),
 					slog.Any("error", err),
 				)
 			} else if len(dbPrices) >= expectedHours {
@@ -516,98 +654,100 @@ func (c *baseERCOT) getPricesForDate(ctx context.Context, date time.Time, loadZo
 					}
 				}
 				if allConfirmed {
-					var prices []types.Price
-					for _, p := range dbPrices {
-						prices = append(prices, p.Price)
+					prices := make([]types.Price, len(dbPrices))
+					for i, p := range dbPrices {
+						prices[i] = p.Price
 					}
+					nowTime := c.now()
 					c.mu.Lock()
-					if c.cachedPrices == nil {
-						c.cachedPrices = make(map[string][]types.Price)
+					if c.rtmDayMeta == nil {
+						c.rtmDayMeta = make(map[string]ercotDayMeta)
 					}
-					c.cachedPrices[key] = prices
-					if c.cachedPricesTime == nil {
-						c.cachedPricesTime = make(map[string]time.Time)
-					}
-					c.cachedPricesTime[key] = c.now()
-					if c.cachedConfirmedEnd == nil {
-						c.cachedConfirmedEnd = make(map[string]time.Time)
-					}
-					c.cachedConfirmedEnd[key] = end
+					c.rtmDayMeta[key] = ercotDayMeta{cachedAt: nowTime, confirmedEnd: dayEnd}
+					c.pruneDayMetaLocked(nowTime)
 					c.mu.Unlock()
 					return rtmDateResult{
 						prices:       prices,
-						confirmedEnd: end,
+						confirmedEnd: dayEnd,
 					}, nil
 				}
 			}
 		}
 
-		// 2. Fetch all load zones in a single request from ERCOT RTM API using inner singleflight
+		// 2. Fetch all load zones in a single request from ERCOT RTM API using inner singleflight.
+		// Perform cache population, diffing, and Firestore persistence inside the inner singleflight
+		// so concurrent multi-zone callers do not duplicate Firestore upserts for the same date.
 		fetchKey := "fetch_rtm_" + dateStr
 		fetchRes, err, _ := c.sfGroup.Do(fetchKey, func() (any, error) {
 			byZone, confirmedEndByZone, fetchErr := c.fetchERCOTRTM(ctx, dateCT)
 			if fetchErr != nil {
 				return nil, fetchErr
 			}
+
+			nowTime := c.now()
+			statesByZone := make(map[string][]types.PriceState, len(byZone))
+			c.mu.Lock()
+			if c.rtmDayMeta == nil {
+				c.rtmDayMeta = make(map[string]ercotDayMeta)
+			}
+			for z, prices := range byZone {
+				confirmedEnd := confirmedEndByZone[z]
+				states := make([]types.PriceState, len(prices))
+				for i, p := range prices {
+					// Only completed published intervals that have ended are confirmed settled prices
+					confirmed := !nowTime.Before(p.TSEnd) && (confirmedEnd.IsZero() || !p.TSEnd.After(confirmedEnd))
+					states[i] = types.PriceState{
+						Price:     p,
+						Confirmed: confirmed,
+						TSUpdated: nowTime,
+					}
+				}
+				statesByZone[z] = states
+				// Update L1 slots and rtmDayMeta together under c.mu so concurrent readers
+				// always observe an atomic (prices, confirmedEnd) snapshot, then Persist
+				// to Firestore below after releasing c.mu.
+				c.rtmCache.StoreMemory(z, states)
+				c.rtmDayMeta[z+"_"+dateStr] = ercotDayMeta{
+					cachedAt:     nowTime,
+					confirmedEnd: confirmedEnd,
+				}
+			}
+			c.pruneDayMetaLocked(nowTime)
+			c.mu.Unlock()
+
+			// 3. Persist changed/new published RTM prices to Firestore database cache under ercot_rtm_<loadZone> ID
+			for z, states := range statesByZone {
+				if err := rtmCache.Persist(ctx, z, states); err != nil {
+					log.Ctx(ctx).WarnContext(ctx, "failed to upsert ercot rtm prices to database",
+						slog.String("zone", z),
+						slog.Any("error", err),
+					)
+				}
+			}
+
 			return rtmFetchResult{
 				byZone:             byZone,
 				confirmedEndByZone: confirmedEndByZone,
 			}, nil
 		})
 		if err != nil {
+			if isToday {
+				c.rtmCache.MarkCooldown(failCooldownKey)
+			}
 			return nil, err
 		}
 		fetched := fetchRes.(rtmFetchResult)
 		byZone := fetched.byZone
 
-		nowTime := c.now()
-		c.mu.Lock()
-		if c.cachedPrices == nil {
-			c.cachedPrices = make(map[string][]types.Price)
-		}
-		if c.cachedPricesTime == nil {
-			c.cachedPricesTime = make(map[string]time.Time)
-		}
-		if c.cachedConfirmedEnd == nil {
-			c.cachedConfirmedEnd = make(map[string]time.Time)
-		}
-		for z, prices := range byZone {
-			zKey := z + "_" + dateStr
-			c.cachedPrices[zKey] = prices
-			c.cachedPricesTime[zKey] = nowTime
-			c.cachedConfirmedEnd[zKey] = fetched.confirmedEndByZone[z]
-		}
-		c.mu.Unlock()
-
-		// 3. Persist published RTM prices to Firestore database cache under ercot_rtm_<loadZone> ID
-		if c.db != nil {
-			for z, prices := range byZone {
-				confirmedEnd := fetched.confirmedEndByZone[z]
-				var toUpsert []types.PriceState
-				for _, p := range prices {
-					// Only completed published intervals that have ended are confirmed settled prices
-					confirmed := !nowTime.Before(p.TSEnd) && (confirmedEnd.IsZero() || !p.TSEnd.After(confirmedEnd))
-					toUpsert = append(toUpsert, types.PriceState{
-						Price:     p,
-						Confirmed: confirmed,
-						TSUpdated: nowTime,
-					})
-				}
-				if len(toUpsert) > 0 {
-					dbUtilityID := "ercot_rtm_" + strings.ToLower(z)
-					if err := c.db.UpsertUtilityPrices(ctx, dbUtilityID, toUpsert, 0); err != nil {
-						log.Ctx(ctx).WarnContext(ctx, "failed to upsert ercot rtm prices to database",
-							slog.String("zone", z),
-							slog.Any("error", err),
-						)
-					}
-				}
-			}
-		}
-
 		prices, ok := byZone[loadZone]
-		if !ok {
+		if !ok || len(prices) == 0 {
+			if isToday {
+				c.rtmCache.MarkCooldown(failCooldownKey)
+			}
 			return nil, fmt.Errorf("no ercot rtm data available for %s in zone %s", dateStr, loadZone)
+		}
+		if isToday {
+			c.rtmCache.ClearCooldown(failCooldownKey)
 		}
 		return rtmDateResult{
 			prices:       prices,
@@ -822,7 +962,7 @@ func (c *baseERCOT) fetchERCOTRTM(ctx context.Context, date time.Time) (map[stri
 
 	for _, entry := range parsedData {
 		zone := entry.SettlementPoint
-		if zone == "" {
+		if !ercotSupportedLoadZones[zone] {
 			continue
 		}
 		h, ok := ercotRTMHourIndex(entry.DeliveryHour, parseDSTFlag(entry.DSTFlag), numHours, sequential23, hasHour25)
@@ -903,6 +1043,7 @@ type ercotDAMEntry struct {
 	DeliveryHour         int     `json:"deliveryHour"`
 	SettlementPoint      string  `json:"settlementPoint"`
 	SettlementPointPrice float64 `json:"settlementPointPrice"`
+	DSTFlag              any     `json:"dstFlag"`
 }
 
 type ercotDAMAPIResponse struct {
@@ -921,6 +1062,7 @@ func parseERCOTDAMResponse(bodyBytes []byte) ([]ercotDAMEntry, error) {
 		heIdx, hasHE := fieldMap["hourending"]
 		pointIdx, hasPoint := fieldMap["settlementpoint"]
 		priceIdx, hasPrice := fieldMap["settlementpointprice"]
+		dstIdx, hasDST := fieldMap["dstflag"]
 
 		if hasPoint && hasPrice {
 			entries := make([]ercotDAMEntry, 0, len(columnar.Data))
@@ -934,8 +1076,11 @@ func parseERCOTDAMResponse(bodyBytes []byte) ([]ercotDAMEntry, error) {
 				if hasHour {
 					entry.DeliveryHour = getRowInt(row, hourIdx)
 				}
-				if hasHE {
+				if hasHE && heIdx >= 0 && heIdx < len(row) {
 					entry.HourEnding = row[heIdx]
+				}
+				if hasDST && dstIdx >= 0 && dstIdx < len(row) {
+					entry.DSTFlag = row[dstIdx]
 				}
 				entries = append(entries, entry)
 			}
@@ -989,89 +1134,66 @@ func (c *baseERCOT) getDAMPricesForDate(ctx context.Context, date time.Time, loa
 	}
 	dateCT := date.In(ctLocation)
 	dateStr := dateCT.Format("20060102")
-	key := fmt.Sprintf("%s_%s", loadZone, dateStr)
+	dayStart := truncateDay(dateCT)
+	dayEnd := dayStart.AddDate(0, 0, 1)
 
-	c.mu.Lock()
-	if prices, ok := c.cachedDAMPrices[key]; ok {
-		c.mu.Unlock()
-		return copyPrices(prices), nil
+	if prices, ok := c.damCache.GetPricesInRange(loadZone, dayStart, dayEnd, dayStart, dayEnd, false); ok {
+		return prices, nil
 	}
-	c.mu.Unlock()
 
 	// Singleflight per (loadZone, date) so callers get their own zone's prices
 	sfKey := fmt.Sprintf("dam_%s_%s", loadZone, dateStr)
 	res, err, _ := c.sfGroup.Do(sfKey, func() (any, error) {
-		c.mu.Lock()
-		if prices, ok := c.cachedDAMPrices[key]; ok {
-			c.mu.Unlock()
+		if prices, ok := c.damCache.GetPricesInRange(loadZone, dayStart, dayEnd, dayStart, dayEnd, false); ok {
 			return prices, nil
 		}
-		c.mu.Unlock()
 
 		// 1. Check Firestore database cache first (ercot_dam_<loadZone> ID)
+		expectedHours := hoursInDay(dayStart)
 		if c.db != nil {
-			start := truncateDay(dateCT)
-			end := start.AddDate(0, 0, 1)
-			expectedHours := hoursInDay(start)
-			dbUtilityID := "ercot_dam_" + strings.ToLower(loadZone)
-			dbPrices, err := c.db.GetUtilityPrices(ctx, dbUtilityID, start, end)
+			dbPrices, err := c.damCache.LoadDB(ctx, loadZone, dayStart, dayEnd)
 			if err != nil {
 				log.Ctx(ctx).WarnContext(ctx, "failed to get ercot dam prices from database",
-					slog.String("utilityID", dbUtilityID),
+					slog.String("utilityID", "ercot_dam_"+strings.ToLower(loadZone)),
 					slog.Any("error", err),
 				)
 			} else if len(dbPrices) >= expectedHours {
-				var prices []types.Price
-				for _, p := range dbPrices {
-					prices = append(prices, p.Price)
+				prices := make([]types.Price, len(dbPrices))
+				for i, p := range dbPrices {
+					prices[i] = p.Price
 				}
-				c.mu.Lock()
-				c.cachedDAMPrices[key] = prices
-				c.mu.Unlock()
 				return prices, nil
 			}
 		}
 
-		// 2. Fetch all load zones in a single request from ERCOT DAM API using inner singleflight
+		// 2. Fetch all load zones in a single request from ERCOT DAM API using inner singleflight.
+		// Persist inside the inner singleflight so concurrent multi-zone callers don't duplicate writes.
 		fetchKey := "fetch_dam_" + dateStr
 		fetchRes, err, _ := c.sfGroup.Do(fetchKey, func() (any, error) {
-			return c.fetchERCOTDAM(ctx, dateCT)
-		})
-		if err != nil {
-			return nil, err
-		}
-		byZone := fetchRes.(map[string][]types.Price)
-
-		c.mu.Lock()
-		for z, prices := range byZone {
-			c.cachedDAMPrices[z+"_"+dateStr] = prices
-		}
-		c.mu.Unlock()
-
-		// 3. Persist unconfirmed DAM prices for each load zone to Firestore DB (ercot_dam_<loadZone> ID)
-		if c.db != nil {
+			byZone, fetchErr := c.fetchERCOTDAM(ctx, dateCT)
+			if fetchErr != nil {
+				return nil, fetchErr
+			}
 			nowTime := c.now()
-			expectedHours := hoursInDay(truncateDay(dateCT))
 			for z, prices := range byZone {
+				states := pricesToStates(prices, false, nowTime)
 				if len(prices) >= expectedHours {
-					var toUpsert []types.PriceState
-					for _, p := range prices {
-						toUpsert = append(toUpsert, types.PriceState{
-							Price:     p,
-							Confirmed: false, // DAM prices are unconfirmed forward forecasts
-							TSUpdated: nowTime,
-						})
-					}
-					dbUtilityID := "ercot_dam_" + strings.ToLower(z)
-					if err := c.db.UpsertUtilityPrices(ctx, dbUtilityID, toUpsert, 0); err != nil {
+					if err := c.damCache.Persist(ctx, z, states); err != nil {
 						log.Ctx(ctx).WarnContext(ctx, "failed to upsert ercot dam prices to database",
 							slog.String("zone", z),
 							slog.Any("error", err),
 						)
 					}
+				} else {
+					c.damCache.StoreMemory(z, states)
 				}
 			}
+			return byZone, nil
+		})
+		if err != nil {
+			return nil, err
 		}
+		byZone := fetchRes.(map[string][]types.Price)
 
 		prices, ok := byZone[loadZone]
 		if !ok {
@@ -1082,8 +1204,7 @@ func (c *baseERCOT) getDAMPricesForDate(ctx context.Context, date time.Time, loa
 	if err != nil {
 		return nil, err
 	}
-	prices := res.([]types.Price)
-	return copyPrices(prices), nil
+	return copyPrices(res.([]types.Price)), nil
 }
 
 // fetchERCOTDAM fetches hourly Day-Ahead Market (DAM) Settlement Point Prices from ERCOT for all load zones in a single request.
@@ -1168,14 +1289,54 @@ func (c *baseERCOT) fetchERCOTDAM(ctx context.Context, date time.Time) (map[stri
 		return nil, err
 	}
 
+	dayStart := truncateDay(dateCT)
+	numHours := hoursInDay(dayStart)
+	sequential23 := false
+	if numHours == 23 {
+		hasHour3, hasHour24 := false, false
+		for _, entry := range parsedData {
+			if !ercotSupportedLoadZones[entry.SettlementPoint] {
+				continue
+			}
+			he, ok := parseDAMHour(entry.HourEnding, entry.DeliveryHour)
+			if !ok {
+				continue
+			}
+			if he+1 == 3 {
+				hasHour3 = true
+			}
+			if he+1 == 24 {
+				hasHour24 = true
+			}
+		}
+		sequential23 = hasHour3 && !hasHour24
+	}
+	hasHour25 := false
+	if numHours == 25 {
+		for _, entry := range parsedData {
+			if !ercotSupportedLoadZones[entry.SettlementPoint] {
+				continue
+			}
+			he, ok := parseDAMHour(entry.HourEnding, entry.DeliveryHour)
+			if ok && he+1 == 25 {
+				hasHour25 = true
+				break
+			}
+		}
+	}
+
 	hourlyByZone := make(map[string]map[int]float64)
 	for _, entry := range parsedData {
 		zone := entry.SettlementPoint
-		if zone == "" {
+		if !ercotSupportedLoadZones[zone] {
 			continue
 		}
-		h, ok := parseDAMHour(entry.HourEnding, entry.DeliveryHour)
-		if !ok || h < 0 || h > 24 {
+		he0, ok := parseDAMHour(entry.HourEnding, entry.DeliveryHour)
+		if !ok {
+			continue
+		}
+		h, ok := ercotRTMHourIndex(he0+1, parseDSTFlag(entry.DSTFlag), numHours, sequential23, hasHour25)
+		if !ok {
 			continue
 		}
 		if _, ok := hourlyByZone[zone]; !ok {
@@ -1189,8 +1350,6 @@ func (c *baseERCOT) fetchERCOTDAM(ctx context.Context, date time.Time) (map[stri
 	}
 
 	byZone := make(map[string][]types.Price)
-	dayStart := truncateDay(dateCT)
-	numHours := hoursInDay(dayStart)
 
 	for zone, hourlyMap := range hourlyByZone {
 		var lastWholesaleDollarsPerKWH float64
@@ -1295,33 +1454,30 @@ func (c *baseERCOT) GetFuturePrices(ctx context.Context, loadZone string) ([]typ
 	if loadZone == "" {
 		return nil, fmt.Errorf("ercot load zone is required")
 	}
+	cooldownKey := "future_" + loadZone
 	nowCT := c.now().In(ctLocation)
 	today := truncateDay(nowCT)
 	tomorrow := today.AddDate(0, 0, 1)
+	dayAfter := tomorrow.AddDate(0, 0, 1)
 
 	// Check in-memory cache
-	checkCache := func() ([]types.Price, time.Time) {
-		c.mu.Lock()
-		defer c.mu.Unlock()
+	checkCache := func() ([]types.Price, bool) {
 		var future []types.Price
-		todayKey := loadZone + "_" + today.Format("20060102")
-		tomorrowKey := loadZone + "_" + tomorrow.Format("20060102")
-
-		if todayPrices, ok := c.cachedDAMPrices[todayKey]; ok {
+		if todayPrices, ok := c.damCache.GetPricesInRange(loadZone, today, tomorrow, today, tomorrow, false); ok {
 			for _, p := range todayPrices {
 				if p.TSStart.After(nowCT) {
 					future = append(future, p)
 				}
 			}
 		}
-		expectedTomorrowHours := hoursInDay(tomorrow)
-		if tomorrowPrices, ok := c.cachedDAMPrices[tomorrowKey]; ok && len(tomorrowPrices) >= expectedTomorrowHours {
+		if tomorrowPrices, ok := c.damCache.GetPricesInRange(loadZone, tomorrow, dayAfter, tomorrow, dayAfter, false); ok {
 			future = append(future, tomorrowPrices...)
 		}
-		return future, c.lastFutureFetch
+		_, cooling := c.damCache.InCooldown(cooldownKey, 15*time.Minute)
+		return future, cooling
 	}
 
-	futurePrices, lastFetch := checkCache()
+	futurePrices, inCooldown := checkCache()
 
 	// If we already have >= 11 hours of future prices, we have sufficient forward data
 	// (either earlier in the day, or tomorrow's 24 hours are already loaded).
@@ -1329,7 +1485,7 @@ func (c *baseERCOT) GetFuturePrices(ctx context.Context, loadZone string) ([]typ
 		return futurePrices, nil
 	}
 
-	if !lastFetch.IsZero() && c.now().Sub(lastFetch) < 15*time.Minute && len(futurePrices) > 0 {
+	if inCooldown && len(futurePrices) > 0 {
 		return futurePrices, nil
 	}
 
@@ -1354,11 +1510,9 @@ func (c *baseERCOT) GetFuturePrices(ctx context.Context, loadZone string) ([]typ
 	// 2. ERCOT publishes tomorrow's DAM prices by 13:30 Central Time daily.
 	// Only fetch tomorrow if at or past 13:30 CT (when len(futurePrices) < 11).
 	isAfterDAMPost := nowCT.Hour() > 13 || (nowCT.Hour() == 13 && nowCT.Minute() >= 30)
-	if isAfterDAMPost && (lastFetch.IsZero() || c.now().Sub(lastFetch) >= 15*time.Minute) {
+	if _, cooling := c.damCache.InCooldown(cooldownKey, 15*time.Minute); isAfterDAMPost && !cooling {
 		tomorrowPrices, err := c.getDAMPricesForDate(ctx, tomorrow, loadZone)
-		c.mu.Lock()
-		c.lastFutureFetch = c.now()
-		c.mu.Unlock()
+		c.damCache.MarkCooldown(cooldownKey)
 		if err == nil {
 			futurePrices = append(futurePrices, tomorrowPrices...)
 		} else {

@@ -62,66 +62,100 @@ func TestTEPPeriods(t *testing.T) {
 		assert.True(t, names["On-Peak"])
 		assert.True(t, names["Off-Peak"])
 
-		// Summer weekday On-Peak: Wed, July 15, 2026 at 3:00 PM (15:00) -> $0.044556 + $0.099166 = $0.143722
+		// Pre-2026-10-15 (+1.8886% LFCR): (Delivery + BaseSupply + PPFAC + TCA) * 1.018886 + DSMS
+		// Summer weekday On-Peak: Wed, July 15, 2026 at 3:00 PM (15:00) -> $0.144403
 		p, err := u.priceForTime(time.Date(2026, time.July, 15, 15, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.143722, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.144403, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Summer weekday Off-Peak before 3 PM: Wed, July 15, 2026 at 2:00 PM (14:00) -> $0.044556 + $0.028296 = $0.072852
+		// Summer weekday Off-Peak before 3 PM: Wed, July 15, 2026 at 2:00 PM (14:00) -> $0.072195
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 14, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Summer weekday Off-Peak at 7 PM: Wed, July 15, 2026 at 7:00 PM (19:00) -> $0.072852
+		// Summer weekday Off-Peak at 7 PM: Wed, July 15, 2026 at 7:00 PM (19:00) -> $0.072195
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 19, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Summer weekend: Sat, July 18, 2026 at 4:00 PM -> Off-Peak $0.072852
+		// Summer weekend: Sat, July 18, 2026 at 4:00 PM -> Off-Peak $0.072195
 		p, err = u.priceForTime(time.Date(2026, time.July, 18, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Summer observed Independence Day holiday: Fri, July 3, 2026 at 4:00 PM -> Off-Peak $0.072852
+		// Summer observed Independence Day holiday: Fri, July 3, 2026 at 4:00 PM -> Off-Peak $0.072195
 		p, err = u.priceForTime(time.Date(2026, time.July, 3, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// October is Winter on TEP! Thu, Oct 15, 2026:
-		// Morning On-Peak 6:00 AM - 9:00 AM -> $0.044556 + $0.039694 = $0.084250
+		// Early October Winter BEFORE 2026-10-15 LFCR reset (+1.8886% LFCR): Wed, Oct 14, 2026
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 7, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.083808, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 23, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.075221, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Off-Peak", p.PeriodName)
+
+		// From 2026-10-15 through 2027 (+2.6336% LFCR):
+		// Exact midnight boundary Thu, Oct 15, 2026 at 12:00 AM -> Off-Peak $0.075750
+		p, err = u.priceForTime(time.Date(2026, time.October, 15, 0, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.075750, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Off-Peak", p.PeriodName)
+
+		// Morning On-Peak 6:00 AM - 9:00 AM -> $0.084400
 		p, err = u.priceForTime(time.Date(2026, time.October, 15, 7, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.084250, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.084400, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Midday Off-Peak 12:00 PM -> $0.044556 + $0.031266 = $0.075822
+		// Midday Off-Peak 12:00 PM -> $0.075750
 		p, err = u.priceForTime(time.Date(2026, time.October, 15, 12, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.075822, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.075750, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Evening On-Peak 6:00 PM - 9:00 PM -> $0.084250
+		// Evening On-Peak 6:00 PM - 9:00 PM -> $0.084400
 		p, err = u.priceForTime(time.Date(2026, time.October, 15, 19, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.084250, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.084400, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Winter Thanksgiving Holiday: Thu, Nov 26, 2026 at 7:00 PM -> Off-Peak $0.075822
+		// Winter Thanksgiving Holiday: Thu, Nov 26, 2026 at 7:00 PM -> Off-Peak $0.075750
 		p, err = u.priceForTime(time.Date(2026, time.November, 26, 19, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.075822, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.075750, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Veterans Day is NOT a TEP off-peak holiday: Wed, Nov 11, 2026 at 7:00 PM -> On-Peak $0.084250
+		// Veterans Day is NOT a TEP off-peak holiday: Wed, Nov 11, 2026 at 7:00 PM -> On-Peak $0.084400
 		p, err = u.priceForTime(time.Date(2026, time.November, 11, 19, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.084250, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.084400, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		// 2027 Winter & Summer (+2.6336% LFCR carried forward):
+		p, err = u.priceForTime(time.Date(2027, time.January, 20, 7, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.084400, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 15, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.145438, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 14, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.072701, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Off-Peak", p.PeriodName)
 	})
 
 	t.Run("Time-of-Use (TRREST) rates", func(t *testing.T) {
@@ -131,25 +165,47 @@ func TestTEPPeriods(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		// Summer On-Peak: $0.093556 + $0.099166 = $0.192722
+		// Pre-2026-10-15 (+1.8886% LFCR):
+		// Summer On-Peak: $0.194328
 		p, err := u.priceForTime(time.Date(2026, time.July, 15, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.192722, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.194328, p.DollarsPerKWH, 1e-6)
 
-		// Summer Off-Peak: $0.093556 + $0.028296 = $0.121852
+		// Summer Off-Peak: $0.122120
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 10, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.121852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.122120, p.DollarsPerKWH, 1e-6)
 
-		// Winter On-Peak: $0.093556 + $0.039694 = $0.133250
+		// Early October Winter On-Peak before 2026-10-15: $0.133733
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 7, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.133733, p.DollarsPerKWH, 1e-6)
+
+		// Early October Winter Off-Peak before 2026-10-15: $0.125146
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.125146, p.DollarsPerKWH, 1e-6)
+
+		// From 2026-10-15 through 2027 (+2.6336% LFCR):
+		// Winter On-Peak: $0.134690
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 7, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.133250, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.134690, p.DollarsPerKWH, 1e-6)
 
-		// Winter Off-Peak: $0.093556 + $0.031266 = $0.124822
+		// Winter Off-Peak: $0.126040
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 12, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.124822, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.126040, p.DollarsPerKWH, 1e-6)
+
+		// 2027 Summer On-Peak: $0.195728
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 16, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.195728, p.DollarsPerKWH, 1e-6)
+
+		// 2027 Summer Off-Peak: $0.122992
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 10, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.122992, p.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("Peak Demand (TRRESD) rates and demand period names", func(t *testing.T) {
@@ -159,45 +215,83 @@ func TestTEPPeriods(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		// Summer On-Peak: $0.044556 + $0.043711 = $0.088267
+		// Pre-2026-10-15 (+1.8886% LFCR):
+		// Summer On-Peak: $0.087901
 		p, err := u.priceForTime(time.Date(2026, time.July, 15, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.088267, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.087901, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Summer Off-Peak: $0.088267
+		// Summer Off-Peak: $0.087901
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 10, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.088267, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.087901, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Winter On-Peak: $0.044556 + $0.039632 = $0.084188
+		// Early October Winter On-Peak before 2026-10-15: $0.083745
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 19, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.083745, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		// From 2026-10-15 through 2027 (+2.6336% LFCR):
+		// Winter On-Peak: $0.084336
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 19, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.084188, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.084336, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+
+		// 2027 Summer On-Peak: $0.088522
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 16, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.088522, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 	})
 
 	t.Run("Basic (TRRES) rates", func(t *testing.T) {
-		// Summer $0.086720 + $0.043711 = $0.130431, Winter $0.086720 + $0.039632 = $0.126352
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "tep",
 			UtilityRate:     "tep_trres",
 		})
 		require.NoError(t, err)
 
-		p, err := u.priceForTime(time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation))
+		periods, err := u.GetPeriods(context.Background())
 		require.NoError(t, err)
-		assert.InDelta(t, 0.130431, p.DollarsPerKWH, 1e-6)
+		assert.Empty(t, periods)
+
+		// Pre-2026-10-15 (+1.8886% LFCR):
+		// Jan 2026 Winter: $0.126705
+		p, err := u.priceForTime(time.Date(2026, time.January, 15, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.126705, p.DollarsPerKWH, 1e-6)
+
+		// Summer 2026: $0.130861
+		p, err = u.priceForTime(time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.130861, p.DollarsPerKWH, 1e-6)
+
+		// Early October Winter before 2026-10-15: $0.126705
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.126705, p.DollarsPerKWH, 1e-6)
+
+		// From 2026-10-15 through 2027 (+2.6336% LFCR):
+		p, err = u.priceForTime(time.Date(2026, time.October, 15, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.127610, p.DollarsPerKWH, 1e-6)
 
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 12, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.126352, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.127610, p.DollarsPerKWH, 1e-6)
+
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 12, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.131797, p.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("Demand Super Off-Peak EV (TRDSOTE) rates and Map.Site integration", func(t *testing.T) {
 		m := NewMap(nil)
-		siteUtil, err := m.Site(context.Background(), "site-tep", types.Settings{
+		siteUtil, err := m.Site(context.Background(), "site1", types.Settings{
 			UtilityProvider: "tep",
 			UtilityRate:     "tep_trdsote",
 		})
@@ -210,113 +304,265 @@ func TestTEPPeriods(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		// Summer On-Peak: Wed, July 15, 2026 at 4:00 PM -> $0.044556 + $0.099166 = $0.143722
+		// Pre-2026-10-15 (+1.8886% LFCR):
+		// Summer On-Peak: Wed, July 15, 2026 at 4:00 PM -> $0.144403
 		p, err := u.priceForTime(time.Date(2026, time.July, 15, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.143722, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.144403, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Summer Off-Peak: Wed, July 15, 2026 at 12:00 PM -> $0.044556 + $0.028296 = $0.072852
+		// Summer Off-Peak: Wed, July 15, 2026 at 12:00 PM -> $0.072195
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
 		// Summer Super Off-Peak (10 PM - 5 AM daily):
-		// Wed, July 15, 2026 at 10:00 PM -> $0.044556 + $0.019908 = $0.064464
+		// Wed, July 15, 2026 at 10:00 PM -> $0.063648
 		p, err = u.priceForTime(time.Date(2026, time.July, 15, 22, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.064464, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.063648, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 
-		// Sat, July 18, 2026 at 2:00 AM -> Super Off-Peak $0.064464
+		// Sat, July 18, 2026 at 2:00 AM -> Super Off-Peak $0.063648
 		p, err = u.priceForTime(time.Date(2026, time.July, 18, 2, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.064464, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.063648, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 
 		// Summer holiday (Fri, July 3, 2026): daytime 4:00 PM is Off-Peak, night 11:00 PM is Super Off-Peak
 		p, err = u.priceForTime(time.Date(2026, time.July, 3, 16, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.072852, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.072195, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
 		p, err = u.priceForTime(time.Date(2026, time.July, 3, 23, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.064464, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.063648, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 
-		// Winter On-Peak: Wed, Dec 16, 2026 at 7:00 AM -> $0.044556 + $0.039694 = $0.084250
+		// Early October Winter Super Off-Peak before 2026-10-15: Wed, Oct 14, 2026 at 11:00 PM -> $0.062801
+		p, err = u.priceForTime(time.Date(2026, time.October, 14, 23, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.062801, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Super Off-Peak", p.PeriodName)
+
+		// From 2026-10-15 through 2027 (+2.6336% LFCR):
+		// Winter On-Peak: Wed, Dec 16, 2026 at 7:00 AM -> $0.084400
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 7, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.084250, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.084400, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "On-Peak", p.PeriodName)
 
-		// Winter Off-Peak: Wed, Dec 16, 2026 at 12:00 PM -> $0.044556 + $0.031266 = $0.075822
+		// Winter Off-Peak: Wed, Dec 16, 2026 at 12:00 PM -> $0.075750
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 12, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.075822, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.075750, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 
-		// Winter Super Off-Peak: Wed, Dec 16, 2026 at 11:00 PM and 4:00 AM -> $0.044556 + $0.019076 = $0.063632
+		// Winter Super Off-Peak: Thu, Oct 15, 2026 at 12:00 AM, Wed, Dec 16, 2026 at 11:00 PM and 4:00 AM -> $0.063239
+		p, err = u.priceForTime(time.Date(2026, time.October, 15, 0, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.063239, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Super Off-Peak", p.PeriodName)
+
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 23, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.063632, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.063239, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 4, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.063632, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.063239, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 
 		// Winter boundary: 5:00 AM is Off-Peak (Super Off-Peak ends at 5:00 AM)
 		p, err = u.priceForTime(time.Date(2026, time.December, 16, 5, 0, 0, 0, mstLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.075822, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.075750, p.DollarsPerKWH, 1e-6)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
+
+		// 2027 Summer Super Off-Peak: Wed, July 14, 2027 at 10:00 PM -> $0.064093
+		p, err = u.priceForTime(time.Date(2027, time.July, 14, 22, 0, 0, 0, mstLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.064093, p.DollarsPerKWH, 1e-6)
+		assert.Equal(t, "Super Off-Peak", p.PeriodName)
 	})
 
 	t.Run("Rider-14 RCP Export Cohorts vs Rider-4 Net Metering", func(t *testing.T) {
-		// Default RCP ($0.0462/kWh)
-		err := u.ApplySettings(context.Background(), types.Settings{
-			UtilityProvider: "tep",
-			UtilityRate:     "tep_trresdt",
+		t.Run("Legacy rcp and empty netMeteringScheme step down on 2026-10-01", func(t *testing.T) {
+			// Legacy "rcp": $0.0513/kWh through 2026-09-30, stepping to $0.0462/kWh on 2026-10-01
+			err := u.ApplySettings(context.Background(), types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     "tep_trresdt",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: "rcp",
+				},
+			})
+			require.NoError(t, err)
+
+			p, err := u.priceForTime(time.Date(2026, time.January, 15, 12, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0513, p.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p, err = u.priceForTime(time.Date(2026, time.September, 30, 23, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0513, p.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p, err = u.priceForTime(time.Date(2026, time.October, 1, 0, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0462, p.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p, err = u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0462, p.GenerationCreditDollarsPerKWH, 1e-6)
+
+			// Empty netMeteringScheme also steps down from $0.0513/kWh to $0.0462/kWh on 2026-10-01
+			err = u.ApplySettings(context.Background(), types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     "tep_trresdt",
+			})
+			require.NoError(t, err)
+
+			p, err = u.priceForTime(time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0513, p.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p, err = u.priceForTime(time.Date(2026, time.November, 12, 12, 0, 0, 0, mstLocation))
+			require.NoError(t, err)
+			assert.True(t, p.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0462, p.GenerationCreditDollarsPerKWH, 1e-6)
 		})
-		require.NoError(t, err)
 
-		p, err := u.priceForTime(time.Date(2026, time.November, 12, 12, 0, 0, 0, mstLocation))
-		require.NoError(t, err)
-		assert.True(t, p.SeparateGenerationCredit)
-		assert.InDelta(t, 0.0462, p.GenerationCreditDollarsPerKWH, 1e-6)
+		t.Run("Locked 10-year RCP cohorts rcp_2026 through rcp_2018", func(t *testing.T) {
+			info := tepUtilityInfo()
+			require.NotEmpty(t, info.Rates)
+			var choiceValues []string
+			var defaultValue any
+			for _, opt := range info.Rates[0].Options {
+				if opt.Field == "netMeteringScheme" {
+					defaultValue = opt.Default
+					for _, c := range opt.Choices {
+						choiceValues = append(choiceValues, c.Value)
+					}
+				}
+			}
+			assert.Equal(t, "rcp_2026", defaultValue)
+			assert.Equal(t, []string{
+				"rcp_2026",
+				"rcp_2025",
+				"rcp_2024",
+				"rcp_2023",
+				"rcp_2022",
+				"rcp_2021",
+				"rcp_2019",
+				"rcp_2018",
+				"net",
+			}, choiceValues)
 
-		// Locked Oct 2025 - Sep 2026 RCP cohort ($0.0513/kWh)
-		err = u.ApplySettings(context.Background(), types.Settings{
-			UtilityProvider: "tep",
-			UtilityRate:     "tep_trresdt",
-			UtilityRateOptions: types.UtilityRateOptions{
-				NetMeteringScheme: "rcp_2025",
-			},
+			verifyLockedCohort := func(t *testing.T, scheme string, expectedDollarsPerKWH float64) {
+				t.Helper()
+				err := u.ApplySettings(context.Background(), types.Settings{
+					UtilityProvider: "tep",
+					UtilityRate:     "tep_trresdt",
+					UtilityRateOptions: types.UtilityRateOptions{
+						NetMeteringScheme: scheme,
+					},
+				})
+				require.NoError(t, err)
+
+				for _, ts := range []time.Time{
+					time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation),
+					time.Date(2026, time.October, 15, 12, 0, 0, 0, mstLocation),
+					time.Date(2027, time.October, 15, 12, 0, 0, 0, mstLocation),
+				} {
+					p, err := u.priceForTime(ts)
+					require.NoError(t, err)
+					assert.True(t, p.SeparateGenerationCredit, "cohort %s at %v", scheme, ts)
+					assert.InDelta(t, expectedDollarsPerKWH, p.GenerationCreditDollarsPerKWH, 1e-6, "cohort %s at %v", scheme, ts)
+				}
+			}
+
+			t.Run("rcp_2026", func(t *testing.T) { verifyLockedCohort(t, "rcp_2026", 0.0462) })
+			t.Run("rcp_2025", func(t *testing.T) { verifyLockedCohort(t, "rcp_2025", 0.0513) })
+			t.Run("rcp_2024", func(t *testing.T) { verifyLockedCohort(t, "rcp_2024", 0.0570) })
+			t.Run("rcp_2023", func(t *testing.T) { verifyLockedCohort(t, "rcp_2023", 0.0633) })
+			t.Run("rcp_2022", func(t *testing.T) { verifyLockedCohort(t, "rcp_2022", 0.0703) })
+			t.Run("rcp_2021", func(t *testing.T) { verifyLockedCohort(t, "rcp_2021", 0.0781) })
+			t.Run("rcp_2020", func(t *testing.T) { verifyLockedCohort(t, "rcp_2020", 0.0868) })
+			t.Run("rcp_2019", func(t *testing.T) { verifyLockedCohort(t, "rcp_2019", 0.0868) })
+			t.Run("rcp_2018", func(t *testing.T) { verifyLockedCohort(t, "rcp_2018", 0.0964) })
 		})
-		require.NoError(t, err)
 
-		p, err = u.priceForTime(time.Date(2026, time.November, 12, 12, 0, 0, 0, mstLocation))
-		require.NoError(t, err)
-		assert.True(t, p.SeparateGenerationCredit)
-		assert.InDelta(t, 0.0513, p.GenerationCreditDollarsPerKWH, 1e-6)
+		t.Run("Rider-4 Net Metering (net)", func(t *testing.T) {
+			err := u.ApplySettings(context.Background(), types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     "tep_trresdt",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: "net",
+				},
+			})
+			require.NoError(t, err)
 
-		// Grandfathered Rider-4 1:1 Net Metering
-		err = u.ApplySettings(context.Background(), types.Settings{
-			UtilityProvider: "tep",
-			UtilityRate:     "tep_trresdt",
-			UtilityRateOptions: types.UtilityRateOptions{
-				NetMeteringScheme: "net",
-			},
+			for _, ts := range []time.Time{
+				time.Date(2026, time.July, 15, 12, 0, 0, 0, mstLocation),
+				time.Date(2026, time.November, 12, 12, 0, 0, 0, mstLocation),
+				time.Date(2027, time.June, 15, 12, 0, 0, 0, mstLocation),
+			} {
+				p, err := u.priceForTime(ts)
+				require.NoError(t, err)
+				assert.False(t, p.SeparateGenerationCredit)
+				assert.Equal(t, 0.0, p.GenerationCreditDollarsPerKWH)
+			}
 		})
-		require.NoError(t, err)
+	})
 
-		p, err = u.priceForTime(time.Date(2026, time.November, 12, 12, 0, 0, 0, mstLocation))
-		require.NoError(t, err)
-		assert.False(t, p.SeparateGenerationCredit)
-		assert.Equal(t, 0.0, p.GenerationCreditDollarsPerKWH)
+	t.Run("Hourly continuity across 2026-10-01 RCP and 2026-10-15 LFCR transitions", func(t *testing.T) {
+		ctx := context.Background()
+		oct1Start := time.Date(2026, time.September, 30, 0, 0, 0, 0, mstLocation)
+		oct1End := time.Date(2026, time.October, 2, 0, 0, 0, 0, mstLocation)
+		oct15Start := time.Date(2026, time.October, 14, 0, 0, 0, 0, mstLocation)
+		oct15End := time.Date(2026, time.October, 16, 0, 0, 0, 0, mstLocation)
+
+		verifyPlanContinuity := func(t *testing.T, rateID string, expectNamed bool) {
+			t.Helper()
+			err := u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     rateID,
+			})
+			require.NoError(t, err)
+
+			oct1Prices, err := u.GetConfirmedPrices(ctx, oct1Start, oct1End)
+			require.NoError(t, err)
+			if assert.Len(t, oct1Prices, 48) {
+				assert.InDelta(t, 0.0513, oct1Prices[23].GenerationCreditDollarsPerKWH, 1e-6)
+				assert.InDelta(t, 0.0462, oct1Prices[24].GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			oct15Prices, err := u.GetConfirmedPrices(ctx, oct15Start, oct15End)
+			require.NoError(t, err)
+			if assert.Len(t, oct15Prices, 48) {
+				assert.Greater(t, oct15Prices[24].DollarsPerKWH, oct15Prices[0].DollarsPerKWH)
+				for _, p := range oct15Prices {
+					assert.Greater(t, p.DollarsPerKWH, 0.0)
+					if expectNamed {
+						assert.NotEmpty(t, p.PeriodName)
+					} else {
+						assert.Empty(t, p.PeriodName)
+					}
+				}
+			}
+		}
+
+		t.Run("tep_trresdt", func(t *testing.T) { verifyPlanContinuity(t, "tep_trresdt", true) })
+		t.Run("tep_trdsote", func(t *testing.T) { verifyPlanContinuity(t, "tep_trdsote", true) })
+		t.Run("tep_trrest", func(t *testing.T) { verifyPlanContinuity(t, "tep_trrest", true) })
+		t.Run("tep_trresd", func(t *testing.T) { verifyPlanContinuity(t, "tep_trresd", true) })
+		t.Run("tep_trres", func(t *testing.T) { verifyPlanContinuity(t, "tep_trres", false) })
 	})
 }

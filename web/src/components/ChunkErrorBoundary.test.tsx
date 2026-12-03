@@ -3,6 +3,7 @@ import { act, render, screen, fireEvent } from '@testing-library/react';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import ChunkErrorBoundary from './ChunkErrorBoundary';
 import * as routePreload from '../utils/routePreload';
+import * as errorReporting from '../utils/errorReporting';
 
 describe('ChunkErrorBoundary', () => {
     beforeEach(() => {
@@ -136,5 +137,33 @@ describe('ChunkErrorBoundary', () => {
 
         expect(onReload).toHaveBeenCalledTimes(1);
         expect(screen.getByTestId('chunk-error-fallback')).toBeInTheDocument();
+    });
+
+    it('reports non-chunk render errors via reportJSError with componentStack', () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reportSpy = vi.spyOn(errorReporting, 'reportJSError').mockReturnValue(true);
+        const onReload = vi.fn();
+
+        const CrashingComponent: React.FC = () => {
+            throw new RangeError('Invalid battery SOC value');
+        };
+
+        render(
+            <ChunkErrorBoundary onReload={onReload}>
+                <CrashingComponent />
+            </ChunkErrorBoundary>
+        );
+
+        expect(onReload).not.toHaveBeenCalled();
+        expect(screen.getByTestId('chunk-error-fallback')).toBeInTheDocument();
+        expect(reportSpy).toHaveBeenCalledTimes(1);
+        expect(reportSpy).toHaveBeenCalledWith(
+            expect.objectContaining({
+                source: 'react-error-boundary',
+                name: 'RangeError',
+                message: 'Invalid battery SOC value',
+                componentStack: expect.stringContaining('CrashingComponent'),
+            })
+        );
     });
 });

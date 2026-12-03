@@ -9,6 +9,9 @@ description: >-
 
 Use this runbook when the user asks to investigate a specific site issue (e.g., "battery didn't charge overnight", "why did battery export", "check site <siteID>").
 
+## Running the CLI Tools
+Always invoke `go run ./cmd/inspectsite ...` and `go run ./cmd/replayplan ...` directly — do **not** compile them with `go build` to a temporary binary and execute that binary. Both `go run ./cmd/inspectsite` and `go run ./cmd/replayplan` are auto-approved to run unsandboxed (with network access to Firestore and utility APIs) without prompting for permission, provided they are invoked directly with that exact command prefix (no leading environment variables, shell wrappers, or chained commands).
+
 ## Quick Diagnostic Tool
 Run the inspection tool to dump current settings (migrated in-memory to the latest schema), evaluated feature flags, latest learned `SimulationParams`, and recent action history in the site's local timezone:
 ```bash

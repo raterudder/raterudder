@@ -3,6 +3,7 @@ package utility
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -370,6 +371,209 @@ func TestListUtilities(t *testing.T) {
 			assert.True(t, visibleUtilities[docID], "TARIFF_AUDIT.md documents unknown or hidden provider ID %q", docID)
 		}
 	})
+
+	t.Run("MarshalsCleanlyToJSON", func(t *testing.T) {
+		data, err := json.Marshal(utilities)
+		require.NoError(t, err)
+		assert.NotEmpty(t, data)
+	})
+}
+
+func TestGetSettingsWarning(t *testing.T) {
+	m := NewMap(nil)
+
+	t.Run("PGE SBP without applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "pg_e_e_elec",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "PG&E Solar Billing Plan")
+		assert.Contains(t, warning.Message, "2023/2024")
+	})
+
+	t.Run("PGE empty netMeteringScheme with UtilityRate set and empty applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+			UtilityRate:     "pg_e_e_tou_c",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "PG&E Solar Billing Plan")
+	})
+
+	t.Run("PGE empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "pg_e",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("PGE SBP with applicationYear returns no warning", func(t *testing.T) {
+		for _, appYear := range []string{"2023", "2024", "2025", "2026", "2027", "non_locked"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "pg_e",
+				UtilityRate:     "pg_e_e_elec",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: "sbp",
+					ApplicationYear:   appYear,
+				},
+			})
+			assert.False(t, ok, "expected no warning for applicationYear %q", appYear)
+		}
+	})
+
+	t.Run("PGE nem2 and net return no warning", func(t *testing.T) {
+		for _, scheme := range []string{"nem2", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "pg_e",
+				UtilityRate:     "pg_e_e_elec",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("SDGE SBP without applicationYear returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+				GenerationRate:    "sdcp_power_on",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "Solar Billing Plan")
+		assert.Contains(t, warning.Message, "2023/2024")
+	})
+
+	t.Run("SDGE SBP with applicationYear returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "sdge",
+			UtilityRate:     "sdge_tou_dr1",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "sbp",
+				ApplicationYear:   "2026",
+			},
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("SDGE nem2 and net return no warning", func(t *testing.T) {
+		for _, scheme := range []string{"nem2", "net", ""} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "sdge",
+				UtilityRate:     "sdge_tou_dr1",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("APS legacy rcp returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+			UtilityRate:     "aps_tou_e",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "rcp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "APS Rate Rider RCP")
+	})
+
+	t.Run("APS empty netMeteringScheme with UtilityRate set returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+			UtilityRate:     "aps_tou_e",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "APS Rate Rider RCP")
+	})
+
+	t.Run("APS empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "aps",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("APS cohort or net metering returns no warning", func(t *testing.T) {
+		for _, scheme := range []string{"rcp_2026", "rcp_2017", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "aps",
+				UtilityRate:     "aps_tou_e",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("TEP legacy rcp returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+			UtilityRate:     "tep_trrest",
+			UtilityRateOptions: types.UtilityRateOptions{
+				NetMeteringScheme: "rcp",
+			},
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "TEP Rider-14 RCP")
+	})
+
+	t.Run("TEP empty netMeteringScheme with UtilityRate set returns warning", func(t *testing.T) {
+		warning, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+			UtilityRate:     "tep_trrest",
+		})
+		require.True(t, ok)
+		assert.Contains(t, warning.Message, "TEP Rider-14 RCP")
+	})
+
+	t.Run("TEP empty netMeteringScheme with empty UtilityRate returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "tep",
+		})
+		assert.False(t, ok)
+	})
+
+	t.Run("TEP cohort or net metering returns no warning", func(t *testing.T) {
+		for _, scheme := range []string{"rcp_2026", "rcp_2018", "net"} {
+			_, ok := m.GetSettingsWarning(types.Settings{
+				UtilityProvider: "tep",
+				UtilityRate:     "tep_trrest",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: scheme,
+				},
+			})
+			assert.False(t, ok, "expected no warning for scheme %q", scheme)
+		}
+	})
+
+	t.Run("Provider without callback or unknown provider returns no warning", func(t *testing.T) {
+		_, ok := m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "comed",
+			UtilityRate:     "comed_besh",
+		})
+		assert.False(t, ok)
+
+		_, ok = m.GetSettingsWarning(types.Settings{
+			UtilityProvider: "unknown_provider",
+		})
+		assert.False(t, ok)
+
+		_, ok = m.GetSettingsWarning(types.Settings{})
+		assert.False(t, ok)
+	})
 }
 
 type mockUtility struct {
@@ -605,32 +809,28 @@ func TestMap(t *testing.T) {
 	t.Run("Site with tesla_dynamic updates ERCOT load zone on TDU location change", func(t *testing.T) {
 		m := Configured(nil)
 		fixedNow := time.Date(2026, time.September, 15, 10, 0, 0, 0, ctLocation)
-		dateKey := fixedNow.Format("20060102")
-		m.baseERCOT = &baseERCOT{
-			nowFunc: func() time.Time { return fixedNow },
-			cachedPrices: map[string][]types.Price{
-				"LZ_HOUSTON_" + dateKey: {
-					{
-						Provider:                      "ercot",
-						TSStart:                       fixedNow,
-						TSEnd:                         fixedNow.Add(time.Hour),
-						DollarsPerKWH:                 0.020,
-						SeparateGenerationCredit:      true,
-						GenerationCreditDollarsPerKWH: 0.020,
-					},
-				},
-				"LZ_NORTH_" + dateKey: {
-					{
-						Provider:                      "ercot",
-						TSStart:                       fixedNow,
-						TSEnd:                         fixedNow.Add(time.Hour),
-						DollarsPerKWH:                 0.080,
-						SeparateGenerationCredit:      true,
-						GenerationCreditDollarsPerKWH: 0.080,
-					},
-				},
+		m.baseERCOT = newBaseERCOT(nil)
+		m.baseERCOT.nowFunc = func() time.Time { return fixedNow }
+		m.baseERCOT.seedRTMCache("LZ_HOUSTON", fixedNow, []types.Price{
+			{
+				Provider:                      "ercot",
+				TSStart:                       fixedNow,
+				TSEnd:                         fixedNow.Add(time.Hour),
+				DollarsPerKWH:                 0.020,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.020,
 			},
-		}
+		}, time.Time{}, time.Time{})
+		m.baseERCOT.seedRTMCache("LZ_NORTH", fixedNow, []types.Price{
+			{
+				Provider:                      "ercot",
+				TSStart:                       fixedNow,
+				TSEnd:                         fixedNow.Add(time.Hour),
+				DollarsPerKWH:                 0.080,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.080,
+			},
+		}, time.Time{}, time.Time{})
 
 		// 1. Start on CenterPoint (LZ_HOUSTON)
 		u1, err := m.Site(ctx, "site-tx", types.Settings{
@@ -643,7 +843,7 @@ func TestMap(t *testing.T) {
 		require.NoError(t, err)
 		sf1, ok := u1.(*SiteFees)
 		require.True(t, ok)
-		z1, ok := sf1.base.(*baseERCOTZone)
+		z1, ok := sf1.base.(*baseERCOTExportZone)
 		require.True(t, ok)
 		assert.Equal(t, "LZ_HOUSTON", z1.loadZone)
 
@@ -663,7 +863,7 @@ func TestMap(t *testing.T) {
 		assert.NotSame(t, u1, u2)
 		sf2, ok := u2.(*SiteFees)
 		require.True(t, ok)
-		z2, ok := sf2.base.(*baseERCOTZone)
+		z2, ok := sf2.base.(*baseERCOTExportZone)
 		require.True(t, ok)
 		assert.Equal(t, "LZ_NORTH", z2.loadZone)
 

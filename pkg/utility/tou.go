@@ -1396,6 +1396,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		engieUtilityInfo(),
 		originUtilityInfo(),
 		globirdUtilityInfo(),
+		aglUtilityInfo(),
 		octopusUtilityInfo(),
 		epbUtilityInfo(),
 		pepcoDCUtilityInfo(),
@@ -1411,6 +1412,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		consumersEnergyUtilityInfo(),
 		nvEnergyUtilityInfo(),
 		conedUtilityInfo(),
+		psegUtilityInfo(),
 	},
 		append(hawaiiUtilityInfo(), dukeUtilityInfo()...)...,
 	)

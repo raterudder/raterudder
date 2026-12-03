@@ -409,6 +409,9 @@ export const getReasonText = (
     if (isNegativePrice && solarMode === SolarMode.NoExport) {
         suffixParts.push('Disabled solar export because the price is negative.');
     }
+    if (action.plan?.note?.description && !action.recentHomeUsageAbnormal) {
+        suffixParts.push(action.plan.note.description);
+    }
 
     if (
         reason === ActionReason.SufficientBattery ||

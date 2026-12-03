@@ -126,6 +126,7 @@ type MCPDecisionSegment struct {
 	GridUnavailable  bool               `json:"gridUnavailable,omitempty"`
 	EmergencyMode    bool               `json:"emergencyMode,omitempty"`
 	VPPActive        bool               `json:"vppActive,omitempty"`
+	PlanNote         *types.PlanNote    `json:"planNote,omitempty"`
 }
 
 // MCPDailyHistoryRes holds the structured results of the get_daily_history MCP tool.
@@ -818,6 +819,11 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 	sort.Slice(actions, func(i, j int) bool {
 		return actions[i].Timestamp.Before(actions[j].Timestamp)
 	})
+	if ffPlanNotes.Enabled(ctx) {
+		populateActionPlanNotes(actions, settings.Settings, loc, s.now())
+	} else {
+		clearActionPlanNotes(actions)
+	}
 
 	const maxDecisionPollGap = 30 * time.Minute
 	decisions := make([]MCPDecisionSegment, 0)
@@ -872,6 +878,9 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 				if prev.Description == "" && a.Description != "" {
 					prev.Description = a.Description
 				}
+				if a.Plan != nil && a.Plan.Note != nil {
+					prev.PlanNote = a.Plan.Note
+				}
 				prevLastPollTS = tsLocal
 				continue
 			}
@@ -885,6 +894,10 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 		segEnd := tsLocal.Add(20 * time.Minute)
 		if segEnd.After(dayEnd) {
 			segEnd = dayEnd
+		}
+		var segNote *types.PlanNote
+		if a.Plan != nil && a.Plan.Note != nil {
+			segNote = a.Plan.Note
 		}
 		decisions = append(decisions, MCPDecisionSegment{
 			TSStart:          tsLocal,
@@ -903,6 +916,7 @@ func (s *Server) callMCPDailyHistory(ctx context.Context, siteID string, dateStr
 			GridUnavailable:  a.SystemStatus.GridUnavailable,
 			EmergencyMode:    a.SystemStatus.EmergencyMode,
 			VPPActive:        a.SystemStatus.VPPActive,
+			PlanNote:         segNote,
 		})
 		prevLastPollTS = tsLocal
 	}

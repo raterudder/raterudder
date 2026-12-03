@@ -7,11 +7,13 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/raterudder/raterudder/pkg/ess"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/server"
 	"github.com/raterudder/raterudder/pkg/storage"
+	"github.com/raterudder/raterudder/pkg/tracing"
 	"github.com/raterudder/raterudder/pkg/utility"
 
 	"github.com/levenlabs/go-lflag"
@@ -19,7 +21,8 @@ import (
 )
 
 func main() {
-	// init packages
+	// init packages (tracing first so global TracerProvider is set before Firestore client init)
+	tr := tracing.Configured()
 	s := storage.Configured()
 	u := utility.Configured(s)
 	e := ess.Configured()
@@ -51,9 +54,14 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	// 4. Defer Close on storage
+	// 4. Defer Shutdown on tracing and Close on storage
 	// If initialization inside lflag.Do failed, we wouldn't be here (panic).
 	defer func() {
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer shutdownCancel()
+		if err := tr.Shutdown(shutdownCtx); err != nil {
+			log.Ctx(shutdownCtx).ErrorContext(shutdownCtx, "failed to shutdown tracing", "error", err)
+		}
 		if err := s.Close(); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to close storage", "error", err)
 		}

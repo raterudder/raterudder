@@ -395,12 +395,11 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer apiServer.Close()
 
-		base := &baseERCOT{
-			apiURL: apiServer.URL,
-			apiKey: "my-secret-ercot-key",
-			token:  "mock-token",
-			client: apiServer.Client(),
-		}
+		base := newBaseERCOT(nil)
+		base.apiURL = apiServer.URL
+		base.apiKey = "my-secret-ercot-key"
+		base.token = "mock-token"
+		base.client = apiServer.Client()
 
 		_, _, _ = base.fetchERCOTRTM(context.Background(), time.Now())
 		assert.Equal(t, "my-secret-ercot-key", headersReceived["Ocp-Apim-Subscription-Key"])
@@ -434,14 +433,13 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer apiServer.Close()
 
-		base := &baseERCOT{
-			apiURL:   apiServer.URL,
-			apiKey:   "test-sub-key",
-			tokenURL: authServer.URL,
-			username: "testuser@example.com",
-			password: "secretpassword123",
-			client:   apiServer.Client(),
-		}
+		base := newBaseERCOT(nil)
+		base.apiURL = apiServer.URL
+		base.apiKey = "test-sub-key"
+		base.tokenURL = authServer.URL
+		base.username = "testuser@example.com"
+		base.password = "secretpassword123"
+		base.client = apiServer.Client()
 
 		// First call should exchange username/password for token
 		_, _, _ = base.fetchERCOTRTM(context.Background(), time.Now())
@@ -458,19 +456,22 @@ func TestERCOT(t *testing.T) {
 	})
 
 	t.Run("Missing Credentials Returns Informative Error", func(t *testing.T) {
-		base := &baseERCOT{
-			apiURL: "http://example.com",
-		}
+		base := newBaseERCOT(nil)
+		base.apiURL = "http://example.com"
 		_, err := base.getToken(context.Background())
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot username and password are required")
 	})
 
 	t.Run("Empty Load Zone Returns Error", func(t *testing.T) {
-		base := &baseERCOT{}
+		base := newBaseERCOT(nil)
 		ctx := context.Background()
 
 		_, err := base.Zone("")
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		_, err = base.ExportZone("")
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
 
@@ -506,6 +507,19 @@ func TestERCOT(t *testing.T) {
 		_, err = emptyZone.GetConfirmedPrices(ctx, time.Now(), time.Now().Add(time.Hour))
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		emptyExportZone := &baseERCOTExportZone{baseERCOTZone: baseERCOTZone{base: base, loadZone: ""}}
+		_, err = emptyExportZone.GetCurrentPrice(ctx)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		_, err = emptyExportZone.GetFuturePrices(ctx)
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
+
+		_, err = emptyExportZone.GetConfirmedPrices(ctx, time.Now(), time.Now().Add(time.Hour))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "ercot load zone is required")
 	})
 
 	t.Run("GetConfirmedPrices Only Returns RTM and Does Not Fallback to DAM", func(t *testing.T) {
@@ -518,19 +532,16 @@ func TestERCOT(t *testing.T) {
 		tomorrowStr := tomorrowStart.Format("2006-01-02")
 
 		// 1. Success case: RTM prices returned for completed window
-		baseSuccess := &baseERCOT{
-			nowFunc: func() time.Time { return nowCT },
-			cachedPrices: map[string][]types.Price{
-				"LZ_HOUSTON_" + dayStart.Format("20060102"): {
-					{
-						Provider:      "ercot",
-						TSStart:       dayStart,
-						TSEnd:         dayStart.Add(time.Hour),
-						DollarsPerKWH: 0.050,
-					},
-				},
+		baseSuccess := newBaseERCOT(nil)
+		baseSuccess.nowFunc = func() time.Time { return nowCT }
+		baseSuccess.seedRTMCache("LZ_HOUSTON", dayStart, []types.Price{
+			{
+				Provider:      "ercot",
+				TSStart:       dayStart,
+				TSEnd:         dayStart.Add(time.Hour),
+				DollarsPerKWH: 0.050,
 			},
-		}
+		}, time.Time{}, time.Time{})
 		prices, err := baseSuccess.GetConfirmedPrices(ctx, "LZ_HOUSTON", dayStart, completedEnd)
 		require.NoError(t, err)
 		require.Len(t, prices, 1)
@@ -562,14 +573,11 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer apiServer.Close()
 
-		baseFail := &baseERCOT{
-			apiURL:          apiServer.URL,
-			token:           "mock-token",
-			client:          apiServer.Client(),
-			nowFunc:         func() time.Time { return nowCT },
-			cachedPrices:    make(map[string][]types.Price),
-			cachedDAMPrices: make(map[string][]types.Price),
-		}
+		baseFail := newBaseERCOT(nil)
+		baseFail.apiURL = apiServer.URL
+		baseFail.token = "mock-token"
+		baseFail.client = apiServer.Client()
+		baseFail.nowFunc = func() time.Time { return nowCT }
 
 		prices, err = baseFail.GetConfirmedPrices(ctx, "LZ_HOUSTON", dayStart, completedEnd)
 		require.Error(t, err, "expected error when RTM is unavailable")
@@ -618,16 +626,11 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer afternoonServer.Close()
 
-		baseAfternoon := &baseERCOT{
-			apiURL:             afternoonServer.URL,
-			token:              "mock-token",
-			client:             afternoonServer.Client(),
-			nowFunc:            func() time.Time { return nowCT },
-			cachedPrices:       make(map[string][]types.Price),
-			cachedPricesTime:   make(map[string]time.Time),
-			cachedConfirmedEnd: make(map[string]time.Time),
-			cachedDAMPrices:    make(map[string][]types.Price),
-		}
+		baseAfternoon := newBaseERCOT(nil)
+		baseAfternoon.apiURL = afternoonServer.URL
+		baseAfternoon.token = "mock-token"
+		baseAfternoon.client = afternoonServer.Client()
+		baseAfternoon.nowFunc = func() time.Time { return nowCT }
 
 		afternoonPrices, err := baseAfternoon.GetConfirmedPrices(ctx, "LZ_HOUSTON", dayStart, nowCT.Add(12*time.Hour))
 		require.NoError(t, err)
@@ -667,15 +670,11 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer replayServer.Close()
 
-		baseReplay := &baseERCOT{
-			apiURL:             replayServer.URL,
-			token:              "mock-token",
-			client:             replayServer.Client(),
-			nowFunc:            func() time.Time { return nowCT },
-			cachedPrices:       make(map[string][]types.Price),
-			cachedPricesTime:   make(map[string]time.Time),
-			cachedConfirmedEnd: make(map[string]time.Time),
-		}
+		baseReplay := newBaseERCOT(nil)
+		baseReplay.apiURL = replayServer.URL
+		baseReplay.token = "mock-token"
+		baseReplay.client = replayServer.Client()
+		baseReplay.nowFunc = func() time.Time { return nowCT }
 		replayPrices, err := baseReplay.GetConfirmedPrices(ctx, "LZ_HOUSTON", replayStart, replayEnd)
 		require.NoError(t, err)
 		assert.Len(t, replayPrices, 50)
@@ -704,13 +703,10 @@ func TestERCOT(t *testing.T) {
 		}))
 		defer apiServer.Close()
 
-		base := &baseERCOT{
-			apiURL:          apiServer.URL,
-			token:           "mock-token",
-			client:          apiServer.Client(),
-			cachedPrices:    make(map[string][]types.Price),
-			cachedDAMPrices: make(map[string][]types.Price),
-		}
+		base := newBaseERCOT(nil)
+		base.apiURL = apiServer.URL
+		base.token = "mock-token"
+		base.client = apiServer.Client()
 
 		ctx := context.Background()
 		testDate := time.Date(2026, time.October, 6, 12, 0, 0, 0, ctLocation)
@@ -937,10 +933,9 @@ func TestERCOT(t *testing.T) {
 	})
 
 	t.Run("Token Expiry Buffer Underflow", func(t *testing.T) {
-		base := &baseERCOT{
-			nowFunc: func() time.Time {
-				return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
-			},
+		base := newBaseERCOT(nil)
+		base.nowFunc = func() time.Time {
+			return time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 		}
 		expiresIn := 120
 		buffer := 5 * time.Minute
@@ -1125,9 +1120,10 @@ func TestERCOT(t *testing.T) {
 		if assert.Len(t, confirmed2, 24, "HE 24 must be confirmed once all 4 distinct intervals arrive") {
 			assert.InDelta(t, 0.080, confirmed2[23].DollarsPerKWH, 1e-6)
 		}
-		if assert.Len(t, secondUpsert, 24) {
-			assert.True(t, secondUpsert[23].Confirmed, "completed HE 24 must now be marked confirmed in DB")
-			assert.InDelta(t, 0.080, secondUpsert[23].DollarsPerKWH, 1e-6)
+		if assert.Len(t, secondUpsert, 1) {
+			assert.Equal(t, yesterday.Add(23*time.Hour), secondUpsert[0].TSStart)
+			assert.True(t, secondUpsert[0].Confirmed, "completed HE 24 must now be marked confirmed in DB")
+			assert.InDelta(t, 0.080, secondUpsert[0].DollarsPerKWH, 1e-6)
 		}
 
 		// 3. When Hour Ending 1 itself only has intervals 1..3 (01:10 CT on Oct 8), 0 hours are confirmed
@@ -1260,10 +1256,9 @@ func TestERCOT(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, int32(3), apiCalls.Load())
 		assert.Len(t, fullConfirmed, 24)
-		if assert.Len(t, nextDayUpsert, 24) {
-			for i, ps := range nextDayUpsert {
-				assert.True(t, ps.Confirmed, "hour %d must be marked confirmed after 45-minute grace window", i)
-			}
+		if assert.Len(t, nextDayUpsert, 1) {
+			assert.Equal(t, dayStart.Add(23*time.Hour), nextDayUpsert[0].TSStart)
+			assert.True(t, nextDayUpsert[0].Confirmed, "HE 24 must be marked confirmed after 45-minute grace window")
 		}
 
 		// Advance past 5-minute TTL on next day -> immutable cache hit (0 extra API/DB calls)
@@ -1356,13 +1351,9 @@ func TestERCOT(t *testing.T) {
 
 		// 2. Past day with a 0-interval gap must NOT become permanently immutable in memory:
 		// advancing past the 5-minute TTL triggers a fresh API lookup instead of serving stale cache forever.
+		// Because nothing changed in the API response, no redundant DB upsert is issued.
 		currentNow = currentNow.Add(6 * time.Minute)
-		var secondUpsert []types.PriceState
 		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", pastDay, dayEnd).Return(firstUpsert, nil).Once()
-		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", mock.Anything, 0).
-			Run(func(args mock.Arguments) {
-				secondUpsert = args.Get(2).([]types.PriceState)
-			}).Return(nil).Once()
 
 		confirmed2, err := base.GetConfirmedPrices(ctx, "LZ_HOUSTON", pastDay, dayEnd)
 		require.NoError(t, err)
@@ -1373,7 +1364,7 @@ func TestERCOT(t *testing.T) {
 		gapFilled.Store(true)
 		currentNow = currentNow.Add(6 * time.Minute)
 		var thirdUpsert []types.PriceState
-		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", pastDay, dayEnd).Return(secondUpsert, nil).Once()
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", pastDay, dayEnd).Return(firstUpsert, nil).Once()
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", mock.Anything, 0).
 			Run(func(args mock.Arguments) {
 				thirdUpsert = args.Get(2).([]types.PriceState)
@@ -1385,7 +1376,7 @@ func TestERCOT(t *testing.T) {
 		if assert.Len(t, confirmed3, 24) {
 			assert.InDelta(t, 0.070, confirmed3[4].DollarsPerKWH, 1e-6, "backfilled HE 5 must replace carry-forward placeholder")
 		}
-		if assert.Len(t, thirdUpsert, 24) {
+		if assert.Len(t, thirdUpsert, 20) {
 			for i, ps := range thirdUpsert {
 				assert.True(t, ps.Confirmed, "hour index %d must be confirmed once gap is filled", i)
 			}
@@ -1497,13 +1488,9 @@ func TestERCOT(t *testing.T) {
 
 		// Poll 2: [yesterday 04:00 CT, currentNow + 12h) while yesterday's HE 5 is still missing.
 		// Must return 0 prices (preserving the yesterday 04:00 CT cursor) both within and after TTL.
+		// Because nothing changed, no redundant DB upsert is issued.
 		currentNow = currentNow.Add(6 * time.Minute) // 02:16 CT (after 5-minute TTL, HE 5 still missing)
-		var yesterdayUpsert2 []types.PriceState
 		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", yesterday, today).Return(yesterdayUpsert1, nil).Once()
-		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", mock.Anything, 0).
-			Run(func(args mock.Arguments) {
-				yesterdayUpsert2 = args.Get(2).([]types.PriceState)
-			}).Return(nil).Once()
 
 		poll2, err := base.GetConfirmedPrices(ctx, "LZ_HOUSTON", cursor, currentNow.Add(12*time.Hour))
 		require.NoError(t, err)
@@ -1515,7 +1502,7 @@ func TestERCOT(t *testing.T) {
 		// Must return all remaining hours of yesterday (HE 5..24) followed contiguously by today's completed hours (HE 1..2).
 		yesterdayGapFilled.Store(true)
 		currentNow = currentNow.Add(6 * time.Minute) // 02:22 CT (after 5-minute TTL)
-		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", yesterday, today).Return(yesterdayUpsert2, nil).Once()
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", yesterday, today).Return(yesterdayUpsert1, nil).Once()
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", mock.Anything, 0).Return(nil).Once()
 		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", today, tomorrow).Return([]types.PriceState{}, nil).Once()
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", mock.Anything, 0).Return(nil).Once()
@@ -1640,9 +1627,10 @@ func TestERCOT(t *testing.T) {
 			_, confirmedEnd, err := base.getPricesForDate(ctx, dayStart, "LZ_HOUSTON")
 			require.NoError(t, err)
 			assert.Equal(t, dayStart.Add(11*time.Hour), confirmedEnd, "both HE 10 and HE 11 must advance latestPublishedEnd contiguously once 4th sample arrives")
-			if assert.Len(t, secondUpsert, 11) {
-				assert.True(t, secondUpsert[9].Confirmed, "completed HE 10 must now be confirmed in DB")
-				assert.InDelta(t, 0.060, secondUpsert[9].DollarsPerKWH, 1e-6)
+			if assert.Len(t, secondUpsert, 1) {
+				assert.Equal(t, dayStart.Add(9*time.Hour), secondUpsert[0].TSStart)
+				assert.True(t, secondUpsert[0].Confirmed, "completed HE 10 must now be confirmed in DB")
+				assert.InDelta(t, 0.060, secondUpsert[0].DollarsPerKWH, 1e-6)
 			}
 
 			// At 11:00 CT (19m > 5m -> refreshes cleanly), GetConfirmedPrices returns all 11 hours.
@@ -1738,11 +1726,12 @@ func TestERCOT(t *testing.T) {
 			_, confirmedEnd2, err := base.getPricesForDate(ctx, dayStart, "LZ_HOUSTON")
 			require.NoError(t, err)
 			assert.Equal(t, dayStart.Add(11*time.Hour), confirmedEnd2, "both HE 10 and HE 11 must advance latestPublishedEnd contiguously after 45m grace window")
-			if assert.Len(t, secondUpsert, 11) {
-				assert.True(t, secondUpsert[9].Confirmed, "HE 10 must settle after 45m grace window")
+			if assert.Len(t, secondUpsert, 1) {
+				assert.Equal(t, dayStart.Add(9*time.Hour), secondUpsert[0].TSStart)
+				assert.True(t, secondUpsert[0].Confirmed, "HE 10 must settle after 45m grace window")
 			}
 
-			// At 11:00 CT, GetConfirmedPrices returns all 11 hours contiguously and DB marks both HE 10 and HE 11 Confirmed=true.
+			// At 11:00 CT, GetConfirmedPrices returns all 11 hours contiguously and DB marks HE 11 Confirmed=true.
 			currentNow = dayStart.Add(11 * time.Hour)
 			var thirdUpsert []types.PriceState
 			mockDB.On("GetUtilityPrices", mock.Anything, "ercot_rtm_lz_houston", dayStart, dayEnd).Return(secondUpsert, nil).Once()
@@ -1757,9 +1746,9 @@ func TestERCOT(t *testing.T) {
 				assert.InDelta(t, 0.040, confirmed[9].DollarsPerKWH, 1e-6)
 				assert.InDelta(t, 0.050, confirmed[10].DollarsPerKWH, 1e-6)
 			}
-			if assert.Len(t, thirdUpsert, 11) {
-				assert.True(t, thirdUpsert[9].Confirmed)
-				assert.True(t, thirdUpsert[10].Confirmed)
+			if assert.Len(t, thirdUpsert, 1) {
+				assert.Equal(t, dayStart.Add(10*time.Hour), thirdUpsert[0].TSStart)
+				assert.True(t, thirdUpsert[0].Confirmed)
 			}
 
 			mockDB.AssertExpectations(t)
@@ -1770,7 +1759,6 @@ func TestERCOT(t *testing.T) {
 		ctx := context.Background()
 		dayStart := time.Date(2026, time.October, 7, 0, 0, 0, 0, ctLocation)
 		dayStr := dayStart.Format("2006-01-02")
-		dateKey := "LZ_HOUSTON_" + dayStart.Format("20060102")
 		nowCT := time.Date(2026, time.October, 7, 14, 10, 0, 0, ctLocation)
 
 		// Pre-populate cache with HE 1..13 confirmed ($0.030/kWh) and HE 14 partial ($0.040/kWh, 3-interval average)
@@ -1817,24 +1805,15 @@ func TestERCOT(t *testing.T) {
 		var nowNanos atomic.Int64
 		nowNanos.Store(nowCT.UnixNano())
 
-		base := &baseERCOT{
-			apiURL: apiServer.URL,
-			token:  "mock-token",
-			client: apiServer.Client(),
-			nowFunc: func() time.Time {
-				return time.Unix(0, nowNanos.Load()).In(ctLocation)
-			},
-			cachedPrices: map[string][]types.Price{
-				dateKey: stalePrices,
-			},
-			cachedPricesTime: map[string]time.Time{
-				// 1ms before 5-minute TTL expiration so initial readers hit fresh cache while concurrent clock advance triggers refresh
-				dateKey: nowCT.Add(-5*time.Minute + time.Millisecond),
-			},
-			cachedConfirmedEnd: map[string]time.Time{
-				dateKey: dayStart.Add(13 * time.Hour),
-			},
+		base := newBaseERCOT(nil)
+		base.apiURL = apiServer.URL
+		base.token = "mock-token"
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time {
+			return time.Unix(0, nowNanos.Load()).In(ctLocation)
 		}
+		// 1ms before 5-minute TTL expiration so initial readers hit fresh cache while concurrent clock advance triggers refresh
+		base.seedRTMCache("LZ_HOUSTON", dayStart, stalePrices, nowCT.Add(-5*time.Minute+time.Millisecond), dayStart.Add(13*time.Hour))
 
 		var wg sync.WaitGroup
 		for i := 0; i < 20; i++ {
@@ -1861,6 +1840,78 @@ func TestERCOT(t *testing.T) {
 		wg.Wait()
 	})
 
+	t.Run("RTM Empty Or Failed Today Fetch Cooldown", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 0, 10, 0, 0, ctLocation)
+		dayStart := truncateDay(nowCT)
+
+		var rtmCalls, damCalls int
+		rtmStatus := http.StatusInternalServerError
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.Contains(r.URL.Path, "np6-905-cd") {
+				rtmCalls++
+				if rtmStatus != http.StatusOK {
+					w.WriteHeader(rtmStatus)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(ercotAPIResponse{Data: []ercotSPPEntry{
+					{
+						DeliveryDate:         "2026-07-15",
+						DeliveryHour:         1,
+						DeliveryInterval:     1,
+						SettlementPoint:      "LZ_HOUSTON",
+						SettlementPointPrice: 45.0,
+					},
+				}})
+				return
+			}
+			damCalls++
+			var entries []ercotSPPEntry
+			for he := 1; he <= 24; he++ {
+				entries = append(entries, ercotSPPEntry{
+					DeliveryDate:         "2026-07-15",
+					DeliveryHour:         he,
+					SettlementPoint:      "LZ_HOUSTON",
+					SettlementPointPrice: 30.0,
+				})
+			}
+			_ = json.NewEncoder(w).Encode(ercotAPIResponse{Data: entries})
+		}))
+		defer apiServer.Close()
+
+		currentNow := nowCT
+		base := newBaseERCOT(nil)
+		base.apiURL = apiServer.URL
+		base.token = "mock-token"
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time { return currentNow }
+
+		// 1. RTM returns 500 -> falls back to DAM and sets 5-minute RTM cooldown
+		p1, err := base.GetCurrentPrice(ctx, "LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.InDelta(t, 0.030, p1.DollarsPerKWH, 1e-6)
+		assert.Equal(t, 1, rtmCalls)
+		assert.Equal(t, 1, damCalls)
+
+		// 2. Within 5 minutes -> RTM is in cooldown (no second RTM HTTP call), DAM hits cache
+		currentNow = nowCT.Add(2 * time.Minute)
+		p2, err := base.GetCurrentPrice(ctx, "LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.InDelta(t, 0.030, p2.DollarsPerKWH, 1e-6)
+		assert.Equal(t, 1, rtmCalls, "RTM should not be re-queried during 5-minute failure cooldown")
+		assert.Equal(t, 1, damCalls)
+
+		// 3. After 5 minutes -> cooldown expires, RTM succeeds and returns $0.045/kWh
+		currentNow = nowCT.Add(6 * time.Minute)
+		rtmStatus = http.StatusOK
+		p3, err := base.GetCurrentPrice(ctx, "LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.InDelta(t, 0.045, p3.DollarsPerKWH, 1e-6)
+		assert.Equal(t, 2, rtmCalls)
+		assert.True(t, p3.TSStart.Equal(dayStart))
+	})
+
 	t.Run("Integration Real API", func(t *testing.T) {
 		apiKey := os.Getenv("ERCOT_API_KEY")
 		username := os.Getenv("ERCOT_USERNAME")
@@ -1874,16 +1925,13 @@ func TestERCOT(t *testing.T) {
 			t.Skip("skipping integration test: ERCOT_API_KEY and either (ERCOT_USERNAME + ERCOT_PASSWORD) or ERCOT_TOKEN must be set")
 		}
 
-		base := &baseERCOT{
-			apiURL:          "https://api.ercot.com/api/public-reports",
-			apiKey:          apiKey,
-			username:        username,
-			password:        password,
-			token:           token,
-			client:          common.HTTPClient(15 * time.Second),
-			cachedPrices:    make(map[string][]types.Price),
-			cachedDAMPrices: make(map[string][]types.Price),
-		}
+		base := newBaseERCOT(nil)
+		base.apiURL = "https://api.ercot.com/api/public-reports"
+		base.apiKey = apiKey
+		base.username = username
+		base.password = password
+		base.token = token
+		base.client = common.HTTPClient(15 * time.Second)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -1911,7 +1959,7 @@ func TestERCOT(t *testing.T) {
 	})
 
 	t.Run("baseERCOTZone settingsMatch", func(t *testing.T) {
-		base := &baseERCOT{}
+		base := newBaseERCOT(nil)
 		houstonZone, err := base.Zone("LZ_HOUSTON")
 		require.NoError(t, err)
 
@@ -1943,6 +1991,120 @@ func TestERCOT(t *testing.T) {
 				Location: "unknown_tdu",
 			},
 		}))
+
+		houstonExportZone, err := base.ExportZone("LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.True(t, houstonExportZone.settingsMatch(types.Settings{
+			UtilityProvider: "tesla_electric_tx",
+			UtilityRate:     "tesla_dynamic",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "centerpoint",
+			},
+		}))
+		assert.False(t, houstonExportZone.settingsMatch(types.Settings{
+			UtilityProvider: "tesla_electric_tx",
+			UtilityRate:     "tesla_dynamic",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "oncor",
+			},
+		}))
+	})
+
+	t.Run("baseERCOTZone Preserves DollarsPerKWH While baseERCOTExportZone Clears Import DollarsPerKWH", func(t *testing.T) {
+		ctx := context.Background()
+		dayStart := time.Date(2026, time.November, 15, 0, 0, 0, 0, ctLocation)
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		nowCT := dayStart.Add(10 * time.Hour)
+
+		rawPrices := make([]types.Price, 24)
+		for h := 0; h < 24; h++ {
+			ts := dayStart.Add(time.Duration(h) * time.Hour)
+			switch h {
+			case 8:
+				// Unmigrated legacy cached price without SeparateGenerationCredit
+				rawPrices[h] = types.Price{
+					Provider:      "ercot",
+					TSStart:       ts,
+					TSEnd:         ts.Add(time.Hour),
+					DollarsPerKWH: 0.065,
+				}
+			case 9:
+				// Zero wholesale price
+				rawPrices[h] = types.Price{
+					Provider:                      "ercot",
+					TSStart:                       ts,
+					TSEnd:                         ts.Add(time.Hour),
+					DollarsPerKWH:                 0,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0,
+				}
+			default:
+				rawPrices[h] = types.Price{
+					Provider:                      "ercot",
+					TSStart:                       ts,
+					TSEnd:                         ts.Add(time.Hour),
+					DollarsPerKWH:                 0.125,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0.125,
+				}
+			}
+		}
+
+		base := newBaseERCOT(nil)
+		base.nowFunc = func() time.Time { return nowCT }
+		base.seedRTMCache("LZ_HOUSTON", dayStart, rawPrices, nowCT, dayEnd)
+		base.damCache.StoreMemory("LZ_HOUSTON", pricesToStates(rawPrices, true, nowCT))
+
+		zone, err := base.Zone("LZ_HOUSTON")
+		require.NoError(t, err)
+		exportZone, err := base.ExportZone("LZ_HOUSTON")
+		require.NoError(t, err)
+
+		// baseERCOTZone preserves DollarsPerKWH
+		zoneCur, err := zone.GetCurrentPrice(ctx)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.125, zoneCur.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.125, zoneCur.GenerationCreditDollarsPerKWH, 1e-6)
+
+		zoneFuture, err := zone.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		if assert.NotEmpty(t, zoneFuture) {
+			assert.InDelta(t, 0.125, zoneFuture[0].DollarsPerKWH, 1e-6)
+		}
+
+		zoneConfirmed, err := zone.GetConfirmedPrices(ctx, dayStart.Add(8*time.Hour), dayStart.Add(10*time.Hour))
+		require.NoError(t, err)
+		if assert.Len(t, zoneConfirmed, 2) {
+			assert.InDelta(t, 0.065, zoneConfirmed[0].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.0, zoneConfirmed[1].DollarsPerKWH, 1e-6)
+		}
+
+		// baseERCOTExportZone clears DollarsPerKWH while preserving/migrating export credits
+		exportCur, err := exportZone.GetCurrentPrice(ctx)
+		require.NoError(t, err)
+		assert.InDelta(t, 0.0, exportCur.DollarsPerKWH, 1e-6)
+		assert.True(t, exportCur.SeparateGenerationCredit)
+		assert.InDelta(t, 0.125, exportCur.GenerationCreditDollarsPerKWH, 1e-6)
+
+		exportFuture, err := exportZone.GetFuturePrices(ctx)
+		require.NoError(t, err)
+		if assert.NotEmpty(t, exportFuture) {
+			assert.InDelta(t, 0.0, exportFuture[0].DollarsPerKWH, 1e-6)
+			assert.True(t, exportFuture[0].SeparateGenerationCredit)
+			assert.InDelta(t, 0.125, exportFuture[0].GenerationCreditDollarsPerKWH, 1e-6)
+		}
+
+		exportConfirmed, err := exportZone.GetConfirmedPrices(ctx, dayStart.Add(8*time.Hour), dayStart.Add(10*time.Hour))
+		require.NoError(t, err)
+		if assert.Len(t, exportConfirmed, 2) {
+			assert.InDelta(t, 0.0, exportConfirmed[0].DollarsPerKWH, 1e-6)
+			assert.True(t, exportConfirmed[0].SeparateGenerationCredit)
+			assert.InDelta(t, 0.065, exportConfirmed[0].GenerationCreditDollarsPerKWH, 1e-6)
+
+			assert.InDelta(t, 0.0, exportConfirmed[1].DollarsPerKWH, 1e-6)
+			assert.True(t, exportConfirmed[1].SeparateGenerationCredit)
+			assert.InDelta(t, 0.0, exportConfirmed[1].GenerationCreditDollarsPerKWH, 1e-6)
+		}
 	})
 
 	t.Run("GetConfirmedPrices Mid-Hour Historical End Overlap Semantics", func(t *testing.T) {
@@ -1950,7 +2112,6 @@ func TestERCOT(t *testing.T) {
 		nowCT := time.Date(2026, time.July, 15, 14, 20, 0, 0, ctLocation)
 		dayStart := time.Date(2026, time.July, 14, 0, 0, 0, 0, ctLocation)
 		dayEnd := dayStart.AddDate(0, 0, 1)
-		dateKey := "LZ_HOUSTON_" + dayStart.Format("20060102")
 		h10 := dayStart.Add(10 * time.Hour)
 		h11 := dayStart.Add(11 * time.Hour)
 		h14Today := time.Date(2026, time.July, 15, 14, 0, 0, 0, ctLocation)
@@ -1968,18 +2129,9 @@ func TestERCOT(t *testing.T) {
 			}
 		}
 
-		base := &baseERCOT{
-			nowFunc: func() time.Time { return nowCT },
-			cachedPrices: map[string][]types.Price{
-				dateKey: dayPrices,
-			},
-			cachedPricesTime: map[string]time.Time{
-				dateKey: nowCT,
-			},
-			cachedConfirmedEnd: map[string]time.Time{
-				dateKey: dayEnd,
-			},
-		}
+		base := newBaseERCOT(nil)
+		base.nowFunc = func() time.Time { return nowCT }
+		base.seedRTMCache("LZ_HOUSTON", dayStart, dayPrices, nowCT, dayEnd)
 
 		// Mid-hour historical end [10:00, 10:30) includes the overlapping 10:00-11:00 hour
 		prices, err := base.GetConfirmedPrices(ctx, "LZ_HOUSTON", h10, h10.Add(30*time.Minute))
@@ -2143,5 +2295,115 @@ func TestERCOT(t *testing.T) {
 		curr2RTM, err := inst2.GetCurrentPrice(ctx, "LZ_HOUSTON")
 		require.NoError(t, err)
 		assert.InDelta(t, 0.120, curr2RTM.DollarsPerKWH, 1e-6)
+	})
+
+	t.Run("DAM Filters Unsupported Settlement Points And Handles DST", func(t *testing.T) {
+		ctx := context.Background()
+		springDay := time.Date(2026, time.March, 8, 0, 0, 0, 0, ctLocation)
+		springEnd := springDay.AddDate(0, 0, 1)
+
+		mockDB := &storagemock.MockDatabase{}
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			var entries []ercotDAMEntry
+			// Include unsupported hub/node alongside LZ_HOUSTON, skipping HE 3 on spring-forward
+			for _, he := range []int{1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24} {
+				entries = append(entries,
+					ercotDAMEntry{
+						DeliveryDate:         "2026-03-08",
+						HourEnding:           fmt.Sprintf("%02d:00", he),
+						SettlementPoint:      "LZ_HOUSTON",
+						SettlementPointPrice: float64(he * 10),
+					},
+					ercotDAMEntry{
+						DeliveryDate:         "2026-03-08",
+						HourEnding:           fmt.Sprintf("%02d:00", he),
+						SettlementPoint:      "HB_HOUSTON",
+						SettlementPointPrice: 999.0,
+					},
+					ercotDAMEntry{
+						DeliveryDate:         "2026-03-08",
+						HourEnding:           fmt.Sprintf("%02d:00", he),
+						SettlementPoint:      "RN_SOME_NODE",
+						SettlementPointPrice: 888.0,
+					},
+				)
+			}
+			_ = json.NewEncoder(w).Encode(ercotDAMAPIResponse{Data: entries})
+		}))
+		defer apiServer.Close()
+
+		base := configuredERCOT(mockDB)
+		base.apiURL = apiServer.URL
+		base.client = apiServer.Client()
+		base.token = "mock-token"
+		base.nowFunc = func() time.Time { return springDay.Add(12 * time.Hour) }
+
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_dam_lz_houston", springDay, springEnd).Return([]types.PriceState{}, nil).Once()
+		// Must ONLY upsert ercot_dam_lz_houston (NOT HB_HOUSTON or RN_SOME_NODE)
+		mockDB.On("UpsertUtilityPrices", mock.Anything, "ercot_dam_lz_houston", mock.MatchedBy(func(p []types.PriceState) bool {
+			return len(p) == 23
+		}), 0).Return(nil).Once()
+
+		prices, err := base.getDAMPricesForDate(ctx, springDay, "LZ_HOUSTON")
+		require.NoError(t, err)
+		if assert.Len(t, prices, 23) {
+			// HE 1 -> index 0 ($0.010), HE 2 -> index 1 ($0.020), HE 4 -> index 2 ($0.040), HE 24 -> index 22 ($0.240)
+			assert.InDelta(t, 0.010, prices[0].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.020, prices[1].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.040, prices[2].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.240, prices[22].DollarsPerKWH, 1e-6)
+			assert.Equal(t, ctLocation, prices[0].TSStart.Location())
+		}
+		mockDB.AssertExpectations(t)
+	})
+
+	t.Run("GetFuturePrices Cooldown Is Scoped Per Load Zone", func(t *testing.T) {
+		ctx := context.Background()
+		nowCT := time.Date(2026, time.July, 15, 23, 15, 0, 0, ctLocation)
+		today := truncateDay(nowCT)
+		tomorrow := today.AddDate(0, 0, 1)
+		dayAfter := tomorrow.AddDate(0, 0, 1)
+
+		makeDayStates := func(day time.Time, price float64) []types.PriceState {
+			out := make([]types.PriceState, 24)
+			for i := 0; i < 24; i++ {
+				ts := day.Add(time.Duration(i) * time.Hour)
+				out[i] = types.PriceState{
+					Price: types.Price{
+						Provider:                      "ercot",
+						TSStart:                       ts,
+						TSEnd:                         ts.Add(time.Hour),
+						DollarsPerKWH:                 price,
+						SeparateGenerationCredit:      true,
+						GenerationCreditDollarsPerKWH: price,
+					},
+					Confirmed: false,
+				}
+			}
+			return out
+		}
+
+		mockDB := &storagemock.MockDatabase{}
+		// LZ_HOUSTON loads today & tomorrow from DB
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_dam_lz_houston", today, tomorrow).Return(makeDayStates(today, 0.03), nil).Once()
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_dam_lz_houston", tomorrow, dayAfter).Return(makeDayStates(tomorrow, 0.05), nil).Once()
+		// LZ_NORTH must NOT be blocked by LZ_HOUSTON's cooldown and must load today & tomorrow from DB
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_dam_lz_north", today, tomorrow).Return(makeDayStates(today, 0.04), nil).Once()
+		mockDB.On("GetUtilityPrices", mock.Anything, "ercot_dam_lz_north", tomorrow, dayAfter).Return(makeDayStates(tomorrow, 0.06), nil).Once()
+
+		base := configuredERCOT(mockDB)
+		base.nowFunc = func() time.Time { return nowCT }
+
+		houstonFuture, err := base.GetFuturePrices(ctx, "LZ_HOUSTON")
+		require.NoError(t, err)
+		assert.Len(t, houstonFuture, 24)
+
+		northFuture, err := base.GetFuturePrices(ctx, "LZ_NORTH")
+		require.NoError(t, err)
+		if assert.Len(t, northFuture, 24) {
+			assert.InDelta(t, 0.06, northFuture[0].DollarsPerKWH, 1e-6)
+		}
+		mockDB.AssertExpectations(t)
 	})
 }

@@ -343,8 +343,9 @@ func (s *Server) getESSSystem(ctx context.Context, siteID string, settings setti
 // SettingsRes is the response type for GetSettings
 type SettingsRes struct {
 	types.Settings
-	HasCredentials map[string]bool `json:"hasCredentials"`
-	Features       map[string]bool `json:"features"`
+	HasCredentials         map[string]bool               `json:"hasCredentials"`
+	Features               map[string]bool               `json:"features"`
+	UtilitySettingsWarning *types.UtilitySettingsWarning `json:"utilitySettingsWarning,omitempty"`
 }
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
@@ -363,6 +364,11 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		Settings:       settings.Settings,
 		HasCredentials: creds.Has(),
 		Features:       feats.All(ctx),
+	}
+	if s.utilities != nil && settings.UtilityProvider != "" {
+		if warning, ok := s.utilities.GetSettingsWarning(settings.Settings); ok {
+			resp.UtilitySettingsWarning = &warning
+		}
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

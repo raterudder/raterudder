@@ -3753,20 +3753,22 @@ const Settings = ({
                                 </Field.Root>
                             )}
 
-                            <Field.Root className="form-group switch-group compact">
-                                <div className="switch-row">
-                                    <Switch.Root
-                                        id="dryRun"
-                                        checked={settings.dryRun}
-                                        onCheckedChange={(checked) => handleChange('dryRun', checked)}
-                                        className="switch-root"
-                                    >
-                                        <Switch.Thumb className="switch-thumb" />
-                                    </Switch.Root>
-                                    <Field.Label htmlFor="dryRun">Dry Run Mode</Field.Label>
-                                </div>
-                                <Field.Description>Simulate actions without executing them (useful for testing).</Field.Description>
-                            </Field.Root>
+                            {(initialSettingsObj?.dryRun || settings.dryRun) && (
+                                <Field.Root className="form-group switch-group compact">
+                                    <div className="switch-row">
+                                        <Switch.Root
+                                            id="dryRun"
+                                            checked={settings.dryRun}
+                                            onCheckedChange={(checked) => handleChange('dryRun', checked)}
+                                            className="switch-root"
+                                        >
+                                            <Switch.Thumb className="switch-thumb" />
+                                        </Switch.Root>
+                                        <Field.Label htmlFor="dryRun">Dry Run Mode</Field.Label>
+                                    </div>
+                                    <Field.Description>Simulate actions without executing them (useful for testing).</Field.Description>
+                                </Field.Root>
+                            )}
                         </div>
 
                         {(!settings.postalCode?.trim() || settings.utilityRateOptions?.netMeteringCredits || settings.utilityRateOptions?.netMeteringScheme === 'net') && (

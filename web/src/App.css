@@ -140,6 +140,16 @@ body {
   line-height: 1.5;
 }
 
+html.route-marketing {
+  color-scheme: light;
+  background-color: #f8fafc;
+}
+
+html.route-marketing body {
+  background-color: #f8fafc;
+  color: #334155;
+}
+
 /* Global focus-visible styling for accessibility */
 button:focus-visible,
 a:focus-visible,
@@ -294,6 +304,15 @@ textarea:focus-visible,
 .loading-screen .loading-spinner-large {
   margin-right: 0;
   margin-bottom: 1rem;
+}
+
+.app-container-home .loading-screen {
+  color: #475569;
+}
+
+.app-container-home .loading-spinner {
+  border-color: rgba(2, 132, 199, 0.2);
+  border-top-color: #0284c7;
 }
 
 /* ============================================
@@ -843,6 +862,17 @@ button {
   color: var(--text-muted);
   margin-top: 2px;
   font-weight: 500;
+}
+
+.status-plan-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+  font-weight: 500;
+  line-height: 1.35;
 }
 
 .status-metrics {

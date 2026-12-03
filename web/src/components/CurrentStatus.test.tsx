@@ -182,6 +182,59 @@ describe('CurrentStatus', () => {
         expect(screen.queryByText(/Recent usage well above normal/)).not.toBeInTheDocument();
     });
 
+    it('renders plan note summary and help button when action.plan.note is present', () => {
+        const action: Action = {
+            ...defaultAction,
+            reason: ActionReason.BatteryAtReserve,
+            batteryMode: BatteryMode.Load,
+            plan: {
+                tsCreated: '2026-11-30T15:00:00Z',
+                horizonHours: 24,
+                note: {
+                    kind: 'skippedPeakCharge',
+                    cause: 'wear',
+                    summary: "No 12 PM peak pre-charge — savings don't outweigh losses & wear",
+                    description: "Grid pre-charge for the 12–8 PM peak isn't scheduled because estimated savings don't outweigh efficiency losses and battery wear under your Balanced profile.",
+                },
+            },
+            systemStatus: {
+                ...defaultAction.systemStatus!,
+                batterySOC: 35.0,
+            },
+        };
+        render(<CurrentStatus action={action} />);
+        expect(screen.getByTestId('current-status-plan-note')).toHaveTextContent(
+            "No 12 PM peak pre-charge — savings don't outweigh losses & wear"
+        );
+        expect(screen.getByRole('button', { name: 'Plan note details' })).toBeInTheDocument();
+    });
+
+    it('suppresses plan note when abnormal usage is active', () => {
+        const action: Action = {
+            ...defaultAction,
+            reason: ActionReason.BatteryAtReserve,
+            batteryMode: BatteryMode.Load,
+            recentHomeUsageAbnormal: true,
+            recentHomeUsageKWH: 7.5,
+            q3HomeUsageKWH: 2.7,
+            plan: {
+                tsCreated: '2026-11-30T15:00:00Z',
+                horizonHours: 24,
+                note: {
+                    kind: 'skippedPeakCharge',
+                    cause: 'wear',
+                    summary: '12 PM peak pre-charge was skipped',
+                },
+            },
+            systemStatus: {
+                ...defaultAction.systemStatus!,
+                batterySOC: 35.0,
+            },
+        };
+        render(<CurrentStatus action={action} />);
+        expect(screen.queryByTestId('current-status-plan-note')).not.toBeInTheDocument();
+    });
+
     it('renders Direct Solar Export status correctly', () => {
         const action: Action = {
             ...defaultAction,

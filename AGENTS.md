@@ -58,9 +58,9 @@
 
 ### Go Tests
 - **Offline Unit Tests with Race Detector**: Run fast offline unit tests across all packages (skipping controller history replays and live external API calls):
-  `go test -race -short -skip '^Test(Plan|Energy)History$' ./...`
+  `go test -race -short -timeout=5m -skip '^Test(Plan|Energy)History$' ./...`
 - **Controller Historical Replays**: Run recorded plan and energy model replay datasets separately without `-race`:
-  `go test ./pkg/controller -run '^Test(Plan|Energy)History$'`
+  `go test -timeout=8m ./pkg/controller -run '^Test(Plan|Energy)History$'`
 - **Live External API Tests (Opt-In)**: Live weather and utility provider subtests are skipped by default and under `-short`. Opt in explicitly when verifying upstream APIs:
   `RATERUDDER_LIVE_API_TESTS=1 go test -race -count=1 ./pkg/weather ./pkg/utility -run '^Test(OpenMeteoService|OctopusUtility|ComEd|Ameren|BaseEversourceVPP)$/^Integration_Real'`
 - **Run Single Tests**: Run a single test at a time using regex:
@@ -89,7 +89,7 @@
 - **Container Build & Smoke Checks**:
   - Build the production multi-stage Docker image locally (matches CI `smoke-container` job):
     `docker build -t raterudder:smoke .`
-  - Run live container startup, `/healthz` (`200` and `503`), embedded SPA/SEO asset, API, and CSP smoke checks against the Firestore emulator container:
+  - Run live container startup, `/healthz` (`200` and `503`), embedded SPA/SEO/`.well-known/assetlinks.json` asset, API, and CSP smoke checks against the Firestore emulator container:
     `./scripts/smoke-container.sh raterudder:smoke`
 - **Fixture Privacy Checks**:
   - Verify synthetic `^site[0-9]+$` IDs, redacted PII/credentials, and 2-decimal weather coordinates across `pkg/controller/testdata/`:
@@ -113,7 +113,7 @@
 - **Implicit Vitest Imports**: Always import Vitest functions explicitly:
   `import { describe, it, expect, beforeEach, vi } from 'vitest';`
 - **Mock Setup**: Update `web/src/test/apiMocks.ts` whenever shared settings or notification types are modified.
-- **Production Build**: Run `npm run build` in `web/` (`cd web && npm run build`) to type-check and bundle `web/dist` (including `sw.js` and SEO HTML subpages) without `dist/stats.html`.
+- **Production Build**: Run `npm run build` in `web/` (`cd web && npm run build`) to type-check and bundle `web/dist` (including `sw.js`, `.well-known/assetlinks.json`, and SEO HTML subpages) without `dist/stats.html`.
 - **Bundle Analysis**: Run `ANALYZE=true npm run build` in `web/` (`cd web && ANALYZE=true npm run build`) to activate `vite-bundle-analyzer` and emit `dist/stats.html` on demand.
 
 ---
@@ -127,6 +127,11 @@
 - **Layout & CSS**:
   - Reuse global styles from `App.css` (e.g., `.content-container`, `.card`, `.btn`, `.form-group`, `.switch-row`).
   - Component-specific layout and spacing belong in a dedicated `<Component>.css` file. Avoid excessive inline styles.
+- **Bundle & Chunk Placement (`web/vite.config.ts`)**:
+  - Keep `build.cssCodeSplit: false` so all CSS ships in a single cached stylesheet instead of per-component CSS requests.
+  - Because authenticated routes (`Dashboard`, `Forecast`, `History`, `Settings`) are `React.lazy`, Rolldown will automatically split any shared component/util into its own tiny JS chunk unless grouped. When adding a new component or util used by `Dashboard` or shared across authenticated pages, add it to the `app-dashboard` group in `web/vite.config.ts` so Dashboard loads in minimal requests (`vendor-ui` + `app-dashboard`).
+  - Do **not** put Recharts/chart-dependent components into `app-dashboard` or `index` — keep `vendor-charts` lazy-loaded only on chart routes (`Forecast`, `History`, `LandingPageChart`), and keep `vendor-ui` off unauthenticated marketing pages.
+  - After adding new pages or shared components, run `cd web && npm run build` and check the emitted `dist/assets/` list to ensure no new tiny shared chunks were introduced on hot paths.
 
 ---
 
