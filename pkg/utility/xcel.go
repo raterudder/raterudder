@@ -9,14 +9,14 @@ package utility
 //   - CO (PSCo): Colo. PUC No. 8 Electric Schedule RE-TOU Sheets 33B-33C https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002Y8xL/kYe61yf.9xyigvh2701Az49XLgU2izDS8ShGaCXiwsQ; Summary of Electric Rates (Schedules R, R-OO, RE-TOU) eff. 2026-07-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000RlUER/5G4ru_.jqcaA1xENmOJaXHZ1xgEeRfm5coulNeJ2Wz4, eff. 2026-10-01 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000X5c02/KPScvoWaY94FdMUkdkOQP5absPAn08ZRRTHeCCKlqPA, and eff. 2026-10-19 https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000YLSLv/pSAmvUy.Aj2efQEs2fh8MVzV4TzrQ6j1JkmLbs3w0js
 //   - SD (NSP): SDPUC No. 2 Section 5 Sheets 5-1.1, 5-2, 5-64, 5-71 (TCR), 5-73 (DSM), & 5-74 (Infrastructure Rider, Docket EL25-024) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002yLby/bvZvXKZo01_QDFUYHpzwG181OQuyK5oE3qLcA2xjUyQ
 //   - MI (NSP-W): M.P.S.C. No. 2 Section D Sheets D-2.0 (PSCR), D-3.1 (EWR, Case U-22013), D-4.0 (MR-1), D-5.0 (MR-2), and D-52.3 (DG-1) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002gW33/I5GWTbv9zPNXnLlUjb3GEyNpAYUJ6j8oPCRQjf4EAfg; MPSC Case No. U-22084 2027 PSCR Plan https://mi-psc.my.site.com/s/case/500cs00001hotckAAA/in-the-matter-of-the-application-of-northern-states-power-company-a-wisconsin-corporation-and-wholly-owned-subsidiary-of-xcel-energy-inc-for-approval-to-implement-a-power-supply-cost-recovery-plan-for-the-twelve-months-ending-december-31-2027
-//   - MN (NSP): MPUC No. 2 Section 5 6th Rev. Sheet 5-4.1 (Rate Codes A72 & A74) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009eD7q/dG8j89hN0JiO6SAKQKFHcNhiXf0Osoz7XMTYXy0qV2o; Sheets 5-91.1 (2026 Monthly Fuel), 5-92 (CIP), 5-94 (7.14% Interim Surcharge), & 5-118.1 (STUR) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e89p/6CCLEW5S0IzVq.omDH.mYhUSD0E_R2DThBnsFiWShaY; Sheets 5-143 (RDF), 5-144 (TCR), & 5-146–5-147 (RES) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e3DN/aTr4AtBhOStSP5symY_0MDt4hVbAzxoN3crNQ3NWMK0; Section 9 Sheets 9-2 (A50/A60), 9-3 (A51/A52/A57), & 9-4 (A53/A54/A58) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e6zE/WgTa73fgm8j3hO9iNY0sPPBKh0hZNRq5cFu7RWrXSoM
-//   - ND (NSP): NDPSC No. 2 Section 5 Sheets 5-2, 5-76 (FCR), 5-86 (TCR), & 5-87 (RER) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002zMEp/6OSkctgmQy7WLZuJ._IuvzEmeneZwoG1YOfY7e9nGQc
+//   - MN (NSP): MPUC No. 2 Section 5 6th Rev. Sheet 5-4.1 (Rate Codes A72 & A74) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009eD7q/dG8j89hN0JiO6SAKQKFHcNhiXf0Osoz7XMTYXy0qV2o; Sheets 5-91.1 (2026 & 2027 Monthly Fuel, 40th Rev. Sheet 5-91.1, Docket No. E002/AA-26-63), 5-92 (CIP), 5-94 (7.14% Interim Surcharge), & 5-118.1 (STUR) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e89p/6CCLEW5S0IzVq.omDH.mYhUSD0E_R2DThBnsFiWShaY; Sheets 5-143 (RDF), 5-144 (TCR), & 5-146–5-147 (RES) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e3DN/aTr4AtBhOStSP5symY_0MDt4hVbAzxoN3crNQ3NWMK0; Section 9 Sheets 9-2 (A50/A60), 9-3 (A51/A52/A57), & 9-4 (A53/A54/A58) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R3000009e6zE/WgTa73fgm8j3hO9iNY0sPPBKh0hZNRq5cFu7RWrXSoM
+//   - ND (NSP): NDPSC No. 2 Section 5 Sheets 5-2, 5th Rev. Sheet 5-76 (FCR), 5-86 (TCR), & 5-87 (RER) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000002zMEp/6OSkctgmQy7WLZuJ._IuvzEmeneZwoG1YOfY7e9nGQc
 //   - WI (NSP-W): PSCW Docket 4220-UR-127 Final Decision (PSC Ref 571113) 2027 step rates https://apps.psc.wi.gov/ERF/ERFview/viewdoc.aspx?docid=571113; Schedule Rg-2.1 Sheet E 12 peak options https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/R300000I2qxr/6o9Ens_VpasJVJ.vJlHdEMOLFd6kRfOnSGoLwJbbB1Q; Schedules Pg-1 (Sheet E 55) & Pg-2B (Sheets E 56.6–56.61) https://xcelnew.my.salesforce.com/sfc/p/1U0000011ttV/a/8b000003BF6D/KWwCDj3uMqk2klcrd9kHb0WRgMm1s6O55xoIIp_FVPM
-// - Effective Window: 2026-01-01 through 2027-12-31 (monthly TX/MN/ND/SD fuel factors carried forward until superseded; 2027 MI PSCR and WI step rates effective 2027-01-01)
+// - Effective Window: 2026-01-01 through 2027-12-31 (2026–2027 MN monthly fuel factors; monthly TX/ND/SD fuel factors carried forward until superseded; 2027 MI PSCR and WI step rates effective 2027-01-01)
 // - Revision Cadence: Monthly (TX/MN/ND/SD Fuel & MI PSCR) & Quarterly/Periodic (CO ECA/GRSA-E, State Riders & Solar Export Credits)
-// - Next Audit Due: 2026-12-15 (December 2026 ND/SD Fuel Cost Charges, January 2027 MN/TX Fuel Factors, and Q1 2027 CO/ND/SD rider updates)
-// - Last Verified: 2026-11-29
-// - Modeling Notes: Preserves pre-effective 2026 tariff windows (including pre-2026-10-01 ND/SD periods) for historical price determinism; models Tier 1 (<1,000 kWh in SD) volumetric energy charges and excludes fixed monthly customer/meter fees and sub-mill 2027 TX EECRF delta; steps in MN riders (TCR/RDF 2026-04-01, RES 2.463% 2026-05-01 without compounding on 7.14% interim surcharge, STUR 2026-06-01, CIP 2026-08-01); credits Supply + PSCR under Michigan DG-1 (`mi_dg`), secondary loss-adjusted avoided energy + transmission credits under Wisconsin Schedule Pg-2B (`wi_pg2b`), and 1:1 retail net energy billing under MN Section 9 (`net` A53, `tou_net` A54/A58) and WI Schedule Pg-1 (`net`, `tou_net`).
+// - Next Audit Due: 2027-01-05 (January 2027 ND/SD/TX Fuel Cost Charges and Q1 2027 CO/MN/ND/SD rider updates)
+// - Last Verified: 2026-12-05
+// - Modeling Notes: Preserves pre-effective 2026 tariff windows (including pre-2026-10-01 ND/SD periods) for historical price determinism; models Tier 1 (<1,000 kWh in SD) volumetric energy charges and excludes fixed monthly customer/meter fees, de minimis Dec 2026 SD fuel delta (+$0.00194/kWh), and sub-mill 2027 TX EECRF delta; steps in MN riders (TCR/RDF 2026-04-01, RES 2.463% 2026-05-01 without compounding on 7.14% interim surcharge, STUR 2026-06-01, CIP 2026-08-01); credits Supply + PSCR under Michigan DG-1 (`mi_dg`), secondary loss-adjusted avoided energy + transmission credits under Wisconsin Schedule Pg-2B (`wi_pg2b`), and 1:1 retail net energy billing under MN Section 9 (`net` A53, `tou_net` A54/A58) and WI Schedule Pg-1 (`net`, `tou_net`).
 
 import (
 	"fmt"
@@ -55,7 +55,7 @@ var xcelTXNetBillingRates = map[int]map[time.Month]float64{
 	},
 }
 
-// Xcel Energy Minnesota Residential Fuel Cost Factors ($/kWh) per MPUC No. 2 Sheet 5-91.1.
+// Xcel Energy Minnesota Residential Fuel Cost Factors ($/kWh) per MPUC No. 2 40th Rev. Sheet 5-91.1.
 var xcelMNFuelDollarsPerKWH = map[int]map[time.Month]float64{
 	2026: {
 		time.January:   0.01568,
@@ -71,6 +71,20 @@ var xcelMNFuelDollarsPerKWH = map[int]map[time.Month]float64{
 		time.November:  0.01926,
 		time.December:  0.02162,
 	},
+	2027: {
+		time.January:   0.03002,
+		time.February:  0.03094,
+		time.March:     0.02903,
+		time.April:     0.03070,
+		time.May:       0.03222,
+		time.June:      0.03102,
+		time.July:      0.03157,
+		time.August:    0.03099,
+		time.September: 0.02852,
+		time.October:   0.02788,
+		time.November:  0.02737,
+		time.December:  0.02897,
+	},
 }
 
 // Xcel Energy North Dakota Residential Fuel Cost Charges ($/kWh) from October 2026 onward.
@@ -79,6 +93,7 @@ var xcelNDFuelDollarsPerKWH = map[int]map[time.Month]float64{
 	2026: {
 		time.October:  0.02341,
 		time.November: 0.03332,
+		time.December: 0.02092,
 	},
 }
 
