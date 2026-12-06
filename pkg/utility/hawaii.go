@@ -4,14 +4,14 @@ package utility
 // - Provider(s): heco (Hawaiian Electric (HECO) (O‘ahu)), helco (Hawai‘i Electric Light (HELCO)), meco (Maui Electric (MECO))
 // - Official Sources:
 //   - Effective Rate Summary Portal: https://www.hawaiianelectric.com/billing-and-payment/rates-and-regulations/effective-rate-summary
-//   - PUC E-Filing F-351295 (Nov 1, 2026 Effective Rate Summary): https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_11.pdf (plus Jan–Oct 2026 monthly summaries https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_01.pdf through https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_10.pdf)
+//   - PUC E-Filing F-352375 (Dec 1, 2026 Effective Rate Summary): https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_12.pdf (plus Jan–Nov 2026 monthly summaries https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_01.pdf through https://www.hawaiianelectric.com/documents/billing_and_payment/rates/effective_rate_summary/2026/efs_2026_11.pdf, and Dec 2026 ECRC filings https://www.hawaiianelectric.com/documents/billing_and_payment/rates/energy_cost_adjustment_filings/oahu/2026/oahu_ecrc_2026_12.pdf, https://www.hawaiianelectric.com/documents/billing_and_payment/rates/energy_cost_adjustment_filings/hawaii/2026/helco_ecrc_2026_12.pdf, https://www.hawaiianelectric.com/documents/billing_and_payment/rates/energy_cost_adjustment_filings/maui/2026/maui_ecrc_2026_12.pdf, https://www.hawaiianelectric.com/documents/billing_and_payment/rates/energy_cost_adjustment_filings/lanai/2026/lanai_ecrc_2026_12.pdf, and https://www.hawaiianelectric.com/documents/billing_and_payment/rates/energy_cost_adjustment_filings/molokai/2026/molokai_ecrc_2026_12.pdf)
 //   - HECO (O‘ahu) Tariffs: Schedule R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rates/heco_rates_sch_r.pdf; Schedule ARD TOU R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rates/heco_rates_ard_tou_r.pdf; Rule 32 (SRE) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rules/32.pdf; Rule 33 (BYOD Plus) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rules/33.pdf; Rules 23 (CGS) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rules/23.pdf, 24 (CGS Plus) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rules/24.pdf, and 25 (Smart Export) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaiian_electric_rules/25.pdf
 //   - HELCO (Hawai‘i Island) Tariffs: Schedule R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaii_electric_light_rates/helco_rates_sch_r.pdf; Schedule ARD TOU R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaii_electric_light_rates/helco_rates_ard_tou_r.pdf; Rule 32 (SRE) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/hawaii_electric_light_rules/32.pdf
 //   - MECO (Maui, Lāna‘i, Moloka‘i) Tariffs: Maui Schedule R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_maui/maui_rates_sch_r.pdf & ARD TOU R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_maui/maui_rates_ard_tou_r.pdf; Lāna‘i Schedule R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_lanai/lanai_rates_sch_r.pdf & ARD TOU R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_lanai/lanai_rates_ard_tou_r.pdf; Moloka‘i Schedule R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_molokai/molokai_rates_sch_r.pdf & ARD TOU R https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rates_molokai/molokai_rates_ard_tou_r.pdf; Rule 32 (SRE) https://www.hawaiianelectric.com/documents/billing_and_payment/rates/maui_electric_rules/32.pdf
-// - Effective Window: 2026-01-01 through 2027-12-31 (Jan–Nov 2026 monthly effective rates modeled explicitly; Nov 2026 rates carried into Dec 2026 and full-year 2027 until superseded)
+// - Effective Window: 2026-01-01 through 2027-12-31 (Jan–Dec 2026 monthly effective rates modeled explicitly; Dec 2026 rates carried into full-year 2027 until superseded)
 // - Revision Cadence: Monthly (ECRC & PPAC Effective Rate Summary filings on the 1st of each month, plus annual Jun 1 RBA Rate Adjustment)
-// - Next Audit Due: 2026-12-05 (Check December 1, 2026 Effective Rate Summary efs_2026_12.pdf)
-// - Last Verified: 2026-11-21
+// - Next Audit Due: 2027-01-05 (Check January 1, 2027 Effective Rate Summary efs_2027_01.pdf and pending HPUC Cases 2023-04666 and PC-211775)
+// - Last Verified: 2026-12-05
 // - Modeling Notes: Models Schedule R Tier 1 volumetric energy charges (first 350 kWh/mo on O‘ahu and Maui, first 300 kWh/mo on Hawai‘i Island, first 250 kWh/mo on Lāna‘i and Moloka‘i) and Schedule ARD TOU R volumetric TOU charges (09:00–17:00 Daytime, 17:00–21:00 Evening Peak, 21:00–09:00 Overnight) inclusive of monthly ECRC, PPAC, RBA (updated Jun 1, 2026), DSM, DRAC, REIS, and PBF surcharges; excludes fixed monthly Customer Charges, Grid Access Charges, Minimum Charges, and Green Infrastructure Fees; excludes non-volumetric per-kW capacity/grid-service commitment credits under Rule 33 (BYOD Plus); models per-kWh export credits under Rules 23 (CGS), 24 (CGS Plus), 25 (Smart Export), and 32 (Smart Renewable Energy) alongside 1:1 NEM.
 
 import (
@@ -108,6 +108,13 @@ var hawaiiMonthlyConsumptionDollarsPerKWH = map[int]map[time.Month]map[string]ha
 			"lanai":   {scheduleRDollarsPerKWH: 0.581504, daytimeDollarsPerKWH: 0.307968, eveningPeakDollarsPerKWH: 0.919721, overnightDollarsPerKWH: 0.613845},
 			"molokai": {scheduleRDollarsPerKWH: 0.505740, daytimeDollarsPerKWH: 0.275323, eveningPeakDollarsPerKWH: 0.821785, overnightDollarsPerKWH: 0.548554},
 		},
+		time.December: {
+			"oahu":    {scheduleRDollarsPerKWH: 0.490888, daytimeDollarsPerKWH: 0.252205, eveningPeakDollarsPerKWH: 0.748495, overnightDollarsPerKWH: 0.500350},
+			"hawaii":  {scheduleRDollarsPerKWH: 0.450510, daytimeDollarsPerKWH: 0.255489, eveningPeakDollarsPerKWH: 0.777431, overnightDollarsPerKWH: 0.516460},
+			"maui":    {scheduleRDollarsPerKWH: 0.473536, daytimeDollarsPerKWH: 0.259803, eveningPeakDollarsPerKWH: 0.778998, overnightDollarsPerKWH: 0.519400},
+			"lanai":   {scheduleRDollarsPerKWH: 0.656494, daytimeDollarsPerKWH: 0.348661, eveningPeakDollarsPerKWH: 1.041800, overnightDollarsPerKWH: 0.695231},
+			"molokai": {scheduleRDollarsPerKWH: 0.586200, daytimeDollarsPerKWH: 0.317213, eveningPeakDollarsPerKWH: 0.947455, overnightDollarsPerKWH: 0.632334},
+		},
 	},
 }
 
@@ -120,7 +127,7 @@ func getHawaiiConsumptionDollarsPerKWH(location string, year int, month time.Mon
 	if year < 2026 {
 		return hawaiiMonthlyConsumptionDollarsPerKWH[2026][time.January][location]
 	}
-	return hawaiiMonthlyConsumptionDollarsPerKWH[2026][time.November][location]
+	return hawaiiMonthlyConsumptionDollarsPerKWH[2026][time.December][location]
 }
 
 type hawaiiTOURates struct {

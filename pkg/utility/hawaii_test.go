@@ -121,7 +121,7 @@ func TestHawaiiRates(t *testing.T) {
 		assert.InDelta(t, 0.447037, p3.DollarsPerKWH, 0.000001)
 	})
 
-	t.Run("November 2026 and 2027 Carry-Forward Oahu Rates", func(t *testing.T) {
+	t.Run("November 2026 Oahu Rates", func(t *testing.T) {
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "heco",
 			UtilityRate:     "heco_r",
@@ -132,13 +132,9 @@ func TestHawaiiRates(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.486472, pNovR.DollarsPerKWH, 0.000001)
 
-		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		pNovEndR, err := u.priceForTime(time.Date(2026, 11, 30, 23, 0, 0, 0, loc))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.486472, pDecR.DollarsPerKWH, 0.000001)
-
-		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.486472, p2027R.DollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.486472, pNovEndR.DollarsPerKWH, 0.000001)
 
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "heco",
@@ -157,13 +153,9 @@ func TestHawaiiRates(t *testing.T) {
 		pNovNight, err := u.priceForTime(time.Date(2026, 11, 15, 0, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.495945, pNovNight.DollarsPerKWH, 0.000001)
-
-		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.247695, p2027Day.DollarsPerKWH, 0.000001)
 	})
 
-	t.Run("November 2026 and 2027 Carry-Forward Hawaii Island Rates", func(t *testing.T) {
+	t.Run("November 2026 Hawaii Island Rates", func(t *testing.T) {
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "helco",
 			UtilityRate:     "helco_r",
@@ -173,10 +165,6 @@ func TestHawaiiRates(t *testing.T) {
 		pNovR, err := u.priceForTime(time.Date(2026, 11, 15, 12, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.442048, pNovR.DollarsPerKWH, 0.000001)
-
-		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.442048, p2027R.DollarsPerKWH, 0.000001)
 
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "helco",
@@ -195,13 +183,9 @@ func TestHawaiiRates(t *testing.T) {
 		pNovNight, err := u.priceForTime(time.Date(2026, 11, 15, 0, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.507558, pNovNight.DollarsPerKWH, 0.000001)
-
-		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.764635, p2027Eve.DollarsPerKWH, 0.000001)
 	})
 
-	t.Run("November 2026 and 2027 Carry-Forward Maui Rates", func(t *testing.T) {
+	t.Run("November 2026 Maui Rates", func(t *testing.T) {
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
 			UtilityRate:     "meco_r",
@@ -214,10 +198,6 @@ func TestHawaiiRates(t *testing.T) {
 		pNovR, err := u.priceForTime(time.Date(2026, 11, 15, 12, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.470357, pNovR.DollarsPerKWH, 0.000001)
-
-		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.470357, p2027R.DollarsPerKWH, 0.000001)
 
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
@@ -239,13 +219,9 @@ func TestHawaiiRates(t *testing.T) {
 		pNovNight, err := u.priceForTime(time.Date(2026, 11, 15, 0, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.516091, pNovNight.DollarsPerKWH, 0.000001)
-
-		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.516091, p2027Night.DollarsPerKWH, 0.000001)
 	})
 
-	t.Run("November 2026 and 2027 Carry-Forward Lanai Rates and SRE Export Spread", func(t *testing.T) {
+	t.Run("November 2026 Lanai Rates and SRE Export Spread", func(t *testing.T) {
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
 			UtilityRate:     "meco_r",
@@ -258,10 +234,6 @@ func TestHawaiiRates(t *testing.T) {
 		pNovR, err := u.priceForTime(time.Date(2026, 11, 15, 12, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.581504, pNovR.DollarsPerKWH, 0.000001)
-
-		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.581504, p2027R.DollarsPerKWH, 0.000001)
 
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
@@ -286,19 +258,9 @@ func TestHawaiiRates(t *testing.T) {
 		pNovNight, err := u.priceForTime(time.Date(2026, 11, 15, 0, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.613845, pNovNight.DollarsPerKWH, 0.000001)
-
-		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.307968, pDecDay.DollarsPerKWH, 0.000001)
-		assert.Greater(t, pDecDay.DollarsPerKWH, pDecDay.GenerationCreditDollarsPerKWH)
-
-		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.307968, p2027Day.DollarsPerKWH, 0.000001)
-		assert.Greater(t, p2027Day.DollarsPerKWH, p2027Day.GenerationCreditDollarsPerKWH)
 	})
 
-	t.Run("November 2026 and 2027 Carry-Forward Molokai Rates", func(t *testing.T) {
+	t.Run("November 2026 Molokai Rates", func(t *testing.T) {
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
 			UtilityRate:     "meco_r",
@@ -311,10 +273,6 @@ func TestHawaiiRates(t *testing.T) {
 		pNovR, err := u.priceForTime(time.Date(2026, 11, 15, 12, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.505740, pNovR.DollarsPerKWH, 0.000001)
-
-		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.505740, p2027R.DollarsPerKWH, 0.000001)
 
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "meco",
@@ -336,10 +294,270 @@ func TestHawaiiRates(t *testing.T) {
 		pNovNight, err := u.priceForTime(time.Date(2026, 11, 15, 0, 0, 0, 0, loc))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.548554, pNovNight.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("December 2026 and 2027 Carry-Forward Oahu Rates", func(t *testing.T) {
+		err := u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "heco",
+			UtilityRate:     "heco_r",
+		})
+		require.NoError(t, err)
+
+		pDecStartR, err := u.priceForTime(time.Date(2026, 12, 1, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.490888, pDecStartR.DollarsPerKWH, 0.000001)
+
+		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.490888, pDecR.DollarsPerKWH, 0.000001)
+
+		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.490888, p2027R.DollarsPerKWH, 0.000001)
+
+		err = u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "heco",
+			UtilityRate:     "heco_ard_tou_r",
+		})
+		require.NoError(t, err)
+
+		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.252205, pDecDay.DollarsPerKWH, 0.000001)
+
+		pDecEve, err := u.priceForTime(time.Date(2026, 12, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.748495, pDecEve.DollarsPerKWH, 0.000001)
+
+		pDecNight, err := u.priceForTime(time.Date(2026, 12, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.500350, pDecNight.DollarsPerKWH, 0.000001)
 
 		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.275323, p2027Day.DollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.252205, p2027Day.DollarsPerKWH, 0.000001)
+
+		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.748495, p2027Eve.DollarsPerKWH, 0.000001)
+
+		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.500350, p2027Night.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("December 2026 and 2027 Carry-Forward Hawaii Island Rates", func(t *testing.T) {
+		err := u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "helco",
+			UtilityRate:     "helco_r",
+		})
+		require.NoError(t, err)
+
+		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.450510, pDecR.DollarsPerKWH, 0.000001)
+
+		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.450510, p2027R.DollarsPerKWH, 0.000001)
+
+		err = u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "helco",
+			UtilityRate:     "helco_ard_tou_r",
+		})
+		require.NoError(t, err)
+
+		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.255489, pDecDay.DollarsPerKWH, 0.000001)
+
+		pDecEve, err := u.priceForTime(time.Date(2026, 12, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.777431, pDecEve.DollarsPerKWH, 0.000001)
+
+		pDecNight, err := u.priceForTime(time.Date(2026, 12, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.516460, pDecNight.DollarsPerKWH, 0.000001)
+
+		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.255489, p2027Day.DollarsPerKWH, 0.000001)
+
+		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.777431, p2027Eve.DollarsPerKWH, 0.000001)
+
+		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.516460, p2027Night.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("December 2026 and 2027 Carry-Forward Maui Rates", func(t *testing.T) {
+		err := u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "maui",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.473536, pDecR.DollarsPerKWH, 0.000001)
+
+		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.473536, p2027R.DollarsPerKWH, 0.000001)
+
+		err = u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_ard_tou_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "maui",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.259803, pDecDay.DollarsPerKWH, 0.000001)
+
+		pDecEve, err := u.priceForTime(time.Date(2026, 12, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.778998, pDecEve.DollarsPerKWH, 0.000001)
+
+		pDecNight, err := u.priceForTime(time.Date(2026, 12, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.519400, pDecNight.DollarsPerKWH, 0.000001)
+
+		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.259803, p2027Day.DollarsPerKWH, 0.000001)
+
+		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.778998, p2027Eve.DollarsPerKWH, 0.000001)
+
+		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.519400, p2027Night.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("December 2026 and 2027 Carry-Forward Lanai Rates and SRE Export Spread", func(t *testing.T) {
+		err := u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "lanai",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.656494, pDecR.DollarsPerKWH, 0.000001)
+
+		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.656494, p2027R.DollarsPerKWH, 0.000001)
+
+		err = u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_ard_tou_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location:          "lanai",
+				NetMeteringScheme: "sre_export",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.348661, pDecDay.DollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.267, pDecDay.GenerationCreditDollarsPerKWH, 0.000001)
+		assert.Greater(t, pDecDay.DollarsPerKWH, pDecDay.GenerationCreditDollarsPerKWH)
+
+		pDecEve, err := u.priceForTime(time.Date(2026, 12, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 1.041800, pDecEve.DollarsPerKWH, 0.000001)
+
+		pDecNight, err := u.priceForTime(time.Date(2026, 12, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.695231, pDecNight.DollarsPerKWH, 0.000001)
+
+		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.348661, p2027Day.DollarsPerKWH, 0.000001)
+		assert.Greater(t, p2027Day.DollarsPerKWH, p2027Day.GenerationCreditDollarsPerKWH)
+
+		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 1.041800, p2027Eve.DollarsPerKWH, 0.000001)
+
+		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.695231, p2027Night.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("December 2026 and 2027 Carry-Forward Molokai Rates", func(t *testing.T) {
+		err := u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "molokai",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecR, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.586200, pDecR.DollarsPerKWH, 0.000001)
+
+		p2027R, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.586200, p2027R.DollarsPerKWH, 0.000001)
+
+		err = u.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "meco",
+			UtilityRate:     "meco_ard_tou_r",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location: "molokai",
+			},
+		})
+		require.NoError(t, err)
+
+		pDecDay, err := u.priceForTime(time.Date(2026, 12, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.317213, pDecDay.DollarsPerKWH, 0.000001)
+
+		pDecEve, err := u.priceForTime(time.Date(2026, 12, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.947455, pDecEve.DollarsPerKWH, 0.000001)
+
+		pDecNight, err := u.priceForTime(time.Date(2026, 12, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.632334, pDecNight.DollarsPerKWH, 0.000001)
+
+		p2027Day, err := u.priceForTime(time.Date(2027, 6, 15, 12, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.317213, p2027Day.DollarsPerKWH, 0.000001)
+
+		p2027Eve, err := u.priceForTime(time.Date(2027, 6, 15, 19, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.947455, p2027Eve.DollarsPerKWH, 0.000001)
+
+		p2027Night, err := u.priceForTime(time.Date(2027, 6, 15, 0, 0, 0, 0, loc))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.632334, p2027Night.DollarsPerKWH, 0.000001)
+	})
+
+	t.Run("Pre-2026 Lookup Fallback Uses January 2026 Rates", func(t *testing.T) {
+		r := getHawaiiConsumptionDollarsPerKWH("oahu", 2025, time.December)
+		assert.InDelta(t, 0.353593, r.scheduleRDollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.179857, r.daytimeDollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.529911, r.eveningPeakDollarsPerKWH, 0.000001)
+		assert.InDelta(t, 0.354884, r.overnightDollarsPerKWH, 0.000001)
 	})
 
 	t.Run("Export Credits SRE Export (HELCO)", func(t *testing.T) {
