@@ -8,16 +8,18 @@ package utility
 //   - https://static.epb.com/media/documents/EPB_Base_Rate_Plan_-_Schedule_RS.pdf (Schedule RS, effective October 2024)
 //   - https://static.epb.com/media/documents/Time_Shift_Rate_Plan_-_Schedule_TRS.pdf (Schedule TRS, effective October 2024)
 //   - https://static.epb.com/media/documents/EPB_Night_Shift_Rate_-_Schedule_NRS.pdf (Schedule NRS, effective October 2024)
-//   - https://static.epb.com/media/documents/Monthly_FCA_Rates_-_November.pdf (Monthly Fuel Cost Adjustment effective November 1, 2026)
+//   - https://epb.com/total-monthly-fuel-cost
+//   - https://static.epb.com/media/documents/Monthly_FCA_Rates_-_Evergreen_-_December.xlsx (Monthly Fuel Cost Adjustment effective December 1, 2026)
 //   - https://energyright.com/business-industry/energy-programs/business-and-industry-renewables/dispersed-power-production/
 //   - https://energyright.com/wp-content/uploads/2026/08/August-2026-DPP-Guidelines-for-Publish.pdf (TVA DPP Schedule CSPP effective August 1, 2026)
 //   - https://energyright.com/wp-content/uploads/2026/09/September-2026-DPP-Guidelines-for-Publish.pdf (TVA DPP Schedule CSPP effective September 1, 2026)
 //   - https://energyright.com/wp-content/uploads/2026/10/October-2026-DPP-Guidelines-for-Publish.pdf (TVA DPP Schedule CSPP effective October 1, 2026)
 //   - https://energyright.com/wp-content/uploads/2026/11/November-2026-DPP-Guidelines-for-Publish.pdf (TVA DPP Schedule CSPP effective November 1, 2026)
-// - Effective Window: 2025-01-01 through 2026-11-30 (Oct 2024 base schedules RS/TRS/NRS until superseded; Nov 2026 FCA and TVA DPP Schedule CSPP carried forward through 2028-12-31)
+//   - https://energyright.com/wp-content/uploads/2026/12/December-2026-DPP-Guidelines-for-Publish.pdf (TVA DPP Schedule CSPP effective December 1, 2026, Notice DPP 2026-12)
+// - Effective Window: 2025-01-01 through 2026-12-31 (Oct 2024 base schedules RS/TRS/NRS until superseded; Dec 2026 FCA and TVA DPP Schedule CSPP carried forward through 2028-12-31)
 // - Revision Cadence: Monthly (EPB/TVA Total Monthly Fuel Cost & TVA DPP Schedule CSPP) & Annual (Oct 1 TVA/EPB Base Rate Review)
-// - Next Audit Due: 2026-12-05 (Check December 2026 Monthly FCA sheet and December 2026 TVA DPP Guidelines Schedule CSPP)
-// - Last Verified: 2026-11-21
+// - Next Audit Due: 2027-01-05 (Check January 2027 Monthly FCA workbook and January 2027 TVA DPP Guidelines Schedule CSPP)
+// - Last Verified: 2026-12-05
 // - Modeling Notes: Retail import schedules RS ($0.09464/kWh), TRS ($0.17744/$0.08075/kWh, exempting 6 federal holidays), and NRS ($0.10516 Day / $0.06306 Night per kWh) plus monthly FCA (GridAdditional: true) are evaluated in Eastern Time (etLocation); fixed monthly customer charges are excluded; TVA Dispersed Power Production Schedule CSPP export credits (dpp_a flat and dpp_b TOU up to 100,000 kWh/hr) are evaluated in Central Time (ctLocation) and clamped to the Eastern Time horizon boundaries.
 
 import (
@@ -52,8 +54,8 @@ func getEPBHolidays(year int) []string {
 	return formatHolidays(holidays, year)
 }
 
-// Fuel Cost Adjustment (FCA) is published monthly at https://epb.com/energy/energy-rates/residential-energy-rate-schedules/
-// (latest sheet: https://static.epb.com/media/documents/Monthly_FCA_Rates_-_November.pdf).
+// Fuel Cost Adjustment (FCA) is published monthly at https://epb.com/total-monthly-fuel-cost
+// (latest workbook: https://static.epb.com/media/documents/Monthly_FCA_Rates_-_Evergreen_-_December.xlsx).
 func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 	var simplified []touSimplifiedPeriod
 	for _, year := range years {
@@ -141,7 +143,7 @@ func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 				{
 					Year:       2026,
 					MonthStart: time.November,
-					MonthEnd:   time.December,
+					MonthEnd:   time.November,
 					HoursAndDays: []touSimplifiedHoursAndDays{
 						{
 							DollarsPerKWH: 0.02754,
@@ -149,16 +151,27 @@ func epbFCAPeriods(years []int) []types.UtilityFeesPeriod {
 						},
 					},
 				},
+				{
+					Year:       2026,
+					MonthStart: time.December,
+					MonthEnd:   time.December,
+					HoursAndDays: []touSimplifiedHoursAndDays{
+						{
+							DollarsPerKWH: 0.02489,
+							Description:   "EPB Fuel Cost Adjustment",
+						},
+					},
+				},
 			}...)
 		default:
-			// 2027 and later (assumes the latest rate from November 2026)
+			// 2027 and later (assumes the latest rate from December 2026)
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:       year,
 				MonthStart: time.January,
 				MonthEnd:   time.December,
 				HoursAndDays: []touSimplifiedHoursAndDays{
 					{
-						DollarsPerKWH: 0.02754,
+						DollarsPerKWH: 0.02489,
 						Description:   "EPB Fuel Cost Adjustment",
 					},
 				},
@@ -315,7 +328,7 @@ func epbDPPAPeriods(years []int) []types.UtilityFeesPeriod {
 			minYear = y
 		}
 	}
-	prevDecDollarsPerKWH := 0.03373
+	prevDecDollarsPerKWH := 0.02854
 	if minYear <= 2026 {
 		prevDecDollarsPerKWH = 0.02931
 	}
@@ -395,19 +408,27 @@ func epbDPPAPeriods(years []int) []types.UtilityFeesPeriod {
 				{
 					Year:                               2026,
 					MonthStart:                         time.November,
-					MonthEnd:                           time.December,
+					MonthEnd:                           time.November,
 					OtherGenerationCreditDollarsPerKWH: 0.03373,
+					OnlySeparateGenerationCredit:       true,
+					OtherDescription:                   "EPB DPP Part A Export Credit",
+				},
+				{
+					Year:                               2026,
+					MonthStart:                         time.December,
+					MonthEnd:                           time.December,
+					OtherGenerationCreditDollarsPerKWH: 0.02854,
 					OnlySeparateGenerationCredit:       true,
 					OtherDescription:                   "EPB DPP Part A Export Credit",
 				},
 			}...)
 		default:
-			// 2027 and later (assumes the latest rate from November 2026)
+			// 2027 and later (assumes the latest rate from December 2026)
 			simplified = append(simplified, touSimplifiedPeriod{
 				Year:                               year,
 				MonthStart:                         time.January,
 				MonthEnd:                           time.December,
-				OtherGenerationCreditDollarsPerKWH: 0.03373,
+				OtherGenerationCreditDollarsPerKWH: 0.02854,
 				OnlySeparateGenerationCredit:       true,
 				OtherDescription:                   "EPB DPP Part A Export Credit",
 			})
@@ -445,13 +466,13 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 	} else {
 		simplified = append(simplified, buildEPBDPPBPeriod(
 			prevYear, time.December, time.December, prevHolidays,
-			0.03571, 0.03400, 0.03364, 0.03202,
-			[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}, {HourStart: 17, HourEnd: 21}},
-			[]types.UtilityHourPeriod{{HourStart: 9, HourEnd: 12}, {HourStart: 16, HourEnd: 17}, {HourStart: 21, HourEnd: 22}},
-			[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 6}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 23}},
-			[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 23, HourEnd: 24}},
-			[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 12}, {HourStart: 16, HourEnd: 22}},
-			[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 24}},
+			0.03401, 0.03215, 0.02827, 0.02510,
+			[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}},
+			[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 6}, {HourStart: 9, HourEnd: 12}, {HourStart: 17, HourEnd: 22}},
+			[]types.UtilityHourPeriod{{HourStart: 4, HourEnd: 5}, {HourStart: 12, HourEnd: 17}, {HourStart: 22, HourEnd: 23}},
+			[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}, {HourStart: 23, HourEnd: 24}},
+			[]types.UtilityHourPeriod{{HourStart: 17, HourEnd: 20}},
+			[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 17}, {HourStart: 20, HourEnd: 24}},
 		)...)
 	}
 
@@ -538,9 +559,9 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 				[]types.UtilityHourPeriod{{HourStart: 8, HourEnd: 22}},
 				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 8}, {HourStart: 22, HourEnd: 24}},
 			)...)
-			// November - December
+			// November
 			simplified = append(simplified, buildEPBDPPBPeriod(
-				year, time.November, time.December, holidays,
+				year, time.November, time.November, holidays,
 				0.03571, 0.03400, 0.03364, 0.03202,
 				[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}, {HourStart: 17, HourEnd: 21}},
 				[]types.UtilityHourPeriod{{HourStart: 9, HourEnd: 12}, {HourStart: 16, HourEnd: 17}, {HourStart: 21, HourEnd: 22}},
@@ -549,18 +570,29 @@ func epbDPPBPeriods(years []int) []types.UtilityFeesPeriod {
 				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 12}, {HourStart: 16, HourEnd: 22}},
 				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 24}},
 			)...)
+			// December
+			simplified = append(simplified, buildEPBDPPBPeriod(
+				year, time.December, time.December, holidays,
+				0.03401, 0.03215, 0.02827, 0.02510,
+				[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}},
+				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 6}, {HourStart: 9, HourEnd: 12}, {HourStart: 17, HourEnd: 22}},
+				[]types.UtilityHourPeriod{{HourStart: 4, HourEnd: 5}, {HourStart: 12, HourEnd: 17}, {HourStart: 22, HourEnd: 23}},
+				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}, {HourStart: 23, HourEnd: 24}},
+				[]types.UtilityHourPeriod{{HourStart: 17, HourEnd: 20}},
+				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 17}, {HourStart: 20, HourEnd: 24}},
+			)...)
 		default:
-			// 2027 and later: seasonal winter (November - March, from Nov 2026 CSPP)
+			// 2027 and later: seasonal winter (November - March, from Dec 2026 CSPP)
 			// and summer (April - October, from Oct 2026 CSPP) Central Time windows.
 			simplified = append(simplified, buildEPBDPPBPeriod(
 				year, time.November, time.March, holidays,
-				0.03571, 0.03400, 0.03364, 0.03202,
-				[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}, {HourStart: 17, HourEnd: 21}},
-				[]types.UtilityHourPeriod{{HourStart: 9, HourEnd: 12}, {HourStart: 16, HourEnd: 17}, {HourStart: 21, HourEnd: 22}},
-				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 6}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 23}},
-				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 23, HourEnd: 24}},
-				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 12}, {HourStart: 16, HourEnd: 22}},
-				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 5}, {HourStart: 12, HourEnd: 16}, {HourStart: 22, HourEnd: 24}},
+				0.03401, 0.03215, 0.02827, 0.02510,
+				[]types.UtilityHourPeriod{{HourStart: 6, HourEnd: 9}},
+				[]types.UtilityHourPeriod{{HourStart: 5, HourEnd: 6}, {HourStart: 9, HourEnd: 12}, {HourStart: 17, HourEnd: 22}},
+				[]types.UtilityHourPeriod{{HourStart: 4, HourEnd: 5}, {HourStart: 12, HourEnd: 17}, {HourStart: 22, HourEnd: 23}},
+				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}, {HourStart: 23, HourEnd: 24}},
+				[]types.UtilityHourPeriod{{HourStart: 17, HourEnd: 20}},
+				[]types.UtilityHourPeriod{{HourStart: 0, HourEnd: 17}, {HourStart: 20, HourEnd: 24}},
 			)...)
 			simplified = append(simplified, buildEPBDPPBPeriod(
 				year, time.April, time.October, holidays,

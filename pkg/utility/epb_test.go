@@ -76,14 +76,35 @@ func TestEPB(t *testing.T) {
 		assert.InDelta(t, 0.02754, p.GridUseDollarsPerKWH, 1e-6)
 		assert.InDelta(t, 0.12218, p.ImportRateDollars(), 1e-6)
 
-		// December 15, 2026 & 2027-2028 fallback -> November FCA ($0.02754): $0.12218
-		p, err = u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ny))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.12218, p.ImportRateDollars(), 1e-6)
+		t.Run("December 2026 FCA and 2027-2028 Fallback", func(t *testing.T) {
+			// November 30, 2026 at 11:00 PM EST -> still November FCA ($0.02754): $0.09464 + $0.02754 = $0.12218
+			pNovEnd, err := u.priceForTime(time.Date(2026, time.November, 30, 23, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02754, pNovEnd.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.12218, pNovEnd.ImportRateDollars(), 1e-6)
 
-		p, err = u.priceForTime(time.Date(2027, time.March, 15, 12, 0, 0, 0, ny))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.12218, p.ImportRateDollars(), 1e-6)
+			// December 1, 2026 at 12:00 AM EST -> December FCA ($0.02489): $0.09464 + $0.02489 = $0.11953
+			pDecStart, err := u.priceForTime(time.Date(2026, time.December, 1, 0, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, pDecStart.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.11953, pDecStart.ImportRateDollars(), 1e-6)
+
+			// December 15, 2026 & 2027-2028 fallback -> December FCA ($0.02489): $0.11953
+			pDecMid, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, pDecMid.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.11953, pDecMid.ImportRateDollars(), 1e-6)
+
+			p2027, err := u.priceForTime(time.Date(2027, time.March, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, p2027.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.11953, p2027.ImportRateDollars(), 1e-6)
+
+			p2028, err := u.priceForTime(time.Date(2028, time.December, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, p2028.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.11953, p2028.ImportRateDollars(), 1e-6)
+		})
 
 		// January 15, 2026: Schedule RS ($0.09464) + Jan FCA ($0.03021) = $0.12485
 		p, err = u.priceForTime(time.Date(2026, time.January, 15, 12, 0, 0, 0, ny))
@@ -176,6 +197,18 @@ func TestEPB(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Off-Peak", p.PeriodName)
 		assert.InDelta(t, 0.10829, p.ImportRateDollars(), 1e-6)
+
+		// December 2026 Weekday On-Peak (Monday December 14, 2026 at 7:00 AM EST) -> $0.17744 + Dec FCA ($0.02489) = $0.20233
+		p, err = u.priceForTime(time.Date(2026, time.December, 14, 7, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.Equal(t, "On-Peak", p.PeriodName)
+		assert.InDelta(t, 0.20233, p.ImportRateDollars(), 1e-6)
+
+		// Christmas Day (Friday December 25, 2026 at 7:00 AM EST) -> exempted holiday Off-Peak $0.08075 + Dec FCA ($0.02489) = $0.10564
+		p, err = u.priceForTime(time.Date(2026, time.December, 25, 7, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.Equal(t, "Off-Peak", p.PeriodName)
+		assert.InDelta(t, 0.10564, p.ImportRateDollars(), 1e-6)
 	})
 
 	t.Run("Night Shift Plan", func(t *testing.T) {
@@ -210,6 +243,11 @@ func TestEPB(t *testing.T) {
 		p, err = u.priceForTime(time.Date(2026, time.November, 16, 10, 0, 0, 0, ny))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.13270, p.ImportRateDollars(), 1e-6)
+
+		// Night Hour (Monday December 14, 2026 at 2:00 AM EST) -> $0.06306 + Dec FCA ($0.02489) = $0.08795
+		p, err = u.priceForTime(time.Date(2026, time.December, 14, 2, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.08795, p.ImportRateDollars(), 1e-6)
 	})
 
 	t.Run("DPP Part A Export Credits", func(t *testing.T) {
@@ -269,18 +307,52 @@ func TestEPB(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.03373, p.GenerationCreditDollarsPerKWH, 1e-6)
 
-		// December 15, 2026 & 2027-2028 fallback -> $0.03373
-		p, err = u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ny))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.03373, p.GenerationCreditDollarsPerKWH, 1e-6)
+		t.Run("December 2026 Boundary and 2027-2028 Fallback", func(t *testing.T) {
+			// November 15, 2026: November DPP Part A ($0.03373)
+			pNov, err := u.priceForTime(time.Date(2026, time.November, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.03373, pNov.GenerationCreditDollarsPerKWH, 1e-6)
 
-		p, err = u.priceForTime(time.Date(2027, time.July, 15, 12, 0, 0, 0, ny))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.03373, p.GenerationCreditDollarsPerKWH, 1e-6)
+			// December 1, 2026 at 00:00 EST (= Nov 30, 23:00 CST) -> December FCA ($0.02489) + still November DPP Part A ($0.03373)
+			pDec00ET, err := u.priceForTime(time.Date(2026, time.December, 1, 0, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, pDec00ET.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.03373, pDec00ET.GenerationCreditDollarsPerKWH, 1e-6)
 
-		p, err = u.priceForTime(time.Date(2028, time.December, 31, 23, 0, 0, 0, ny))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.03373, p.GenerationCreditDollarsPerKWH, 1e-6)
+			// December 1, 2026 at 01:00 EST (= Dec 1, 00:00 CST) -> December DPP Part A ($0.02854) per Notice DPP 2026-12
+			pDec01ET, err := u.priceForTime(time.Date(2026, time.December, 1, 1, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02854, pDec01ET.GenerationCreditDollarsPerKWH, 1e-6)
+
+			// December 15, 2026 & 2027-2028 fallback -> $0.02854
+			pDecMid, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02854, pDecMid.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p2027, err := u.priceForTime(time.Date(2027, time.July, 15, 12, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02854, p2027.GenerationCreditDollarsPerKWH, 1e-6)
+
+			p2028, err := u.priceForTime(time.Date(2028, time.December, 31, 23, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02854, p2028.GenerationCreditDollarsPerKWH, 1e-6)
+
+			// minYear > 2026 stub (2027-01-01 00:00 EST = 2026-12-31 23:00 CST) uses prevDecDollarsPerKWH = $0.02854
+			post2026Periods := epbDPPAPeriods([]int{2027, 2028})
+			ts2027StartET := time.Date(2027, time.January, 1, 0, 0, 0, 0, ny)
+			var matched []types.UtilityFeesPeriod
+			for _, per := range post2026Periods {
+				ok, _, err := per.Contains(ts2027StartET)
+				require.NoError(t, err)
+				if ok {
+					matched = append(matched, per)
+				}
+			}
+			if assert.Len(t, matched, 1) {
+				assert.True(t, matched[0].SeparateGenerationCredit)
+				assert.InDelta(t, 0.02854, matched[0].DollarsPerKWH, 1e-6)
+			}
+		})
 	})
 
 	t.Run("DPP Part B Export Credits", func(t *testing.T) {
@@ -403,7 +475,7 @@ func TestEPB(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.03096, p.GenerationCreditDollarsPerKWH, 1e-6)
 
-		// November-December 2026 (Monday Nov 16, 2026, Saturday Nov 14, 2026, & Thanksgiving Nov 26, 2026):
+		// November 2026 (Monday Nov 16, 2026, Saturday Nov 14, 2026, & Thanksgiving Nov 26, 2026):
 		// Super Peak 06-09/17-21 CT ($0.03571), On-Peak 09-12/16-17/21-22 CT ($0.03400),
 		// Off-Peak 05-06/12-16/22-23 CT ($0.03364), Super Off-Peak 00-05/23-24 CT ($0.03202), Weekend/Holiday Off-Peak 05-12/16-22 CT
 		p, err = u.priceForTime(time.Date(2026, time.November, 16, 6, 0, 0, 0, ct))
@@ -435,15 +507,96 @@ func TestEPB(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.03364, p.GenerationCreditDollarsPerKWH, 1e-6)
 
-		// 2027-2028 seasonal fallback:
-		// Winter (Monday Feb 15, 2027 at 07:00 CT -> Super Peak $0.03571; 13:00 CT -> Off-Peak $0.03364)
-		p, err = u.priceForTime(time.Date(2027, time.February, 15, 7, 0, 0, 0, ct))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.03571, p.GenerationCreditDollarsPerKWH, 1e-6)
+		t.Run("December 2026 Schedule and 2027-2028 Winter Fallback", func(t *testing.T) {
+			// Transition boundary: Dec 1, 2026 at 00:00 EST (= Nov 30, 23:00 CST) -> Dec FCA ($0.02489) + Nov Weekday Super Off-Peak ($0.03202)
+			pDec00ET, err := u.priceForTime(time.Date(2026, time.December, 1, 0, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02489, pDec00ET.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.03202, pDec00ET.GenerationCreditDollarsPerKWH, 1e-6)
 
-		p, err = u.priceForTime(time.Date(2027, time.February, 15, 13, 0, 0, 0, ct))
-		require.NoError(t, err)
-		assert.InDelta(t, 0.03364, p.GenerationCreditDollarsPerKWH, 1e-6)
+			// Dec 1, 2026 at 01:00 EST (= Dec 1, 00:00 CST) -> Dec Weekday Super Off-Peak ($0.02510)
+			pDec01ET, err := u.priceForTime(time.Date(2026, time.December, 1, 1, 0, 0, 0, ny))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02510, pDec01ET.GenerationCreditDollarsPerKWH, 1e-6)
+
+			// December 2026 Weekday windows in CT (Monday Dec 14, 2026):
+			// Super Off-Peak: 00-04, 23-24 ($0.02510)
+			for _, hr := range []int{0, 3, 23} {
+				pHr, err := u.priceForTime(time.Date(2026, time.December, 14, hr, 0, 0, 0, ct))
+				require.NoError(t, err)
+				assert.InDelta(t, 0.02510, pHr.GenerationCreditDollarsPerKWH, 1e-6, "weekday hour %d CT", hr)
+			}
+			// Off-Peak: 04-05, 12-17, 22-23 ($0.02827)
+			for _, hr := range []int{4, 12, 16, 22} {
+				pHr, err := u.priceForTime(time.Date(2026, time.December, 14, hr, 0, 0, 0, ct))
+				require.NoError(t, err)
+				assert.InDelta(t, 0.02827, pHr.GenerationCreditDollarsPerKWH, 1e-6, "weekday hour %d CT", hr)
+			}
+			// On-Peak: 05-06, 09-12, 17-22 ($0.03215)
+			for _, hr := range []int{5, 9, 11, 17, 21} {
+				pHr, err := u.priceForTime(time.Date(2026, time.December, 14, hr, 0, 0, 0, ct))
+				require.NoError(t, err)
+				assert.InDelta(t, 0.03215, pHr.GenerationCreditDollarsPerKWH, 1e-6, "weekday hour %d CT", hr)
+			}
+			// Super Peak: 06-09 ($0.03401)
+			for _, hr := range []int{6, 8} {
+				pHr, err := u.priceForTime(time.Date(2026, time.December, 14, hr, 0, 0, 0, ct))
+				require.NoError(t, err)
+				assert.InDelta(t, 0.03401, pHr.GenerationCreditDollarsPerKWH, 1e-6, "weekday hour %d CT", hr)
+			}
+
+			// December 2026 Weekend & Christmas Holiday windows in CT (Saturday Dec 12, 2026 & Friday Dec 25, 2026):
+			// Off-Peak: 17-20 ($0.02827); Super Off-Peak: 00-17, 20-24 ($0.02510)
+			for _, day := range []int{12, 25} {
+				for _, hr := range []int{7, 16, 20, 23} {
+					pHr, err := u.priceForTime(time.Date(2026, time.December, day, hr, 0, 0, 0, ct))
+					require.NoError(t, err)
+					assert.InDelta(t, 0.02510, pHr.GenerationCreditDollarsPerKWH, 1e-6, "day %d hour %d CT", day, hr)
+				}
+				for _, hr := range []int{17, 19} {
+					pHr, err := u.priceForTime(time.Date(2026, time.December, day, hr, 0, 0, 0, ct))
+					require.NoError(t, err)
+					assert.InDelta(t, 0.02827, pHr.GenerationCreditDollarsPerKWH, 1e-6, "day %d hour %d CT", day, hr)
+				}
+			}
+
+			// 2027-2028 seasonal winter fallback (Monday Feb 15, 2027 & Saturday Feb 13, 2027 in CT):
+			pWinSP, err := u.priceForTime(time.Date(2027, time.February, 15, 7, 0, 0, 0, ct))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.03401, pWinSP.GenerationCreditDollarsPerKWH, 1e-6)
+
+			pWinEveOP, err := u.priceForTime(time.Date(2027, time.February, 15, 18, 0, 0, 0, ct))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.03215, pWinEveOP.GenerationCreditDollarsPerKWH, 1e-6)
+
+			pWinMidOff, err := u.priceForTime(time.Date(2027, time.February, 15, 13, 0, 0, 0, ct))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02827, pWinMidOff.GenerationCreditDollarsPerKWH, 1e-6)
+
+			pWinWkndSOP, err := u.priceForTime(time.Date(2027, time.February, 13, 10, 0, 0, 0, ct))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02510, pWinWkndSOP.GenerationCreditDollarsPerKWH, 1e-6)
+
+			pWinWkndOff, err := u.priceForTime(time.Date(2027, time.February, 13, 18, 0, 0, 0, ct))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.02827, pWinWkndOff.GenerationCreditDollarsPerKWH, 1e-6)
+
+			// minYear > 2026 stub (2027-01-01 00:00 EST = 2026-12-31 23:00 CST) uses Dec 2026 Super Off-Peak ($0.02510)
+			post2026Periods := epbDPPBPeriods([]int{2027, 2028})
+			ts2027StartET := time.Date(2027, time.January, 1, 0, 0, 0, 0, ny)
+			var matched []types.UtilityFeesPeriod
+			for _, per := range post2026Periods {
+				ok, _, err := per.Contains(ts2027StartET)
+				require.NoError(t, err)
+				if ok {
+					matched = append(matched, per)
+				}
+			}
+			if assert.Len(t, matched, 1) {
+				assert.True(t, matched[0].SeparateGenerationCredit)
+				assert.InDelta(t, 0.02510, matched[0].DollarsPerKWH, 1e-6)
+			}
+		})
 
 		// Summer (Wednesday July 14, 2027 at 13:00 CT -> Super Peak $0.03221; 08:00 CT -> On-Peak $0.03133)
 		p, err = u.priceForTime(time.Date(2027, time.July, 14, 13, 0, 0, 0, ct))
@@ -489,6 +642,29 @@ func TestEPB(t *testing.T) {
 		assert.Equal(t, "Off-Peak", p10ET.PeriodName)
 		assert.InDelta(t, 0.10829, p10ET.ImportRateDollars(), 1e-6)
 		assert.InDelta(t, 0.03400, p10ET.GenerationCreditDollarsPerKWH, 1e-6)
+
+		// December 2026 weekday morning Central-to-Eastern alignment (Monday Dec 14, 2026):
+		// Schedule TRS Non-Summer On-Peak is 06:00-10:00 EST ($0.17744 + $0.02489 = $0.20233).
+		// At 06:00 EST (= 05:00 CST): DPP Part B is On-Peak ($0.03215).
+		pDec06ET, err := u.priceForTime(time.Date(2026, time.December, 14, 6, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.Equal(t, "On-Peak", pDec06ET.PeriodName)
+		assert.InDelta(t, 0.20233, pDec06ET.ImportRateDollars(), 1e-6)
+		assert.InDelta(t, 0.03215, pDec06ET.GenerationCreditDollarsPerKWH, 1e-6)
+
+		// At 07:00 EST (= 06:00 CST): DPP Part B shifts to Super Peak ($0.03401).
+		pDec07ET, err := u.priceForTime(time.Date(2026, time.December, 14, 7, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.Equal(t, "On-Peak", pDec07ET.PeriodName)
+		assert.InDelta(t, 0.20233, pDec07ET.ImportRateDollars(), 1e-6)
+		assert.InDelta(t, 0.03401, pDec07ET.GenerationCreditDollarsPerKWH, 1e-6)
+
+		// At 10:00 EST (= 09:00 CST): import shifts to Off-Peak ($0.08075 + $0.02489 = $0.10564), DPP Part B shifts to On-Peak ($0.03215).
+		pDec10ET, err := u.priceForTime(time.Date(2026, time.December, 14, 10, 0, 0, 0, ny))
+		require.NoError(t, err)
+		assert.Equal(t, "Off-Peak", pDec10ET.PeriodName)
+		assert.InDelta(t, 0.10564, pDec10ET.ImportRateDollars(), 1e-6)
+		assert.InDelta(t, 0.03215, pDec10ET.GenerationCreditDollarsPerKWH, 1e-6)
 
 		// November 1, 2026 DST transition (Sunday):
 		// 04:00 UTC = 00:00 EDT (Nov 1 ET -> Nov FCA $0.02754) and 23:00 CDT (Oct 31 CT -> Oct Weekend Super Off-Peak $0.02913)
