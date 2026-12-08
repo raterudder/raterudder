@@ -1292,11 +1292,22 @@ func TestHandleHistoryActionsAndSavings(t *testing.T) {
 		weekStart := todayStart.AddDate(0, 0, -6)
 		lookbackStart := weekStart.AddDate(0, 0, -2) // 2 days warmup before weekStart
 
-		// Populate HistorySummary.Energy and HistorySummary.Actions for all days prior to today.
+		// Populate HistorySummary.Energy and HistorySummary.Actions for prior days,
+		// intentionally leaving a 1-day offline gap mid-window to verify we still
+		// advance past latestSummaryActionDay instead of falling back to lookbackStart.
 		var sumEnergy []types.DailyEnergyStats
 		var sumActions []types.DailyActionSummary
 		var prices []types.Price
+		gapDay := weekStart.AddDate(0, 0, 1)
 		for d := lookbackStart; d.Before(todayStart); d = d.AddDate(0, 0, 1) {
+			prices = append(prices, types.Price{
+				TSStart:       d.Add(10 * time.Hour),
+				TSEnd:         d.Add(11 * time.Hour),
+				DollarsPerKWH: 0.20,
+			})
+			if d.Equal(gapDay) {
+				continue
+			}
 			sumEnergy = append(sumEnergy, types.DailyEnergyStats{
 				TSDayStart: d,
 				Hourly: []types.EnergyStats{
@@ -1307,11 +1318,6 @@ func TestHandleHistoryActionsAndSavings(t *testing.T) {
 				TSDayStart:         d,
 				BaselineReserveSOC: 20,
 				BatteryCapacityKWH: 13.5,
-			})
-			prices = append(prices, types.Price{
-				TSStart:       d.Add(10 * time.Hour),
-				TSEnd:         d.Add(11 * time.Hour),
-				DollarsPerKWH: 0.20,
 			})
 		}
 		prices = append(prices, types.Price{
@@ -1382,7 +1388,7 @@ func TestHandleHistoryActionsAndSavings(t *testing.T) {
 		assert.Len(t, resp.Actions, 1)
 		if assert.Len(t, resp.SavingsPeriods, 2) {
 			assert.InDelta(t, 1.5, resp.SavingsPeriods[0].HomeUsed, 0.01)
-			assert.InDelta(t, 13.5, resp.SavingsPeriods[1].HomeUsed, 0.01) // 6 prior days * 2.0 + today 1.5
+			assert.InDelta(t, 11.5, resp.SavingsPeriods[1].HomeUsed, 0.01) // 5 prior non-gap days * 2.0 + today 1.5
 		}
 		mockStore.AssertExpectations(t)
 	})

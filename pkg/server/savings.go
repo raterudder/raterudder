@@ -671,36 +671,42 @@ func (s *Server) getSiteSavingsWithSettings(
 	if maxEnd.After(actionQueryEnd) {
 		actionQueryEnd = maxEnd
 	}
-	// Advance actionQueryStart past any leading days already covered by history_summary.Actions,
+	// Advance actionQueryStart past summarized days (matching latestSummaryEnergyDay),
 	// while still ensuring we fetch raw actions for the requested [actionStart, actionEnd) timeline.
 	actionQueryStart := lookbackStart
 	if len(actionSummaries) > 0 {
-		dayCursor := truncateDay(lookbackStart.In(siteLoc))
-		endBoundary := actionQueryEnd.In(siteLoc)
-		for dayCursor.Before(endBoundary) {
-			if _, ok := actionSummaries[dayCursor.Format("2006-01-02")]; !ok {
-				break
+		var latestSummaryActionDay time.Time
+		for _, sum := range actionSummaries {
+			if sum.TSDayStart.IsZero() {
+				continue
 			}
-			dayCursor = dayCursor.AddDate(0, 0, 1)
+			dLoc := common.LoadLocationOr(sum.TimeLocation, siteLoc)
+			d := truncateDay(sum.TSDayStart.In(dLoc))
+			if latestSummaryActionDay.IsZero() || d.After(latestSummaryActionDay) {
+				latestSummaryActionDay = d
+			}
 		}
-		if dayCursor.After(actionQueryStart) {
-			actionQueryStart = dayCursor
-		}
-		if actionStart.Before(actionEnd) && actionStart.Before(actionQueryStart) {
-			actionQueryStart = actionStart
-		}
-		// If every day through actionQueryEnd is summarized, we only need raw actions for [actionStart, actionEnd).
-		if !dayCursor.Before(endBoundary) && actionStart.Before(actionEnd) {
-			actionQueryStart = actionStart
-			actionQueryEnd = actionEnd
-		}
-		// Pad by 1 hour before actionQueryStart so getShadowIgnoredFraction sees
-		// the last action prior to midnight for cross-midnight paused/ignored state.
-		if actionQueryStart.Before(actionQueryEnd) && actionQueryStart.After(lookbackStart) {
-			if padded := actionQueryStart.Add(-time.Hour); padded.After(lookbackStart) {
-				actionQueryStart = padded
-			} else {
-				actionQueryStart = lookbackStart
+		if !latestSummaryActionDay.IsZero() {
+			nextUnsummarizedDay := latestSummaryActionDay.AddDate(0, 0, 1)
+			if nextUnsummarizedDay.After(actionQueryStart) {
+				actionQueryStart = nextUnsummarizedDay
+			}
+			if actionStart.Before(actionEnd) && actionStart.Before(actionQueryStart) {
+				actionQueryStart = actionStart
+			}
+			// If summaries already cover through actionQueryEnd, we only need raw actions for [actionStart, actionEnd).
+			if !nextUnsummarizedDay.Before(actionQueryEnd) && actionStart.Before(actionEnd) {
+				actionQueryStart = actionStart
+				actionQueryEnd = actionEnd
+			}
+			// Pad by 1 hour before actionQueryStart so getShadowIgnoredFraction sees
+			// the last action prior to midnight for cross-midnight paused/ignored state.
+			if actionQueryStart.Before(actionQueryEnd) && actionQueryStart.After(lookbackStart) {
+				if padded := actionQueryStart.Add(-time.Hour); padded.After(lookbackStart) {
+					actionQueryStart = padded
+				} else {
+					actionQueryStart = lookbackStart
+				}
 			}
 		}
 	}
