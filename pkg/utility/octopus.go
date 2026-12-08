@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -42,6 +44,7 @@ import (
 const (
 	defaultOctopusAPIURL        = "https://api.octopus.energy/v1"
 	octopusAgileOutgoingProduct = "AGILE-OUTGOING-19-05-13"
+	maxOctopusErrorBodyBytes    = 512
 
 	// National Outgoing Octopus export credit rates (£/kWh).
 	octopusOutgoing12pDollarsPerKWH        = 0.1200 // OUTGOING-VAR-24-10-26 (effective 2026-03-01)
@@ -1180,7 +1183,7 @@ type baseOctopus struct {
 func newBaseOctopus(db storage.Database) *baseOctopus {
 	c := &baseOctopus{
 		apiURL: defaultOctopusAPIURL,
-		client: common.HTTPClient(10 * time.Second),
+		client: common.SSRFSafeHTTPClient(10 * time.Second),
 		db:     db,
 	}
 	c.cache = newPriceStateCache(
@@ -1273,6 +1276,43 @@ type octopusUnitRatesResponse struct {
 	Results  []octopusUnitRateEntry `json:"results"`
 }
 
+func normalizeOriginHost(u *url.URL) string {
+	host := strings.ToLower(u.Hostname())
+	port := u.Port()
+	if (strings.EqualFold(u.Scheme, "https") && port == "443") ||
+		(strings.EqualFold(u.Scheme, "http") && port == "80") {
+		port = ""
+	}
+	if port != "" {
+		return net.JoinHostPort(host, port)
+	}
+	if strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+func validateOctopusNextURL(rawNext string, baseURL *url.URL, expectedPathPrefix string) error {
+	nextURL, err := url.Parse(rawNext)
+	if err != nil {
+		return fmt.Errorf("invalid octopus pagination url: %w", err)
+	}
+	if nextURL.Scheme == "" || nextURL.Hostname() == "" || nextURL.User != nil {
+		return fmt.Errorf("invalid octopus pagination url: unexpected origin in %q", nextURL.Redacted())
+	}
+	if !strings.EqualFold(nextURL.Scheme, baseURL.Scheme) {
+		return fmt.Errorf("invalid octopus pagination url: scheme %q does not match %q", nextURL.Scheme, baseURL.Scheme)
+	}
+	if normalizeOriginHost(nextURL) != normalizeOriginHost(baseURL) {
+		return fmt.Errorf("invalid octopus pagination url: host %q does not match %q", nextURL.Host, baseURL.Host)
+	}
+	cleanedPath := path.Clean(nextURL.Path)
+	if cleanedPath != expectedPathPrefix && !strings.HasPrefix(cleanedPath, expectedPathPrefix+"/") {
+		return fmt.Errorf("invalid octopus pagination url: path %q outside expected prefix %q", nextURL.Path, expectedPathPrefix)
+	}
+	return nil
+}
+
 // fetchOctopusRates queries the Octopus Energy standard-unit-rates endpoint for Agile Outgoing,
 // caches the results in memory, and upserts changed slots to the database.
 func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, end time.Time) ([]types.Price, error) {
@@ -1285,7 +1325,16 @@ func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, 
 	if baseURL == "" {
 		baseURL = defaultOctopusAPIURL
 	}
+	parsedBaseURL, err := url.Parse(baseURL)
+	if err != nil || parsedBaseURL.Scheme == "" || parsedBaseURL.Hostname() == "" {
+		return nil, fmt.Errorf("invalid octopus api base url %q", baseURL)
+	}
 	tariffCode := fmt.Sprintf("E-1R-%s-%s", octopusAgileOutgoingProduct, cfg.RegionCode)
+	expectedPathPrefix := fmt.Sprintf("%s/products/%s/electricity-tariffs/%s/standard-unit-rates",
+		strings.TrimRight(parsedBaseURL.Path, "/"),
+		url.PathEscape(octopusAgileOutgoingProduct),
+		url.PathEscape(tariffCode),
+	)
 	endpoint := fmt.Sprintf("%s/products/%s/electricity-tariffs/%s/standard-unit-rates/?period_from=%s&period_to=%s&page_size=1500",
 		baseURL,
 		url.PathEscape(octopusAgileOutgoingProduct),
@@ -1314,7 +1363,11 @@ func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, 
 		}
 
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("octopus api error status %d: %s", resp.StatusCode, string(bodyBytes))
+			errBody := bodyBytes
+			if len(errBody) > maxOctopusErrorBodyBytes {
+				errBody = errBody[:maxOctopusErrorBodyBytes]
+			}
+			return nil, fmt.Errorf("octopus api error status %d: %s", resp.StatusCode, string(errBody))
 		}
 
 		var parsed octopusUnitRatesResponse
@@ -1339,6 +1392,9 @@ func (c *baseOctopus) fetchOctopusRates(ctx context.Context, loc string, start, 
 		}
 
 		if parsed.Next != nil && *parsed.Next != "" {
+			if err := validateOctopusNextURL(*parsed.Next, parsedBaseURL, expectedPathPrefix); err != nil {
+				return nil, err
+			}
 			endpoint = *parsed.Next
 		} else {
 			endpoint = ""

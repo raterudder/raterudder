@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -1827,5 +1828,194 @@ func TestOctopusUtility(t *testing.T) {
 		_, err := base.GetConfirmedPrices(ctx, "london", today.Add(14*time.Hour), today.Add(16*time.Hour))
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "octopus api error status 500")
+	})
+
+	t.Run("Pagination Allows Same-Origin Next URL And Normalizes Default HTTPS Port", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+		slot2 := slot1.Add(30 * time.Minute)
+
+		var requests []string
+		mockClient := newMockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+			requests = append(requests, r.URL.String())
+			w.Header().Set("Content-Type", "application/json")
+			if r.URL.Query().Get("page") == "2" {
+				_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{
+					Count: 2,
+					Results: []octopusUnitRateEntry{
+						{ValueIncVAT: 20.0, ValidFrom: slot2.UTC(), ValidTo: slot2.Add(30 * time.Minute).UTC()},
+					},
+				})
+				return
+			}
+			// Omit :443 in Next even though baseURL includes :443
+			next := "https://api.octopus.energy/v1/products/AGILE-OUTGOING-19-05-13/electricity-tariffs/E-1R-AGILE-OUTGOING-19-05-13-C/standard-unit-rates/?page=2"
+			_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{
+				Count: 2,
+				Next:  &next,
+				Results: []octopusUnitRateEntry{
+					{ValueIncVAT: 15.0, ValidFrom: slot1.UTC(), ValidTo: slot2.UTC()},
+				},
+			})
+		})
+
+		base := newBaseOctopus(nil)
+		base.apiURL = "https://api.octopus.energy:443/v1"
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return nowLon }
+
+		prices, err := base.fetchOctopusRates(ctx, "london", slot1, slot2.Add(30*time.Minute))
+		require.NoError(t, err)
+		assert.Len(t, requests, 2)
+		if assert.Len(t, prices, 2) {
+			assert.InDelta(t, 0.15, prices[0].GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20, prices[1].GenerationCreditDollarsPerKWH, 1e-6)
+		}
+	})
+
+	t.Run("Pagination Rejects Cross-Origin Next URL", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+
+		var internalHits atomic.Int32
+		internalServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			internalHits.Add(1)
+			http.Error(w, "internal secret metadata", http.StatusForbidden)
+		}))
+		defer internalServer.Close()
+
+		octopusServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			next := internalServer.URL + "/latest/meta-data/"
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{
+				Count: 1,
+				Next:  &next,
+				Results: []octopusUnitRateEntry{
+					{ValueIncVAT: 15.0, ValidFrom: slot1.UTC(), ValidTo: slot1.Add(30 * time.Minute).UTC()},
+				},
+			})
+		}))
+		defer octopusServer.Close()
+
+		base := newBaseOctopus(nil)
+		base.apiURL = octopusServer.URL
+		base.client = octopusServer.Client()
+		base.nowFunc = func() time.Time { return nowLon }
+
+		_, err := base.fetchOctopusRates(ctx, "london", slot1, slot1.Add(30*time.Minute))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "invalid octopus pagination url")
+		assert.Equal(t, int32(0), internalHits.Load(), "cross-origin internal server must not be contacted")
+	})
+
+	t.Run("Pagination Rejects Scheme Downgrade Next URL", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+
+		var requests atomic.Int32
+		mockClient := newMockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			next := "http://api.octopus.energy/v1/products/AGILE-OUTGOING-19-05-13/electricity-tariffs/E-1R-AGILE-OUTGOING-19-05-13-C/standard-unit-rates/?page=2"
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{
+				Count: 1,
+				Next:  &next,
+				Results: []octopusUnitRateEntry{
+					{ValueIncVAT: 15.0, ValidFrom: slot1.UTC(), ValidTo: slot1.Add(30 * time.Minute).UTC()},
+				},
+			})
+		})
+
+		base := newBaseOctopus(nil)
+		base.apiURL = defaultOctopusAPIURL
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return nowLon }
+
+		_, err := base.fetchOctopusRates(ctx, "london", slot1, slot1.Add(30*time.Minute))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "invalid octopus pagination url")
+		assert.ErrorContains(t, err, "scheme")
+		assert.Equal(t, int32(1), requests.Load(), "downgraded next URL must not be requested")
+	})
+
+	t.Run("Pagination Rejects Unexpected Path And Traversal Next URL", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+
+		var requests atomic.Int32
+		mockClient := newMockHTTPClient(func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			next := "https://api.octopus.energy/v1/products/AGILE-OUTGOING-19-05-13/electricity-tariffs/E-1R-AGILE-OUTGOING-19-05-13-C/standard-unit-rates/../../../../admin/"
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(octopusUnitRatesResponse{
+				Count: 1,
+				Next:  &next,
+				Results: []octopusUnitRateEntry{
+					{ValueIncVAT: 15.0, ValidFrom: slot1.UTC(), ValidTo: slot1.Add(30 * time.Minute).UTC()},
+				},
+			})
+		})
+
+		base := newBaseOctopus(nil)
+		base.apiURL = defaultOctopusAPIURL
+		base.client = mockClient
+		base.nowFunc = func() time.Time { return nowLon }
+
+		_, err := base.fetchOctopusRates(ctx, "london", slot1, slot1.Add(30*time.Minute))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "invalid octopus pagination url")
+		assert.ErrorContains(t, err, "path")
+		assert.Equal(t, int32(1), requests.Load(), "path-traversal next URL must not be requested")
+	})
+
+	t.Run("Default HTTP Client Blocks Loopback Requests", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+
+		var hits atomic.Int32
+		loopbackServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			hits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer loopbackServer.Close()
+
+		// Do not override base.client: verify newBaseOctopus defaults to common.SSRFSafeHTTPClient.
+		base := newBaseOctopus(nil)
+		base.apiURL = loopbackServer.URL
+		base.nowFunc = func() time.Time { return nowLon }
+
+		_, err := base.fetchOctopusRates(ctx, "london", slot1, slot1.Add(30*time.Minute))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "blocked IP address")
+		assert.Equal(t, int32(0), hits.Load(), "default SSRF-safe client must not dial loopback server")
+	})
+
+	t.Run("Non-200 Error Body Is Truncated To 512 Bytes", func(t *testing.T) {
+		ctx := context.Background()
+		nowLon := time.Date(2026, time.July, 15, 14, 15, 0, 0, lonLocation)
+		slot1 := time.Date(2026, time.July, 15, 14, 0, 0, 0, lonLocation)
+
+		largeBody := strings.Repeat("A", maxOctopusErrorBodyBytes+256) + "TAIL_SHOULD_BE_TRUNCATED"
+		apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(largeBody))
+		}))
+		defer apiServer.Close()
+
+		base := newBaseOctopus(nil)
+		base.apiURL = apiServer.URL
+		base.client = apiServer.Client()
+		base.nowFunc = func() time.Time { return nowLon }
+
+		_, err := base.fetchOctopusRates(ctx, "london", slot1, slot1.Add(30*time.Minute))
+		require.Error(t, err)
+		assert.ErrorContains(t, err, "octopus api error status 502: "+strings.Repeat("A", maxOctopusErrorBodyBytes))
+		assert.NotContains(t, err.Error(), "TAIL_SHOULD_BE_TRUNCATED")
+		assert.Equal(t, "octopus api error status 502: "+strings.Repeat("A", maxOctopusErrorBodyBytes), err.Error())
 	})
 }
