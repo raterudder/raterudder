@@ -28,9 +28,10 @@ const (
 	// periodIdealDuration is the targeted standard duration (20 minutes) for planning intervals.
 	periodIdealDuration = 20 * time.Minute
 
-	// periodSplitThresholdDuration (40 minutes, or 2x periodIdealDuration) is the threshold above which
-	// longer intervals (such as 1-hour tariff blocks) are subdivided into periodIdealDuration chunks.
-	periodSplitThresholdDuration = 2 * periodIdealDuration
+	// periodSplitThresholdDuration (30 minutes) is the threshold strictly above which
+	// longer intervals (such as 1-hour tariff blocks or 31-39m mid-hour remainders) are
+	// subdivided into periodIdealDuration chunks, while keeping 30-minute tariff periods intact.
+	periodSplitThresholdDuration = 30 * time.Minute
 
 	// minSolarGenerationKW is the threshold below which solar generation is treated as negligible.
 	minSolarGenerationKW = 0.05
@@ -883,11 +884,11 @@ func (c *Controller) buildPlanningTimeline(
 
 		stepEnd = stepEnd.In(currentTime.Location())
 
-		// If duration is greater than or equal to periodSplitThresholdDuration, split it to provide finer sub-hourly resolution.
-		// Chop off periodIdealDuration from the start so that an hour breaks into standard segments.
-		// (Do not split intervals under periodSplitThresholdDuration, e.g. a 30-minute period should not be split into 20 and 10).
+		// If duration is strictly greater than periodSplitThresholdDuration (30m), split it to provide finer sub-hourly resolution.
+		// Chop off periodIdealDuration from the start so that an hour breaks into standard segments and 31-39m mid-hour
+		// remainders split cleanly (e.g. 37m -> 20m + 17m) while 30-minute tariff periods stay intact.
 		duration := stepEnd.Sub(currentTime)
-		if duration >= periodSplitThresholdDuration {
+		if duration > periodSplitThresholdDuration {
 			stepEnd = currentTime.Add(periodIdealDuration)
 		}
 

@@ -1324,6 +1324,56 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		assert.True(t, tlEV[0].stepZeroEVActive, "sub-30s skip into 20:00 must evaluate EV standby as active")
 		assert.InDelta(t, 2.0, tlEV[0].loadKWH/tlEV[0].durationHours, 0.25, "active EV standby must skip live HomeKW blending")
 	})
+
+	t.Run("SplitsMidHourRemaindersOver30MinutesWhilePreserving30MinutePeriods", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+		loc, err := time.LoadLocation("America/New_York")
+		require.NoError(t, err)
+		settings := types.Settings{ESSTimeZone: loc.String(), MinBatterySOC: 5}
+		status := types.SystemStatus{TimeLocation: loc.String(), BatteryCapacityKWH: 13.5}
+
+		// 1. 37-minute remainder (07:23-08:00) splits into 20m (07:23-07:43) + 17m (07:43-08:00).
+		now37 := time.Date(2026, 12, 7, 7, 23, 0, 0, loc)
+		var hourlyPrices []types.Price
+		for h := 7; h < 31; h++ {
+			ts := time.Date(2026, 12, 7, h, 0, 0, 0, loc)
+			hourlyPrices = append(hourlyPrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.30})
+		}
+		status.Timestamp = now37
+		tl37, _, _, err := c.buildPlanningTimeline(ctx, now37, hourlyPrices[0], hourlyPrices[1:], nil, nil, settings, status, nil)
+		require.NoError(t, err)
+		if assert.GreaterOrEqual(t, len(tl37), 3) {
+			assert.Equal(t, 20*time.Minute, tl37[0].endTime.Sub(tl37[0].startTime))
+			assert.Equal(t, 17*time.Minute, tl37[1].endTime.Sub(tl37[1].startTime))
+			assert.Equal(t, 20*time.Minute, tl37[2].endTime.Sub(tl37[2].startTime))
+		}
+
+		// 2. 31-minute remainder (07:29-08:00) splits into 20m (07:29-07:49) + 11m (07:49-08:00).
+		now31 := time.Date(2026, 12, 7, 7, 29, 0, 0, loc)
+		status.Timestamp = now31
+		tl31, _, _, err := c.buildPlanningTimeline(ctx, now31, hourlyPrices[0], hourlyPrices[1:], nil, nil, settings, status, nil)
+		require.NoError(t, err)
+		if assert.GreaterOrEqual(t, len(tl31), 2) {
+			assert.Equal(t, 20*time.Minute, tl31[0].endTime.Sub(tl31[0].startTime))
+			assert.Equal(t, 11*time.Minute, tl31[1].endTime.Sub(tl31[1].startTime))
+		}
+
+		// 3. 30-minute tariff periods stay intact (not split into 20m + 10m).
+		now30 := time.Date(2026, 12, 7, 7, 0, 0, 0, loc)
+		var halfHourPrices []types.Price
+		for i := 0; i < 48; i++ {
+			ts := now30.Add(time.Duration(i) * 30 * time.Minute)
+			halfHourPrices = append(halfHourPrices, types.Price{TSStart: ts, TSEnd: ts.Add(30 * time.Minute), DollarsPerKWH: 0.20})
+		}
+		status.Timestamp = now30
+		tl30, _, _, err := c.buildPlanningTimeline(ctx, now30, halfHourPrices[0], halfHourPrices[1:], nil, nil, settings, status, nil)
+		require.NoError(t, err)
+		if assert.GreaterOrEqual(t, len(tl30), 2) {
+			assert.Equal(t, 30*time.Minute, tl30[0].endTime.Sub(tl30[0].startTime))
+			assert.Equal(t, 30*time.Minute, tl30[1].endTime.Sub(tl30[1].startTime))
+		}
+	})
 }
 
 // TestExtractVPPAnchors tests the extraction of VPP events and prep deadlines across the horizon.
