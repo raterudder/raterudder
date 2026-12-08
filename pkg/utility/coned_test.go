@@ -22,9 +22,10 @@ func TestConEdPeriods(t *testing.T) {
 		u := &genericTOU{}
 		require.NoError(t, u.ApplySettings(ctx, settingsNYC))
 
-		nycR25_2026 := 0.005155 + 0.005041 - 0.003745 // $0.006451/kWh
-		nycR25_2027 := 0.004672 + 0.005041 - 0.003745 // $0.005968/kWh
+		nycR25_2026 := 0.005155 + 0.005041 - 0.003745   // $0.006451/kWh
+		nycR25Dec2026 := 0.004426 + 0.005041 - 0.003745 // $0.005722/kWh
 		nycR26 := 0.024207
+		nycR26Dec2026 := 0.021687
 
 		// January 2026 baseline ($0.16107/kWh delivery) right before Feb 1, 2026 RY1 cutover
 		pJan, err := u.priceForTime(time.Date(2026, time.January, 31, 23, 0, 0, 0, etLocation))
@@ -44,10 +45,10 @@ func TestConEdPeriods(t *testing.T) {
 		assert.InDelta(t, expectedRY1NYC, pFeb.DollarsPerKWH, 1e-6)
 		assert.InDelta(t, expectedRY1NYC, pFeb.ExportRateDollars(settingsNYC, nil), 1e-6)
 
-		// Rate Year 2 effective January 1, 2027 at 00:00 ET ($0.17246/kWh delivery & $0.004672 MFC)
+		// Rate Year 2 effective January 1, 2027 at 00:00 ET ($0.17246/kWh delivery + Dec 2026+ Trip 01 MSC & MAC Stmt 179 / MFC Stmt 183)
 		p2027, err := u.priceForTime(time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation))
 		require.NoError(t, err)
-		expectedRY2NYC := 0.17246 + 0.115526 + nycR25_2027 + nycR26
+		expectedRY2NYC := 0.17246 + 0.110323 + nycR25Dec2026 + nycR26Dec2026
 		assert.InDelta(t, expectedRY2NYC, p2027.DollarsPerKWH, 1e-6)
 		assert.InDelta(t, expectedRY2NYC, p2027.ExportRateDollars(settingsNYC, nil), 1e-6)
 
@@ -91,8 +92,8 @@ func TestConEdPeriods(t *testing.T) {
 		u := &genericTOU{}
 		require.NoError(t, u.ApplySettings(ctx, settingsNYC))
 
-		nycRiders2026 := (0.005155 + 0.005041 - 0.003745) + 0.024207 // $0.030658/kWh
-		nycRiders2027 := (0.004672 + 0.005041 - 0.003745) + 0.024207 // $0.030175/kWh
+		nycRiders2026 := (0.005155 + 0.005041 - 0.003745) + 0.024207    // $0.030658/kWh
+		nycRidersDec2026 := (0.004426 + 0.005041 - 0.003745) + 0.021687 // $0.027409/kWh
 
 		// January 2026 Winter On-Peak ($0.1305 delivery) & Off-Peak ($0.0249 delivery)
 		// New Year's Day (Thursday Jan 1, 2026) still bills On-Peak from 08:00-24:00 per Leaf 389.1 ("including holidays")
@@ -148,7 +149,7 @@ func TestConEdPeriods(t *testing.T) {
 		assert.Equal(t, "Super-Peak", pLaborDaySuper.PeriodName)
 		assert.InDelta(t, expectedNYCSuperPeak, pLaborDaySuper.DollarsPerKWH, 1e-6)
 
-		// RY2 Summer 2027 in Upper Westchester (Zone H): $0.2930 delivery + $0.072184 MSC + $0.32504 Super-Peak Cap + Westchester riders
+		// RY2 Summer 2027 in Upper Westchester (Zone H): $0.2930 delivery + $0.073029 Dec 2026 MSC + $0.32504 Super-Peak Cap + Dec 2026 Westchester riders
 		settingsUpperWest := types.Settings{
 			UtilityProvider: "coned",
 			UtilityRate:     "coned_sc1_rate3",
@@ -157,18 +158,18 @@ func TestConEdPeriods(t *testing.T) {
 			},
 		}
 		require.NoError(t, u.ApplySettings(ctx, settingsUpperWest))
-		westRiders2027 := (0.004672 + 0.005041 + 0.014722) + 0.024307 // $0.048742/kWh
+		westRidersDec2026 := (0.004426 + 0.005041 + 0.014722) + 0.021787 // $0.045976/kWh
 		p2027SuperWest, err := u.priceForTime(time.Date(2027, time.July, 14, 16, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "Super-Peak", p2027SuperWest.PeriodName)
-		assert.InDelta(t, 0.2930+0.072184+0.32504+westRiders2027, p2027SuperWest.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.2930+0.073029+0.32504+westRidersDec2026, p2027SuperWest.DollarsPerKWH, 1e-6)
 
 		// Re-apply NYC for RY2 Winter 2027 check
 		require.NoError(t, u.ApplySettings(ctx, settingsNYC))
 		p2027WinOn, err := u.priceForTime(time.Date(2027, time.November, 10, 19, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "On-Peak", p2027WinOn.PeriodName)
-		assert.InDelta(t, 0.1800+0.074331+nycRiders2027, p2027WinOn.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.1800+0.075269+nycRidersDec2026, p2027WinOn.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("SC 1 Rate IV Optional Demand-Based 001IPP TOU Supply Surcharges and Unshifted Six Calendar Holidays", func(t *testing.T) {
@@ -182,12 +183,14 @@ func TestConEdPeriods(t *testing.T) {
 		u := &genericTOU{}
 		require.NoError(t, u.ApplySettings(ctx, settingsNYC))
 
-		nycR25_2026 := 0.005155 + 0.005041 - 0.003745 // $0.006451/kWh
-		nycR25_2027 := 0.004672 + 0.005041 - 0.003745 // $0.005968/kWh
+		nycR25_2026 := 0.005155 + 0.005041 - 0.003745   // $0.006451/kWh
+		nycR25Dec2026 := 0.004426 + 0.005041 - 0.003745 // $0.005722/kWh
 		nycR26Rate4 := 0.01841
+		nycR26Rate4Dec2026 := 0.015890
 		expectedNYCRate4Off2026 := 0.070885 + nycR25_2026 + nycR26Rate4
 		expectedNYCRate4Peak2026 := 0.248837 + nycR25_2026 + nycR26Rate4
-		expectedNYCRate4Peak2027 := 0.248837 + nycR25_2027 + nycR26Rate4
+		expectedNYCRate4OffDec2026 := 0.071445 + nycR25Dec2026 + nycR26Rate4Dec2026
+		expectedNYCRate4PeakDec2026 := 0.227400 + nycR25Dec2026 + nycR26Rate4Dec2026
 
 		// Weekday 12:00-20:00 On-Peak vs 11:00 / 20:00 Off-Peak
 		pPrePeak, err := u.priceForTime(time.Date(2026, time.August, 12, 11, 0, 0, 0, etLocation))
@@ -231,7 +234,7 @@ func TestConEdPeriods(t *testing.T) {
 		pXmas, err := u.priceForTime(time.Date(2026, time.December, 25, 15, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "Off-Peak", pXmas.PeriodName)
-		assert.InDelta(t, expectedNYCRate4Off2026, pXmas.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedNYCRate4OffDec2026, pXmas.DollarsPerKWH, 1e-6)
 
 		// Unshifted calendar holiday rule: July 4, 2026 falls on Saturday, so Friday July 3, 2026 remains On-Peak!
 		pJul3, err := u.priceForTime(time.Date(2026, time.July, 3, 15, 0, 0, 0, etLocation))
@@ -243,7 +246,7 @@ func TestConEdPeriods(t *testing.T) {
 		pJul5_2027, err := u.priceForTime(time.Date(2027, time.July, 5, 15, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "On-Peak", pJul5_2027.PeriodName)
-		assert.InDelta(t, expectedNYCRate4Peak2027, pJul5_2027.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedNYCRate4PeakDec2026, pJul5_2027.DollarsPerKWH, 1e-6)
 
 		// MLK Day (Monday Jan 19, 2026) is NOT one of the 6 Con Edison holidays -> On-Peak
 		pMLK, err := u.priceForTime(time.Date(2026, time.January, 19, 15, 0, 0, 0, etLocation))
@@ -251,13 +254,13 @@ func TestConEdPeriods(t *testing.T) {
 		assert.Equal(t, "On-Peak", pMLK.PeriodName)
 		assert.InDelta(t, expectedNYCRate4Peak2026, pMLK.DollarsPerKWH, 1e-6)
 
-		// NYC 2027 Rate IV On-Peak ($0.004672 MFC)
+		// NYC 2027 Rate IV On-Peak (Dec 2026+ Trip 01 MSC & MAC Stmt 179 / MFC Stmt 183)
 		pNYC2027, err := u.priceForTime(time.Date(2027, time.April, 14, 15, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "On-Peak", pNYC2027.PeriodName)
-		assert.InDelta(t, expectedNYCRate4Peak2027, pNYC2027.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedNYCRate4PeakDec2026, pNYC2027.DollarsPerKWH, 1e-6)
 
-		// Westchester (Zone I) in 2027: $0.158744 On-Peak MSC + $0.024435 Rule 25 + $0.01851 Rule 26
+		// Westchester (Zone I) in 2027: $0.155391 On-Peak MSC + $0.024189 Rule 25 + $0.015990 Rule 26
 		settingsWest := types.Settings{
 			UtilityProvider: "coned",
 			UtilityRate:     "coned_sc1_rate4",
@@ -266,11 +269,11 @@ func TestConEdPeriods(t *testing.T) {
 			},
 		}
 		require.NoError(t, u.ApplySettings(ctx, settingsWest))
-		westR25_2027 := 0.004672 + 0.005041 + 0.014722
+		westR25Dec2026 := 0.004426 + 0.005041 + 0.014722
 		pWest2027, err := u.priceForTime(time.Date(2027, time.April, 14, 15, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.Equal(t, "On-Peak", pWest2027.PeriodName)
-		assert.InDelta(t, 0.158744+westR25_2027+0.01851, pWest2027.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.155391+westR25Dec2026+0.015990, pWest2027.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("DST Transitions 24-Hour Period Coverage and Invalid Option Errors", func(t *testing.T) {
@@ -347,5 +350,198 @@ func TestConEdPeriods(t *testing.T) {
 		assert.ErrorContains(t, err, "unknown Con Edison rate plan")
 		_, err = conedPeriods("coned_sc2", types.UtilityRateOptions{}, []int{2026, 2027})
 		assert.ErrorContains(t, err, "unknown Con Edison rate plan")
+	})
+
+	t.Run("December 2026 Supply and Rider Effective Date Transition", func(t *testing.T) {
+		beforeDec1 := time.Date(2026, time.November, 30, 23, 0, 0, 0, etLocation)
+		atDec1 := time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation)
+		atJan1_2027 := time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation)
+		nov30OnPeak := time.Date(2026, time.November, 30, 15, 0, 0, 0, etLocation)
+		dec1OnPeak := time.Date(2026, time.December, 1, 15, 0, 0, 0, etLocation)
+
+		nycRidersPreDec1Rates1And3 := 0.006451 + 0.024207  // $0.030658/kWh
+		nycRidersDec2026Rates1And3 := 0.005722 + 0.021687  // $0.027409/kWh
+		westRidersPreDec1Rates1And3 := 0.024918 + 0.024307 // $0.049225/kWh
+		westRidersDec2026Rates1And3 := 0.024189 + 0.021787 // $0.045976/kWh
+		nycRidersPreDec1Rate4 := 0.006451 + 0.01841        // $0.024861/kWh
+		nycRidersDec2026Rate4 := 0.005722 + 0.015890       // $0.021612/kWh
+		westRidersPreDec1Rate4 := 0.024918 + 0.01851       // $0.043428/kWh
+		westRidersDec2026Rate4 := 0.024189 + 0.015990      // $0.040179/kWh
+
+		t.Run("SC 1 Rate I", func(t *testing.T) {
+			u := &genericTOU{}
+
+			// NYC (Zone J)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate1",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "nyc"},
+			}))
+			pBefore, err := u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.310204, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err := u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.301752, pAt.DollarsPerKWH, 1e-6)
+			p2027, err := u.priceForTime(atJan1_2027)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.310192, p2027.DollarsPerKWH, 1e-6)
+
+			// Westchester (Zone I)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate1",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.16402+0.094260+westRidersPreDec1Rates1And3, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.16402+0.093017+westRidersDec2026Rates1And3, pAt.DollarsPerKWH, 1e-6)
+
+			// Upper Westchester (Zone H)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate1",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "upper_westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.16402+0.089572+westRidersPreDec1Rates1And3, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.16402+0.089066+westRidersDec2026Rates1And3, pAt.DollarsPerKWH, 1e-6)
+		})
+
+		t.Run("SC 1 Rate III", func(t *testing.T) {
+			u := &genericTOU{}
+
+			// NYC (Zone J)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate3",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "nyc"},
+			}))
+			pBefore, err := u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.Equal(t, "On-Peak", pBefore.PeriodName)
+			assert.InDelta(t, 0.1711+0.074331+nycRidersPreDec1Rates1And3, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err := u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.Equal(t, "Off-Peak", pAt.PeriodName)
+			assert.InDelta(t, 0.0522+0.069350+nycRidersDec2026Rates1And3, pAt.DollarsPerKWH, 1e-6)
+			pDec1On, err := u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.Equal(t, "On-Peak", pDec1On.PeriodName)
+			assert.InDelta(t, 0.1711+0.075269+nycRidersDec2026Rates1And3, pDec1On.DollarsPerKWH, 1e-6)
+
+			periods, err := u.GetPeriods(ctx)
+			require.NoError(t, err)
+			assert.True(t, namedPeriodsCoverDay(periods, time.Date(2026, time.November, 30, 0, 0, 0, 0, etLocation)))
+			assert.True(t, namedPeriodsCoverDay(periods, time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation)))
+
+			// Westchester (Zone I)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate3",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.1711+0.077010+westRidersPreDec1Rates1And3, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.0522+0.069626+westRidersDec2026Rates1And3, pAt.DollarsPerKWH, 1e-6)
+			pDec1On, err = u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.1711+0.077199+westRidersDec2026Rates1And3, pDec1On.DollarsPerKWH, 1e-6)
+
+			// Upper Westchester (Zone H)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate3",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "upper_westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.1711+0.072184+westRidersPreDec1Rates1And3, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.0522+0.066499+westRidersDec2026Rates1And3, pAt.DollarsPerKWH, 1e-6)
+			pDec1On, err = u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.1711+0.073029+westRidersDec2026Rates1And3, pDec1On.DollarsPerKWH, 1e-6)
+		})
+
+		t.Run("SC 1 Rate IV", func(t *testing.T) {
+			u := &genericTOU{}
+
+			// NYC (Zone J)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate4",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "nyc"},
+			}))
+			pBefore, err := u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.Equal(t, "Off-Peak", pBefore.PeriodName)
+			assert.InDelta(t, 0.070885+nycRidersPreDec1Rate4, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err := u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.Equal(t, "Off-Peak", pAt.PeriodName)
+			assert.InDelta(t, 0.071445+nycRidersDec2026Rate4, pAt.DollarsPerKWH, 1e-6)
+			pNov30On, err := u.priceForTime(nov30OnPeak)
+			require.NoError(t, err)
+			assert.Equal(t, "On-Peak", pNov30On.PeriodName)
+			assert.InDelta(t, 0.273698, pNov30On.DollarsPerKWH, 1e-6)
+			pDec1On, err := u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.Equal(t, "On-Peak", pDec1On.PeriodName)
+			assert.InDelta(t, 0.249012, pDec1On.DollarsPerKWH, 1e-6)
+
+			periods, err := u.GetPeriods(ctx)
+			require.NoError(t, err)
+			assert.True(t, namedPeriodsCoverDay(periods, time.Date(2026, time.November, 30, 0, 0, 0, 0, etLocation)))
+			assert.True(t, namedPeriodsCoverDay(periods, time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation)))
+
+			// Westchester (Zone I)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate4",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.073053+westRidersPreDec1Rate4, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.072635+westRidersDec2026Rate4, pAt.DollarsPerKWH, 1e-6)
+			pNov30On, err = u.priceForTime(nov30OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.158744+westRidersPreDec1Rate4, pNov30On.DollarsPerKWH, 1e-6)
+			pDec1On, err = u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.155391+westRidersDec2026Rate4, pDec1On.DollarsPerKWH, 1e-6)
+
+			// Upper Westchester (Zone H)
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider:    "coned",
+				UtilityRate:        "coned_sc1_rate4",
+				UtilityRateOptions: types.UtilityRateOptions{Location: "upper_westchester"},
+			}))
+			pBefore, err = u.priceForTime(beforeDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.068644+westRidersPreDec1Rate4, pBefore.DollarsPerKWH, 1e-6)
+			pAt, err = u.priceForTime(atDec1)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.069081+westRidersDec2026Rate4, pAt.DollarsPerKWH, 1e-6)
+			pNov30On, err = u.priceForTime(nov30OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.153678+westRidersPreDec1Rate4, pNov30On.DollarsPerKWH, 1e-6)
+			pDec1On, err = u.priceForTime(dec1OnPeak)
+			require.NoError(t, err)
+			assert.InDelta(t, 0.150912+westRidersDec2026Rate4, pDec1On.DollarsPerKWH, 1e-6)
+		})
 	})
 }
