@@ -3,7 +3,10 @@ package utility
 // Tariff Audit Metadata
 // - Provider(s): eversource (Eversource)
 // - Official Sources:
-//   - https://www.eversource.com/docs/default-source/rates-tariffs/ct-electric/rate-7-ct.pdf?sfvrsn=8b3bb93f_20 (CT Rate 7 Residential Time-of-Day, PURA Docket No. 26-01-01, eff. 2026-07-01)
+//   - https://www.eversource.com/docs/default-source/rates-tariffs/generation-rates-ct.pdf?sfvrsn=6b98d8fa_26 (CT Standard Service Generation Rates, eff. 2027-01-01 through 2027-06-30)
+//   - https://www.eversource.com/docs/default-source/rates-tariffs/ct-electric/rate-1-ct.pdf (CT Rate 1 Residential Electric Service, eff. 2026-12-01)
+//   - https://www.eversource.com/docs/default-source/rates-tariffs/ct-electric/rate-5-ct.pdf (CT Rate 5 Residential Electric Heating Service, eff. 2026-12-01)
+//   - https://www.eversource.com/docs/default-source/rates-tariffs/ct-electric/rate-7-ct.pdf (CT Rate 7 Residential Time-of-Day, eff. 2026-12-01)
 //   - https://www.eversource.com/Content/docs/default-source/rates-tariffs/vpp.pdf?sfvrsn=2 (CT Variable Peak Pricing Rider, PURA Docket No. 03-07-02-RE11)
 //   - https://www.eversource.com/clp/vpp/vpphistory.aspx (CT Daily VPP Residential Supply Rates)
 //   - https://www.eversource.com/docs/default-source/rates-tariffs/nh-summary-rates.pdf?sfvrsn=eefadaef_45 (NH 2026 Summary of Electric Rates, eff. 2026-10-01)
@@ -11,11 +14,11 @@ package utility
 //   - https://www.eversource.com/residential/about/doing-business-with-us/interconnections/new-hampshire/new-hampshire-net-metering (NH Net Metering Credit Structure)
 //   - https://www.eversource.com/docs/default-source/rates-tariffs/ma-electric/1-tariff-ma.pdf?sfvrsn=2c5b9f03_22 (MA Summary of Electric Service Delivery Rates M.D.P.U. No. 1-26-F, eff. 2026-09-01)
 //   - https://www.eversource.com/residential/account-billing/manage-bill/about-your-bill/rates-tariffs/electric-supply-rates (MA Basic Service Fixed & Monthly Variable Supply Rates through 2027-01-31)
-// - Effective Window: 2026-01-01 through 2027-12-31 (CT eff. 2026-07-01, NH eff. 2026-10-01, MA Basic Service eff. 2026-08-01 through 2027-01-31 carried into 2027 until superseded)
+// - Effective Window: 2026-01-01 through 2027-12-31 (CT eff. 2027-01-01, NH eff. 2026-10-01, MA Basic Service eff. 2026-08-01 through 2027-01-31 carried into 2027 until superseded)
 // - Revision Cadence: Semi-Annual (CT Jan 1 & Jul 1; NH & MA Feb 1 & Aug 1; NH Riders Oct 1) & Monthly (MA Variable Supply & Daily CT VPP)
-// - Next Audit Due: 2026-12-20 (Check CT Jan 1, 2027 rate/RRES filings and MA Feb 1, 2027 Basic Service supply filing)
-// - Last Verified: 2026-11-21
-// - Modeling Notes: Preserves Jan-Jun 2026 CT, Jan-Sep 2026 NH, and 2026 EMA historical periods; excludes fixed monthly customer charges; omits immaterial +$0.00055/kWh (+0.15%) Sep 1, 2026 EMA/WMA delivery delta vs. $0.18580/kWh; models CT RRES application-year export adjustments (2022-2026 & legacy net) and NH post-Sep 2017 Alternative Net Metering (SCRC/SBC on gross imports via GridAdditional, export = Default Energy Service + Transmission + 25% Distribution) vs. pre-Sep 2017 1:1 net metering.
+// - Next Audit Due: 2027-01-15 (Check MA and NH Feb 1, 2027 supply filings and 2027 CT RRES updates)
+// - Last Verified: 2026-12-07
+// - Modeling Notes: Preserves Jan-Jun 2026 & Jul-Dec 2026 CT, Jan-Sep 2026 NH, and 2026 EMA historical periods; folds the de minimis (<1%) Dec 1, 2026 CT delivery delta into the Jan 1, 2027 reset; excludes fixed monthly customer charges; omits immaterial +$0.00055/kWh (+0.15%) Sep 1, 2026 EMA/WMA delivery delta vs. $0.18580/kWh; models CT RRES application-year export adjustments (2022-2026 & legacy net) and NH post-Sep 2017 Alternative Net Metering (SCRC/SBC on gross imports via GridAdditional, export = Default Energy Service + Transmission + 25% Distribution) vs. pre-Sep 2017 1:1 net metering.
 
 import (
 	"math"
@@ -108,18 +111,22 @@ func eversourceCTPeriods(plan string, opts types.UtilityRateOptions, year int) [
 	switch plan {
 	case "eversource_ct_rate_1":
 		// CT Residential Flat (Rate 1)
-		// Total rate: $0.24666/kWh (before July 1, 2026), $0.23602/kWh (starting July 1, 2026)
-		return eversourceCTFlatPeriods(year, 0.24666, 0.23602, "Eversource CT Rate 1 Flat", ctGenAdjustment)
+		// Total rate: $0.24666/kWh (Jan-Jun 2026), $0.23602/kWh (Jul-Dec 2026),
+		// $0.27063/kWh (starting Jan 1, 2027: $0.12134 Dec 1, 2026 delivery + $0.14929 Jan-Jun 2027 Standard Service supply)
+		return eversourceCTFlatPeriods(year, 0.24666, 0.23602, 0.27063, "Eversource CT Rate 1 Flat", ctGenAdjustment)
 
 	case "eversource_ct_rate_5":
 		// CT Residential Heating (Rate 5)
-		// Total rate: $0.22277/kWh (before July 1, 2026), $0.21213/kWh (starting July 1, 2026)
-		return eversourceCTFlatPeriods(year, 0.22277, 0.21213, "Eversource CT Rate 5 Heating Flat", ctGenAdjustment)
+		// Total rate: $0.22277/kWh (Jan-Jun 2026), $0.21213/kWh (Jul-Dec 2026),
+		// $0.24658/kWh (starting Jan 1, 2027: $0.09729 Dec 1, 2026 delivery + $0.14929 Jan-Jun 2027 Standard Service supply)
+		return eversourceCTFlatPeriods(year, 0.22277, 0.21213, 0.24658, "Eversource CT Rate 5 Heating Flat", ctGenAdjustment)
 
 	case "eversource_ct_rate_7":
 		// CT Residential Time-of-Day (Rate 7)
-		// On-Peak: Weekdays 12 Noon – 8 p.m. Rate: $0.31099/kWh (before July 1, 2026), $0.29982/kWh (starting July 1, 2026)
-		// Off-Peak: All other hours. Rate: $0.21871/kWh (before July 1, 2026), $0.20754/kWh (starting July 1, 2026)
+		// On-Peak: Weekdays 12 Noon – 8 p.m. Rate: $0.31099/kWh (Jan-Jun 2026), $0.29982/kWh (Jul-Dec 2026),
+		//   $0.33505/kWh (starting Jan 1, 2027: $0.15962 Dec 1, 2026 delivery + $0.17543 Jan-Jun 2027 Standard Service supply)
+		// Off-Peak: All other hours. Rate: $0.21871/kWh (Jan-Jun 2026), $0.20754/kWh (Jul-Dec 2026),
+		//   $0.24277/kWh (starting Jan 1, 2027: $0.10234 Dec 1, 2026 delivery + $0.14043 Jan-Jun 2027 Standard Service supply)
 		var simplified []touSimplifiedPeriod
 		if year == 2026 {
 			simplified = []touSimplifiedPeriod{
@@ -128,7 +135,7 @@ func eversourceCTPeriods(plan string, opts types.UtilityRateOptions, year int) [
 			}
 		} else {
 			simplified = []touSimplifiedPeriod{
-				eversourceCTRate7Period(year, time.January, time.December, 0.29982, 0.20754, "Eversource CT Rate 7 On-Peak", "Eversource CT Rate 7 Off-Peak", ctGenAdjustment),
+				eversourceCTRate7Period(year, time.January, time.December, 0.33505, 0.24277, "Eversource CT Rate 7 On-Peak", "Eversource CT Rate 7 Off-Peak", ctGenAdjustment),
 			}
 		}
 		return buildPeriods(etLocation, simplified)
@@ -181,7 +188,7 @@ func eversourceCTPeriods(plan string, opts types.UtilityRateOptions, year int) [
 	return nil
 }
 
-func eversourceCTFlatPeriods(year int, janJun2026DollarsPerKWH, jul2026PlusDollarsPerKWH float64, desc string, ctGenAdjustment float64) []types.UtilityFeesPeriod {
+func eversourceCTFlatPeriods(year int, janJun2026DollarsPerKWH, julDec2026DollarsPerKWH, jan2027PlusDollarsPerKWH float64, desc string, ctGenAdjustment float64) []types.UtilityFeesPeriod {
 	var simplified []touSimplifiedPeriod
 	if year == 2026 {
 		simplified = []touSimplifiedPeriod{
@@ -197,7 +204,7 @@ func eversourceCTFlatPeriods(year int, janJun2026DollarsPerKWH, jul2026PlusDolla
 				Year:                                   year,
 				MonthStart:                             time.July,
 				MonthEnd:                               time.December,
-				OtherDollarsPerKWH:                     jul2026PlusDollarsPerKWH,
+				OtherDollarsPerKWH:                     julDec2026DollarsPerKWH,
 				OtherDescription:                       desc,
 				OtherGenerationAdjustmentDollarsPerKWH: ctGenAdjustment,
 			},
@@ -208,7 +215,7 @@ func eversourceCTFlatPeriods(year int, janJun2026DollarsPerKWH, jul2026PlusDolla
 				Year:                                   year,
 				MonthStart:                             time.January,
 				MonthEnd:                               time.December,
-				OtherDollarsPerKWH:                     jul2026PlusDollarsPerKWH,
+				OtherDollarsPerKWH:                     jan2027PlusDollarsPerKWH,
 				OtherDescription:                       desc,
 				OtherGenerationAdjustmentDollarsPerKWH: ctGenAdjustment,
 			},

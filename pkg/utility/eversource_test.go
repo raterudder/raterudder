@@ -72,11 +72,27 @@ func TestEversourceUtilityInfo(t *testing.T) {
 			assert.InDelta(t, -0.0402, pAfter.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
-		// In 2027
+		// December 31, 2026 (end of Jul-Dec 2026 period)
+		targetDec2026 := time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation)
+		pDec2026, err := u.priceForTime(targetDec2026)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.23602, pDec2026.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pDec2026.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		// January 1, 2027 (start of 2027 period)
+		targetJan2027 := time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation)
+		pJan2027, err := u.priceForTime(targetJan2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.27063, pJan2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pJan2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		// June 15, 2027
 		target2027 := time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation)
 		p2027, err := u.priceForTime(target2027)
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.23602, p2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.27063, p2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, -0.0402, p2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
@@ -108,11 +124,27 @@ func TestEversourceUtilityInfo(t *testing.T) {
 			assert.InDelta(t, -0.0402, pAfter.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
-		// In 2027
+		// December 31, 2026 (end of Jul-Dec 2026 period)
+		targetDec2026 := time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation)
+		pDec2026, err := u.priceForTime(targetDec2026)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.21213, pDec2026.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pDec2026.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		// January 1, 2027 (start of 2027 period)
+		targetJan2027 := time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation)
+		pJan2027, err := u.priceForTime(targetJan2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.24658, pJan2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pJan2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		// June 15, 2027
 		target2027 := time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation)
 		p2027, err := u.priceForTime(target2027)
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.21213, p2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.24658, p2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, -0.0402, p2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
@@ -179,12 +211,42 @@ func TestEversourceUtilityInfo(t *testing.T) {
 			assert.InDelta(t, -0.0402, pWeAfter.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
+		// December 31, 2026 (end of Jul-Dec 2026 period)
+		onPeakDec2026 := time.Date(2026, time.December, 31, 13, 0, 0, 0, etLocation) // Thursday 1 PM
+		pOnDec2026, err := u.priceForTime(onPeakDec2026)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.29982, pOnDec2026.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pOnDec2026.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		offPeakDec2026 := time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation) // Thursday 11 PM
+		pOffDec2026, err := u.priceForTime(offPeakDec2026)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.20754, pOffDec2026.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pOffDec2026.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
 		// --- In 2027 ---
+		// January 1, 2027 (start of 2027 period)
+		offPeakJan2027 := time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation) // Friday 12 AM
+		pOffJan2027, err := u.priceForTime(offPeakJan2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.24277, pOffJan2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pOffJan2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		onPeakJan2027 := time.Date(2027, time.January, 1, 13, 0, 0, 0, etLocation) // Friday 1 PM
+		pOnJan2027, err := u.priceForTime(onPeakJan2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.33505, pOnJan2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pOnJan2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
 		// On-peak: Weekdays 12 Noon - 8 p.m.
 		onPeak2027 := time.Date(2027, time.June, 15, 13, 0, 0, 0, etLocation) // Tuesday 1 PM
 		pOn2027, err := u.priceForTime(onPeak2027)
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.29982, pOn2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.33505, pOn2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, -0.0402, pOn2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 
@@ -192,8 +254,16 @@ func TestEversourceUtilityInfo(t *testing.T) {
 		offPeak2027 := time.Date(2027, time.June, 15, 9, 0, 0, 0, etLocation) // Tuesday 9 AM
 		pOff2027, err := u.priceForTime(offPeak2027)
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.20754, pOff2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.24277, pOff2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, -0.0402, pOff2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
+		}
+
+		// Off-peak: Weekend
+		weekend2027 := time.Date(2027, time.June, 13, 13, 0, 0, 0, etLocation) // Sunday 1 PM
+		pWe2027, err := u.priceForTime(weekend2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.24277, pWe2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, -0.0402, pWe2027.GenerationAdjustmentDollarsPerKWH, 1e-6)
 		}
 	})
 
