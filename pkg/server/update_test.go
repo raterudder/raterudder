@@ -7212,3 +7212,241 @@ func TestBuildDailyActionSummaries(t *testing.T) {
 		}
 	})
 }
+
+func TestEnrichDailyEnergyStatsWithActions(t *testing.T) {
+	loc := time.UTC
+	dayStart := time.Date(2026, 12, 11, 0, 0, 0, 0, loc)
+	h10 := dayStart.Add(10 * time.Hour)
+	h11 := dayStart.Add(11 * time.Hour)
+	h12 := dayStart.Add(12 * time.Hour)
+	h13 := dayStart.Add(13 * time.Hour)
+
+	t.Run("StampsCleanMidSOCObservedGridChargeKWAndFiltersDirtyIntervals", func(t *testing.T) {
+		daily := []types.DailyEnergyStats{
+			{
+				TSDayStart:   dayStart,
+				TimeLocation: loc.String(),
+				Hourly: []types.EnergyStats{
+					{TSHourStart: h10},
+					{TSHourStart: h11},
+					{TSHourStart: h12},
+					{TSHourStart: h13},
+				},
+			},
+		}
+		actions := []types.Action{
+			// 10:00 -> 10:20: clean mid-SOC ChargeAny (50% -> 60%, target 80%) charging at 9.6 kW
+			{
+				Timestamp:   h10,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 80,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h10.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 80,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         60,
+					BatteryKW:          -9.6,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 10:20 -> 10:40: second clean poll in same hour at 10.4 kW -> hour max should be 10.4 kW
+			{
+				Timestamp:   h10.Add(40 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         70,
+					BatteryKW:          -10.4,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 11:00 -> 11:20: BatteryHeating=true -> excluded from ObservedGridChargeKW
+			{
+				Timestamp:   h11,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 80,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h11.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         50.1,
+					BatteryKW:          -0.4,
+					BatteryHeating:     true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 12:00 -> 12:20: near-target delta <= 10% (72% -> target 80%) -> excluded
+			{
+				Timestamp:   h12,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 80,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         72,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h12.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         75,
+					BatteryKW:          -3.5,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 13:00 -> 13:20: sub-freezing 0.0 kW lockout -> stored as 0.05 kW sentinel
+			{
+				Timestamp:   h13,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 80,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h13.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         50,
+					BatteryKW:          0.0,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+		}
+
+		enrichDailyEnergyStatsWithActions(daily, actions)
+
+		assert.InDelta(t, 10.4, daily[0].Hourly[0].ObservedGridChargeKW, 1e-6, "10:00 hour should record max clean charge kW")
+		assert.Zero(t, daily[0].Hourly[1].ObservedGridChargeKW, "11:00 heating poll must be excluded")
+		assert.True(t, daily[0].Hourly[1].HadBatteryHeating)
+		assert.Zero(t, daily[0].Hourly[2].ObservedGridChargeKW, "12:00 delta<=10% poll must be excluded")
+		assert.InDelta(t, 0.05, daily[0].Hourly[3].ObservedGridChargeKW, 1e-6, "13:00 sub-freezing 0 kW lockout retains 0.05 sentinel")
+	})
+
+	t.Run("MidpointAttributionAndExtraDirtyFilters", func(t *testing.T) {
+		daily := []types.DailyEnergyStats{
+			{
+				TSDayStart:   dayStart,
+				TimeLocation: loc.String(),
+				Hourly: []types.EnergyStats{
+					{TSHourStart: h10},
+					{TSHourStart: h11},
+					{TSHourStart: h12},
+					{TSHourStart: h13},
+				},
+			},
+		}
+		actions := []types.Action{
+			// 10:40 -> 11:00: midpoint is 10:50 -> must attribute to hour 10, not hour 11
+			{
+				Timestamp:   h10.Add(40 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 90,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h11,
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         60,
+					BatteryKW:          -8.5,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 11:20 -> 11:40: BatteryKW=0 but SOC jumped +5% (hysteresis stop) -> must NOT emit 0.05 sentinel
+			{
+				Timestamp:   h11.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 90,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h11.Add(40 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         55,
+					BatteryKW:          0.0,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			// 12:00 -> 12:20: MaxGridImportKW throttled -> excluded
+			{
+				Timestamp:   h12,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 90,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         50,
+					MaxBatteryChargeKW: 16,
+					MaxGridImportKW:    10,
+				},
+			},
+			{
+				Timestamp:   h12.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         55,
+					BatteryKW:          -7.0,
+					HomeKW:             3.0,
+					MaxBatteryChargeKW: 16,
+					MaxGridImportKW:    10,
+				},
+			},
+			// 13:00 -> 13:20: prev.BatteryHeating=true -> excluded even though curr.BatteryHeating=false
+			{
+				Timestamp:   h13,
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 90,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         50,
+					BatteryHeating:     true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h13.Add(20 * time.Minute),
+				BatteryMode: types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         52,
+					BatteryKW:          -4.0,
+					BatteryHeating:     false,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+		}
+
+		enrichDailyEnergyStatsWithActions(daily, actions)
+
+		assert.InDelta(t, 8.5, daily[0].Hourly[0].ObservedGridChargeKW, 1e-6, "10:40->11:00 must attribute to hour 10")
+		assert.Zero(t, daily[0].Hourly[1].ObservedGridChargeKW, "hysteresis stop with SOC rise must not stamp 0.05 sentinel")
+		assert.Zero(t, daily[0].Hourly[2].ObservedGridChargeKW, "grid-import-capped interval must be excluded")
+		assert.Zero(t, daily[0].Hourly[3].ObservedGridChargeKW, "prev.BatteryHeating=true interval must be excluded")
+	})
+}

@@ -589,3 +589,340 @@ func linearPercentile(vals []float64, p float64) float64 {
 	}
 	return cp[lo] + (pos-float64(lo))*(cp[hi]-cp[lo])
 }
+
+// Per-site temperature-binned battery charge-rate model parameters.
+//
+// The learner is intentionally ESS-agnostic: instead of hardcoding vendor-specific cold-derating
+// curves, each site's observed mid-SOC grid-charge power (EnergyStats.ObservedGridChargeKW) is
+// shrunk toward its learned warm baseline (warmBaseKW) using one of two regimes:
+//
+//   - Standard regime (heaterDetected == false): used for indoor/conditioned installs and ESS
+//     platforms without thermal telemetry. Requires at least chargeRateMinSamplesStandard (2) clean
+//     samples before activating and uses a stronger Bayesian prior weight
+//     (chargeRateStandardPriorWeight = 1.5 pseudo-observations) so a single noisy cold interval
+//     cannot falsely derate an indoor battery, while sustained outdoor cold derating or
+//     above-nameplate warm rates still converge cleanly within a few sessions.
+//
+//   - Aggressive regime (heaterDetected == true): used when LearnBatteryHeaterModel has observed
+//     resistive battery heating on the site, which strongly indicates an outdoor or unheated-garage
+//     installation exposed to ambient cold. Activates from the very first clean observation
+//     (chargeRateMinSamplesAggressive = 1) with a lighter cold-bin prior weight
+//     (chargeRateAggressivePriorWeight = 0.5) so cold-exposed batteries adapt immediately after
+//     1–2 cold charge sessions rather than under-charging through multiple cold snaps.
+const (
+	// chargeRateNumBins is the number of 5°C outdoor temperature bins bounded by the thresholds below:
+	// [0] <0°C, [1] 0–5°C, [2] 5–10°C, [3] 10–15°C, [4] >=15°C.
+	chargeRateNumBins        = 5
+	chargeRateBinSubZeroMaxC = 0.0
+	chargeRateBinColdMaxC    = 5.0
+	chargeRateBinCoolMaxC    = 10.0
+	chargeRateBinMildMaxC    = 15.0
+	// chargeRateTempLookbackHours is the trailing window (hours) over which the minimum outdoor
+	// temperature is taken to capture battery thermal soak lag after cold nights.
+	chargeRateTempLookbackHours = 6
+
+	// Bayesian shrinkage prior weights (in pseudo-observations toward warmBaseKW / nameplate).
+	chargeRateStandardPriorWeight   = 1.5
+	chargeRateAggressivePriorWeight = 0.5
+
+	// Minimum clean observed grid-charge hours required before the site curve activates.
+	chargeRateMinSamplesStandard   = 2
+	chargeRateMinSamplesAggressive = 1
+
+	// Physical clamping bounds relative to nameplate MaxBatteryChargeKW.
+	// chargeRateMinFrac (5%) preserves near-zero sub-freezing BMS lockouts without dividing by zero;
+	// chargeRateMaxFrac (135%) accommodates ESS platforms whose real steady-state grid-charge rate
+	// exceeds the conservative nameplate estimate (e.g. +17% on AC-coupled packs);
+	// chargeRateWarmBaseMinFrac (25%) prevents anomalous warm samples from collapsing the baseline.
+	chargeRateMinFrac         = 0.05
+	chargeRateMaxFrac         = 1.35
+	chargeRateWarmBaseMinFrac = 0.25
+)
+
+// BatteryChargeRateModel holds a per-site learned, ESS-agnostic temperature-binned
+// max battery charge rate (kW) across 5 outdoor temperature bins:
+// [0] <0°C, [1] 0–5°C, [2] 5–10°C, [3] 10–15°C, [4] >=15°C.
+type BatteryChargeRateModel struct {
+	Learned     bool
+	BinsKW      [chargeRateNumBins]float64
+	WarmBaseKW  float64
+	SampleCount int
+	Aggressive  bool
+}
+
+func chargeRateTempBin(tempC float64) int {
+	switch {
+	case tempC < chargeRateBinSubZeroMaxC:
+		return 0
+	case tempC < chargeRateBinColdMaxC:
+		return 1
+	case tempC < chargeRateBinCoolMaxC:
+		return 2
+	case tempC < chargeRateBinMildMaxC:
+		return 3
+	default:
+		return 4
+	}
+}
+
+// trailingMinTempC returns the minimum outdoor temperature (°C) in [hourUnix-lookbackHours .. hourUnix]
+// from tempByHour to capture battery thermal soak lag after cold nights.
+func trailingMinTempC(tempByHour map[int64]float64, hourUnix int64, lookbackHours int) (float64, bool) {
+	found := false
+	minT := 0.0
+	for h := 0; h <= lookbackHours; h++ {
+		if t, ok := tempByHour[hourUnix-int64(h)*3600]; ok && !math.IsNaN(t) && !math.IsInf(t, 0) {
+			if !found || t < minT {
+				minT = t
+				found = true
+			}
+		}
+	}
+	return minT, found
+}
+
+// isotonicNonDecreasing runs the Pool Adjacent Violators Algorithm (PAVA) so colder temperature
+// bins never predict a higher max charge rate than warmer bins. Inversions can happen in real
+// site data due to small-sample noise (e.g. a warmed-up session in 0–5°C vs. a cold-start in
+// 5–10°C) or differential Bayesian shrinkage (1 sample in 0–5°C pulled toward warmBaseKW vs.
+// 10 samples in 5–10°C). PAVA scans left-to-right and merges any adjacent violating blocks using
+// their weighted average until the curve is non-decreasing.
+func isotonicNonDecreasing(vals, weights []float64) []float64 {
+	type block struct {
+		start, end  int
+		weightedSum float64
+		totalWeight float64
+	}
+	blocks := make([]block, 0, len(vals))
+	for i := range vals {
+		w := weights[i]
+		if w <= 0 {
+			w = 1e-6
+		}
+		blocks = append(blocks, block{start: i, end: i, weightedSum: vals[i] * w, totalWeight: w})
+		for len(blocks) >= 2 {
+			b1 := blocks[len(blocks)-2]
+			b2 := blocks[len(blocks)-1]
+			if b1.weightedSum/b1.totalWeight > b2.weightedSum/b2.totalWeight {
+				blocks[len(blocks)-2] = block{
+					start:       b1.start,
+					end:         b2.end,
+					weightedSum: b1.weightedSum + b2.weightedSum,
+					totalWeight: b1.totalWeight + b2.totalWeight,
+				}
+				blocks = blocks[:len(blocks)-1]
+			} else {
+				break
+			}
+		}
+	}
+	out := make([]float64, len(vals))
+	for _, b := range blocks {
+		mean := b.weightedSum / b.totalWeight
+		for i := b.start; i <= b.end; i++ {
+			out[i] = mean
+		}
+	}
+	return out
+}
+
+// LearnBatteryChargeRateModel learns a per-site, ESS-agnostic temperature-binned max charge rate
+// curve from completed hourly EnergyStats.ObservedGridChargeKW and hourly ambient weather.
+//
+// When heaterDetected is true (site has observed resistive battery heating), the model uses a
+// smaller Bayesian prior weight (more aggressive cold-bin adaptation) and activates from the very
+// first clean observation so cold-exposed batteries adapt rapidly without any hardcoded ESS curve.
+func LearnBatteryChargeRateModel(
+	ctx context.Context,
+	history []types.EnergyStats,
+	weather []types.Weather,
+	nameplateMaxChargeKW float64,
+	heaterDetected bool,
+) BatteryChargeRateModel {
+	var m BatteryChargeRateModel
+	if nameplateMaxChargeKW <= 0 || math.IsNaN(nameplateMaxChargeKW) || math.IsInf(nameplateMaxChargeKW, 0) || len(history) == 0 {
+		return m
+	}
+
+	tempByHour := make(map[int64]float64, len(weather)*24)
+	for _, w := range weather {
+		for _, hw := range w.ForecastHours {
+			if !math.IsNaN(hw.TemperatureC) && !math.IsInf(hw.TemperatureC, 0) {
+				tempByHour[hw.TSHourStart.Truncate(time.Hour).UTC().Unix()] = hw.TemperatureC
+			}
+		}
+	}
+
+	var binObs [chargeRateNumBins][]float64
+	var warmObs, mildObs, untempedObs []float64
+	totalSamples := 0
+
+	for _, h := range history {
+		if h.ObservedGridChargeKW <= 0 || math.IsNaN(h.ObservedGridChargeKW) || math.IsInf(h.ObservedGridChargeKW, 0) {
+			continue
+		}
+		if h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive || h.HadBatteryHeating {
+			continue
+		}
+		obsKW := h.ObservedGridChargeKW
+		// Reject implausible sensor spikes above 2x nameplate.
+		if obsKW > 2.0*nameplateMaxChargeKW {
+			continue
+		}
+		hourUnix := h.TSHourStart.Truncate(time.Hour).UTC().Unix()
+		tempEff, hasTemp := trailingMinTempC(tempByHour, hourUnix, chargeRateTempLookbackHours)
+		// Reject near-zero observations (e.g. 0.05 kW sentinel from ESS-side grid-charge blocking)
+		// unless outdoor weather is known and cold (< chargeRateBinColdMaxC), so warm-weather
+		// command rejections can never poison warmBaseKW or collapse all bins via PAVA.
+		if obsKW < chargeRateMinFrac*nameplateMaxChargeKW && (!hasTemp || tempEff >= chargeRateBinColdMaxC) {
+			continue
+		}
+		totalSamples++
+		if hasTemp {
+			b := chargeRateTempBin(tempEff)
+			binObs[b] = append(binObs[b], obsKW)
+			if tempEff >= chargeRateBinMildMaxC {
+				warmObs = append(warmObs, obsKW)
+			} else if tempEff >= chargeRateBinCoolMaxC {
+				mildObs = append(mildObs, obsKW)
+			}
+		} else {
+			untempedObs = append(untempedObs, obsKW)
+		}
+	}
+
+	minSamples := chargeRateMinSamplesStandard
+	if heaterDetected {
+		minSamples = chargeRateMinSamplesAggressive
+	}
+	if totalSamples < minSamples {
+		return m
+	}
+
+	// 1. Estimate per-site warm baseline shrunk toward nameplate.
+	baseObs := warmObs
+	if len(baseObs) == 0 {
+		baseObs = mildObs
+	}
+	if len(baseObs) == 0 && len(untempedObs) > 0 {
+		baseObs = untempedObs
+	}
+	warmBaseKW := nameplateMaxChargeKW
+	if len(baseObs) > 0 {
+		med := linearPercentile(baseObs, 0.5)
+		n := float64(len(baseObs))
+		warmBaseKW = (n*med + chargeRateStandardPriorWeight*nameplateMaxChargeKW) / (n + chargeRateStandardPriorWeight)
+	}
+	warmBaseKW = min(max(warmBaseKW, chargeRateWarmBaseMinFrac*nameplateMaxChargeKW), chargeRateMaxFrac*nameplateMaxChargeKW)
+
+	// 2. Estimate each temperature bin shrunk toward warmBaseKW.
+	wCold := chargeRateStandardPriorWeight
+	if heaterDetected {
+		wCold = chargeRateAggressivePriorWeight
+	}
+	binVals := make([]float64, chargeRateNumBins)
+	binWeights := make([]float64, chargeRateNumBins)
+	for b := 0; b < chargeRateNumBins; b++ {
+		if n := len(binObs[b]); n > 0 {
+			med := linearPercentile(binObs[b], 0.5)
+			wp := wCold
+			if b == chargeRateNumBins-1 {
+				wp = chargeRateStandardPriorWeight
+			}
+			binVals[b] = (float64(n)*med + wp*warmBaseKW) / (float64(n) + wp)
+			binWeights[b] = float64(n) + wp
+		} else {
+			binVals[b] = warmBaseKW
+			binWeights[b] = 0.1
+		}
+	}
+
+	// 3. Propagate coldest observed bin downward to empty colder bins and linearly interpolate
+	// interior empty bins so cold derating never jumps back up to nameplate on unseen cold bins.
+	coldestObs := -1
+	for b := 0; b < chargeRateNumBins; b++ {
+		if len(binObs[b]) > 0 {
+			coldestObs = b
+			break
+		}
+	}
+	if coldestObs > 0 {
+		for b := 0; b < coldestObs; b++ {
+			binVals[b] = binVals[coldestObs]
+			binWeights[b] = 0.5
+		}
+	}
+	for b := 0; b < chargeRateNumBins; b++ {
+		if len(binObs[b]) > 0 {
+			continue
+		}
+		lo, hi := -1, -1
+		for i := b - 1; i >= 0; i-- {
+			if len(binObs[i]) > 0 {
+				lo = i
+				break
+			}
+		}
+		for i := b + 1; i < chargeRateNumBins; i++ {
+			if len(binObs[i]) > 0 {
+				hi = i
+				break
+			}
+		}
+		if lo >= 0 && hi >= 0 {
+			frac := float64(b-lo) / float64(hi-lo)
+			binVals[b] = binVals[lo] + frac*(binVals[hi]-binVals[lo])
+			binWeights[b] = 0.5
+		} else if lo >= 0 && hi == -1 && b < chargeRateNumBins-1 {
+			// Anchor to warmBaseKW at the warmest bin so unobserved intermediate bins ramp smoothly
+			// instead of jumping discontinuously from a cold bin straight to warmBaseKW.
+			hi = chargeRateNumBins - 1
+			frac := float64(b-lo) / float64(hi-lo)
+			binVals[b] = binVals[lo] + frac*(warmBaseKW-binVals[lo])
+			binWeights[b] = 0.5
+		}
+	}
+
+	// 4. Enforce non-decreasing monotonicity across temperature bins and clamp to physical bounds.
+	mono := isotonicNonDecreasing(binVals, binWeights)
+	minKW := chargeRateMinFrac * nameplateMaxChargeKW
+	maxKW := chargeRateMaxFrac * nameplateMaxChargeKW
+	for b := 0; b < chargeRateNumBins; b++ {
+		m.BinsKW[b] = min(max(mono[b], minKW), maxKW)
+	}
+	m.Learned = true
+	m.WarmBaseKW = m.BinsKW[chargeRateNumBins-1]
+	m.SampleCount = totalSamples
+	m.Aggressive = heaterDetected
+
+	log.Ctx(ctx).DebugContext(ctx, "learned per-site battery charge rate model",
+		slog.Bool("aggressive", m.Aggressive),
+		slog.Int("samples", m.SampleCount),
+		slog.Float64("binSubZeroKW", m.BinsKW[0]),
+		slog.Float64("bin0to5KW", m.BinsKW[1]),
+		slog.Float64("bin5to10KW", m.BinsKW[2]),
+		slog.Float64("bin10to15KW", m.BinsKW[3]),
+		slog.Float64("binWarmKW", m.BinsKW[4]),
+	)
+
+	return m
+}
+
+// EffectiveMaxChargeKW returns the modeled max battery charge power (kW) for the given trailing
+// 6-hour minimum outdoor temperature, falling back to nameplateKW when no site curve is learned.
+func (m BatteryChargeRateModel) EffectiveMaxChargeKW(nameplateKW, tempMin6hC float64, hasTemp bool) float64 {
+	if !m.Learned {
+		return nameplateKW
+	}
+	if !hasTemp || math.IsNaN(tempMin6hC) || math.IsInf(tempMin6hC, 0) {
+		if m.WarmBaseKW > 0 {
+			return m.WarmBaseKW
+		}
+		return nameplateKW
+	}
+	kw := m.BinsKW[chargeRateTempBin(tempMin6hC)]
+	if kw <= 0 {
+		return nameplateKW
+	}
+	return kw
+}

@@ -226,6 +226,8 @@ type planInterval struct {
 	minSOC              float64 // Active reserve limit for this interval (%)
 	tempC               float64 // Forecasted ambient outdoor temperature (°C) for this interval
 	hasTemp             bool    // True when tempC is populated from weather forecast
+	tempMin6hC          float64 // Trailing 6-hour minimum ambient outdoor temperature (°C) for thermal soak modeling
+	hasTempMin6h        bool    // True when tempMin6hC is populated from weather
 	hasStepZeroEVEval   bool    // True when step-0 EV standby detection was pre-evaluated for this timeline
 	stepZeroEVActive    bool    // Cached result of step-0 EV standby evaluation
 }
@@ -243,6 +245,7 @@ type planState struct {
 	chargingDisabled bool
 	batteryModel     BatteryModel
 	heaterModel      BatteryHeaterModel
+	chargeRateModel  BatteryChargeRateModel
 	heaterState      BatteryHeaterState
 	planStartTime    time.Time
 	initialHeating   bool
@@ -536,6 +539,11 @@ func (c *Controller) Plan(
 	capKWH := currentStatus.BatteryCapacityKWH
 	maxChargeKW := resolveBatteryPowerKW(currentStatus.MaxBatteryChargeKW, capKWH)
 	maxDischargeKW := resolveBatteryPowerKW(currentStatus.MaxBatteryDischargeKW, capKWH)
+	chargeRateModel := LearnBatteryChargeRateModel(ctx, completedHistory, weather, maxChargeKW, heaterModel.Detected)
+	if chargeRateModel.Learned {
+		simParams.BatteryChargeRateWarmKW = chargeRateModel.WarmBaseKW
+		simParams.BatteryChargeRateColdKW = chargeRateModel.BinsKW[1]
+	}
 	initialEnergy := capKWH * (currentStatus.BatterySOC / 100.0)
 	initialState := planState{
 		time:             now,
@@ -549,6 +557,7 @@ func (c *Controller) Plan(
 		chargingDisabled: currentStatus.BatteryChargingDisabled,
 		batteryModel:     batteryModel,
 		heaterModel:      heaterModel,
+		chargeRateModel:  chargeRateModel,
 		planStartTime:    now,
 		initialHeating:   currentStatus.BatteryHeating,
 	}
@@ -1110,7 +1119,9 @@ func (c *Controller) buildPlanningTimeline(
 			}
 		}
 		minSOC := settings.GetMinBatterySOC(ctx, currentTime, currentTime.Location(), currentPrice)
-		tempC, hasTemp := tempByHour[currentTime.Truncate(time.Hour).UTC().Unix()]
+		hourUnix := currentTime.Truncate(time.Hour).UTC().Unix()
+		tempC, hasTemp := tempByHour[hourUnix]
+		tempMin6hC, hasTempMin6h := trailingMinTempC(tempByHour, hourUnix, chargeRateTempLookbackHours)
 
 		interval := planInterval{
 			startTime:           currentTime,
@@ -1127,6 +1138,8 @@ func (c *Controller) buildPlanningTimeline(
 			minSOC:              minSOC,
 			tempC:               tempC,
 			hasTemp:             hasTemp,
+			tempMin6hC:          tempMin6hC,
+			hasTempMin6h:        hasTempMin6h,
 			hasStepZeroEVEval:   idx == 0 && hasStepZeroEVEval,
 			stepZeroEVActive:    idx == 0 && stepZeroEVActive,
 		}
@@ -1455,10 +1468,21 @@ func stepPhysics(
 		}
 	}
 
-	maxChargeKW := resolveBatteryPowerKW(state.maxChargeKW, capacityKWH)
+	nameplateMaxChargeKW := resolveBatteryPowerKW(state.maxChargeKW, capacityKWH)
+	maxChargeKW := state.chargeRateModel.EffectiveMaxChargeKW(nameplateMaxChargeKW, interval.tempMin6hC, interval.hasTempMin6h)
 	maxDischargeKW := resolveBatteryPowerKW(state.maxDischargeKW, capacityKWH)
 	maxGridImportKW := resolveGridLimitKW(state.maxGridImportKW)
 	maxGridExportKW := resolveGridLimitKW(state.maxGridExportKW)
+
+	// Active BMS heating at step 0 stalls DC battery charging (both solar and grid) during the
+	// warmup burst while still allowing the resistive heater blanket to draw power.
+	activeChargeHours := dHours
+	isInitialHeatingStall := state.initialHeating && !state.planStartTime.IsZero() &&
+		elapsedHours >= 0 && elapsedHours < batteryHeaterBurstHours
+	if isInitialHeatingStall {
+		remHeatHours := min(dHours, batteryHeaterBurstHours-elapsedHours)
+		activeChargeHours = max(0.0, dHours-remHeatHours)
+	}
 
 	var metrics intervalMetrics
 	newEnergy := max(0.0, min(capacityKWH, state.energyKWH))
@@ -1507,7 +1531,11 @@ func stepPhysics(
 			// Behind a single meter, solar charges battery up to available room before exporting or pulling from grid
 			if !state.chargingDisabled {
 				roomInBatKWH := max(0.0, capacityKWH-newEnergy)
-				maxSolarChargePossible := min(solarSurplus, min(maxChargeKW*dHours, roomInBatKWH/chargeEff+heaterEnergyKWH))
+				maxSolarBatKWH := maxChargeKW * dHours
+				if isInitialHeatingStall {
+					maxSolarBatKWH = min(maxSolarBatKWH, maxChargeKW*activeChargeHours+heaterEnergyKWH)
+				}
+				maxSolarChargePossible := min(solarSurplus, min(maxSolarBatKWH, roomInBatKWH/chargeEff+heaterEnergyKWH))
 				solarToBatKWH = maxSolarChargePossible
 			}
 
@@ -1528,8 +1556,9 @@ func stepPhysics(
 
 	// 2. Battery & Grid Dispatch
 	remainingHeaterKWH := heaterEnergyKWH
+	var heaterFromSolarKWH float64
 	if solarToBatKWH > 0 {
-		heaterFromSolarKWH := min(solarToBatKWH, remainingHeaterKWH)
+		heaterFromSolarKWH = min(solarToBatKWH, remainingHeaterKWH)
 		remainingHeaterKWH -= heaterFromSolarKWH
 		newEnergy += (solarToBatKWH - heaterFromSolarKWH) * chargeEff
 	}
@@ -1567,6 +1596,11 @@ func stepPhysics(
 			roomInBatKWH := max(0.0, targetLimitKWH-newEnergy)
 			remainingChargeKW := max(0.0, maxChargeKW-(solarToBatKWH/dHours))
 			maxGridPullKWH := min(remainingChargeKW*dHours, roomInBatKWH/chargeEff+remainingHeaterKWH)
+			if isInitialHeatingStall {
+				solarDCBatKWH := solarToBatKWH - heaterFromSolarKWH
+				heatingCapKWH := max(0.0, maxChargeKW*activeChargeHours-solarDCBatKWH) + remainingHeaterKWH
+				maxGridPullKWH = min(maxGridPullKWH, heatingCapKWH)
+			}
 			if maxGridImportKW > 0 {
 				remainingGridImportKWH := max(0.0, maxGridImportKW*dHours-unmetHomeLoadKWH)
 				maxGridPullKWH = min(maxGridPullKWH, remainingGridImportKWH)
@@ -1656,13 +1690,14 @@ func stepPhysics(
 		energyKWH:        newEnergy,
 		soc:              endingSOC,
 		capacityKWH:      capacityKWH,
-		maxChargeKW:      maxChargeKW,
+		maxChargeKW:      nameplateMaxChargeKW,
 		maxDischargeKW:   maxDischargeKW,
 		maxGridImportKW:  maxGridImportKW,
 		maxGridExportKW:  maxGridExportKW,
 		chargingDisabled: state.chargingDisabled,
 		batteryModel:     state.batteryModel,
 		heaterModel:      state.heaterModel,
+		chargeRateModel:  state.chargeRateModel,
 		heaterState:      nextHeaterState,
 		planStartTime:    state.planStartTime,
 		initialHeating:   state.initialHeating,
@@ -1679,6 +1714,7 @@ func calculateVPPDeficitSOC(
 	deadline time.Time,
 	oneWayEff float64,
 	gridChargeBatteries bool,
+	timeline []planInterval,
 ) int {
 	if initialState.chargingDisabled || !gridChargeBatteries {
 		return 0
@@ -1692,11 +1728,35 @@ func calculateVPPDeficitSOC(
 		return 0
 	}
 	capacityKWH := initialState.capacityKWH
-	maxChargeKW := resolveBatteryPowerKW(initialState.maxChargeKW, capacityKWH)
-	if maxGridImportKW := resolveGridLimitKW(initialState.maxGridImportKW); maxGridImportKW > 0 && maxGridImportKW < maxChargeKW {
-		maxChargeKW = maxGridImportKW
+	nameplateMaxChargeKW := resolveBatteryPowerKW(initialState.maxChargeKW, capacityKWH)
+	maxGridImportKW := resolveGridLimitKW(initialState.maxGridImportKW)
+	var maxChargeEnergy float64
+	if initialState.chargeRateModel.Learned && len(timeline) > 0 {
+		for _, iv := range timeline {
+			if !iv.startTime.Before(deadline) {
+				break
+			}
+			end := iv.endTime
+			if end.After(deadline) {
+				end = deadline
+			}
+			dHours := end.Sub(iv.startTime).Hours()
+			if dHours <= 0 {
+				continue
+			}
+			effKW := initialState.chargeRateModel.EffectiveMaxChargeKW(nameplateMaxChargeKW, iv.tempMin6hC, iv.hasTempMin6h)
+			if maxGridImportKW > 0 && maxGridImportKW < effKW {
+				effKW = maxGridImportKW
+			}
+			maxChargeEnergy += effKW * dHours * oneWayEff
+		}
+	} else {
+		maxChargeKW := nameplateMaxChargeKW
+		if maxGridImportKW > 0 && maxGridImportKW < maxChargeKW {
+			maxChargeKW = maxGridImportKW
+		}
+		maxChargeEnergy = maxChargeKW * leadTimeHours * oneWayEff
 	}
-	maxChargeEnergy := maxChargeKW * leadTimeHours * oneWayEff
 	targetSOC := min(100.0, initialState.soc+(maxChargeEnergy/capacityKWH)*100.0)
 
 	if candidateState.soc < targetSOC-socTargetTolerancePct {

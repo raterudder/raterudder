@@ -2277,6 +2277,7 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 	}
 
 	actionsByHour := make(map[int64][]types.Action)
+	sortedActions := make([]types.Action, 0, len(actions))
 	for _, a := range actions {
 		ts := a.Timestamp
 		if ts.IsZero() {
@@ -2287,6 +2288,84 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 		}
 		hourKey := ts.Truncate(time.Hour).Unix()
 		actionsByHour[hourKey] = append(actionsByHour[hourKey], a)
+		sortedActions = append(sortedActions, a)
+	}
+	slices.SortFunc(sortedActions, func(a, b types.Action) int {
+		ta, tb := a.Timestamp, b.Timestamp
+		if ta.IsZero() {
+			ta = a.SystemStatus.Timestamp
+		}
+		if tb.IsZero() {
+			tb = b.SystemStatus.Timestamp
+		}
+		return ta.Compare(tb)
+	})
+
+	// Extract clean mid-SOC, full-rate observed grid-charge power (kW) per hour from consecutive
+	// ChargeAny polls so LearnBatteryChargeRateModel can learn per-site temperature-dependent
+	// charge acceptance without partial-hour kWh dilution.
+	observedChargeKWByHour := make(map[int64]float64)
+	for i := 1; i < len(sortedActions); i++ {
+		prev := sortedActions[i-1]
+		curr := sortedActions[i]
+		prevTS, currTS := prev.Timestamp, curr.Timestamp
+		if prevTS.IsZero() {
+			prevTS = prev.SystemStatus.Timestamp
+		}
+		if currTS.IsZero() {
+			currTS = curr.SystemStatus.Timestamp
+		}
+		dt := currTS.Sub(prevTS)
+		if dt < 10*time.Minute || dt > 25*time.Minute {
+			continue
+		}
+		if prev.BatteryMode != types.BatteryModeChargeAny || prev.Paused || prev.DryRun || prev.Failed {
+			continue
+		}
+		prevSt := prev.SystemStatus
+		st := curr.SystemStatus
+		if st.BatteryCapacityKWH <= 0 {
+			continue
+		}
+		if prevSt.BatteryChargingDisabled || st.BatteryChargingDisabled {
+			continue
+		}
+		if prevSt.BatteryHeating || prevSt.GridUnavailable || prevSt.EmergencyMode || prevSt.VPPActive || len(prevSt.Alarms) > 0 {
+			continue
+		}
+		if st.BatteryHeating || st.GridUnavailable || st.EmergencyMode || st.VPPActive || len(st.Alarms) > 0 {
+			continue
+		}
+		// Exclude high-SOC taper and near-target / half-rate (delta <= 10%) charging windows.
+		if prevSt.BatterySOC >= 80.0 || st.BatterySOC >= 85.0 {
+			continue
+		}
+		if prev.ChargeToSOC > 0 && (float64(prev.ChargeToSOC)-prevSt.BatterySOC <= 10.0 || st.BatterySOC >= float64(prev.ChargeToSOC)-2.0) {
+			continue
+		}
+		// Exclude intervals throttled by a site grid-import limit.
+		if st.MaxGridImportKW > 0 && st.MaxBatteryChargeKW > 0 &&
+			(st.MaxGridImportKW-st.HomeKW+st.SolarKW) < 1.05*st.MaxBatteryChargeKW {
+			continue
+		}
+		obsKW := -st.BatteryKW
+		if obsKW < -0.1 {
+			continue
+		}
+		if obsKW < 0.05 {
+			// If SOC actually rose during the interval, the battery charged and stopped before curr
+			// (e.g. hysteresis) — do not mislabel as a sub-freezing lockout.
+			if st.BatterySOC > prevSt.BatterySOC+1.0 {
+				continue
+			}
+			// Retain sub-freezing lockout (~0 kW) with a tiny non-zero sentinel for JSON omitempty.
+			obsKW = 0.05
+		}
+		// Attribute to the midpoint hour of [prevTS, currTS] so XX:40 -> (XX+1):00 polls belong to hour XX.
+		hourKey := prevTS.Add(dt / 2).Truncate(time.Hour).Unix()
+		if obsKW > observedChargeKWByHour[hourKey] {
+			observedChargeKWByHour[hourKey] = obsKW
+		}
 	}
 
 	for dIdx := range dailyStats {
@@ -2295,7 +2374,11 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 			if stat.TSHourStart.IsZero() {
 				continue
 			}
-			hourActions := actionsByHour[stat.TSHourStart.Truncate(time.Hour).Unix()]
+			hourKey := stat.TSHourStart.Truncate(time.Hour).Unix()
+			if obsKW, ok := observedChargeKWByHour[hourKey]; ok && obsKW > stat.ObservedGridChargeKW {
+				stat.ObservedGridChargeKW = obsKW
+			}
+			hourActions := actionsByHour[hourKey]
 			for _, a := range hourActions {
 				if a.SystemStatus.BatteryHeating {
 					stat.HadBatteryHeating = true

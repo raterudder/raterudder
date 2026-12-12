@@ -659,3 +659,155 @@ func TestHeaterPowerKW(t *testing.T) {
 		assert.Zero(t, kwNaNDur)
 	})
 }
+
+func TestLearnBatteryChargeRateModel(t *testing.T) {
+	ctx := context.Background()
+	baseDay := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+
+	makeWeatherDay := func(day time.Time, tempC float64) types.Weather {
+		hours := make([]types.HourlyWeather, 24)
+		for h := 0; h < 24; h++ {
+			hours[h] = types.HourlyWeather{
+				TSHourStart:  day.Add(time.Duration(h) * time.Hour),
+				TemperatureC: tempC,
+			}
+		}
+		return types.Weather{TSDayStart: day, ForecastHours: hours}
+	}
+
+	t.Run("NoSamplesOrInvalidNameplateReturnsUnlearned", func(t *testing.T) {
+		m := LearnBatteryChargeRateModel(ctx, nil, nil, 16.0, false)
+		assert.False(t, m.Learned)
+		assert.Equal(t, 16.0, m.EffectiveMaxChargeKW(16.0, 2.0, true))
+
+		mBad := LearnBatteryChargeRateModel(ctx, []types.EnergyStats{{ObservedGridChargeKW: 8.0}}, nil, 0, true)
+		assert.False(t, mBad.Learned)
+	})
+
+	t.Run("AggressiveHeaterDetectedAdaptsFromSingleColdObservation", func(t *testing.T) {
+		// One clean cold observation at 2°C with 8.0 kW on a 16.0 kW nameplate pack:
+		// - Standard (heaterDetected=false) requires >= 2 samples -> stays unlearned.
+		// - Aggressive (heaterDetected=true) activates on 1 sample with smaller prior weight (0.5)
+		//   and propagates the cold derating down to <0°C.
+		w := []types.Weather{makeWeatherDay(baseDay, 2.0)}
+		hist := []types.EnergyStats{
+			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 8.0},
+		}
+
+		std := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, false)
+		assert.False(t, std.Learned, "standard mode must require >= 2 samples")
+
+		agg := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
+		assert.True(t, agg.Learned)
+		assert.True(t, agg.Aggressive)
+		assert.Equal(t, 1, agg.SampleCount)
+		// (1*8.0 + 0.5*16.0) / 1.5 = 10.67 kW
+		assert.InDelta(t, 10.67, agg.EffectiveMaxChargeKW(16.0, 2.0, true), 0.1)
+		// Propagated downward to <0°C (<= 0-5°C bin)
+		assert.LessOrEqual(t, agg.EffectiveMaxChargeKW(16.0, -5.0, true), agg.EffectiveMaxChargeKW(16.0, 2.0, true)+1e-9)
+		// Warm bin stays near nameplate
+		assert.InDelta(t, 16.0, agg.EffectiveMaxChargeKW(16.0, 20.0, true), 0.1)
+	})
+
+	t.Run("TrailingSixHourMinTempCapturesColdSoak", func(t *testing.T) {
+		// Nighttime hours 04:00..09:00 are -2°C, then 10:00 warms to +6°C.
+		// Trailing 6h-min at 10:00 is -2°C (bin 0: <0°C), NOT +6°C (bin 2: 5-10°C).
+		hours := make([]types.HourlyWeather, 24)
+		for h := 0; h < 24; h++ {
+			temp := 6.0
+			if h < 10 {
+				temp = -2.0
+			}
+			hours[h] = types.HourlyWeather{
+				TSHourStart:  baseDay.Add(time.Duration(h) * time.Hour),
+				TemperatureC: temp,
+			}
+		}
+		w := []types.Weather{{TSDayStart: baseDay, ForecastHours: hours}}
+		hist := []types.EnergyStats{
+			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 3.0},
+			{TSHourStart: baseDay.Add(11 * time.Hour), ObservedGridChargeKW: 3.0},
+		}
+		m := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
+		assert.True(t, m.Learned)
+		assert.Less(t, m.EffectiveMaxChargeKW(16.0, -2.0, true), 6.0, "cold-soaked samples must land in <0°C bin")
+	})
+
+	t.Run("MonotonicCurveInterpolatesAndCapturesAboveNameplateRate", func(t *testing.T) {
+		// Tesla-like site: nameplate 6.6 kW, observed 7.74 kW (+17%) in warm weather,
+		// and 3.0 kW at 2°C (cold LFP). Middle bins (5-15°C) interpolate monotonically.
+		d0 := baseDay
+		d1 := baseDay.AddDate(0, 0, 1)
+		w := []types.Weather{makeWeatherDay(d0, 20.0), makeWeatherDay(d1, 2.0)}
+		hist := []types.EnergyStats{
+			{TSHourStart: d0.Add(10 * time.Hour), ObservedGridChargeKW: 7.74},
+			{TSHourStart: d0.Add(11 * time.Hour), ObservedGridChargeKW: 7.74},
+			{TSHourStart: d0.Add(12 * time.Hour), ObservedGridChargeKW: 7.74},
+			{TSHourStart: d1.Add(10 * time.Hour), ObservedGridChargeKW: 3.0},
+			{TSHourStart: d1.Add(11 * time.Hour), ObservedGridChargeKW: 3.0},
+			{TSHourStart: d1.Add(12 * time.Hour), ObservedGridChargeKW: 3.0},
+		}
+		m := LearnBatteryChargeRateModel(ctx, hist, w, 6.6, false)
+		assert.True(t, m.Learned)
+		assert.Greater(t, m.EffectiveMaxChargeKW(6.6, 20.0, true), 7.0, "must learn above-nameplate rate up to 1.35x")
+		assert.Less(t, m.EffectiveMaxChargeKW(6.6, 2.0, true), 5.0, "must learn cold derating")
+		// Monotonic non-decreasing across all 5 bins
+		for i := 1; i < len(m.BinsKW); i++ {
+			assert.LessOrEqual(t, m.BinsKW[i-1], m.BinsKW[i]+1e-9)
+		}
+	})
+
+	t.Run("IgnoresHeatingOutageEmergencyVPPAndSensorSpikes", func(t *testing.T) {
+		w := []types.Weather{makeWeatherDay(baseDay, 2.0)}
+		hist := []types.EnergyStats{
+			{TSHourStart: baseDay.Add(6 * time.Hour), ObservedGridChargeKW: 0.4, HadBatteryHeating: true},
+			{TSHourStart: baseDay.Add(7 * time.Hour), ObservedGridChargeKW: 1.0, HadGridUnavailable: true},
+			{TSHourStart: baseDay.Add(8 * time.Hour), ObservedGridChargeKW: 1.0, HadEmergencyMode: true},
+			{TSHourStart: baseDay.Add(9 * time.Hour), ObservedGridChargeKW: 1.0, HadVPPActive: true},
+			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 50.0}, // > 2x nameplate spike
+		}
+		m := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
+		assert.False(t, m.Learned, "all dirty/spike samples must be excluded")
+	})
+
+	t.Run("PAVAMergesViolatingBinsAndSmoothlyInterpolatesToWarmBase", func(t *testing.T) {
+		// Colder bin (0-5°C) observes 10 kW while warmer bin (5-10°C) observes 6 kW -> PAVA must pool them.
+		d0 := baseDay
+		d1 := baseDay.AddDate(0, 0, 1)
+		w := []types.Weather{makeWeatherDay(d0, 2.0), makeWeatherDay(d1, 7.0)}
+		hist := []types.EnergyStats{
+			{TSHourStart: d0.Add(10 * time.Hour), ObservedGridChargeKW: 10.0},
+			{TSHourStart: d0.Add(11 * time.Hour), ObservedGridChargeKW: 10.0},
+			{TSHourStart: d1.Add(10 * time.Hour), ObservedGridChargeKW: 6.0},
+			{TSHourStart: d1.Add(11 * time.Hour), ObservedGridChargeKW: 6.0},
+		}
+		m := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
+		assert.True(t, m.Learned)
+		// Bins 1 and 2 must be pooled to the same monotonic value, and bin 3 (10-15°C) smoothly ramps toward warmBaseKW (16.0).
+		assert.InDelta(t, m.BinsKW[1], m.BinsKW[2], 1e-6, "PAVA must pool violating adjacent bins")
+		assert.Greater(t, m.BinsKW[3], m.BinsKW[2], "unobserved intermediate bin 3 must interpolate smoothly toward warmBaseKW")
+		assert.Less(t, m.BinsKW[3], m.BinsKW[4], "unobserved intermediate bin 3 must remain below warmBaseKW")
+	})
+
+	t.Run("WarmSentinelRejectedAndUntempedAndFallbackHandled", func(t *testing.T) {
+		// Warm-weather 0.05 kW sentinel (e.g. ESS-side grid-charge disabled) must be rejected so it never collapses warmBaseKW.
+		wWarm := []types.Weather{makeWeatherDay(baseDay, 20.0)}
+		warmBlocked := []types.EnergyStats{
+			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 0.05},
+			{TSHourStart: baseDay.Add(11 * time.Hour), ObservedGridChargeKW: 0.05},
+		}
+		mBlocked := LearnBatteryChargeRateModel(ctx, warmBlocked, wWarm, 16.0, false)
+		assert.False(t, mBlocked.Learned, "warm-weather near-zero observations must be rejected")
+
+		// Untemped observations (no weather) still learn warm baseline and handle hasTemp=false / NaN temp.
+		untemped := []types.EnergyStats{
+			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 7.74},
+			{TSHourStart: baseDay.Add(11 * time.Hour), ObservedGridChargeKW: 7.74},
+		}
+		mUntemped := LearnBatteryChargeRateModel(ctx, untemped, nil, 6.6, false)
+		assert.True(t, mUntemped.Learned)
+		assert.Greater(t, mUntemped.EffectiveMaxChargeKW(6.6, 0, false), 7.0)
+		assert.InDelta(t, mUntemped.WarmBaseKW, mUntemped.EffectiveMaxChargeKW(6.6, math.NaN(), true), 1e-6)
+		assert.InDelta(t, mUntemped.WarmBaseKW, mUntemped.EffectiveMaxChargeKW(6.6, math.Inf(1), true), 1e-6)
+	})
+}

@@ -244,6 +244,10 @@ type SimulationParams struct {
 	BatteryHeaterTriggerTempC float64 `json:"batteryHeaterTriggerTempC,omitempty"`
 	// BatteryHeaterPowerKW is the per-site learned full-on resistive battery heater draw (kW).
 	BatteryHeaterPowerKW float64 `json:"batteryHeaterPowerKW,omitempty"`
+	// BatteryChargeRateWarmKW is the per-site learned warm-weather (>=15°C) max charge rate (kW).
+	BatteryChargeRateWarmKW float64 `json:"batteryChargeRateWarmKW,omitempty"`
+	// BatteryChargeRateColdKW is the per-site learned cold-weather (0-5°C) max charge rate (kW).
+	BatteryChargeRateColdKW float64 `json:"batteryChargeRateColdKW,omitempty"`
 }
 
 // EnergyStats represents aggregated energy statistics for an hourly period.
@@ -272,12 +276,13 @@ type EnergyStats struct {
 	BatteryToGridKWH  float64 `json:"batteryToGridKWH"`
 
 	// Miscellaneous
-	Alarms             []SystemAlarm `json:"alarms,omitempty"`
-	HadBatteryHeating  bool          `json:"hadBatteryHeating,omitempty"`
-	HadVPPActive       bool          `json:"hadVppActive,omitempty"`
-	HadGridUnavailable bool          `json:"hadGridUnavailable,omitempty"`
-	HadEmergencyMode   bool          `json:"hadEmergencyMode,omitempty"`
-	HadSolarNoExport   bool          `json:"hadSolarNoExport,omitempty"`
+	Alarms               []SystemAlarm `json:"alarms,omitempty"`
+	HadBatteryHeating    bool          `json:"hadBatteryHeating,omitempty"`
+	HadVPPActive         bool          `json:"hadVppActive,omitempty"`
+	HadGridUnavailable   bool          `json:"hadGridUnavailable,omitempty"`
+	HadEmergencyMode     bool          `json:"hadEmergencyMode,omitempty"`
+	HadSolarNoExport     bool          `json:"hadSolarNoExport,omitempty"`
+	ObservedGridChargeKW float64       `json:"observedGridChargeKW,omitempty"`
 }
 
 // DailyEnergyStats represents aggregated energy statistics for a day.

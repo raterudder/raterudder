@@ -252,6 +252,10 @@ func FormatSimulationParams(p types.SimulationParams) string {
 		parts = append(parts, fmt.Sprintf("Heater(Trigger=%.1fC, Peak=%.2fkW)",
 			p.BatteryHeaterTriggerTempC, p.BatteryHeaterPowerKW))
 	}
+	if p.BatteryChargeRateWarmKW > 0 {
+		parts = append(parts, fmt.Sprintf("ChargeRate(Cold0to5=%.2fkW, Warm=%.2fkW)",
+			p.BatteryChargeRateColdKW, p.BatteryChargeRateWarmKW))
+	}
 	if len(parts) == 0 {
 		return ""
 	}

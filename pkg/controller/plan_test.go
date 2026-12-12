@@ -2660,6 +2660,102 @@ func TestStepPhysics(t *testing.T) {
 		assert.InDelta(t, 3.0, nextVPP.energyKWH, 1e-6, "VPP overrideReserveSOC allows battery to cover heater down to 10% floor")
 		assert.InDelta(t, 0.0, vppMet.gridImportKWH, 1e-9, "must not double-import heater energy when battery covers it down to VPP floor")
 	})
+
+	t.Run("LearnedChargeRateModelAndInitialHeatingChargeStall", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 11, 11, 0, 0, 0, time.UTC)
+		crm := BatteryChargeRateModel{
+			Learned:    true,
+			BinsKW:     [5]float64{2.0, 6.0, 9.0, 12.0, 14.0},
+			WarmBaseKW: 14.0,
+		}
+		hm := BatteryHeaterModel{
+			Detected:     true,
+			TriggerTempC: 6.0,
+			PeakPowerKW:  0.60,
+		}
+		state := planState{
+			time:            t0,
+			planStartTime:   t0,
+			energyKWH:       15.0,
+			soc:             50.0,
+			capacityKWH:     30.0,
+			maxChargeKW:     16.0,
+			maxDischargeKW:  20.0,
+			heaterModel:     hm,
+			chargeRateModel: crm,
+		}
+		settings := types.Settings{MinBatterySOC: 50.0, GridChargeBatteries: true}
+		stepHrs := 1.0 / 3.0 // 20-minute interval
+
+		// 1. Cold interval (2°C 6h-min) without active heating -> uses learned 6.0 kW (2.0 kWh in 20m), NOT 16 kW nameplate.
+		coldInt := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.20,
+			minSOC:        50.0,
+			tempC:         4.0,
+			hasTemp:       true,
+			tempMin6hC:    2.0,
+			hasTempMin6h:  true,
+		}
+		nextCold, metCold := stepPhysics(state, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, coldInt, settings, 0.90)
+		assert.InDelta(t, 2.0, metCold.gridChargeKWH, 1e-6, "must charge at learned 6.0 kW (2.0 kWh/20m), not 16 kW nameplate")
+		assert.Equal(t, 16.0, nextCold.maxChargeKW, "nextState must preserve nameplate maxChargeKW for later warmer intervals")
+
+		// 2. Warm interval (18°C 6h-min) after cold interval -> uses learned 14.0 kW (4.67 kWh in 20m).
+		warmInt := coldInt
+		warmInt.startTime = t0.Add(20 * time.Minute)
+		warmInt.endTime = t0.Add(40 * time.Minute)
+		warmInt.tempC = 18.0
+		warmInt.tempMin6hC = 18.0
+		_, metWarm := stepPhysics(nextCold, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, warmInt, settings, 0.90)
+		assert.InDelta(t, 14.0*stepHrs, metWarm.gridChargeKWH, 1e-6)
+
+		// 3. Active initialHeating=true at step 0 (0..20m < 30m warmup burst) stalls DC gridChargeKWH to 0
+		// while still pulling heater energy (0.60 kW * 1/3h = 0.20 kWh) from grid.
+		heatingState := state
+		heatingState.initialHeating = true
+		nextHeat, metHeat := stepPhysics(heatingState, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, coldInt, settings, 0.90)
+		assert.Zero(t, metHeat.gridChargeKWH, "step-0 active BMS heating must stall DC battery charging")
+		assert.InDelta(t, 0.60*stepHrs, metHeat.gridImportKWH, 1e-6, "heater blanket still draws power from grid")
+		assert.InDelta(t, 15.0, nextHeat.energyKWH, 1e-6)
+
+		// 4. Step 1 (20..40m) overlaps remaining 10m of 30m warmup burst -> activeChargeHours = 10m (1/6h),
+		// so battery charges at 6.0 kW * (1/6h) = 1.0 kWh while heater draws 0.60 kW * (1/6h) = 0.10 kWh.
+		coldIntStep1 := coldInt
+		coldIntStep1.startTime = t0.Add(20 * time.Minute)
+		coldIntStep1.endTime = t0.Add(40 * time.Minute)
+		_, metHeat1 := stepPhysics(nextHeat, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, coldIntStep1, settings, 0.90)
+		assert.InDelta(t, 1.0, metHeat1.gridChargeKWH, 1e-6, "step-1 partial warmup allows half-interval charging (10m @ 6kW)")
+		assert.InDelta(t, 1.10, metHeat1.gridImportKWH, 1e-6, "step-1 grid import includes 1.0 kWh charge + 0.10 kWh remaining warmup heater")
+
+		// 5. Solar DC charging during step-0 initialHeating is also stalled (only heater draws from solar).
+		sunnyColdInt := coldInt
+		sunnyColdInt.solarKWH = 2.0
+		nextSunHeat, metSunHeat := stepPhysics(heatingState, actionCandidate{
+			batteryMode: types.BatteryModeLoad,
+			solarMode:   types.SolarModeAny,
+		}, sunnyColdInt, settings, 0.90)
+		assert.InDelta(t, 15.0, nextSunHeat.energyKWH, 1e-6, "step-0 initialHeating must stall DC solar battery charging too")
+		assert.InDelta(t, 2.0-0.60*stepHrs, metSunHeat.solarExportKWH, 1e-6, "excess solar beyond heater draw exports to grid")
+	})
 }
 
 // TestCalculateTerminalValuation tests ending battery valuation (replacement cost vs banked credit).

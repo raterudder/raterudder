@@ -2460,7 +2460,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionCharge, targetSOC: 100.0},
 			{actionType: blockActionExport, targetSOC: 20.0},
 		}
-		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, nil)
 		assert.InDelta(t, 100.0, stateB.soc, 1e-6, "Charge at a paired with Export at b should raise stateB.soc to pt[0].targetSOC")
 	})
 
@@ -2490,7 +2490,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionCharge, targetSOC: 100.0},
 			{actionType: blockActionCharge, targetSOC: 75.0},
 		}
-		stateB := estimatePairedBlockStartState(0, 2, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 2, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, nil)
 		assert.InDelta(t, 35.0, stateB.soc, 1e-6, "Second Charge block should see power-limited gain (+25%) minus intervening Load drain (-10%)")
 	})
 
@@ -2518,7 +2518,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionCharge, targetSOC: 100.0},
 			{actionType: blockActionCharge, targetSOC: 100.0},
 		}
-		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, gridLimitedInit, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, gridLimitedInit, roundTripEff, nil)
 		assert.InDelta(t, 40.0, stateB.soc, 1e-6, "Second Charge block should see gain limited by MaxGridImportKW (+20% to 40%)")
 	})
 
@@ -2541,7 +2541,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionStandby},
 			{actionType: blockActionExport, targetSOC: 20.0},
 		}
-		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, nil)
 		assert.InDelta(t, 65.0, stateB.soc, 1e-6, "Standby at a should preserve stateA.soc (65%) into stateB")
 	})
 
@@ -2566,7 +2566,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionLoad},
 			{actionType: blockActionStandby},
 		}
-		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, nil)
 		assert.InDelta(t, 40.0, stateB.soc, 1e-6, "Switching Block 0 from Standby to Load should drain stateB.soc by 20% (to 40%)")
 	})
 
@@ -2589,7 +2589,7 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 			{actionType: blockActionExport, targetSOC: 20.0},
 			{actionType: blockActionCharge, targetSOC: 50.0},
 		}
-		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, nil)
 		assert.InDelta(t, 20.0, stateB.soc, 1e-6, "Exporting down to 20% at Block 0 should lower stateB.soc to 20% so reserve recovery Charge at Block 1 is allowed")
 	})
 }
@@ -5360,11 +5360,11 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		disabledState.chargingDisabled = true
 
 		// Directly verify calculateVPPDeficitScore returns 0 when gridChargeBatteries is false
-		score := calculateVPPDeficitSOC(lowState, lowState, now.Add(time.Hour), 0.95, false)
+		score := calculateVPPDeficitSOC(lowState, lowState, now.Add(time.Hour), 0.95, false, nil)
 		assert.Equal(t, 0, score)
 
 		// Directly verify calculateVPPDeficitScore returns 0 when chargingDisabled is true
-		scoreDisabled := calculateVPPDeficitSOC(disabledState, lowState, now.Add(time.Hour), 0.95, true)
+		scoreDisabled := calculateVPPDeficitSOC(disabledState, lowState, now.Add(time.Hour), 0.95, true, nil)
 		assert.Equal(t, 0, scoreDisabled)
 
 		// When grid charging is enabled and battery has a deficit from physically reachable target,
@@ -5373,8 +5373,25 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		candStateDeficit.soc = 20.0
 		// Max charge energy in 1 hr: 5 kW * 1h * 0.95 = 4.75 kWh = 35.185% -> reachable target = 55.185%
 		// Deficit = 55.185 - 20 = 35.185 -> ceil = 36
-		scoreDeficit := calculateVPPDeficitSOC(lowState, candStateDeficit, now.Add(time.Hour), 0.95, true)
+		scoreDeficit := calculateVPPDeficitSOC(lowState, candStateDeficit, now.Add(time.Hour), 0.95, true, nil)
 		assert.Equal(t, 36, scoreDeficit)
+
+		// With a cold-derated chargeRateModel (2.5 kW at 2°C instead of 5 kW nameplate), reachable target drops to 37.59% -> deficit = 18.
+		coldState := lowState
+		coldState.chargeRateModel = BatteryChargeRateModel{
+			Learned:    true,
+			BinsKW:     [5]float64{2.0, 2.5, 4.0, 5.0, 5.0},
+			WarmBaseKW: 5.0,
+		}
+		coldTL := []planInterval{{
+			startTime:     now,
+			endTime:       now.Add(time.Hour),
+			durationHours: 1.0,
+			tempMin6hC:    2.0,
+			hasTempMin6h:  true,
+		}}
+		scoreCold := calculateVPPDeficitSOC(coldState, candStateDeficit, now.Add(time.Hour), 0.95, true, coldTL)
+		assert.Equal(t, 18, scoreCold)
 	})
 
 	t.Run("EversourceRate7_SolarChargesOffPeakAndExportsExcessAtEndOfPeakToReserveFloor", func(t *testing.T) {
@@ -5550,6 +5567,75 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		assert.Equal(t, types.BatteryModeLoad, dec0640.Action.BatteryMode,
 			"At 06:40 AM with 21.5%% SOC and ExportMargin=$0.09, must discharge in BatteryModeLoad rather than holding in Standby for a $0.2948 export")
 		assert.Equal(t, types.ActionReasonSufficientBattery, dec0640.Action.Reason)
+	})
+
+	t.Run("HighReserveThinSpreadDiscoversSmallDeficitChargeInPass1", func(t *testing.T) {
+		// Regression for high-reserve (50% MinSOC) site on a thin TOU spread (e.g. $0.2075 -> $0.2998)
+		// where peak deficit only needs ~65% SOC (~15% above reserve). Previously Pass 1 only tested
+		// {50%, 75%, 100%}, so 75% overcharged enough to lose to baseline and Pass 2 never ran.
+		nyLoc, err := time.LoadLocation("America/New_York")
+		require.NoError(t, err)
+		t1000 := time.Date(2026, 12, 11, 10, 0, 0, 0, nyLoc)
+
+		priceAt := func(ts time.Time) types.Price {
+			hr := ts.In(nyLoc).Hour()
+			imp, exp, name := 0.2075, 0.2025, "Off-Peak"
+			if hr >= 12 && hr < 20 {
+				imp, exp, name = 0.2998, 0.2948, "On-Peak"
+			}
+			return types.Price{
+				TSStart:                       ts,
+				TSEnd:                         ts.Add(time.Hour),
+				DollarsPerKWH:                 imp,
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: exp,
+				PeriodName:                    name,
+			}
+		}
+		var future []types.Price
+		for i := 1; i < 28; i++ {
+			future = append(future, priceAt(t1000.Add(time.Duration(i)*time.Hour)))
+		}
+		// 7 days of steady 0.65 kWh/hr home load and zero solar -> 8h peak needs ~5.2 kWh (~17% of 30 kWh -> ~67% SOC).
+		var hist []types.EnergyStats
+		for d := 1; d <= 7; d++ {
+			day := time.Date(t1000.Year(), t1000.Month(), t1000.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
+			for h := 0; h < 24; h++ {
+				hist = append(hist, types.EnergyStats{
+					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
+					HomeKWH:      0.65,
+					TimeLocation: "America/New_York",
+				})
+			}
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       50.0,
+			GridChargeBatteries: true,
+			GridExportSolar:     false,
+			GridExportBatteries: false,
+			ManageTOUSchedules:  true,
+		}
+		status := types.SystemStatus{
+			Timestamp:             t1000,
+			TimeLocation:          "America/New_York",
+			BatteryCapacityKWH:    30.0,
+			BatterySOC:            50.5,
+			BatteryAboveMinSOC:    true,
+			MaxBatteryChargeKW:    16.0,
+			MaxBatteryDischargeKW: 20.0,
+			HomeKW:                0.65,
+		}
+		_, plan, err := c.Plan(ctx, status, priceAt(t1000), future, hist, nil, settings, nil)
+		require.NoError(t, err)
+		sawPrePeakCharge := false
+		for _, p := range plan.Periods {
+			if p.TSStart.Before(t1000.Add(2*time.Hour)) && p.BatteryMode == types.BatteryModeChargeAny {
+				sawPrePeakCharge = true
+				break
+			}
+		}
+		assert.True(t, sawPrePeakCharge, "Pass 1 must discover small pre-peak deficit charge above 50%% reserve on thin TOU spread")
 	})
 }
 

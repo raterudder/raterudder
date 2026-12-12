@@ -2068,7 +2068,7 @@ func scoreTrajectoryStates(
 		if vpp.mandatory && settings.GridChargeBatteries && !initial.chargingDisabled {
 			for i := 0; i < len(timeline); i++ {
 				if timeline[i].endTime.Equal(vpp.deadline) || (timeline[i].startTime.Before(vpp.deadline) && timeline[i].endTime.After(vpp.deadline)) {
-					vppDeficitSOC += calculateVPPDeficitSOC(initial, states[i+1], vpp.deadline, chargeEff, settings.GridChargeBatteries)
+					vppDeficitSOC += calculateVPPDeficitSOC(initial, states[i+1], vpp.deadline, chargeEff, settings.GridChargeBatteries, timeline)
 				}
 			}
 		}
@@ -2098,6 +2098,7 @@ func estimatePairedBlockStartState(
 	currentStates []planState,
 	initialState planState,
 	roundTripEff float64,
+	timeline []planInterval,
 ) planState {
 	stateA := initialState
 	if blocks[a].startIdx < len(currentStates) {
@@ -2112,11 +2113,25 @@ func estimatePairedBlockStartState(
 	switch pt[0].actionType {
 	case blockActionCharge:
 		if pt[1].actionType == blockActionCharge {
-			maxChargeKW := resolveBatteryPowerKW(initialState.maxChargeKW, initialState.capacityKWH)
-			if maxGridImportKW := resolveGridLimitKW(initialState.maxGridImportKW); maxGridImportKW > 0 && maxGridImportKW < maxChargeKW {
-				maxChargeKW = maxGridImportKW
+			nameplateMaxChargeKW := resolveBatteryPowerKW(initialState.maxChargeKW, initialState.capacityKWH)
+			maxGridImportKW := resolveGridLimitKW(initialState.maxGridImportKW)
+			var maxChargeKWH float64
+			if initialState.chargeRateModel.Learned && len(timeline) > blocks[a].endIdx {
+				for k := blocks[a].startIdx; k <= blocks[a].endIdx; k++ {
+					effKW := initialState.chargeRateModel.EffectiveMaxChargeKW(nameplateMaxChargeKW, timeline[k].tempMin6hC, timeline[k].hasTempMin6h)
+					if maxGridImportKW > 0 && maxGridImportKW < effKW {
+						effKW = maxGridImportKW
+					}
+					maxChargeKWH += effKW * timeline[k].durationHours
+				}
+			} else {
+				maxChargeKW := nameplateMaxChargeKW
+				if maxGridImportKW > 0 && maxGridImportKW < maxChargeKW {
+					maxChargeKW = maxGridImportKW
+				}
+				maxChargeKWH = maxChargeKW * blocks[a].durationHours
 			}
-			maxGainSOC := (maxChargeKW * blocks[a].durationHours * chargeEff / initialState.capacityKWH) * 100.0
+			maxGainSOC := (maxChargeKWH * chargeEff / initialState.capacityKWH) * 100.0
 			simSOCB := min(pt[0].targetSOC, stateA.soc+maxGainSOC)
 			for k := a + 1; k < b; k++ {
 				if currentChoices[k].actionType == blockActionLoad && blocks[k].netSolarKWH < 0 {
@@ -2548,6 +2563,10 @@ func critiqueBlockPlan(
 
 		for b := 0; b < len(blocks); b++ {
 			minSOC := blocks[b].minSOC
+			blockStartState := initialState
+			if blocks[b].startIdx < len(currentStates) {
+				blockStartState = currentStates[blocks[b].startIdx]
+			}
 			canDirectSolarExport := settings.ManageTOUSchedules && settings.GridExportSolar && !blocks[b].buyAllSellAll && blockHasSolar[b]
 			candidateTypes = candidateTypes[:0]
 			addCandidate(blockActionChoice{actionType: blockActionLoad})
@@ -2558,6 +2577,16 @@ func critiqueBlockPlan(
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 100})
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 75})
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 50})
+			// When starting at or above 40% SOC (e.g. minSOC=50%), the static 50% candidate is at or
+			// below startSOC, leaving a 25%+ gap up to 75%. Add a relative +15% coarse target so
+			// high-reserve sites with thin TOU spreads do not miss small deficit charges before Pass 2.
+			chargeBaseSOC := max(blockStartState.soc, minSOC)
+			if chargeBaseSOC >= 40.0 {
+				relTarget := math.Round((chargeBaseSOC+15.0)/5.0) * 5.0
+				if relTarget > chargeBaseSOC+5.0 && relTarget < 100.0 {
+					addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: relTarget})
+				}
+			}
 			addCandidate(blockActionChoice{actionType: blockActionExport, targetSOC: minSOC, useSolarExportPrefix: false})
 			addCandidate(blockActionChoice{actionType: blockActionExport, targetSOC: minSOC, useSolarExportPrefix: true})
 			if minSOC > 0 {
@@ -2610,10 +2639,6 @@ func critiqueBlockPlan(
 						addExportFloorCandidates(coarseFloor)
 					}
 				}
-			}
-			blockStartState := initialState
-			if blocks[b].startIdx < len(currentStates) {
-				blockStartState = currentStates[blocks[b].startIdx]
 			}
 			// Allow Pass 1 to discover partial-Load Standby (discharge down to a coarse floor, then hold
 			// the remainder of the block in Standby) when a multi-interval net-load block starts well above
@@ -2837,6 +2862,10 @@ func critiqueBlockPlan(
 							{actionType: blockActionDirectSolarExport, targetSOC: floor},
 						})
 						addPairedTrial([2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 75},
+							{actionType: blockActionDirectSolarExport, targetSOC: floor},
+						})
+						addPairedTrial([2]blockActionChoice{
 							{actionType: blockActionCharge, targetSOC: 50},
 							{actionType: blockActionDirectSolarExport, targetSOC: floor},
 						})
@@ -2995,7 +3024,7 @@ func critiqueBlockPlan(
 					if !isBlockActionAllowed(a, blocks[a], pt[0], blocks, stateA, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
 						continue
 					}
-					stateB := estimatePairedBlockStartState(a, b, pt, blocks, currentChoices, currentStates, initialState, roundTripEff)
+					stateB := estimatePairedBlockStartState(a, b, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, timeline)
 					if !isBlockActionAllowed(b, blocks[b], pt[1], blocks, stateB, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
 						continue
 					}
