@@ -364,6 +364,7 @@ func (s *Server) performSiteUpdate(
 		log.Ctx(ctx).DebugContext(ctx, "site update skipped: recently updated", slog.Time("lastActionTime", latestAction.Timestamp))
 		return nil, "skipped: recently updated", nil
 	}
+	ctx = ess.WithLastAction(ctx, latestAction)
 
 	notifData := &dataForNotifications{
 		settings: settings.Settings,

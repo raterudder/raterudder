@@ -51,6 +51,7 @@ type Franklin struct {
 	runtimeDataExpiry    time.Time
 	powerControlCache    franklinGetPowerControlSettingResult
 	powerControlExpiry   time.Time
+	backupChargeActive   bool
 
 	// retry delays for getDeviceCompositeInfo valid: false failures
 	retryDelay1 time.Duration
@@ -151,6 +152,9 @@ func (f *Franklin) ApplySettings(ctx context.Context, settings types.Settings) e
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.settings = settings
+	if settings.DryRun {
+		f.backupChargeActive = false
+	}
 	return nil
 }
 
@@ -241,6 +245,7 @@ func (f *Franklin) Authenticate(ctx context.Context, creds types.Credentials) (t
 
 	if f.gatewayID != creds.Franklin.GatewayID {
 		f.powerControlExpiry = time.Time{}
+		f.backupChargeActive = false
 	}
 	f.gatewayID = creds.Franklin.GatewayID
 
@@ -989,9 +994,11 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	}
 
 	var maxGridImportKW, maxGridExportKW float64
-	if pc, err := f.getPowerControlWithCache(ctx, false); err != nil {
+	var pc franklinGetPowerControlSettingResult
+	if pcRes, err := f.getPowerControlWithCache(ctx, false); err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to get franklin power control", slog.Any("error", err))
 	} else {
+		pc = pcRes
 		if pc.GridFeedMax > 0 {
 			maxGridExportKW = pc.GridFeedMax
 		} else if pc.GlobalGridDischargeMax > 0 {
@@ -1009,7 +1016,8 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		}
 	}
 
-	isBackup := modes.currentMode.WorkMode == franklinWorkModeEmergencyBackup && !ffFranklinBackupToCharge.Enabled(ctx)
+	isBackup := f.resolveFranklinIsBackup(ctx, modes, pc, true)
+	gridChargingDisabled := isFranklinGridChargingBlocked(pc) && (!ffFranklinBackupToCharge.Enabled(ctx) || modes.backup == (franklinMode{}))
 
 	status := types.SystemStatus{
 		Timestamp:             time.Now().In(di.location),
@@ -1023,6 +1031,7 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		BatteryCapacityKWH:    di.TotalBatteryCapacityKWH,
 		EmergencyMode:         stormHedge || isBackup,
 		GridUnavailable:       rd.RuntimeData.OffGridFlag != franklinOffGridFlagOnGrid,
+		GridChargingDisabled:  gridChargingDisabled,
 		ElevatedMinBatterySOC: modes.currentMode.ReserveSOC > 0 && modes.currentMode.ReserveSOC > f.settings.MinBatterySOC,
 		BatteryAboveMinSOC:    rd.RuntimeData.SOC >= modes.currentMode.ReserveSOC,
 		MaxBatteryChargeKW:    maxBatteryChargeKW,
@@ -1114,7 +1123,7 @@ func (f *Franklin) getPowerControlWithCache(ctx context.Context, refresh bool) (
 		return franklinGetPowerControlSettingResult{}, err
 	}
 	f.powerControlCache = pc
-	f.powerControlExpiry = time.Now().Add(24 * time.Hour)
+	f.powerControlExpiry = time.Now().Add(time.Hour)
 	return pc, nil
 }
 
@@ -1664,6 +1673,58 @@ func (f *Franklin) SetModes(ctx context.Context, bat types.BatteryMode, sol type
 	return f.applyFranklinModeUpdates(ctx, modes, plan, scheduleChanged)
 }
 
+type franklinPowerControlWarn int
+
+const (
+	franklinPowerControlWarnNone franklinPowerControlWarn = iota
+	franklinPowerControlWarnBackupFallback
+	franklinPowerControlWarnGridDisabled
+)
+
+func isFranklinGridChargingBlocked(pc franklinGetPowerControlSettingResult) bool {
+	return pc.GridMaxFlag != 0 && pc.GridMaxFlag != franklinGridMaxFlagChargeFromGrid
+}
+
+func isFranklinBackupChargeAction(action *types.Action) bool {
+	return action != nil &&
+		!action.Fault &&
+		!action.Failed &&
+		!action.Paused &&
+		!action.DryRun &&
+		action.BatteryMode == types.BatteryModeChargeAny
+}
+
+func (f *Franklin) resolveFranklinIsBackup(
+	ctx context.Context,
+	modes availableModes,
+	pc franklinGetPowerControlSettingResult,
+	pcFetched bool,
+) bool {
+	if f.settings.DryRun {
+		f.backupChargeActive = false
+	}
+	if modes.currentMode.WorkMode != franklinWorkModeEmergencyBackup {
+		f.backupChargeActive = false
+		return false
+	}
+	if !ffFranklinBackupToCharge.Enabled(ctx) || f.settings.DryRun {
+		return true
+	}
+	if !f.backupChargeActive && isFranklinBackupChargeAction(lastActionFromContext(ctx)) {
+		if !pcFetched {
+			if fetchedPC, err := f.getPowerControlWithCache(ctx, false); err != nil {
+				log.Ctx(ctx).WarnContext(ctx, "failed to get franklin power control", slog.Any("error", err))
+			} else {
+				pc = fetchedPC
+			}
+		}
+		if isFranklinGridChargingBlocked(pc) {
+			f.backupChargeActive = true
+		}
+	}
+	return !f.backupChargeActive
+}
+
 func (f *Franklin) checkFranklinStormOrBackup(
 	ctx context.Context,
 	bat types.BatteryMode,
@@ -1671,7 +1732,7 @@ func (f *Franklin) checkFranklinStormOrBackup(
 	modes availableModes,
 ) bool {
 	isStormHedge := rd.RuntimeData.TOUID == franklinOverlayModeStormHedge
-	isBackup := modes.currentMode.WorkMode == franklinWorkModeEmergencyBackup && !ffFranklinBackupToCharge.Enabled(ctx)
+	isBackup := f.resolveFranklinIsBackup(ctx, modes, franklinGetPowerControlSettingResult{}, false)
 	if !isStormHedge && !isBackup {
 		return false
 	}
@@ -1707,6 +1768,7 @@ func (f *Franklin) computeFranklinModePlan(
 
 	var targetMode franklinMode
 	var newReserveSOC float64
+	var pcWarn franklinPowerControlWarn
 
 	if needsExport {
 		targetMode = modes.touMode
@@ -1717,7 +1779,7 @@ func (f *Franklin) computeFranklinModePlan(
 		}
 	} else {
 		var err error
-		targetMode, newReserveSOC, err = f.computeFranklinNonExportTarget(ctx, bat, opts, minSOC, rd.RuntimeData.SOC, modes, pc)
+		targetMode, newReserveSOC, pcWarn, err = f.computeFranklinNonExportTarget(ctx, bat, opts, minSOC, rd.RuntimeData.SOC, modes, pc)
 		if err != nil {
 			return franklinModePlan{}, err
 		}
@@ -1733,6 +1795,17 @@ func (f *Franklin) computeFranklinModePlan(
 	modeChanged := modes.currentMode.WorkMode != targetMode.WorkMode
 	socChanged := (targetMode.WorkMode == franklinWorkModeSelfConsumption || targetMode.WorkMode == franklinWorkModeTimeOfUse) &&
 		math.Round(newReserveSOC) != math.Round(targetMode.ReserveSOC)
+
+	switch pcWarn {
+	case franklinPowerControlWarnBackupFallback:
+		if modeChanged {
+			log.Ctx(ctx).WarnContext(ctx, "grid charging is disabled in power control, setting emergency backup mode to charge", slog.Any("opts", opts))
+		}
+	case franklinPowerControlWarnGridDisabled:
+		if modeChanged || socChanged {
+			log.Ctx(ctx).WarnContext(ctx, "grid charging is disabled in power control", slog.Any("opts", opts))
+		}
+	}
 
 	return franklinModePlan{
 		targetMode:    targetMode,
@@ -1751,52 +1824,53 @@ func (f *Franklin) computeFranklinNonExportTarget(
 	currentSOC float64,
 	modes availableModes,
 	pc franklinGetPowerControlSettingResult,
-) (franklinMode, float64, error) {
+) (franklinMode, float64, franklinPowerControlWarn, error) {
 	sc := modes.selfConsumption
 	switch bat {
 	case types.BatteryModeChargeAny:
 		gridChargeDisabled := f.settings.GridChargeBatteries && pc.GridMaxFlag != franklinGridMaxFlagChargeFromGrid
+		var pcWarn franklinPowerControlWarn
 		if gridChargeDisabled && ffFranklinBackupToCharge.Enabled(ctx) {
-			log.Ctx(ctx).WarnContext(ctx, "grid charging is disabled in power control, setting emergency backup mode to charge", slog.Any("opts", opts))
-			if modes.backup == (franklinMode{}) {
-				log.Ctx(ctx).ErrorContext(ctx, "backup mode not available", slog.Any("modes", modes))
-				return franklinMode{}, 0, errors.New("backup mode not available")
+			if opts.ChargeToSOC <= 0 || currentSOC < float64(opts.ChargeToSOC) {
+				if modes.backup == (franklinMode{}) {
+					log.Ctx(ctx).ErrorContext(ctx, "backup mode not available", slog.Any("modes", modes))
+					return franklinMode{}, 0, franklinPowerControlWarnNone, errors.New("backup mode not available")
+				}
+				return modes.backup, sc.ReserveSOC, franklinPowerControlWarnBackupFallback, nil
 			}
-			return modes.backup, sc.ReserveSOC, nil
-		}
-		if gridChargeDisabled {
-			log.Ctx(ctx).WarnContext(ctx, "grid charging is disabled in power control", slog.Any("opts", opts))
+		} else if gridChargeDisabled {
+			pcWarn = franklinPowerControlWarnGridDisabled
 		}
 		// note: since we're not setting emergency backup mode solar will still be
 		// used to power the home first then spill over into the battery
 		if !sc.CanEditReserveSOC {
 			log.Ctx(ctx).WarnContext(ctx, "cannot edit reserve SOC")
-			return franklinMode{}, 0, errors.New("cannot edit reserve SOC")
+			return franklinMode{}, 0, franklinPowerControlWarnNone, errors.New("cannot edit reserve SOC")
 		}
 		targetSOC := 100
 		if opts.ChargeToSOC != 0 {
 			targetSOC = opts.ChargeToSOC
 		}
-		return sc, float64(targetSOC), nil
+		return sc, float64(targetSOC), pcWarn, nil
 	case types.BatteryModeLoad, types.BatteryModeExport:
 		// we set the SOC to the minimum battery SOC to ensure we start discharging
 		// if we're somehow less than this soc, we'll charge from the solar, unless
 		// solar is unavailable then it'll charge from the grid
 		// it seems like this accepts an int value
-		return sc, minSOC, nil
+		return sc, minSOC, franklinPowerControlWarnNone, nil
 	case types.BatteryModeStandby:
 		// we floor the SOC to ensure we don't set it to a value that would cause the
 		// battery to charge
 		if !sc.CanEditReserveSOC {
 			log.Ctx(ctx).WarnContext(ctx, "cannot edit reserve SOC")
-			return franklinMode{}, 0, errors.New("cannot edit reserve SOC")
+			return franklinMode{}, 0, franklinPowerControlWarnNone, errors.New("cannot edit reserve SOC")
 		}
 		// make sure we don't set it to less than the minimum battery SOC
-		return sc, max(math.Floor(currentSOC), minSOC), nil
+		return sc, max(math.Floor(currentSOC), minSOC), franklinPowerControlWarnNone, nil
 	case types.BatteryModeNoChange:
-		return modes.currentMode, sc.ReserveSOC, nil
+		return modes.currentMode, sc.ReserveSOC, franklinPowerControlWarnNone, nil
 	default:
-		return franklinMode{}, 0, fmt.Errorf("unknown battery mode: %v", bat)
+		return franklinMode{}, 0, franklinPowerControlWarnNone, fmt.Errorf("unknown battery mode: %v", bat)
 	}
 }
 
@@ -1908,12 +1982,15 @@ func (f *Franklin) applyFranklinModeUpdates(
 	plan franklinModePlan,
 	scheduleChanged bool,
 ) (bool, error) {
-	if !plan.modeChanged && !plan.socChanged {
+	if f.settings.DryRun {
+		f.backupChargeActive = false
+		if plan.modeChanged || plan.socChanged {
+			f.logFranklinDryRun(ctx, plan)
+		}
 		return scheduleChanged, nil
 	}
 
-	if f.settings.DryRun {
-		f.logFranklinDryRun(ctx, plan)
+	if !plan.modeChanged && !plan.socChanged {
 		return scheduleChanged, nil
 	}
 
@@ -1943,6 +2020,7 @@ func (f *Franklin) applyFranklinModeUpdates(
 		if err := f.postFranklinModeUpdate(ctx, plan.targetMode, plan.newReserveSOC, modes.stormHedgeEnabled); err != nil {
 			return false, err
 		}
+		f.backupChargeActive = plan.targetMode.WorkMode == franklinWorkModeEmergencyBackup
 	}
 	return true, nil
 }

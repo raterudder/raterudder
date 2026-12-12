@@ -6871,6 +6871,80 @@ func TestPlanScenarios(t *testing.T) {
 		assert.InDelta(t, 2.0, dec.SimulationParams.BatteryHeaterTriggerTempC, 0.5)
 		require.NotEmpty(t, plan.Periods)
 	})
+
+	t.Run("GridChargingDisabled Skips Grid Charging While Keeping Solar Charging", func(t *testing.T) {
+		c := NewController()
+		ctx := context.Background()
+		now := time.Date(2026, 7, 20, 9, 0, 0, 0, time.UTC)
+
+		currP := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.01}
+		var futP []types.Price
+		for h := 0; h < 24; h++ {
+			ts := now.Add(time.Duration(h) * time.Hour)
+			rate := 0.08
+			if h == 0 {
+				rate = 0.01
+			} else if h >= 8 && h <= 11 {
+				rate = 0.45
+			}
+			futP = append(futP, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: rate})
+		}
+		var hist []types.EnergyStats
+		for d := 7; d >= 1; d-- {
+			dayStart := now.Truncate(24*time.Hour).AddDate(0, 0, -d)
+			for hr := 0; hr < 24; hr++ {
+				solar := 0.0
+				if hr >= 11 && hr <= 14 {
+					solar = 3.5
+				}
+				load := 1.0
+				if hr >= 17 && hr <= 20 {
+					load = 4.5
+				}
+				hist = append(hist, types.EnergyStats{
+					TSHourStart: dayStart.Add(time.Duration(hr) * time.Hour),
+					HomeKWH:     load,
+					SolarKWH:    solar,
+				})
+			}
+		}
+
+		cfg := types.Settings{
+			MinBatterySOC:                       20.0,
+			GridChargeBatteries:                 true,
+			MinArbitrageDifferenceDollarsPerKWH: 0.02,
+		}
+		baseStatus := types.SystemStatus{
+			Timestamp:             now,
+			BatteryCapacityKWH:    25.0,
+			BatterySOC:            20.0,
+			MaxBatteryChargeKW:    8.0,
+			MaxBatteryDischargeKW: 8.0,
+			HomeKW:                1.0,
+		}
+
+		// Baseline without GridChargingDisabled plans immediate grid charging at $0.01/kWh
+		decEnabled, _, err := c.Plan(ctx, baseStatus, currP, futP, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.Equal(t, types.BatteryModeChargeAny, decEnabled.Action.BatteryMode)
+
+		// With GridChargingDisabled=true (and BatteryChargingDisabled=false), grid charging is skipped while solar still charges the battery
+		blockedStatus := baseStatus
+		blockedStatus.GridChargingDisabled = true
+		decBlocked, planBlocked, err := c.Plan(ctx, blockedStatus, currP, futP, hist, nil, cfg, nil)
+		require.NoError(t, err)
+		assert.NotEqual(t, types.BatteryModeChargeAny, decBlocked.Action.BatteryMode)
+		assert.True(t, cfg.GridChargeBatteries, "caller settings value must not be mutated")
+
+		var maxSOC float64
+		for _, p := range planBlocked.Periods {
+			assert.NotEqual(t, types.BatteryModeChargeAny, p.BatteryMode)
+			if p.EndSOC > maxSOC {
+				maxSOC = p.EndSOC
+			}
+		}
+		assert.Greater(t, maxSOC, 45.0, "surplus midday solar must continue charging the battery when only GridChargingDisabled is set")
+	})
 }
 
 func BenchmarkPlan(b *testing.B) {

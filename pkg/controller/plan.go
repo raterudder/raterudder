@@ -511,6 +511,10 @@ func (c *Controller) Plan(
 		return Decision{Action: fallbackAction}, fallbackPlan, nil
 	}
 
+	if currentStatus.GridChargingDisabled {
+		settings.GridChargeBatteries = false
+	}
+
 	// 2. Extract active VPP events and prep deadlines
 	vppEvents := extractVPPAnchors(now, currentStatus, settings)
 

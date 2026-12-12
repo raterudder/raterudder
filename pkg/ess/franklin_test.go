@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raterudder/raterudder/pkg/controller"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/stretchr/testify/assert"
@@ -1487,29 +1488,50 @@ func TestFranklin(t *testing.T) {
 
 	t.Run("SetModes Charge Fallback Backup", func(t *testing.T) {
 		var callOrder []string
+		currentID := 20.0
+		scReserveSOC := 20.0
+		currentSOC := 30.0
+		failModeUpdate := false
+
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
 				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
+			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"totalCap": 30.0, "zoneInfo": "UTC"}})
+				return
+			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
+				workMode := 2
+				if currentID == 30.0 {
+					workMode = 3
+				}
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"valid": true},
+					"result": map[string]any{
+						"valid":           true,
+						"currentWorkMode": workMode,
+						"runtimeData": map[string]any{
+							"soc":       currentSOC,
+							"mode":      currentID,
+							"timestamp": time.Now().Unix(),
+						},
+					},
 				})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/tou/getGatewayTouListV2" {
 				list := []map[string]any{
 					{"id": 10.0, "workMode": 1},
-					{"id": 20.0, "workMode": 2, "editSocFlag": true},
-					{"id": 30.0, "workMode": 3},
+					{"id": 20.0, "workMode": 2, "soc": scReserveSOC, "editSocFlag": true},
+					{"id": 30.0, "workMode": 3, "soc": 100.0},
 				}
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
-					"result":  map[string]any{"list": list, "currendId": 20.0},
+					"result":  map[string]any{"list": list, "currendId": currentID},
 				})
 				return
 			}
@@ -1535,22 +1557,49 @@ func TestFranklin(t *testing.T) {
 			if r.URL.Path == "/hes-gateway/terminal/tou/updateSocV2" {
 				callOrder = append(callOrder, "updateSocV2")
 				require.NoError(t, r.ParseForm())
-				assert.Equal(t, "2", r.Form.Get("workMode"), "workMode should be 2 when franklinBackupToCharge is disabled")
-				assert.Equal(t, "100", r.Form.Get("soc"), "soc should be 100")
+				assert.Equal(t, "2", r.Form.Get("workMode"), "updateSocV2 should target workMode 2")
+				var parsed float64
+				_, scanErr := fmt.Sscanf(r.Form.Get("soc"), "%f", &parsed)
+				require.NoError(t, scanErr)
+				scReserveSOC = parsed
 				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": nil})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/tou/updateTouModeV2" {
-				callOrder = append(callOrder, "updateTouModeV2")
-				require.NoError(t, r.ParseForm())
-				// Fallback to Backup Mode (workMode 3) when gridMaxFlag is 1 (disabled) and franklinBackupToCharge is enabled
-				assert.Equal(t, "3", r.Form.Get("workMode"), "workMode should be 3 for backup fallback")
+				callOrder = append(callOrder, "updateTouModeV2:"+r.FormValue("workMode")+":"+r.FormValue("soc"))
+				if failModeUpdate {
+					w.WriteHeader(http.StatusInternalServerError)
+					w.Write([]byte("gateway busy"))
+					return
+				}
+				if r.FormValue("workMode") == "3" {
+					currentID = 30.0
+				} else if r.FormValue("workMode") == "2" {
+					currentID = 20.0
+				}
 				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{}})
 				return
 			}
 			http.Error(w, "not found "+r.URL.Path, 404)
 		}))
 		defer ts.Close()
+
+		var warnBuf bytes.Buffer
+		warnLogger := slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		baseWarnCtx := log.With(context.Background(), warnLogger)
+
+		countWarnings := func(substr string) int {
+			if strings.TrimSpace(warnBuf.String()) == "" {
+				return 0
+			}
+			count := 0
+			for _, line := range strings.Split(strings.TrimSpace(warnBuf.String()), "\n") {
+				if strings.Contains(line, substr) {
+					count++
+				}
+			}
+			return count
+		}
 
 		f := &Franklin{
 			client:      ts.Client(),
@@ -1560,22 +1609,144 @@ func TestFranklin(t *testing.T) {
 			gatewayID:   "g",
 		}
 
-		err := f.ApplySettings(context.Background(), types.Settings{GridChargeBatteries: true})
+		err := f.ApplySettings(context.Background(), types.Settings{GridChargeBatteries: true, MinBatterySOC: 20})
 		require.NoError(t, err, "ApplySettings should succeed")
 
-		// Default (franklinBackupToCharge=false): stays in self-consumption and updates reserve SOC to 100
-		changed, err := f.SetModes(context.Background(), types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{})
+		// Default (franklinBackupToCharge=false): updates reserve SOC to 100 once and suppresses warnings on no-op polls
+		changed, err := f.SetModes(baseWarnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{})
 		require.NoError(t, err, "SetModes should succeed")
 		assert.True(t, changed)
 		assert.Equal(t, []string{"updateSocV2"}, callOrder)
+		assert.Equal(t, 100.0, scReserveSOC)
+		assert.Equal(t, 1, countWarnings(`"grid charging is disabled in power control"`))
 
-		// With franklinBackupToCharge=true: switches to emergency backup mode (workMode 3)
 		callOrder = nil
-		ctx := ffFranklinBackupToCharge.With(context.Background(), true)
-		changed, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{})
-		require.NoError(t, err, "SetModes should succeed")
+		for poll := 0; poll < 3; poll++ {
+			f.runtimeDataExpiry = time.Time{}
+			changed, err = f.SetModes(baseWarnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{})
+			require.NoError(t, err)
+			assert.False(t, changed, "steady-state Self-Consumption poll must be a no-op")
+		}
+		assert.Empty(t, callOrder)
+		assert.Equal(t, 1, countWarnings(`"grid charging is disabled in power control"`), "no-op polls must not emit repeated power control warnings")
+
+		// Changing ChargeToSOC triggers socChanged and emits one warning on the reserve transition
+		f.runtimeDataExpiry = time.Time{}
+		changed, err = f.SetModes(baseWarnCtx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 80})
+		require.NoError(t, err)
 		assert.True(t, changed)
-		assert.Equal(t, []string{"updateTouModeV2"}, callOrder)
+		assert.Equal(t, 80.0, scReserveSOC)
+		assert.Equal(t, 2, countWarnings(`"grid charging is disabled in power control"`))
+
+		// Multi-poll backup charging with franklinBackupToCharge=true and partial ChargeToSOC=65 across 12 polls:
+		// Poll 1 enters Emergency Backup with 1 warning, Polls 2..5 charge without warnings or EmergencyMode,
+		// Poll 6 exits Emergency Backup to Self-Consumption at 65% once currentSOC >= 65 without warnings,
+		// and Polls 7..12 hold at 65% with zero warnings or mode updates.
+		warnBuf.Reset()
+		callOrder = nil
+		scReserveSOC = 20.0
+		currentID = 20.0
+		ctx := ffFranklinBackupToCharge.With(baseWarnCtx, true)
+
+		socs := []float64{20, 30, 42, 53, 61, 65, 65.4, 65.2, 65.0, 65.1, 65.0, 65.0}
+		for i, soc := range socs {
+			currentSOC = soc
+			f.runtimeDataExpiry = time.Time{}
+
+			status, statusErr := f.GetStatus(ctx)
+			require.NoError(t, statusErr)
+			assert.False(t, status.EmergencyMode, "poll %d: active backup charging or Self-Consumption must not report EmergencyMode", i+1)
+			assert.False(t, status.GridChargingDisabled, "poll %d: GridChargingDisabled should remain false when franklinBackupToCharge can charge via backup mode", i+1)
+			assert.False(t, status.BatteryChargingDisabled)
+
+			f.runtimeDataExpiry = time.Time{}
+			changed, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+
+			switch i {
+			case 0:
+				assert.True(t, changed, "poll 1 should enter Emergency Backup")
+				assert.Equal(t, 30.0, currentID)
+				assert.True(t, f.backupChargeActive)
+				assert.Equal(t, []string{"updateTouModeV2:3:20"}, callOrder)
+			case 5:
+				assert.True(t, changed, "poll 6 at SOC=65 should exit Emergency Backup to Self-Consumption at 65%")
+				assert.Equal(t, 20.0, currentID)
+				assert.Equal(t, 65.0, scReserveSOC)
+				assert.False(t, f.backupChargeActive)
+				assert.Equal(t, []string{"updateTouModeV2:3:20", "updateSocV2", "updateTouModeV2:2:65"}, callOrder)
+			default:
+				assert.False(t, changed, "poll %d should be a no-op", i+1)
+			}
+		}
+		assert.Equal(t, 1, countWarnings("setting emergency backup mode to charge"), "12-poll backup charge cycle must emit only 1 warning on mode entry")
+		assert.Equal(t, 0, countWarnings(`"msg":"grid charging is disabled in power control"`), "partial ChargeToSOC exit must not emit non-backup warning")
+
+		t.Run("Retains BackupChargeActive On Mode Exit Failure And Clears On DryRun Or Gateway Change", func(t *testing.T) {
+			currentSOC = 40.0
+			currentID = 20.0
+			scReserveSOC = 20.0
+			callOrder = nil
+			f.runtimeDataExpiry = time.Time{}
+
+			// Enter backup charge
+			changed, err := f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.True(t, f.backupChargeActive)
+
+			// Fail postFranklinModeUpdate while exiting backup mode at SOC=66%
+			currentSOC = 66.0
+			failModeUpdate = true
+			f.runtimeDataExpiry = time.Time{}
+			_, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.Error(t, err)
+			assert.True(t, f.backupChargeActive, "backupChargeActive must be retained when postFranklinModeUpdate fails while exiting")
+
+			// Retry succeeds and clears backupChargeActive
+			failModeUpdate = false
+			f.runtimeDataExpiry = time.Time{}
+			changed, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+			assert.True(t, changed)
+			assert.False(t, f.backupChargeActive)
+			assert.Equal(t, 20.0, currentID)
+
+			// Re-enter backup charge, then verify DryRun clears backupChargeActive
+			currentSOC = 35.0
+			f.runtimeDataExpiry = time.Time{}
+			_, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+			assert.True(t, f.backupChargeActive)
+
+			require.NoError(t, f.ApplySettings(ctx, types.Settings{GridChargeBatteries: true, MinBatterySOC: 20, DryRun: true}))
+			assert.False(t, f.backupChargeActive, "DryRun in ApplySettings must clear backupChargeActive")
+
+			// DryRun SetModes must not set backupChargeActive
+			currentID = 20.0
+			f.runtimeDataExpiry = time.Time{}
+			_, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+			assert.False(t, f.backupChargeActive, "DryRun SetModes must not activate backupChargeActive")
+
+			// Restore live settings, enter backup charge, then verify Authenticate gatewayID change clears backupChargeActive
+			require.NoError(t, f.ApplySettings(ctx, types.Settings{GridChargeBatteries: true, MinBatterySOC: 20}))
+			f.runtimeDataExpiry = time.Time{}
+			_, err = f.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 65})
+			require.NoError(t, err)
+			assert.True(t, f.backupChargeActive)
+
+			_, _, err = f.Authenticate(ctx, types.Credentials{
+				Franklin: &types.FranklinCredentials{
+					Username:  "u",
+					Password:  "mock-pass",
+					Token:     "mock-tok",
+					GatewayID: "g-other",
+				},
+			})
+			require.NoError(t, err)
+			assert.False(t, f.backupChargeActive, "changing gatewayID during Authenticate must clear backupChargeActive")
+		})
 	})
 
 	t.Run("SetModes Both Mode and PowerControl Updates", func(t *testing.T) {
@@ -2140,12 +2311,33 @@ func TestFranklin(t *testing.T) {
 		assert.False(t, changed)
 		assert.Empty(t, callOrder)
 
-		// With franklinBackupToCharge=true: transitions out of backup mode to self-consumption
+		// Manual Emergency Backup (no backupChargeActive and no ChargeAny lastAction) is preserved even when franklinBackupToCharge=true
 		ctx := ffFranklinBackupToCharge.With(context.Background(), true)
 		changed, err = f.SetModes(ctx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{})
 		require.NoError(t, err)
+		assert.False(t, changed, "manual Emergency Backup must not be overwritten by SetModes")
+		assert.Empty(t, callOrder)
+
+		// Faulted, failed, or dry-run ChargeAny lastAction must NOT hydrate backupChargeActive
+		faultCtx := WithLastAction(ctx, &types.Action{BatteryMode: types.BatteryModeChargeAny, Fault: true})
+		changed, err = f.SetModes(faultCtx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{})
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Empty(t, callOrder)
+
+		dryRunActCtx := WithLastAction(ctx, &types.Action{BatteryMode: types.BatteryModeChargeAny, DryRun: true})
+		changed, err = f.SetModes(dryRunActCtx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{})
+		require.NoError(t, err)
+		assert.False(t, changed)
+		assert.Empty(t, callOrder)
+
+		// Cold-start hydration via WithLastAction with non-fault BatteryModeChargeAny while gridMaxFlag=1 transitions out of backup mode
+		hydratedCtx := WithLastAction(ctx, &types.Action{BatteryMode: types.BatteryModeChargeAny, ChargeToSOC: 65})
+		changed, err = f.SetModes(hydratedCtx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{})
+		require.NoError(t, err)
 		assert.True(t, changed)
 		assert.Equal(t, []string{"updateSocV2", "updateTouModeV2"}, callOrder)
+		assert.False(t, f.backupChargeActive, "backupChargeActive should be cleared once transitioned to Self-Consumption")
 	})
 
 	t.Run("SetModes SolarExport State 1 Dispatch 1", func(t *testing.T) {
@@ -4303,13 +4495,15 @@ func TestFranklin(t *testing.T) {
 	})
 
 	t.Run("GetStatus Backup Mode EmergencyMode Flag", func(t *testing.T) {
+		gridMaxFlag := 1
+		currentID := 30.0
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/hes-gateway/terminal/initialize/appUserOrInstallerLogin" {
 				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"token": "mock-tok"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceInfoV2" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"totalCap": 30.0, "timeZone": "UTC"}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"totalCap": 30.0, "zoneInfo": "UTC"}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/common/getPowerCapConfigList" {
@@ -4317,26 +4511,31 @@ func TestFranklin(t *testing.T) {
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/tou/getPowerControlSetting" {
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"gridMaxFlag": 1, "gridFeedMaxFlag": 0}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"gridMaxFlag": gridMaxFlag, "gridFeedMaxFlag": 0}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/tou/getGatewayTouListV2" {
 				list := []map[string]any{
+					{"id": 20.0, "workMode": 2, "name": "Self-Consumption", "soc": 20.0, "editSocFlag": true},
 					{"id": 30.0, "workMode": 3, "name": "Emergency Backup"},
 				}
-				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"list": list, "currendId": 30.0}})
+				json.NewEncoder(w).Encode(map[string]any{"code": 200, "success": true, "result": map[string]any{"list": list, "currendId": currentID}})
 				return
 			}
 			if r.URL.Path == "/hes-gateway/terminal/getDeviceCompositeInfo" {
+				workMode := 3
+				if currentID == 20.0 {
+					workMode = 2
+				}
 				json.NewEncoder(w).Encode(map[string]any{
 					"code":    200,
 					"success": true,
 					"result": map[string]any{
 						"valid":           true,
-						"currentWorkMode": 3,
+						"currentWorkMode": workMode,
 						"runtimeData": map[string]any{
-							"soc":       80.0,
-							"mode":      30.0,
+							"soc":       30.0,
+							"mode":      currentID,
 							"timestamp": time.Now().Unix(),
 						},
 					},
@@ -4356,16 +4555,118 @@ func TestFranklin(t *testing.T) {
 			settings:    types.Settings{MinBatterySOC: 10},
 		}
 
-		// Default (franklinBackupToCharge=false): workMode 3 sets EmergencyMode=true
+		// Default (franklinBackupToCharge=false): workMode 3 sets EmergencyMode=true and GridChargingDisabled=true (1h cache)
+		beforeStatus := time.Now()
 		status, err := f.GetStatus(context.Background())
 		require.NoError(t, err)
 		assert.True(t, status.EmergencyMode, "Emergency Backup mode should set EmergencyMode=true by default")
+		assert.True(t, status.GridChargingDisabled, "gridMaxFlag=1 should set GridChargingDisabled=true when franklinBackupToCharge is disabled")
+		assert.False(t, status.BatteryChargingDisabled, "BatteryChargingDisabled must remain false so solar charging continues")
+		ttlRemaining := f.powerControlExpiry.Sub(beforeStatus)
+		assert.Greater(t, ttlRemaining, 55*time.Minute, "powerControlCache TTL should be ~1 hour")
+		assert.LessOrEqual(t, ttlRemaining, 65*time.Minute, "powerControlCache TTL must be 1 hour rather than 24 hours")
 
-		// With franklinBackupToCharge=true: workMode 3 does not set EmergencyMode=true
+		// Manual Emergency Backup with franklinBackupToCharge=true still preserves EmergencyMode=true
 		ctx := ffFranklinBackupToCharge.With(context.Background(), true)
 		status, err = f.GetStatus(ctx)
 		require.NoError(t, err)
-		assert.False(t, status.EmergencyMode, "Emergency Backup mode should not set EmergencyMode=true when franklinBackupToCharge is enabled")
+		assert.True(t, status.EmergencyMode, "manual Emergency Backup must preserve EmergencyMode=true when backupChargeActive is false")
+		assert.False(t, status.GridChargingDisabled)
+
+		// Cold-start hydration via WithLastAction with non-fault BatteryModeChargeAny suppresses EmergencyMode while backup charging
+		hydratedCtx := WithLastAction(ctx, &types.Action{BatteryMode: types.BatteryModeChargeAny})
+		status, err = f.GetStatus(hydratedCtx)
+		require.NoError(t, err)
+		assert.False(t, status.EmergencyMode, "hydrated backup charging should set EmergencyMode=false")
+		assert.True(t, f.backupChargeActive)
+
+		// Leaving Emergency Backup clears backupChargeActive so a later manual Emergency Backup sets EmergencyMode=true again
+		currentID = 20.0
+		f.runtimeDataExpiry = time.Time{}
+		status, err = f.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.False(t, status.EmergencyMode)
+		assert.False(t, f.backupChargeActive, "leaving Emergency Backup must clear backupChargeActive")
+
+		currentID = 30.0
+		f.runtimeDataExpiry = time.Time{}
+		status, err = f.GetStatus(WithLastAction(ctx, &types.Action{BatteryMode: types.BatteryModeLoad}))
+		require.NoError(t, err)
+		assert.True(t, status.EmergencyMode, "subsequent manual Emergency Backup must report EmergencyMode=true")
+
+		// GridMaxFlag=0 and GridMaxFlag=2 leave GridChargingDisabled=false, and GridMaxFlag=1 causes Controller.Plan to skip grid charging while keeping solar charging
+		currentID = 20.0
+		gridMaxFlag = 0
+		f.powerControlExpiry = time.Time{}
+		f.runtimeDataExpiry = time.Time{}
+		statusZero, err := f.GetStatus(context.Background())
+		require.NoError(t, err)
+		assert.False(t, statusZero.GridChargingDisabled, "GridChargingDisabled must remain false when pc.GridMaxFlag is 0")
+
+		gridMaxFlag = 2
+		f.powerControlExpiry = time.Time{}
+		f.runtimeDataExpiry = time.Time{}
+		statusAllowed, err := f.GetStatus(context.Background())
+		require.NoError(t, err)
+		assert.False(t, statusAllowed.GridChargingDisabled, "GridChargingDisabled must remain false when pc.GridMaxFlag is 2")
+
+		gridMaxFlag = 1
+		f.powerControlExpiry = time.Time{}
+		f.runtimeDataExpiry = time.Time{}
+		statusBlocked, err := f.GetStatus(context.Background())
+		require.NoError(t, err)
+		assert.True(t, statusBlocked.GridChargingDisabled)
+		assert.False(t, statusBlocked.BatteryChargingDisabled)
+
+		now := time.Date(2026, 7, 20, 9, 0, 0, 0, time.UTC)
+		statusBlocked.Timestamp = now
+		statusBlocked.MaxBatteryChargeKW = 8.0
+		statusBlocked.MaxBatteryDischargeKW = 10.0
+		statusBlocked.HomeKW = 1.0
+		currPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.01}
+		var futurePrices []types.Price
+		for h := 0; h < 24; h++ {
+			tsHour := now.Add(time.Duration(h) * time.Hour)
+			rate := 0.08
+			if h == 0 {
+				rate = 0.01
+			} else if h >= 8 && h <= 11 {
+				rate = 0.45
+			}
+			futurePrices = append(futurePrices, types.Price{TSStart: tsHour, TSEnd: tsHour.Add(time.Hour), DollarsPerKWH: rate})
+		}
+		var hist []types.EnergyStats
+		for d := 7; d >= 1; d-- {
+			dayStart := now.Truncate(24*time.Hour).AddDate(0, 0, -d)
+			for hr := 0; hr < 24; hr++ {
+				solar := 0.0
+				if hr >= 11 && hr <= 15 {
+					solar = 5.0
+				}
+				hist = append(hist, types.EnergyStats{
+					TSHourStart: dayStart.Add(time.Duration(hr) * time.Hour),
+					HomeKWH:     1.0,
+					SolarKWH:    solar,
+				})
+			}
+		}
+		planSettings := types.Settings{
+			MinBatterySOC:                       20,
+			GridChargeBatteries:                 true,
+			MinArbitrageDifferenceDollarsPerKWH: 0.02,
+		}
+		ctrl := controller.NewController()
+		dec, plan, err := ctrl.Plan(context.Background(), statusBlocked, currPrice, futurePrices, hist, nil, planSettings, nil)
+		require.NoError(t, err)
+		assert.NotEqual(t, types.BatteryModeChargeAny, dec.Action.BatteryMode, "Controller.Plan must skip blocked grid charging when status.GridChargingDisabled is true")
+		var maxPlannedSOC float64
+		for _, p := range plan.Periods {
+			assert.NotEqual(t, types.BatteryModeChargeAny, p.BatteryMode, "no plan period should grid-charge when GridChargingDisabled is true")
+			if p.EndSOC > maxPlannedSOC {
+				maxPlannedSOC = p.EndSOC
+			}
+		}
+		assert.Greater(t, maxPlannedSOC, statusBlocked.BatterySOC+10.0, "solar charging must remain active when GridChargingDisabled is true and BatteryChargingDisabled is false")
 	})
 
 	t.Run("SetModes Both Solar and Battery Export", func(t *testing.T) {
