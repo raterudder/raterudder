@@ -1,15 +1,18 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Dialog } from '@base-ui/react/dialog';
 import { Field } from '@base-ui/react/field';
 import { Switch } from '@base-ui/react/switch';
 import { Select } from '@base-ui/react/select';
 import {
+    MAX_PUSH_SUBSCRIPTIONS,
     fetchNotificationSubscriptions,
+    fetchSettings,
     updateNotificationSettings,
     fetchVAPIDPublicKey,
     subscribePushNotification,
     unsubscribePushNotification,
     type Settings,
+    type UserSite,
     type UserNotificationSettings,
     type PushSubscription,
     type MorningSummaryFlavor,
@@ -37,6 +40,7 @@ interface NotificationModalProps {
     onClose: () => void;
     siteID?: string;
     siteName?: string;
+    sites?: UserSite[];
     settings?: Settings | null;
     currentUserID?: string;
     onSaved?: () => void;
@@ -203,15 +207,87 @@ const defaultSettingsValues: UserNotificationSettings = {
     quietPeriods: []
 };
 
+const extractInitialNotificationSettings = (
+    sourceSettings: Settings | null | undefined,
+    currentUserID?: string
+): UserNotificationSettings => {
+    const uid = currentUserID || '';
+    const server = uid
+        ? sourceSettings?.notifications?.[uid]
+        : ((sourceSettings?.notifications && Object.values(sourceSettings.notifications).length > 0)
+            ? Object.values(sourceSettings.notifications)[0]
+            : (sourceSettings as (Settings & { settings?: UserNotificationSettings }) | null | undefined)?.settings);
+    const hasLegacyCustomAlerts = Boolean(server && (
+        server.gridOutageAlert !== undefined ||
+        server.priceSpikeAlert !== undefined ||
+        server.solarUnderproductionAlert !== undefined ||
+        server.highHomeLoadAlert !== undefined ||
+        server.vppDispatchAlert !== undefined
+    ));
+    const allAlertSensitivity: AlertSensitivity | '' = server?.allAlertSensitivity !== undefined
+        ? (server.allAlertSensitivity || '')
+        : (hasLegacyCustomAlerts ? '' : (defaultSettingsValues.allAlertSensitivity ?? 'medium'));
+    return server ? {
+        allAlertSensitivity,
+        morningSummaryEnabled: server.morningSummaryEnabled ?? defaultSettingsValues.morningSummaryEnabled,
+        morningSummaryHour: (server.morningSummaryHour !== undefined && server.morningSummaryHour !== null && (server.morningSummaryHour !== 0 || server.morningSummaryEnabled))
+            ? server.morningSummaryHour
+            : defaultSettingsValues.morningSummaryHour,
+        morningSummaryFlavor: server.morningSummaryFlavor || defaultSettingsValues.morningSummaryFlavor,
+        eveningSummaryEnabled: server.eveningSummaryEnabled ?? defaultSettingsValues.eveningSummaryEnabled,
+        eveningSummaryHour: (server.eveningSummaryHour !== undefined && server.eveningSummaryHour !== null && (server.eveningSummaryHour !== 0 || server.eveningSummaryEnabled))
+            ? server.eveningSummaryHour
+            : defaultSettingsValues.eveningSummaryHour,
+        eveningSummaryFlavor: server.eveningSummaryFlavor || defaultSettingsValues.eveningSummaryFlavor,
+        gridOutageAlert: server.gridOutageAlert ?? defaultSettingsValues.gridOutageAlert,
+        priceSpikeAlert: normalizePerAlertSensitivity(server.priceSpikeAlert),
+        solarUnderproductionAlert: normalizePerAlertSensitivity(server.solarUnderproductionAlert),
+        highHomeLoadAlert: normalizePerAlertSensitivity(server.highHomeLoadAlert),
+        vppDispatchAlert: server.vppDispatchAlert ?? defaultSettingsValues.vppDispatchAlert,
+        quietPeriods: server.quietPeriods || [],
+    } : defaultSettingsValues;
+};
+
+const normalizeSettingsForCompare = (s: UserNotificationSettings): UserNotificationSettings => ({
+    allAlertSensitivity: s.allAlertSensitivity ?? '',
+    morningSummaryEnabled: Boolean(s.morningSummaryEnabled),
+    morningSummaryHour: s.morningSummaryHour ?? defaultSettingsValues.morningSummaryHour,
+    morningSummaryFlavor: s.morningSummaryFlavor || defaultSettingsValues.morningSummaryFlavor,
+    eveningSummaryEnabled: Boolean(s.eveningSummaryEnabled),
+    eveningSummaryHour: s.eveningSummaryHour ?? defaultSettingsValues.eveningSummaryHour,
+    eveningSummaryFlavor: s.eveningSummaryFlavor || defaultSettingsValues.eveningSummaryFlavor,
+    gridOutageAlert: Boolean(s.gridOutageAlert),
+    priceSpikeAlert: normalizePerAlertSensitivity(s.priceSpikeAlert),
+    solarUnderproductionAlert: normalizePerAlertSensitivity(s.solarUnderproductionAlert),
+    highHomeLoadAlert: normalizePerAlertSensitivity(s.highHomeLoadAlert),
+    vppDispatchAlert: Boolean(s.vppDispatchAlert),
+    quietPeriods: s.quietPeriods || [],
+});
+
+const areNotificationSettingsEqual = (a: UserNotificationSettings, b: UserNotificationSettings): boolean =>
+    JSON.stringify(normalizeSettingsForCompare(a)) === JSON.stringify(normalizeSettingsForCompare(b));
+
+const resolveInitialSiteID = (propSiteID?: string, propSites?: UserSite[]): string => {
+    if (propSiteID && propSiteID !== 'ALL') {
+        return propSiteID;
+    }
+    if (propSiteID === 'ALL' && propSites && propSites.length > 0) {
+        return propSites[0].id;
+    }
+    return propSiteID || '';
+};
+
 export const NotificationModal: React.FC<NotificationModalProps> = ({
     open,
     onClose,
     siteID,
     siteName,
+    sites,
     settings,
     currentUserID,
     onSaved
 }) => {
+    const [activeSiteID, setActiveSiteID] = useState<string>(() => resolveInitialSiteID(siteID, sites));
     const [savedSettings, setSavedSettings] = useState<UserNotificationSettings>(defaultSettingsValues);
     const [draftSettings, setDraftSettings] = useState<UserNotificationSettings>(defaultSettingsValues);
     const [subscriptions, setSubscriptions] = useState<PushSubscription[]>([]);
@@ -224,13 +300,60 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         return typeof Notification !== 'undefined' ? Notification.permission : 'default';
     });
     const [loading, setLoading] = useState(Boolean(open && siteID));
+    const [siteLoading, setSiteLoading] = useState(false);
+    const [siteLoadError, setSiteLoadError] = useState(false);
     const [saving, setSaving] = useState(false);
     const [subscribing, setSubscribing] = useState(false);
     const [removingEndpoint, setRemovingEndpoint] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
-    const isAllSites = siteID === 'ALL';
+    const siteRequestSeqRef = useRef(0);
+    const activeSiteIDRef = useRef(activeSiteID);
+    const loadedSiteIDRef = useRef(activeSiteID);
+    const openRef = useRef(open);
+
+    const isActiveAllSites = activeSiteID === 'ALL';
+    const showInlineSiteSelector = Boolean(sites && (sites.length > 1 || (siteID === 'ALL' && sites.length > 0)));
+    const isMultiSiteUser = Boolean(sites && sites.length > 1);
+    const activeSiteObj = sites?.find(s => s.id === activeSiteID);
+    const activeSiteName = activeSiteObj
+        ? (activeSiteObj.name || activeSiteObj.id)
+        : (activeSiteID === siteID ? (siteName || activeSiteID) : activeSiteID);
+    const previewSitePrefix = isMultiSiteUser && activeSiteName ? `[${activeSiteName}] ` : '';
+
     const hasAnyDeviceConnected = isSubscribedLocally || subscriptions.length > 0;
+    const atDeviceLimit = subscriptions.length >= MAX_PUSH_SUBSCRIPTIONS;
+    const isRealtimeAlertsActive = draftSettings.allAlertSensitivity
+        ? draftSettings.allAlertSensitivity !== 'disabled'
+        : Boolean(
+            draftSettings.gridOutageAlert ||
+            draftSettings.priceSpikeAlert ||
+            draftSettings.solarUnderproductionAlert ||
+            draftSettings.highHomeLoadAlert ||
+            draftSettings.vppDispatchAlert
+        );
+    const hasUnsavedChanges = !loading && !siteLoading && !siteLoadError && !isActiveAllSites && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
+    const hasUnsavedChangesRef = useRef(hasUnsavedChanges);
+    useEffect(() => {
+        hasUnsavedChangesRef.current = hasUnsavedChanges;
+    }, [hasUnsavedChanges]);
+
+    useEffect(() => {
+        activeSiteIDRef.current = activeSiteID;
+    }, [activeSiteID]);
+
+    useEffect(() => {
+        openRef.current = open;
+        if (!open) {
+            siteRequestSeqRef.current += 1;
+        }
+    }, [open]);
+
+    useEffect(() => {
+        if (open && activeSiteID && !loading && !siteLoading && !siteLoadError) {
+            loadedSiteIDRef.current = activeSiteID;
+        }
+    }, [open, activeSiteID, loading, siteLoading, siteLoadError]);
 
     const isIOS = isIOSDevice();
     const hasNotifications = hasNotificationSupport();
@@ -282,21 +405,51 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         }
     }, []);
 
+    const initialTargetSiteID = resolveInitialSiteID(siteID, sites);
     const [prevOpen, setPrevOpen] = useState(open);
-    if (open !== prevOpen) {
+    const [prevSiteID, setPrevSiteID] = useState(siteID);
+    if (open !== prevOpen || siteID !== prevSiteID) {
+        const wasOpen = prevOpen;
         setPrevOpen(open);
-        if (open) {
+        setPrevSiteID(siteID);
+        if (open && (!wasOpen || siteID !== prevSiteID)) {
+            setActiveSiteID(initialTargetSiteID);
+            setSiteLoading(false);
+            setSiteLoadError(false);
             setEditMorning(false);
             setEditEvening(false);
-            setLoading(Boolean(siteID));
+            setError(null);
+            setLoading(Boolean(siteID || initialTargetSiteID));
         }
     }
 
+    const [prevSettings, setPrevSettings] = useState(settings);
+    if (settings !== prevSettings) {
+        setPrevSettings(settings);
+        if (open && settings && !siteLoading && activeSiteID === siteID && activeSiteID !== 'ALL') {
+            const nextInitial = extractInitialNotificationSettings(settings, currentUserID);
+            const wasDirty = !loading && !siteLoading && !siteLoadError && hasAnyDeviceConnected && !areNotificationSettingsEqual(draftSettings, savedSettings);
+            setSiteLoadError(false);
+            setSavedSettings(nextInitial);
+            if (!wasDirty) {
+                setDraftSettings(nextInitial);
+            }
+        }
+    }
+
+    const settingsRef = useRef(settings);
     useEffect(() => {
-        if (!open || !siteID) {
+        settingsRef.current = settings;
+    }, [settings]);
+
+    useEffect(() => {
+        if (!open || !initialTargetSiteID) {
             return;
         }
         let active = true;
+        activeSiteIDRef.current = initialTargetSiteID;
+        loadedSiteIDRef.current = initialTargetSiteID;
+        const reqSeq = ++siteRequestSeqRef.current;
         const load = async () => {
             try {
                 const subRes = await fetchNotificationSubscriptions();
@@ -305,44 +458,39 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                 setSubscriptions(serverSubs);
                 setVapidEnabled(subRes.notificationsEnabled ?? true);
 
-                const uid = currentUserID || '';
-                const server = uid
-                    ? settings?.notifications?.[uid]
-                    : ((settings?.notifications && Object.values(settings.notifications).length > 0)
-                        ? Object.values(settings.notifications)[0]
-                        : (settings as (Settings & { settings?: UserNotificationSettings }) | null)?.settings);
-                const hasLegacyCustomAlerts = Boolean(server && (
-                    server.gridOutageAlert !== undefined ||
-                    server.priceSpikeAlert !== undefined ||
-                    server.solarUnderproductionAlert !== undefined ||
-                    server.highHomeLoadAlert !== undefined ||
-                    server.vppDispatchAlert !== undefined
-                ));
-                const allAlertSensitivity: AlertSensitivity | '' = server?.allAlertSensitivity !== undefined
-                    ? (server.allAlertSensitivity || '')
-                    : (hasLegacyCustomAlerts ? '' : (defaultSettingsValues.allAlertSensitivity ?? 'medium'));
-                const initial: UserNotificationSettings = server ? {
-                    allAlertSensitivity,
-                    morningSummaryEnabled: server.morningSummaryEnabled ?? defaultSettingsValues.morningSummaryEnabled,
-                    morningSummaryHour: (server.morningSummaryHour !== undefined && server.morningSummaryHour !== null && (server.morningSummaryHour !== 0 || server.morningSummaryEnabled))
-                        ? server.morningSummaryHour
-                        : defaultSettingsValues.morningSummaryHour,
-                    morningSummaryFlavor: server.morningSummaryFlavor || defaultSettingsValues.morningSummaryFlavor,
-                    eveningSummaryEnabled: server.eveningSummaryEnabled ?? defaultSettingsValues.eveningSummaryEnabled,
-                    eveningSummaryHour: (server.eveningSummaryHour !== undefined && server.eveningSummaryHour !== null && (server.eveningSummaryHour !== 0 || server.eveningSummaryEnabled))
-                        ? server.eveningSummaryHour
-                        : defaultSettingsValues.eveningSummaryHour,
-                    eveningSummaryFlavor: server.eveningSummaryFlavor || defaultSettingsValues.eveningSummaryFlavor,
-                    gridOutageAlert: server.gridOutageAlert ?? defaultSettingsValues.gridOutageAlert,
-                    priceSpikeAlert: normalizePerAlertSensitivity(server.priceSpikeAlert),
-                    solarUnderproductionAlert: normalizePerAlertSensitivity(server.solarUnderproductionAlert),
-                    highHomeLoadAlert: normalizePerAlertSensitivity(server.highHomeLoadAlert),
-                    vppDispatchAlert: server.vppDispatchAlert ?? defaultSettingsValues.vppDispatchAlert,
-                    quietPeriods: server.quietPeriods || [],
-                } : defaultSettingsValues;
-                setSavedSettings(initial);
-                setDraftSettings(initial);
+                if (reqSeq === siteRequestSeqRef.current) {
+                    let resolvedSettings: Settings | null | undefined = initialTargetSiteID === siteID ? settingsRef.current : null;
+                    let loadFailed = false;
+                    if (initialTargetSiteID !== 'ALL' && !resolvedSettings && typeof fetchSettings === 'function') {
+                        try {
+                            const fetched = await fetchSettings(initialTargetSiteID);
+                            if (fetched) {
+                                resolvedSettings = fetched;
+                            }
+                        } catch (fetchErr) {
+                            console.error('Failed to fetch site notification settings', fetchErr);
+                            loadFailed = true;
+                            if (active && reqSeq === siteRequestSeqRef.current) {
+                                setSiteLoadError(true);
+                                setError((fetchErr instanceof Error && fetchErr.message) || 'Failed to load site notification preferences');
+                            }
+                        }
+                    }
+                    if (active && reqSeq === siteRequestSeqRef.current) {
+                        if (!loadFailed) {
+                            loadedSiteIDRef.current = initialTargetSiteID;
+                            setSiteLoadError(false);
+                            const initial = extractInitialNotificationSettings(resolvedSettings, currentUserID);
+                            setSavedSettings(initial);
+                            setDraftSettings(initial);
+                        } else {
+                            setSavedSettings(defaultSettingsValues);
+                            setDraftSettings(defaultSettingsValues);
+                        }
+                    }
+                }
 
+                if (!active) return;
                 await checkLocalSubscription(serverSubs);
             } catch (err: unknown) {
                 console.error('Failed to load notification settings', err);
@@ -356,10 +504,94 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         return () => {
             active = false;
         };
-    }, [open, siteID, settings, currentUserID, checkLocalSubscription]);
+    }, [open, initialTargetSiteID, siteID, currentUserID, checkLocalSubscription]);
+
+    const refreshSiteSettingsAfterDeviceChange = useCallback(async (targetSiteID: string) => {
+        onSaved?.();
+        if (!openRef.current || !targetSiteID || targetSiteID === 'ALL' || typeof fetchSettings !== 'function') {
+            return;
+        }
+        const reqSeqAtStart = siteRequestSeqRef.current;
+        try {
+            const fetched = await fetchSettings(targetSiteID);
+            if (!openRef.current || activeSiteIDRef.current !== targetSiteID || siteRequestSeqRef.current !== reqSeqAtStart) {
+                return;
+            }
+            if (fetched) {
+                const refreshed = extractInitialNotificationSettings(fetched, currentUserID);
+                loadedSiteIDRef.current = targetSiteID;
+                setSiteLoadError(false);
+                setSavedSettings(refreshed);
+                if (!hasUnsavedChangesRef.current) {
+                    setDraftSettings(refreshed);
+                }
+            }
+        } catch (err) {
+            console.error('Failed to refresh site notification settings', err);
+        }
+    }, [currentUserID, onSaved]);
+
+    const handleInlineSiteChange = async (nextSiteID: string) => {
+        if (!nextSiteID || nextSiteID === activeSiteID) {
+            return;
+        }
+        if (hasUnsavedChanges) {
+            const confirmed = window.confirm('You have unsaved changes. Are you sure you want to discard them and switch sites?');
+            if (!confirmed) {
+                return;
+            }
+        }
+        const previousSiteID = loadedSiteIDRef.current || activeSiteID;
+        const previousSiteLoadError = siteLoadError;
+        const reqSeq = ++siteRequestSeqRef.current;
+        activeSiteIDRef.current = nextSiteID;
+        setActiveSiteID(nextSiteID);
+        setEditMorning(false);
+        setEditEvening(false);
+        setError(null);
+        setSiteLoadError(false);
+        setSiteLoading(true);
+        try {
+            let resolvedSettings: Settings | null | undefined = null;
+            if (typeof fetchSettings === 'function') {
+                const fetched = await fetchSettings(nextSiteID);
+                if (reqSeq !== siteRequestSeqRef.current) {
+                    return;
+                }
+                if (fetched) {
+                    resolvedSettings = fetched;
+                }
+            }
+            if (!resolvedSettings && nextSiteID === siteID) {
+                resolvedSettings = settingsRef.current;
+            }
+            const nextInitial = extractInitialNotificationSettings(resolvedSettings, currentUserID);
+            loadedSiteIDRef.current = nextSiteID;
+            setSiteLoadError(false);
+            setSavedSettings(nextInitial);
+            setDraftSettings(nextInitial);
+        } catch (err: unknown) {
+            if (reqSeq !== siteRequestSeqRef.current) {
+                return;
+            }
+            activeSiteIDRef.current = previousSiteID;
+            setActiveSiteID(previousSiteID);
+            setSiteLoadError(previousSiteLoadError);
+            setDraftSettings(savedSettings);
+            setError((err instanceof Error && err.message) || 'Failed to load site notification preferences');
+        } finally {
+            if (reqSeq === siteRequestSeqRef.current) {
+                setSiteLoading(false);
+            }
+        }
+    };
 
     const handleSubscribeThisDevice = async () => {
         if (!isPushSupported || !hasNotifications) {
+            return;
+        }
+        if (atDeviceLimit) {
+            setError(`Maximum of ${MAX_PUSH_SUBSCRIPTIONS} subscribed devices reached. Remove an existing device first.`);
             return;
         }
 
@@ -386,28 +618,46 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
 
             const pubKeyBuffer = await fetchVAPIDPublicKey();
             const reg = await navigator.serviceWorker.ready;
-            const sub = await reg.pushManager.subscribe({
+            const existingSub = typeof reg.pushManager.getSubscription === 'function'
+                ? await reg.pushManager.getSubscription()
+                : null;
+            const sub = existingSub || await reg.pushManager.subscribe({
                 userVisibleOnly: true,
                 applicationServerKey: pubKeyBuffer
             });
+            const createdNewLocalSub = !existingSub;
 
             const subJSON = sub.toJSON();
             const isInstalledApp = isStandalone();
             const appType = isInstalledApp ? (isAndroidDevice() ? 'webapk' : 'standalone') : 'browser';
-            await subscribePushNotification({
-                endpoint: sub.endpoint,
-                keys: {
-                    p256dh: subJSON.keys?.p256dh || '',
-                    auth: subJSON.keys?.auth || ''
-                },
-                userAgent: navigator.userAgent,
-                appType: appType,
-            }, true);
+            try {
+                await subscribePushNotification({
+                    endpoint: sub.endpoint,
+                    keys: {
+                        p256dh: subJSON.keys?.p256dh || '',
+                        auth: subJSON.keys?.auth || ''
+                    },
+                    userAgent: navigator.userAgent,
+                    appType: appType,
+                }, true);
+            } catch (subscribeErr) {
+                if (createdNewLocalSub && typeof sub.unsubscribe === 'function') {
+                    try {
+                        await sub.unsubscribe();
+                    } catch {
+                        // Ignore rollback error
+                    }
+                }
+                setIsSubscribedLocally(false);
+                setLocalEndpoint(null);
+                throw subscribeErr;
+            }
 
             setIsSubscribedLocally(true);
             setLocalEndpoint(sub.endpoint);
             const updated = await fetchNotificationSubscriptions();
             setSubscriptions(updated.subscriptions || []);
+            await refreshSiteSettingsAfterDeviceChange(activeSiteIDRef.current);
         } catch (err: unknown) {
             setError((err instanceof Error && err.message) || 'Failed to update push subscription');
         } finally {
@@ -480,8 +730,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     };
 
     const handleSavePreferences = async () => {
-        if (!siteID || isAllSites || isQuietPeriodInvalid) {
-            if (isAllSites) {
+        if (!activeSiteID || isActiveAllSites || isQuietPeriodInvalid || siteLoadError || loading || siteLoading) {
+            if (isActiveAllSites) {
                 setError('Please select a specific site to save alert preferences.');
             }
             return;
@@ -503,7 +753,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         };
 
         try {
-            await updateNotificationSettings(siteID, settingsToSave);
+            await updateNotificationSettings(activeSiteID, settingsToSave);
             setSavedSettings(settingsToSave);
             setDraftSettings(settingsToSave);
             setEditMorning(false);
@@ -517,7 +767,20 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
         }
     };
 
-    const handleCancel = () => {
+    const handleDiscardChanges = () => {
+        setDraftSettings(savedSettings);
+        setEditMorning(false);
+        setEditEvening(false);
+        setError(null);
+    };
+
+    const handleAttemptClose = () => {
+        if (hasUnsavedChanges) {
+            const confirmed = window.confirm('You have unsaved changes. Are you sure you want to discard them?');
+            if (!confirmed) {
+                return;
+            }
+        }
         setDraftSettings(savedSettings);
         setEditMorning(false);
         setEditEvening(false);
@@ -548,6 +811,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
             const updatedSubs = updated.subscriptions || [];
             setSubscriptions(updatedSubs);
             await checkLocalSubscription(updatedSubs);
+            await refreshSiteSettingsAfterDeviceChange(activeSiteIDRef.current);
         } catch (err: unknown) {
             setError((err instanceof Error && err.message) || 'Failed to remove device');
         } finally {
@@ -562,7 +826,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
     const activeEveningPreview = eveningFlavorPreviews[currentEveningFlavor] || eveningFlavorPreviews.home_planner;
 
     return (
-        <Dialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen) handleCancel(); }}>
+        <Dialog.Root open={open} onOpenChange={(isOpen) => { if (!isOpen) handleAttemptClose(); }}>
             <Dialog.Portal>
                 <Dialog.Backdrop className="dialog-backdrop" />
                 <Dialog.Popup className="dialog-popup notification-dialog-popup" aria-labelledby="notification-modal-title">
@@ -571,19 +835,63 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                             <Dialog.Title className="dialog-title" id="notification-modal-title">
                                 Notifications
                             </Dialog.Title>
-                            {siteName && !isAllSites && (
-                                <span className="modal-site-subtitle">
-                                    Configuring alerts for {siteName}
-                                </span>
+                            {showInlineSiteSelector ? (
+                                <div className="modal-site-selector-row">
+                                    <span className="modal-site-subtitle">Configuring alerts for:</span>
+                                    <Select.Root
+                                        value={activeSiteID}
+                                        onValueChange={(val) => {
+                                            if (val && val !== activeSiteID) {
+                                                handleInlineSiteChange(val as string);
+                                            }
+                                        }}
+                                    >
+                                        <Select.Trigger
+                                            className="select-trigger modal-site-select-trigger"
+                                            id="modalSiteSelect"
+                                            aria-label="Select site for alert preferences"
+                                            data-testid="modal-site-select"
+                                        >
+                                            <Select.Value>
+                                                {activeSiteName}
+                                            </Select.Value>
+                                            <Select.Icon style={{ display: 'flex', alignItems: 'center' }}>
+                                                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                                                    <path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                                                </svg>
+                                            </Select.Icon>
+                                        </Select.Trigger>
+                                        <Select.Portal>
+                                            <Select.Positioner className="select-positioner" alignItemWithTrigger={false} side="bottom" align="start" sideOffset={4}>
+                                                <Select.Popup className="select-popup">
+                                                    <Select.List>
+                                                        {sites?.map((s) => (
+                                                            <Select.Item key={s.id} className="select-item" value={s.id}>
+                                                                <Select.ItemText>{s.name || s.id}</Select.ItemText>
+                                                            </Select.Item>
+                                                        ))}
+                                                    </Select.List>
+                                                </Select.Popup>
+                                            </Select.Positioner>
+                                        </Select.Portal>
+                                    </Select.Root>
+                                </div>
+                            ) : (
+                                activeSiteName && !isActiveAllSites && (
+                                    <span className="modal-site-subtitle">
+                                        Configuring alerts for {activeSiteName}
+                                    </span>
+                                )
                             )}
                         </div>
-                        <Dialog.Close
+                        <button
+                            type="button"
                             className="dialog-close-icon"
                             aria-label="Close notification settings"
-                            onClick={handleCancel}
+                            onClick={handleAttemptClose}
                         >
                             ✕
-                        </Dialog.Close>
+                        </button>
                     </div>
 
                     <div className="modal-scrollable-body">
@@ -688,10 +996,13 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
 
                                 {/* Segment 1: Subscribed Devices */}
                                 <div className="notif-segment">
-                                    <div className="notif-segment-header">
+                                    <div className="notif-segment-header notif-devices-header">
                                         <h3 className="notif-segment-title">
-                                            Subscribed Devices ({subscriptions.length})
+                                            Subscribed Devices ({subscriptions.length} of {MAX_PUSH_SUBSCRIPTIONS})
                                         </h3>
+                                        <span className="notif-devices-retention-note">
+                                            Preferences preserved across device upgrades
+                                        </span>
                                     </div>
 
                                     {subscriptions.length === 0 ? (
@@ -741,16 +1052,25 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                                 type="button"
                                                 className="btn btn-secondary btn-sm notif-subscribe-btn"
                                                 onClick={handleSubscribeThisDevice}
-                                                disabled={saving || subscribing || Boolean(removingEndpoint)}
+                                                disabled={saving || subscribing || Boolean(removingEndpoint) || atDeviceLimit}
                                             >
-                                                {subscribing ? 'Subscribing...' : 'Subscribe this device to notifications'}
+                                                {subscribing
+                                                    ? 'Subscribing...'
+                                                    : atDeviceLimit
+                                                    ? `Maximum of ${MAX_PUSH_SUBSCRIPTIONS} devices reached`
+                                                    : 'Subscribe this device to notifications'}
                                             </button>
+                                            {atDeviceLimit && (
+                                                <div className="notif-device-limit-note" data-testid="device-limit-notice">
+                                                    Remove an existing device above to register this browser (up to {MAX_PUSH_SUBSCRIPTIONS} devices per account).
+                                                </div>
+                                            )}
                                         </div>
                                     )}
                                 </div>
 
                                 {/* Preferences Area (Shown once at least 1 device is connected) */}
-                                {isAllSites ? (
+                                {isActiveAllSites ? (
                                     <div className="notif-connect-prompt" data-testid="select-site-prompt">
                                         <span className="notif-prompt-icon" aria-hidden="true">🏠</span>
                                         <div className="notif-prompt-text">
@@ -759,6 +1079,10 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                                 Subscribed devices above apply across your account. Select a specific site from the header menu to customize daily summaries, real-time alerts, and quiet hours.
                                             </p>
                                         </div>
+                                    </div>
+                                ) : siteLoading ? (
+                                    <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', padding: '0.75rem 0' }}>
+                                        Loading preferences for {activeSiteName}...
                                     </div>
                                 ) : !hasAnyDeviceConnected ? (
                                     <div className="notif-connect-prompt">
@@ -786,8 +1110,8 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                         <div className="notification-banner info" data-testid="devices-clarity-banner">
                                             <span className="notification-banner-icon" aria-hidden="true">🔔</span>
                                             <div className="notification-banner-content">
-                                                <strong>Applies to all your connected devices for {siteName || 'this site'}</strong>
-                                                These alert settings apply to all your connected devices. Other members on this site configure their own notifications.
+                                                <strong>Applies to all your connected devices for {activeSiteName || 'this site'}</strong>
+                                                These alert settings apply to all your connected devices, and your saved preferences are retained even when replacing devices. Other members on this site configure their own notifications.
                                             </div>
                                         </div>
 
@@ -972,7 +1296,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                                                         <img src="/logo_192.png" alt="RateRudder" />
                                                                     </div>
                                                                     <div className="notification-preview-text">
-                                                                        <div className="notification-preview-title">{activePreview.title}</div>
+                                                                        <div className="notification-preview-title">{`${previewSitePrefix}${activePreview.title}`}</div>
                                                                         <div className="notification-preview-body">{activePreview.body}</div>
                                                                     </div>
                                                                 </div>
@@ -1159,7 +1483,7 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                                                                         <img src="/logo_192.png" alt="RateRudder" />
                                                                     </div>
                                                                     <div className="notification-preview-text">
-                                                                        <div className="notification-preview-title">{activeEveningPreview.title}</div>
+                                                                        <div className="notification-preview-title">{`${previewSitePrefix}${activeEveningPreview.title}`}</div>
                                                                         <div className="notification-preview-body">{activeEveningPreview.body}</div>
                                                                     </div>
                                                                 </div>
@@ -1172,8 +1496,16 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
 
                                         {/* Segment 3: Real-Time Alerts */}
                                         <div className="notif-segment">
-                                            <div className="notif-segment-header">
-                                                <h3 className="notif-segment-title">Real-Time Alerts</h3>
+                                            <div className="notif-segment-header notif-realtime-header">
+                                                <div className="notif-segment-title-group">
+                                                    <h3 className="notif-segment-title">Real-Time Alerts</h3>
+                                                    {isRealtimeAlertsActive && (
+                                                        <span className="notif-active-pill" data-testid="realtime-active-pill">
+                                                            <span className="notif-active-dot" aria-hidden="true" />
+                                                            Active • Auto-saved on subscribe
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <div className="notif-mode-toggle" role="group" aria-label="Alert Configuration Mode">
                                                     <button
                                                         type="button"
@@ -1706,22 +2038,38 @@ export const NotificationModal: React.FC<NotificationModalProps> = ({
                     </div>
 
                     {/* Modal Footer Action Bar */}
-                    <div className="modal-footer">
+                    <div className={`modal-footer ${hasUnsavedChanges ? 'modal-footer-dirty' : ''}`}>
+                        {hasUnsavedChanges && (
+                            <div className="modal-unsaved-indicator" data-testid="unsaved-changes-indicator">
+                                <span className="modal-unsaved-dot" aria-hidden="true" />
+                                <span>Unsaved changes for {activeSiteName || 'this site'}</span>
+                            </div>
+                        )}
                         <div className="modal-footer-right">
+                            {hasUnsavedChanges && (
+                                <button
+                                    type="button"
+                                    className="btn btn-ghost-muted"
+                                    onClick={handleDiscardChanges}
+                                    disabled={saving || subscribing || Boolean(removingEndpoint)}
+                                >
+                                    Discard Changes
+                                </button>
+                            )}
                             <button
                                 type="button"
                                 className="btn btn-secondary"
-                                onClick={handleCancel}
+                                onClick={handleAttemptClose}
                                 disabled={saving || subscribing || Boolean(removingEndpoint)}
                             >
                                 Cancel
                             </button>
-                            {!isAllSites && (
+                            {!isActiveAllSites && (
                                 <button
                                     type="button"
                                     className="btn btn-primary"
                                     onClick={handleSavePreferences}
-                                    disabled={saving || subscribing || Boolean(removingEndpoint) || loading || !siteID || isQuietPeriodInvalid}
+                                    disabled={saving || subscribing || Boolean(removingEndpoint) || loading || siteLoading || siteLoadError || !activeSiteID || isQuietPeriodInvalid}
                                 >
                                     {saving ? 'Saving...' : 'Save Preferences'}
                                 </button>
