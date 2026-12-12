@@ -1,6 +1,6 @@
 module github.com/raterudder/raterudder
 
-go 1.27.3
+go 1.27.5
 
 ignore (
 	./scratch
