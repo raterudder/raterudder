@@ -34,9 +34,9 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		p2027, err := touRS.priceForTime(time.Date(2027, time.January, 20, 10, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.11441, p2027.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.10480, p2027.DollarsPerKWH, 1e-6) {
 			assert.True(t, p2027.SeparateGenerationCredit)
-			assert.InDelta(t, 0.08347, p2027.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.07565, p2027.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		// South RS with legacy 1:1 net metering ("net")
@@ -76,9 +76,9 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		pRM2027, err := uRM.priceForTime(time.Date(2027, time.August, 8, 18, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.10507, pRM2027.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.09577, pRM2027.DollarsPerKWH, 1e-6) {
 			assert.True(t, pRM2027.SeparateGenerationCredit)
-			assert.InDelta(t, 0.07680, pRM2027.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.06897, pRM2027.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 	})
 
@@ -141,7 +141,11 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		pSummer2027, err := u.priceForTime(time.Date(2027, time.June, 20, 18, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.46974, pSummer2027.DollarsPerKWH, 1e-6)
+		if assert.InDelta(t, 0.46013, pSummer2027.DollarsPerKWH, 1e-6) {
+			assert.Equal(t, "On-Peak", pSummer2027.PeriodName)
+			assert.True(t, pSummer2027.SeparateGenerationCredit)
+			assert.InDelta(t, 0.34215, pSummer2027.GenerationCreditDollarsPerKWH, 1e-6)
+		}
 
 		// Net Metering ("net") disables SeparateGenerationCredit without panicking
 		err = u.ApplySettings(ctx, types.Settings{
@@ -199,13 +203,13 @@ func TestNVEnergyPeriods(t *testing.T) {
 			assert.Equal(t, "Off-Peak", pSummer8AM.PeriodName)
 		}
 
-		// Winter EV Recharge 00:00-08:00 daily: $0.07626/kWh, credit $0.05486/kWh
+		// Winter EV Recharge 00:00-08:00 daily (Q1 2027): $0.06665/kWh, credit $0.04704/kWh
 		pWinterEV, err := uORS.priceForTime(time.Date(2027, time.February, 10, 7, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.07626, pWinterEV.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.06665, pWinterEV.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "EV Recharge", pWinterEV.PeriodName)
 			assert.True(t, pWinterEV.SeparateGenerationCredit)
-			assert.InDelta(t, 0.05486, pWinterEV.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04704, pWinterEV.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		// South ORM-TOU with EV Recharge across Summer & Winter
@@ -283,9 +287,9 @@ func TestNVEnergyPeriods(t *testing.T) {
 		require.NoError(t, err)
 		pD1405, err := uD1.priceForTime(time.Date(2027, time.March, 15, 11, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.11386, pD1405.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.11172, pD1405.DollarsPerKWH, 1e-6) {
 			assert.True(t, pD1405.SeparateGenerationCredit)
-			assert.InDelta(t, 0.08055, pD1405.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.07782, pD1405.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		// North DM-1 default and net
@@ -314,7 +318,7 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		pDM1Net, err := uDM1.priceForTime(time.Date(2027, time.September, 5, 19, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.11004, pDM1Net.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.10790, pDM1Net.DollarsPerKWH, 1e-6) {
 			assert.False(t, pDM1Net.SeparateGenerationCredit)
 			assert.Zero(t, pDM1Net.GenerationCreditDollarsPerKWH)
 		}
@@ -376,17 +380,17 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		pWinterOff, err := uOD1.priceForTime(time.Date(2027, time.January, 14, 19, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.08851, pWinterOff.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.08637, pWinterOff.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "Off-Peak", pWinterOff.PeriodName)
-			assert.InDelta(t, 0.06154, pWinterOff.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.05880, pWinterOff.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
-		// Winter EV (00:00-08:00): $0.07914, credit $0.05451
+		// Winter EV (00:00-08:00, Q1 2027): $0.07700, credit $0.05178
 		pWinterEV, err := uOD1.priceForTime(time.Date(2027, time.January, 14, 5, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.07914, pWinterEV.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.07700, pWinterEV.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "EV Recharge", pWinterEV.PeriodName)
-			assert.InDelta(t, 0.05451, pWinterEV.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.05178, pWinterEV.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		// North ODM-1-TOU across Summer & Winter with EV and Net options
@@ -403,23 +407,23 @@ func TestNVEnergyPeriods(t *testing.T) {
 
 		pODM1Peak, err := uODM1.priceForTime(time.Date(2027, time.August, 14, 18, 0, 0, 0, ptLocation)) // Saturday
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.33484, pODM1Peak.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.33270, pODM1Peak.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "On-Peak", pODM1Peak.PeriodName)
-			assert.InDelta(t, 0.24619, pODM1Peak.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.24345, pODM1Peak.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		pODM1Off, err := uODM1.priceForTime(time.Date(2027, time.August, 14, 12, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.10579, pODM1Off.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.10365, pODM1Off.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "Off-Peak", pODM1Off.PeriodName)
-			assert.InDelta(t, 0.07440, pODM1Off.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.07167, pODM1Off.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		pODM1SummerEV, err := uODM1.priceForTime(time.Date(2027, time.August, 14, 0, 0, 0, 0, ptLocation))
 		require.NoError(t, err)
-		if assert.InDelta(t, 0.09470, pODM1SummerEV.DollarsPerKWH, 1e-6) {
+		if assert.InDelta(t, 0.09256, pODM1SummerEV.DollarsPerKWH, 1e-6) {
 			assert.Equal(t, "EV Recharge", pODM1SummerEV.PeriodName)
-			assert.InDelta(t, 0.06608, pODM1SummerEV.GenerationCreditDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.06335, pODM1SummerEV.GenerationCreditDollarsPerKWH, 1e-6)
 		}
 
 		pODM1Winter, err := uODM1.priceForTime(time.Date(2026, time.October, 20, 18, 0, 0, 0, ptLocation))
@@ -539,5 +543,376 @@ func TestNVEnergyPeriods(t *testing.T) {
 				}
 			}
 		}
+	})
+
+	t.Run("Q1 2027 Year Boundary Transitions Across All Plans", func(t *testing.T) {
+		end2026 := time.Date(2026, time.December, 31, 23, 0, 0, 0, ptLocation)
+		start2027 := time.Date(2027, time.January, 1, 0, 0, 0, 0, ptLocation)
+		winterDay2027 := time.Date(2027, time.January, 1, 12, 0, 0, 0, ptLocation)
+		summerPeak2027 := time.Date(2027, time.July, 15, 19, 0, 0, 0, ptLocation)
+		summerOff2027 := time.Date(2027, time.July, 15, 12, 0, 0, 0, ptLocation)
+		summerEV2027 := time.Date(2027, time.July, 15, 3, 0, 0, 0, ptLocation)
+
+		t.Run("South RS", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_south_rs",
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.11441, pBefore.DollarsPerKWH, 1e-6) {
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.08347, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pAfter, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.10480, pAfter.DollarsPerKWH, 1e-6) {
+				assert.True(t, pAfter.SeparateGenerationCredit)
+				assert.InDelta(t, 0.07565, pAfter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("South RM", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_south_rm",
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.10507, pBefore.DollarsPerKWH, 1e-6) {
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.07680, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pAfter, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.09577, pAfter.DollarsPerKWH, 1e-6) {
+				assert.True(t, pAfter.SeparateGenerationCredit)
+				assert.InDelta(t, 0.06897, pAfter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("North D-1", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_north_d1",
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.11386, pBefore.DollarsPerKWH, 1e-6) {
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.08055, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pAfter, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.11172, pAfter.DollarsPerKWH, 1e-6) {
+				assert.True(t, pAfter.SeparateGenerationCredit)
+				assert.InDelta(t, 0.07782, pAfter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("North DM-1", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_north_dm1",
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.11004, pBefore.DollarsPerKWH, 1e-6) {
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.07759, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pAfter, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.10790, pAfter.DollarsPerKWH, 1e-6) {
+				assert.True(t, pAfter.SeparateGenerationCredit)
+				assert.InDelta(t, 0.07485, pAfter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("South ORS-TOU with EV Recharge", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_south_ors_tou",
+				UtilityRateOptions: types.UtilityRateOptions{
+					EVCredit:          true,
+					NetMeteringScheme: "nmr_405",
+				},
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08477, pBefore.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pBefore.PeriodName)
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.06124, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pStartEV, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.06665, pStartEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pStartEV.PeriodName)
+				assert.True(t, pStartEV.SeparateGenerationCredit)
+				assert.InDelta(t, 0.04704, pStartEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pWinter, err := u.priceForTime(winterDay2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.07516, pWinter.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pWinter.PeriodName)
+				assert.InDelta(t, 0.05342, pWinter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerPeak, err := u.priceForTime(summerPeak2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.46013, pSummerPeak.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "On-Peak", pSummerPeak.PeriodName)
+				assert.InDelta(t, 0.34215, pSummerPeak.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerOff, err := u.priceForTime(summerOff2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.06163, pSummerOff.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pSummerOff.PeriodName)
+				assert.InDelta(t, 0.04327, pSummerOff.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerEV, err := u.priceForTime(summerEV2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.05447, pSummerEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pSummerEV.PeriodName)
+				assert.InDelta(t, 0.03790, pSummerEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("South ORM-TOU with EV Recharge", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_south_orm_tou",
+				UtilityRateOptions: types.UtilityRateOptions{
+					EVCredit:          true,
+					NetMeteringScheme: "nmr_405",
+				},
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.06850, pBefore.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pBefore.PeriodName)
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.04937, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pStartEV, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.05227, pStartEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pStartEV.PeriodName)
+				assert.True(t, pStartEV.SeparateGenerationCredit)
+				assert.InDelta(t, 0.03635, pStartEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pWinter, err := u.priceForTime(winterDay2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.05920, pWinter.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pWinter.PeriodName)
+				assert.InDelta(t, 0.04155, pWinter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerPeak, err := u.priceForTime(summerPeak2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.35393, pSummerPeak.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "On-Peak", pSummerPeak.PeriodName)
+				assert.InDelta(t, 0.26259, pSummerPeak.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerOff, err := u.priceForTime(summerOff2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08639, pSummerOff.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pSummerOff.PeriodName)
+				assert.InDelta(t, 0.06194, pSummerOff.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerEV, err := u.priceForTime(summerEV2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.07674, pSummerEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pSummerEV.PeriodName)
+				assert.InDelta(t, 0.05470, pSummerEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("North OD-1-TOU with EV Recharge", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_north_od1_tou",
+				UtilityRateOptions: types.UtilityRateOptions{
+					EVCredit:          true,
+					NetMeteringScheme: "nmr_2025",
+				},
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08851, pBefore.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pBefore.PeriodName)
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.06154, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pStartEV, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.07700, pStartEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pStartEV.PeriodName)
+				assert.True(t, pStartEV.SeparateGenerationCredit)
+				assert.InDelta(t, 0.05178, pStartEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pWinter, err := u.priceForTime(winterDay2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08637, pWinter.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pWinter.PeriodName)
+				assert.InDelta(t, 0.05880, pWinter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerPeak, err := u.priceForTime(summerPeak2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.49446, pSummerPeak.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "On-Peak", pSummerPeak.PeriodName)
+				assert.InDelta(t, 0.36487, pSummerPeak.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerOff, err := u.priceForTime(summerOff2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08642, pSummerOff.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pSummerOff.PeriodName)
+				assert.InDelta(t, 0.05884, pSummerOff.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerEV, err := u.priceForTime(summerEV2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.07704, pSummerEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pSummerEV.PeriodName)
+				assert.InDelta(t, 0.05181, pSummerEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("North ODM-1-TOU with EV Recharge", func(t *testing.T) {
+			u := &genericTOU{}
+			require.NoError(t, u.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_north_odm1_tou",
+				UtilityRateOptions: types.UtilityRateOptions{
+					EVCredit:          true,
+					NetMeteringScheme: "nmr_2025",
+				},
+			}))
+
+			pBefore, err := u.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.09197, pBefore.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pBefore.PeriodName)
+				assert.True(t, pBefore.SeparateGenerationCredit)
+				assert.InDelta(t, 0.06404, pBefore.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pStartEV, err := u.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08013, pStartEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pStartEV.PeriodName)
+				assert.True(t, pStartEV.SeparateGenerationCredit)
+				assert.InDelta(t, 0.05403, pStartEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pWinter, err := u.priceForTime(winterDay2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08983, pWinter.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pWinter.PeriodName)
+				assert.InDelta(t, 0.06130, pWinter.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerPeak, err := u.priceForTime(summerPeak2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.33270, pSummerPeak.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "On-Peak", pSummerPeak.PeriodName)
+				assert.InDelta(t, 0.24345, pSummerPeak.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerOff, err := u.priceForTime(summerOff2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.10365, pSummerOff.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "Off-Peak", pSummerOff.PeriodName)
+				assert.InDelta(t, 0.07167, pSummerOff.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+
+			pSummerEV, err := u.priceForTime(summerEV2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.09256, pSummerEV.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pSummerEV.PeriodName)
+				assert.InDelta(t, 0.06335, pSummerEV.GenerationCreditDollarsPerKWH, 1e-6)
+			}
+		})
+
+		t.Run("Legacy Net Metering Across 2026-2027 Boundary", func(t *testing.T) {
+			uFlat := &genericTOU{}
+			require.NoError(t, uFlat.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_south_rs",
+				UtilityRateOptions: types.UtilityRateOptions{
+					NetMeteringScheme: "net",
+				},
+			}))
+
+			pFlat2026, err := uFlat.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.11441, pFlat2026.DollarsPerKWH, 1e-6) {
+				assert.False(t, pFlat2026.SeparateGenerationCredit)
+				assert.Zero(t, pFlat2026.GenerationCreditDollarsPerKWH)
+			}
+
+			pFlat2027, err := uFlat.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.10480, pFlat2027.DollarsPerKWH, 1e-6) {
+				assert.False(t, pFlat2027.SeparateGenerationCredit)
+				assert.Zero(t, pFlat2027.GenerationCreditDollarsPerKWH)
+			}
+
+			uTOU := &genericTOU{}
+			require.NoError(t, uTOU.ApplySettings(ctx, types.Settings{
+				UtilityProvider: "nv_energy",
+				UtilityRate:     "nv_energy_north_od1_tou",
+				UtilityRateOptions: types.UtilityRateOptions{
+					EVCredit:          true,
+					NetMeteringScheme: "net",
+				},
+			}))
+
+			pTOU2026, err := uTOU.priceForTime(end2026)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.08851, pTOU2026.DollarsPerKWH, 1e-6) {
+				assert.False(t, pTOU2026.SeparateGenerationCredit)
+				assert.Zero(t, pTOU2026.GenerationCreditDollarsPerKWH)
+			}
+
+			pTOU2027, err := uTOU.priceForTime(start2027)
+			require.NoError(t, err)
+			if assert.InDelta(t, 0.07700, pTOU2027.DollarsPerKWH, 1e-6) {
+				assert.Equal(t, "EV Recharge", pTOU2027.PeriodName)
+				assert.False(t, pTOU2027.SeparateGenerationCredit)
+				assert.Zero(t, pTOU2027.GenerationCreditDollarsPerKWH)
+			}
+		})
 	})
 }
