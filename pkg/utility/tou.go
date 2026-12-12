@@ -1383,6 +1383,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		weUtilityInfo(),
 		bwpUtilityInfo(),
 		eversourceUtilityInfo(),
+		nationalGridMAUtilityInfo(),
 		pecoUtilityInfo(),
 		metedUtilityInfo(),
 		pplUtilityInfo(),
