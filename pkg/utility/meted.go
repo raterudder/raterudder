@@ -4,14 +4,16 @@ package utility
 // - Provider(s): meted (Metropolitan Edison (Met-Ed))
 // - Official Sources:
 //   - https://www.firstenergycorp.com/customer_choice/pennsylvania/pennsylvania_tariffs.html
-//   - https://www.firstenergycorp.com/content/dam/customer/Customer%20Choice/Files/PA/tariffs/fe-pa-retail-tariff.pdf (FirstEnergy Pennsylvania Electric Company Tariff Electric Pa. P.U.C. No. 1 consolidated through Supplement No. 40: Rate RS Base Distribution Supp. 14; TOU Default Service Rider Supp. 20; SPVRC Rider Supp. 21; USC Rider Supp. 31, p. 185; STAS Rider Supp. 33, p. 182; LEDC Rider Supp. 34, p. 245; Summer 2026 PTC Supp. 36, p. 203; EE&C-C Phase V Rider Supp. 37, p. 194; DSS Rider Supp. 38, p. 213; Q4 2026 DSIC Rider Supp. 40, p. 239)
+//   - https://www.firstenergycorp.com/content/dam/customer/Customer%20Choice/Files/PA/tariffs/fe-pa-retail-tariff-12-1-26.pdf (FirstEnergy Pennsylvania Electric Company Tariff Electric Pa. P.U.C. No. 1 consolidated through Supplement No. 41: Rate RS Base Distribution Supp. 14; TOU Default Service Rider Supp. 20; SPVRC Rider Supp. 21; USC Rider Supp. 31, p. 185; STAS Rider Supp. 33, p. 182; LEDC Rider Supp. 34, p. 245; Summer 2026 PTC Supp. 36, p. 203; EE&C-C Phase V Rider Supp. 37, p. 194; DSS Rider Supp. 38, p. 213; Q4 2026 DSIC Rider Supp. 40, p. 239; Winter 2026-2027 PTC Supp. 41)
+//   - https://www.puc.pa.gov/pcdocs/1962258.pdf (PA PUC Supplement No. 42, Fourth Revised Page 185: 2027 Residential USC Rider $0.01581/kWh eff. Jan 1, 2027 - Dec 31, 2027)
+//   - https://www.puc.pa.gov/docket/M-2026-3066883 (PA PUC Docket M-2026-3066883: FirstEnergy Pennsylvania Electric Company 2027 Universal Service Cost Rider Supplement No. 42)
 //   - https://www.firstenergycorp.com/content/dam/customer/Customer%20Choice/Files/PA/tariffs/Met-Ed-Rate-District-PTC-HP-Illustrative.pdf (Met-Ed Rate District PTC & HP Illustrative Calculations, Page 2, Line 15: $0.14422/kWh base Residential PTC_Default eff. Dec 1, 2026 - May 31, 2027)
 //   - https://www.papowerswitch.com/umbraco/api/shopapi/ZipSearch?serviceType=residential&zipcode=19605 (PA PUC PAPowerSwitch API for ZIP 19605: Met-Ed Rate RS base PTC rates $0.12965, $0.13951, and $0.14422/kWh)
-// - Effective Window: 2026-01-01 through 2026-12-31 (USC Supp. 31 & Q4 2026 DSIC Supp. 40 end 2026-12-31; LEDC Supp. 34 through 2027-03-31; Winter PTC & EE&C-C Supp. 37 through 2027-05-31; carried through 2027-12-31 until superseded)
+// - Effective Window: 2026-01-01 through 2027-12-31 (USC Supp. 31 & Q4 2026 DSIC Supp. 40 end 2026-12-31; 2027 USC Supp. 42 eff. 2027-01-01 through 2027-12-31; LEDC Supp. 34 through 2027-03-31; Winter PTC Supp. 41 & EE&C-C Supp. 37 through 2027-05-31; Q4 2026 DSIC/STAS & Winter PTC carried through 2027-12-31 until superseded)
 // - Revision Cadence: Quarterly (Jan/Apr/Jul/Oct 1 DSIC) & Semi-Annual (Jun 1 & Dec 1 PTC_Default; annual Jan 1 USC, Apr 1 LEDC, Jun 1 EE&C-C/DSS)
-// - Next Audit Due: 2026-12-22 (Check January 1, 2027 annual USC and Q1 2027 DSIC tariff supplements before 2026-12-31 expiration)
-// - Last Verified: 2026-11-21
-// - Modeling Notes: Applies -0.02% STAS credit (0.9998 per Supp. 33) to non-supply riders (after 2.02% Q4 2026 DSIC per Supp. 40) and base PTC_Default rates ($0.12965 Jan-May 2026, $0.13951 Jun-Nov 2026, $0.14422 Dec 2026+); retains verified active riders as pre-Oct 2026 fallbacks where consolidated Tariff No. 1 omits superseded sheets and carries Q4 2026 riders + Winter 2026-2027 PTC into 2027 until replacement filings arrive; fixed monthly charges ($11.25/mo Customer Charge, $0.06/mo SMT Rider) excluded; 1:1 kWh full retail net metering.
+// - Next Audit Due: 2026-12-22 (Check Q1 2027 DSIC and 2027 STAS tariff supplements before 2026-12-31 expiration)
+// - Last Verified: 2026-12-10
+// - Modeling Notes: Applies -0.02% STAS credit (0.9998 per Supp. 33) to non-supply riders (after 2.02% Q4 2026 DSIC per Supp. 40, using $0.01283/kWh Supp. 31 USC in 2026 and $0.01581/kWh Supp. 42 USC in 2027+) and base PTC_Default rates ($0.12965 Jan-May 2026, $0.13951 Jun-Nov 2026, $0.14422 Dec 2026+ per Supp. 41); retains verified active riders as pre-Oct 2026 fallbacks where consolidated Tariff No. 1 omits superseded sheets and carries Q4 2026 DSIC/STAS + Winter 2026-2027 PTC into 2027 until replacement filings arrive; fixed monthly charges ($11.25/mo Customer Charge, $0.06/mo SMT Rider) excluded; 1:1 kWh full retail net metering.
 
 import (
 	"time"
@@ -26,7 +28,8 @@ const (
 	// Non-supply volumetric charges for Rate Schedule RS (Distribution + non-bypassable riders):
 	// Fixed monthly charges (Customer Charge $11.25/mo, SMT Rider $0.06/mo) are excluded from per-kWh rates.
 	metedRSBaseDistDollarsPerKWH = 0.05138 // Rate RS Base Distribution (Supp. 14, eff. Jan 1, 2025)
-	metedUSCDollarsPerKWH        = 0.01283 // Universal Service Cost Rider (Supp. 31, p. 185, eff. Jan 1, 2026 - Dec 31, 2026)
+	metedUSC2026DollarsPerKWH    = 0.01283 // Universal Service Cost Rider (Supp. 31, p. 185, eff. Jan 1, 2026 - Dec 31, 2026)
+	metedUSC2027DollarsPerKWH    = 0.01581 // Universal Service Cost Rider (Supp. 42, Fourth Revised Page 185, eff. Jan 1, 2027 - Dec 31, 2027)
 	metedEECCDollarsPerKWH       = 0.00215 // EE&C-C Phase V Rider (Supp. 37, p. 194, eff. Jun 1, 2026 - May 31, 2027)
 	metedDSSDollarsPerKWH        = 0.00546 // Default Service Support Rider (Supp. 38, p. 213, eff. Jun 1, 2026)
 	metedSPVRCDollarsPerKWH      = 0.00000 // Solar Photovoltaic Requirements Charge Rider (Supp. 21)
@@ -72,9 +75,10 @@ func metedNonSupplyDollarsPerKWH(uscDollarsPerKWH, eeccDollarsPerKWH, dssDollars
 // metedEffectiveWindows returns bounded effective supplement and PTC windows for a given year.
 // Consolidated Tariff No. 1 omits superseded pre-October 2026 rider sheets, so pre-October 2026
 // windows retain the verified active riders as fallbacks instead of zeroing prior charges.
-// USC (Supp. 31) and Q4 2026 DSIC (Supp. 40) end on 2026-12-31, LEDC (Supp. 34) ends on 2027-03-31,
-// and Winter 2026-2027 PTC + EE&C-C (Supp. 37) end on 2027-05-31; 2027 windows carry Q4 2026 riders
-// and Winter 2026-2027 PTC forward until replacement 2027 filings arrive.
+// USC (Supp. 31) and Q4 2026 DSIC (Supp. 40) end on 2026-12-31; 2027 USC (Supp. 42) is effective
+// 2027-01-01 through 2027-12-31, LEDC (Supp. 34) ends on 2027-03-31, and Winter 2026-2027 PTC
+// (Supp. 41) + EE&C-C (Supp. 37) end on 2027-05-31; 2027 windows apply Supp. 42 USC while carrying
+// Q4 2026 DSIC/STAS and Winter 2026-2027 PTC forward until replacement 2027 filings arrive.
 func metedEffectiveWindows(year int) []metedEffectiveWindow {
 	winter2025PTCDollarsPerKWH := metedPTCWinter2025BaseDollarsPerKWH * metedSTASFactor
 	summer2026PTCDollarsPerKWH := metedPTCSummer2026BaseDollarsPerKWH * metedSTASFactor
@@ -82,7 +86,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 
 	if year < 2026 {
 		fallbackNonSupply := metedNonSupplyDollarsPerKWH(
-			metedUSCDollarsPerKWH,
+			metedUSC2026DollarsPerKWH,
 			metedEECCDollarsPerKWH,
 			metedDSSDollarsPerKWH,
 			metedLEDCDollarsPerKWH,
@@ -105,7 +109,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 				monthStart: time.January,
 				monthEnd:   time.March,
 				nonSupplyDollarsPerKWH: metedNonSupplyDollarsPerKWH(
-					metedUSCDollarsPerKWH,
+					metedUSC2026DollarsPerKWH,
 					metedEECCDollarsPerKWH,
 					metedDSSDollarsPerKWH,
 					metedLEDCDollarsPerKWH,
@@ -118,7 +122,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 				monthStart: time.April,
 				monthEnd:   time.May,
 				nonSupplyDollarsPerKWH: metedNonSupplyDollarsPerKWH(
-					metedUSCDollarsPerKWH,
+					metedUSC2026DollarsPerKWH,
 					metedEECCDollarsPerKWH,
 					metedDSSDollarsPerKWH,
 					metedLEDCDollarsPerKWH,
@@ -131,7 +135,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 				monthStart: time.June,
 				monthEnd:   time.September,
 				nonSupplyDollarsPerKWH: metedNonSupplyDollarsPerKWH(
-					metedUSCDollarsPerKWH,
+					metedUSC2026DollarsPerKWH,
 					metedEECCDollarsPerKWH,
 					metedDSSDollarsPerKWH,
 					metedLEDCDollarsPerKWH,
@@ -144,7 +148,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 				monthStart: time.October,
 				monthEnd:   time.November,
 				nonSupplyDollarsPerKWH: metedNonSupplyDollarsPerKWH(
-					metedUSCDollarsPerKWH,
+					metedUSC2026DollarsPerKWH,
 					metedEECCDollarsPerKWH,
 					metedDSSDollarsPerKWH,
 					metedLEDCDollarsPerKWH,
@@ -157,7 +161,7 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 				monthStart: time.December,
 				monthEnd:   time.December,
 				nonSupplyDollarsPerKWH: metedNonSupplyDollarsPerKWH(
-					metedUSCDollarsPerKWH,
+					metedUSC2026DollarsPerKWH,
 					metedEECCDollarsPerKWH,
 					metedDSSDollarsPerKWH,
 					metedLEDCDollarsPerKWH,
@@ -168,10 +172,10 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 		}
 	}
 
-	// 2027+: Carry Q4 2026 riders and Winter 2026-2027 PTC across supplement expiration boundaries
-	// until January/April/June 2027 tariff supplements are filed.
-	q4CarryNonSupply := metedNonSupplyDollarsPerKWH(
-		metedUSCDollarsPerKWH,
+	// 2027+: Apply 2027 USC (Supp. 42, $0.01581/kWh) while carrying Q4 2026 DSIC/STAS and
+	// Winter 2026-2027 PTC across supplement expiration boundaries until Q1/Apr/Jun 2027 filings arrive.
+	nonSupply2027 := metedNonSupplyDollarsPerKWH(
+		metedUSC2027DollarsPerKWH,
 		metedEECCDollarsPerKWH,
 		metedDSSDollarsPerKWH,
 		metedLEDCDollarsPerKWH,
@@ -179,24 +183,24 @@ func metedEffectiveWindows(year int) []metedEffectiveWindow {
 	)
 	return []metedEffectiveWindow{
 		{
-			// Jan 1 - Mar 31, 2027: LEDC Supp. 34, EE&C-C Supp. 37, DSS Supp. 38, and Winter 2026-2027 PTC active; Q4 2026 USC & DSIC carried forward.
+			// Jan 1 - Mar 31, 2027: USC Supp. 42, LEDC Supp. 34, EE&C-C Supp. 37, DSS Supp. 38, and Winter 2026-2027 PTC active; Q4 2026 DSIC & STAS carried forward.
 			monthStart:             time.January,
 			monthEnd:               time.March,
-			nonSupplyDollarsPerKWH: q4CarryNonSupply,
+			nonSupplyDollarsPerKWH: nonSupply2027,
 			supplyDollarsPerKWH:    winter2026PTCDollarsPerKWH,
 		},
 		{
-			// Apr 1 - May 31, 2027: EE&C-C Supp. 37, DSS Supp. 38, and Winter 2026-2027 PTC active through May 31, 2027; Q4 2026 USC, DSIC & LEDC carried forward.
+			// Apr 1 - May 31, 2027: USC Supp. 42, EE&C-C Supp. 37, DSS Supp. 38, and Winter 2026-2027 PTC active through May 31, 2027; Q4 2026 DSIC/STAS & LEDC carried forward.
 			monthStart:             time.April,
 			monthEnd:               time.May,
-			nonSupplyDollarsPerKWH: q4CarryNonSupply,
+			nonSupplyDollarsPerKWH: nonSupply2027,
 			supplyDollarsPerKWH:    winter2026PTCDollarsPerKWH,
 		},
 		{
-			// Jun 1 - Dec 31, 2027: DSS Supp. 38 active; Q4 2026 riders and Winter 2026-2027 PTC carried forward until superseded.
+			// Jun 1 - Dec 31, 2027: USC Supp. 42 and DSS Supp. 38 active; Q4 2026 DSIC/STAS, LEDC/EE&C-C, and Winter 2026-2027 PTC carried forward until superseded.
 			monthStart:             time.June,
 			monthEnd:               time.December,
-			nonSupplyDollarsPerKWH: q4CarryNonSupply,
+			nonSupplyDollarsPerKWH: nonSupply2027,
 			supplyDollarsPerKWH:    winter2026PTCDollarsPerKWH,
 		},
 	}
