@@ -2369,8 +2369,9 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 	}
 
 	for dIdx := range dailyStats {
-		for hIdx := range dailyStats[dIdx].Hourly {
-			stat := &dailyStats[dIdx].Hourly[hIdx]
+		hourly := dailyStats[dIdx].Hourly
+		for hIdx := range hourly {
+			stat := &hourly[hIdx]
 			if stat.TSHourStart.IsZero() {
 				continue
 			}

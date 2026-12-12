@@ -7,12 +7,12 @@ package utility
 //   - https://www.comed.com/cdn/assets/v3/assets/blt3ebb3fed6084be2a/blt51c693930a51fa85/6b046c0de6c22b828bad5685/2026_Index_of_Filings.pdf?branch=prod_alias
 //   - https://icc.illinois.gov/emdb/ucdb/entity/U295/filing-list
 //   - https://www.comed.com/current-rates-tariffs
-//   - Ill. C. C. No. 10: Rate BES (216th Rev. Info Sheet No. 3), Rate BESH (216th Rev. Info Sheet No. 7), Rate BEST (7th Rev. Info Sheet No. 71), Rider PEA/HPEA (Dec 2026), Rider POGNM
-// - Effective Window: 2026-01-01 through 2026-12-31 (Dec 2026 PEA/HPEA/TPEA factors effective 2026-12-01 with trailing fallback through 2027-06-01)
-// - Revision Cadence: Monthly (PEA, HPEA, TPEA filed ~20th of prior month); Semi-Annual/Annual (PEC, PSC, MPCC, DFC on June 1 / Oct 1 / Jan 1)
+//   - Ill. C. C. No. 10: Rate BES (216th Rev. Info Sheet No. 3), Rate BESH (216th Rev. Info Sheet No. 7), Rate BEST (7th Rev. Info Sheet No. 71), Rider PEA/HPEA (Dec 2026), Rider POGNM, IDUFR (58th Rev. Info Sheet No. 20), TPAF (3rd Rev. Info Sheet No. 65, ICC Docket 26-0215), DGRAD (7th Rev. Info Sheet No. 56), RBAFD (12th Rev. Info Sheet No. 18), 2027 DFCs (4th Rev. Info Sheet No. 64.1; Orig. Info Sheets No. 67 & 67.1), Rider CFRA (51st Rev. Info Sheet No. 36.1), Rider REA (12th Rev. Info Sheet No. 36), Rider EEPP (10th Rev. Info Sheet No. 38)
+// - Effective Window: 2026-01-01 through 2027-12-31 (Dec 2026 & 2027 MYRP delivery charges and Riders CFRA/REA/EEPP effective 2026-12-01; Dec 2026 PEA/HPEA/TPEA and supply schedules carried forward through 2027-12-31)
+// - Revision Cadence: Monthly (PEA, HPEA, TPEA filed ~20th of prior month); Semi-Annual/Annual (PEC, PSC, MPCC, DFC, MYRP riders on June 1 / Oct 1 / Jan 1)
 // - Next Audit Due: 2026-12-22 (January 2027 Rider PEA, HPEA, and TPEA Electric Rate Memo filing on ICC Entity U295)
-// - Last Verified: 2026-11-24
-// - Modeling Notes: Volumetric delivery (DFC & ADJ) and supply charges modeled by residential rate class; fixed monthly Customer Charge and Standard Metering Service Charge excluded; BES/BEST/BESH supply components follow Rider POGNM net metering credit rules.
+// - Last Verified: 2026-12-08
+// - Modeling Notes: Volumetric delivery (DFC & ADJ) and mandatory delivery riders (CFRA, REA, EEPP) modeled by residential rate class; fixed monthly Customer Charge and Standard Metering Service Charge excluded; de minimis delivery riders ECR, ZEA, ETAC, and IEDT ($0.00124/kWh) omitted (< $0.0025/kWh); BES/BEST/BESH supply components follow Rider POGNM net metering credit rules.
 
 import (
 	"context"
@@ -1475,168 +1475,254 @@ func comEdUtilityInfo() types.UtilityProviderInfo {
 }
 
 func getComEdDeliveryFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
-	// The incremental distribution uncollectible cost factor applicable for residential
-	// retail customers (IDUFR) equals the applicable IDUFR listed in Informational
-	// Sheet No. 20.
-	iduf := 1.0090 // for 2026
+	// Delivery Reconciliation Adjustment Factor (Informational Sheet No. 9)
+	draf := 0.0
+	// Excess Deferred Income Tax Factor (Informational Sheet No. 62)
+	edaf := 0.0
+	// Distributed Generation (DG) Rebate Adjustment (7th Rev. Informational Sheet No. 56)
+	// provided in cents per kWh ($0.00062/kWh)
+	dgradDollarsPerKWH := 0.062 / 100
 
-	// The applicable Delivery Reconciliation Adjustment Factor listed in Informational
-	// Sheet No. 9.
-	draf := 0.0 // for 2026
+	type comedDeliveryWindow struct {
+		start                time.Time
+		end                  time.Time
+		iduf                 float64
+		tpaf                 float64
+		rbafd                float64
+		fixedDFCDollarsPerKW float64
+		morningDFCDollars    float64
+		midDayDFCDollars     float64
+		eveningDFCDollars    float64
+		nightDFCDollars      float64
+	}
 
-	// The applicable Excess Deferred Income Tax Factor listed in Informational Sheet No. 62.
-	edaf := 0.0 // for 2026
-
-	// The applicable Total Plan Adjustment Factor listed in Informational Sheet No. 65.
-	tpaf := 0.06551 // for 2026
-
-	// The applicable Revenue Balancing Adjustment Factor for a Delivery Class D listed in
-	// Informational Sheet No. 18.
-	var rbafd float64
+	// Rate-class-specific RBAFD (12th Rev. Info Sheet No. 18) and base DFCs
+	// (2026 base DFCs, 2027 fixed DFCs per 4th Rev. Info Sheet No. 64.1, and
+	// 2027 DTOD DFCs per Orig. Info Sheets No. 67 and 67.1).
+	var (
+		rbafdJanNov2026, rbafdDec2026, rbafd2027                                         float64
+		fixedDFC2026DollarsPerKWH, fixedDFC2027DollarsPerKWH                             float64
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 float64
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 float64
+	)
 	switch ro.RateClass {
 	case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-		rbafd = 0.007668
+		// Default to single-family non-electric space heat.
+		rbafdJanNov2026 = 0.007668
+		rbafdDec2026 = 0.003745
+		rbafd2027 = -0.014386
+		fixedDFC2026DollarsPerKWH = 0.05698
+		fixedDFC2027DollarsPerKWH = 0.05906
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.04009, 0.10712, 0.03747, 0.02984
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.04250, 0.11183, 0.03747, 0.02984
 	case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-		rbafd = 0.011682
+		rbafdJanNov2026 = 0.011682
+		rbafdDec2026 = 0.007750
+		rbafd2027 = -0.004787
+		fixedDFC2026DollarsPerKWH = 0.04354
+		fixedDFC2027DollarsPerKWH = 0.04510
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.03073, 0.08689, 0.02856, 0.02251
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.03258, 0.09063, 0.02856, 0.02251
 	case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-		rbafd = 0.069810
+		rbafdJanNov2026 = 0.069810
+		rbafdDec2026 = 0.061625
+		rbafd2027 = 0.019333
+		fixedDFC2026DollarsPerKWH = 0.02712
+		fixedDFC2027DollarsPerKWH = 0.02811
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.01999, 0.05329, 0.01890, 0.01550
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.02121, 0.05567, 0.01890, 0.01550
 	case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-		rbafd = 0.064486
+		rbafdJanNov2026 = 0.064486
+		rbafdDec2026 = 0.052267
+		rbafd2027 = 0.009489
+		fixedDFC2026DollarsPerKWH = 0.02576
+		fixedDFC2027DollarsPerKWH = 0.02668
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.01925, 0.04975, 0.01823, 0.01512
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.02041, 0.05194, 0.01823, 0.01512
 	default:
 		return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
 	}
 
-	// DGRAD = The applicable Distributed Generation (DG) Rebate Adjustment listed in Informational
-	// Sheet No. 56.
-	// provided in cents per kWh
-	dgrad := 0.062 / 100 // for 2026
-
-	if !ro.VariableDeliveryRate {
-		var dfc float64
-		switch ro.RateClass {
-		case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-			dfc = 0.05698
-		case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-			dfc = 0.04354
-		case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-			dfc = 0.02712
-		case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-			dfc = 0.02576
-		default:
-			return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
-		}
-		// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
-		dfcAdj := dfc*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-
-		return []types.UtilityFeesPeriod{
-			{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
-				GridAdditional: true,
-				DollarsPerKWH:  dfcAdj,
-				Description:    "Distribution Facilities Charge - DFC & ADJ",
-			},
-		}, nil
-	} else {
-		// time of use distribution facilities charges
-		var morningDFC float64
-		var midDayDFC float64
-		var eveningDFC float64
-		var nightDFC float64
-		switch ro.RateClass {
-		case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-			// we default to single family non-electric heating
-			morningDFC = 0.04009
-			midDayDFC = 0.10712
-			eveningDFC = 0.03747
-			nightDFC = 0.02984
-		case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-			morningDFC = 0.03073
-			midDayDFC = 0.08689
-			eveningDFC = 0.02856
-			nightDFC = 0.02251
-		case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-			morningDFC = 0.01999
-			midDayDFC = 0.05329
-			eveningDFC = 0.01890
-			nightDFC = 0.01550
-		case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-			morningDFC = 0.01925
-			midDayDFC = 0.04975
-			eveningDFC = 0.01823
-			nightDFC = 0.01512
-		default:
-			return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
-		}
-		// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
-		morningDFCAdj := morningDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		midDayDFCAdj := midDayDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		eveningDFCAdj := eveningDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		nightDFCAdj := nightDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		return []types.UtilityFeesPeriod{
-			// night (midnight - 6am)
-			// night (9pm - midnight)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 0, HourEnd: 6},
-						{HourStart: 21, HourEnd: 24},
-					},
-					LocationPtr: ctLocation,
-				},
-				GridAdditional: true,
-				DollarsPerKWH:  nightDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Night) - DFC & ADJ",
-			},
-			// morning (6am - 1pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 6, HourEnd: 13},
-					},
-					LocationPtr: ctLocation,
-				},
-				GridAdditional: true,
-				DollarsPerKWH:  morningDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Morning) - DFC & ADJ",
-			},
-			// mid day (1pm - 7pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 13, HourEnd: 19},
-					},
-					LocationPtr: ctLocation,
-				},
-				GridAdditional: true,
-				DollarsPerKWH:  midDayDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ",
-			},
-			// evening (7pm - 9pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 19, HourEnd: 21},
-					},
-					LocationPtr: ctLocation,
-				},
-				GridAdditional: true,
-				DollarsPerKWH:  eveningDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Evening) - DFC & ADJ",
-			},
-		}, nil
+	windows := []comedDeliveryWindow{
+		// Jan–Nov 2026: preserve pre-December 2026 historical delivery factors unchanged.
+		{
+			start:                time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0090,
+			tpaf:                 0.06551,
+			rbafd:                rbafdJanNov2026,
+			fixedDFCDollarsPerKW: fixedDFC2026DollarsPerKWH,
+			morningDFCDollars:    morningDFC2026Dollars,
+			midDayDFCDollars:     midDayDFC2026Dollars,
+			eveningDFCDollars:    eveningDFC2026Dollars,
+			nightDFCDollars:      nightDFC2026,
+		},
+		// Dec 2026: IDUFR 1.0217 (58th Rev. Info Sheet No. 20), TPAF 2.9432% (3rd Rev. Info Sheet No. 65, ICC Docket 26-0215),
+		// Nov–Dec 2026 RBAFD (12th Rev. Info Sheet No. 18), and 2026 base DFCs.
+		{
+			start:                time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0217,
+			tpaf:                 0.029432,
+			rbafd:                rbafdDec2026,
+			fixedDFCDollarsPerKW: fixedDFC2026DollarsPerKWH,
+			morningDFCDollars:    morningDFC2026Dollars,
+			midDayDFCDollars:     midDayDFC2026Dollars,
+			eveningDFCDollars:    eveningDFC2026Dollars,
+			nightDFCDollars:      nightDFC2026,
+		},
+		// 2027 MYRP: IDUFR 1.0217 (58th Rev. Info Sheet No. 20), TPAF 5.3600% (3rd Rev. Info Sheet No. 65),
+		// 2027 RBAFD (12th Rev. Info Sheet No. 18), and 2027 base DFCs (4th Rev. Info Sheet No. 64.1 & Orig. Info Sheets No. 67/67.1).
+		{
+			start:                time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0217,
+			tpaf:                 0.053600,
+			rbafd:                rbafd2027,
+			fixedDFCDollarsPerKW: fixedDFC2027DollarsPerKWH,
+			morningDFCDollars:    morningDFC2027Dollars,
+			midDayDFCDollars:     midDayDFC2027Dollars,
+			eveningDFCDollars:    eveningDFC2027Dollars,
+			nightDFCDollars:      nightDFC2027,
+		},
 	}
+
+	var periods []types.UtilityFeesPeriod
+	for _, w := range windows {
+		multiplier := w.iduf + draf + edaf + w.tpaf + w.rbafd
+		if !ro.VariableDeliveryRate {
+			// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
+			dfcAdjDollarsPerKWH := w.fixedDFCDollarsPerKW*multiplier + dgradDollarsPerKWH
+			periods = append(periods, types.UtilityFeesPeriod{
+				TimePeriod: types.TimePeriod{
+					Start:       w.start,
+					End:         w.end,
+					LocationPtr: ctLocation,
+				},
+				GridAdditional: true,
+				DollarsPerKWH:  dfcAdjDollarsPerKWH,
+				Description:    "Distribution Facilities Charge - DFC & ADJ",
+			})
+		} else {
+			// Time-of-use distribution facilities charges (DTOD)
+			// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
+			morningDFCAdjDollarsPerKWH := w.morningDFCDollars*multiplier + dgradDollarsPerKWH
+			midDayDFCAdjDollarsPerKWH := w.midDayDFCDollars*multiplier + dgradDollarsPerKWH
+			eveningDFCAdjDollarsPerKWH := w.eveningDFCDollars*multiplier + dgradDollarsPerKWH
+			nightDFCAdjDollarsPerKWH := w.nightDFCDollars*multiplier + dgradDollarsPerKWH
+
+			periods = append(periods,
+				// night (midnight - 6am)
+				// night (9pm - midnight)
+				types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start: w.start,
+						End:   w.end,
+						Hours: []types.UtilityHourPeriod{
+							{HourStart: 0, HourEnd: 6},
+							{HourStart: 21, HourEnd: 24},
+						},
+						LocationPtr: ctLocation,
+					},
+					GridAdditional: true,
+					DollarsPerKWH:  nightDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Night) - DFC & ADJ",
+				},
+				// morning (6am - 1pm)
+				types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start: w.start,
+						End:   w.end,
+						Hours: []types.UtilityHourPeriod{
+							{HourStart: 6, HourEnd: 13},
+						},
+						LocationPtr: ctLocation,
+					},
+					GridAdditional: true,
+					DollarsPerKWH:  morningDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Morning) - DFC & ADJ",
+				},
+				// mid day (1pm - 7pm)
+				types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start: w.start,
+						End:   w.end,
+						Hours: []types.UtilityHourPeriod{
+							{HourStart: 13, HourEnd: 19},
+						},
+						LocationPtr: ctLocation,
+					},
+					GridAdditional: true,
+					DollarsPerKWH:  midDayDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ",
+				},
+				// evening (7pm - 9pm)
+				types.UtilityFeesPeriod{
+					TimePeriod: types.TimePeriod{
+						Start: w.start,
+						End:   w.end,
+						Hours: []types.UtilityHourPeriod{
+							{HourStart: 19, HourEnd: 21},
+						},
+						LocationPtr: ctLocation,
+					},
+					GridAdditional: true,
+					DollarsPerKWH:  eveningDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Evening) - DFC & ADJ",
+				},
+			)
+		}
+	}
+
+	// Material mandatory volumetric delivery riders (>= $0.0025/kWh) starting 2026-12-01 CT.
+	// De minimis riders ECR, ZEA, ETAC, and IEDT ($0.00124/kWh) are omitted (< $0.0025/kWh).
+	deliveryRiders := []types.UtilityFeesPeriod{
+		// Rider CFRA (Carbon-Free Resource Adjustment, 51st Rev. Info Sheet No. 36.1)
+		{
+			TimePeriod: types.TimePeriod{
+				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr: ctLocation,
+			},
+			GridAdditional: true,
+			DollarsPerKWH:  -0.457 / 100,
+			Description:    "Carbon-Free Resource Adjustment (Rider CFRA) (Dec 2026)",
+		},
+		{
+			TimePeriod: types.TimePeriod{
+				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr: ctLocation,
+			},
+			GridAdditional: true,
+			DollarsPerKWH:  -1.139 / 100,
+			Description:    "Carbon-Free Resource Adjustment (Rider CFRA) (2027)",
+		},
+		// Rider REA (Renewable Energy Adjustment, 12th Rev. Info Sheet No. 36)
+		{
+			TimePeriod: types.TimePeriod{
+				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr: ctLocation,
+			},
+			GridAdditional: true,
+			DollarsPerKWH:  0.516 / 100,
+			Description:    "Renewable Energy Adjustment (Rider REA)",
+		},
+		// Rider EEPP (Energy Efficiency Pricing and Performance, 10th Rev. Info Sheet No. 38)
+		{
+			TimePeriod: types.TimePeriod{
+				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr: ctLocation,
+			},
+			GridAdditional: true,
+			DollarsPerKWH:  0.369 / 100,
+			Description:    "Energy Efficiency Pricing and Performance (Rider EEPP)",
+		},
+	}
+
+	return append(periods, deliveryRiders...), nil
 }
 
 func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
@@ -1682,7 +1768,7 @@ func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPer
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  1.073 / 100,
@@ -1704,7 +1790,7 @@ func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPer
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  0.134 / 100,
@@ -1839,11 +1925,11 @@ func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPer
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly HPEA memos are filed
+		// fallback through 2027 until Jan 2027+ monthly HPEA memos are filed
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  -2.346 / 100,
@@ -1888,7 +1974,7 @@ func getComEdBESFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, er
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  1.723 / 100,
@@ -1930,11 +2016,11 @@ func getComEdBESFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, er
 			GridAdditional: false,
 			Description:    "Electricity Supply Charge (PEC) (Summer Sept 2026)",
 		},
-		// Nonsummer PEC (Oct 2026 - May 2027): 8.241 ¢/kWh
+		// Nonsummer PEC (Oct 2026 - May 2027, carried forward through 2027): 8.241 ¢/kWh
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  8.241 / 100,
@@ -2075,11 +2161,11 @@ func getComEdBESFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, er
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly PEA memos are filed
+		// fallback through 2027 until Jan 2027+ monthly PEA memos are filed
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  -0.542 / 100,
@@ -2113,7 +2199,7 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  1.875 / 100,
@@ -2165,11 +2251,11 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 			GridAdditional: false,
 			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly TPEA memos are filed
+		// fallback through 2027 until Jan 2027+ monthly TPEA memos are filed
 		{
 			TimePeriod: types.TimePeriod{
 				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				LocationPtr: ctLocation,
 			},
 			DollarsPerKWH:  1.441 / 100,
@@ -2342,11 +2428,11 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 			Description:    "BEST Summer Overnight Period Electricity Charge (OPEC) (Sept 2026)",
 		},
 
-		// Nonsummer: Oct 1, 2026 to June 1, 2027
+		// Nonsummer: Oct 1, 2026 to Jan 1, 2028 (carried forward through 2027)
 		{
 			TimePeriod: types.TimePeriod{
 				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				Hours: []types.UtilityHourPeriod{
 					{HourStart: 6, HourEnd: 13},
 				},
@@ -2359,7 +2445,7 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 		{
 			TimePeriod: types.TimePeriod{
 				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				Hours: []types.UtilityHourPeriod{
 					{HourStart: 13, HourEnd: 19},
 				},
@@ -2372,7 +2458,7 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 		{
 			TimePeriod: types.TimePeriod{
 				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				Hours: []types.UtilityHourPeriod{
 					{HourStart: 19, HourEnd: 21},
 				},
@@ -2385,7 +2471,7 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 		{
 			TimePeriod: types.TimePeriod{
 				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
 				Hours: []types.UtilityHourPeriod{
 					{HourStart: 0, HourEnd: 6},
 					{HourStart: 21, HourEnd: 24},
