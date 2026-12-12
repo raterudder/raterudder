@@ -142,10 +142,10 @@ func nationalGridMAPeriods(plan string, opts types.UtilityRateOptions, years []i
 	isMarket60 := netMeteringScheme == "market_60"
 
 	baseDesc := "National Grid MA Rate R-1"
-	nonCreditableDesc := "National Grid MA Rate R-1 Non-Creditable Delivery Charges"
+	gridAdditionalDesc := "National Grid MA Rate R-1 Non-Creditable Delivery Charges"
 	if plan == "national_grid_ma_r1_heat_pump" {
 		baseDesc = "National Grid MA Rate R-1 Heat Pump"
-		nonCreditableDesc = "National Grid MA Rate R-1 Heat Pump Non-Creditable Delivery Charges"
+		gridAdditionalDesc = "National Grid MA Rate R-1 Heat Pump Non-Creditable Delivery Charges"
 	}
 
 	var periods []types.UtilityFeesPeriod
@@ -189,7 +189,7 @@ func nationalGridMAPeriods(plan string, opts types.UtilityRateOptions, years []i
 			TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: etLocation},
 			DollarsPerKWH:  nationalGridMANonCreditableDeliveryDollarsPerKWH,
 			GridAdditional: true,
-			Description:    nonCreditableDesc,
+			Description:    gridAdditionalDesc,
 		})
 	}
 	return periods
