@@ -846,9 +846,10 @@ func LearnBatteryChargeRateModel(
 			break
 		}
 	}
-	if coldestObs > 0 {
+	if coldestObs > 0 && coldestObs < len(binVals) {
+		coldestVal := binVals[coldestObs]
 		for b := 0; b < coldestObs; b++ {
-			binVals[b] = binVals[coldestObs]
+			binVals[b] = coldestVal
 			binWeights[b] = 0.5
 		}
 	}
@@ -869,11 +870,11 @@ func LearnBatteryChargeRateModel(
 				break
 			}
 		}
-		if lo >= 0 && hi >= 0 {
+		if lo >= 0 && lo < len(binVals) && hi >= 0 && hi < len(binVals) {
 			frac := float64(b-lo) / float64(hi-lo)
 			binVals[b] = binVals[lo] + frac*(binVals[hi]-binVals[lo])
 			binWeights[b] = 0.5
-		} else if lo >= 0 && hi == -1 && b < chargeRateNumBins-1 {
+		} else if lo >= 0 && lo < len(binVals) && hi == -1 && b < chargeRateNumBins-1 {
 			// Anchor to warmBaseKW at the warmest bin so unobserved intermediate bins ramp smoothly
 			// instead of jumping discontinuously from a cold bin straight to warmBaseKW.
 			hi = chargeRateNumBins - 1
