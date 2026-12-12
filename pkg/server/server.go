@@ -42,10 +42,14 @@ import (
 var serverTracer = otel.Tracer("github.com/raterudder/raterudder/pkg/server")
 
 const (
-	authTokenCookie    = "auth_token"
-	sessionTokenCookie = "session_token"
-	SiteIDAll          = "ALL"
+	authTokenCookie           = "auth_token"
+	sessionTokenCookie        = "session_token"
+	SiteIDAll                 = "ALL"
+	maxHTTPHeaderBytes        = 64 << 10
+	maxMediaTypeSegmentLength = 127
 )
+
+var errInvalidMediaType = errors.New("invalid media type")
 
 type contextKey string
 
@@ -510,6 +514,7 @@ func (s *Server) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 5 * time.Second,   // Prevent slowloris attacks
 		WriteTimeout:      600 * time.Second, // Some requests like handleSitesUpdate take a while
 		IdleTimeout:       15 * time.Second,
+		MaxHeaderBytes:    maxHTTPHeaderBytes,
 	}
 
 	ln, err := net.Listen("tcp", s.listenAddr)
@@ -698,4 +703,41 @@ func (s *Server) now() time.Time {
 		return s.nowFunc()
 	}
 	return time.Now()
+}
+
+// parseBareMediaType extracts and validates the bare type/subtype portion of a
+// Content-Type header before the first ';', without parsing MIME parameters.
+func parseBareMediaType(raw string) (string, error) {
+	base, _, _ := strings.Cut(raw, ";")
+	base = strings.Trim(base, " \t")
+	typ, subtype, ok := strings.Cut(base, "/")
+	if !ok || !isMediaTypeToken(typ) || !isMediaTypeToken(subtype) {
+		return "", errInvalidMediaType
+	}
+	return strings.ToLower(base), nil
+}
+
+func isMediaTypeToken(s string) bool {
+	if len(s) == 0 || len(s) > maxMediaTypeSegmentLength {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isTokenChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// isTokenChar reports whether b is an RFC 9110 HTTP token character (tchar).
+func isTokenChar(b byte) bool {
+	if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+		return true
+	}
+	switch b {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }

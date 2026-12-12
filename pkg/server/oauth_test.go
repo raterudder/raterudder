@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -772,6 +774,44 @@ func TestHandleOAuthClientInfo(t *testing.T) {
 		handler.ServeHTTP(wBad, reqBad)
 		assert.Equal(t, http.StatusBadRequest, wBad.Code)
 		assert.Contains(t, wBad.Body.String(), "resource does not match")
+	})
+
+	t.Run("CIMDContentTypeCaseInsensitiveAndBoundedAllocations", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("Application/JSON")
+		for i := 0; b.Len() < 512*1024; i++ {
+			b.WriteString(";k" + strconv.Itoa(i) + "*=1")
+		}
+		largeCT := b.String()
+
+		cimdURL := "https://app.example.com/large-ct-client.json"
+		srv.cimdHTTPClient = newMockCIMDHTTPClient(func(r *http.Request) (*http.Response, error) {
+			doc := `{"client_id":"` + cimdURL + `","client_name":"LargeCTApp","redirect_uris":["https://app.example.com/callback"]}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(doc)),
+				Header:     http.Header{"Content-Type": []string{largeCT}},
+			}, nil
+		})
+
+		q := url.Values{
+			"client_id":             {cimdURL},
+			"redirect_uri":          {"https://app.example.com/callback"},
+			"response_type":         {"code"},
+			"code_challenge":        {codeChallenge},
+			"code_challenge_method": {"S256"},
+		}
+		req := httptest.NewRequest(http.MethodGet, "/api/oauth/client?"+q.Encode(), nil)
+		req.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
+		w := httptest.NewRecorder()
+
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		handler.ServeHTTP(w, req)
+		runtime.ReadMemStats(&after)
+
+		assert.Equal(t, http.StatusOK, w.Code)
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1024*1024))
 	})
 }
 
@@ -1782,5 +1822,83 @@ func TestHandleOAuthToken(t *testing.T) {
 		handler.ServeHTTP(wGet, reqGet)
 		assert.Equal(t, http.StatusMethodNotAllowed, wGet.Code)
 		assert.Equal(t, "POST, OPTIONS", wGet.Header().Get("Allow"))
+	})
+
+	t.Run("ContentTypeParsingAndBoundedAllocations", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestAppsServer(mockS, now)
+		handler := srv.setupHandler()
+
+		t.Run("AcceptsJSONWithCharset", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(`{"grant_type":"invalid"}`))
+			req.Header.Set("Content-Type", "application/json; charset=utf-8")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("AcceptsCaseInsensitiveJSON", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(`{"grant_type":"invalid"}`))
+			req.Header.Set("Content-Type", "Application/JSON")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("AcceptsFormEncodedWithCharset", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("EmptyContentTypeFallsThroughToFormParsing", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("RejectsMalformedAndUnsupportedContentType", func(t *testing.T) {
+			reqMalformed := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			reqMalformed.Header.Set("Content-Type", "not-a-media-type")
+			wMalformed := httptest.NewRecorder()
+			handler.ServeHTTP(wMalformed, reqMalformed)
+			assert.Equal(t, http.StatusBadRequest, wMalformed.Code)
+			assert.Contains(t, wMalformed.Body.String(), "unsupported Content-Type")
+
+			reqPlain := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			reqPlain.Header.Set("Content-Type", "text/plain; charset=utf-8")
+			wPlain := httptest.NewRecorder()
+			handler.ServeHTTP(wPlain, reqPlain)
+			assert.Equal(t, http.StatusBadRequest, wPlain.Code)
+			assert.Contains(t, wPlain.Body.String(), "unsupported Content-Type")
+		})
+
+		t.Run("BoundedAllocationsOn512KiBContinuationParams", func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("application/json")
+			for i := 0; b.Len() < 512*1024; i++ {
+				b.WriteString(";k" + strconv.Itoa(i) + "*=1")
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("{"))
+			req.Header.Set("Content-Type", b.String())
+			w := httptest.NewRecorder()
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			handler.ServeHTTP(w, req)
+			runtime.ReadMemStats(&after)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "invalid JSON body")
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1024*1024))
+		})
 	})
 }
