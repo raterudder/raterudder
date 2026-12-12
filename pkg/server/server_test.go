@@ -12,6 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1203,6 +1205,64 @@ func TestRun(t *testing.T) {
 		require.NoError(t, <-runErr)
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("EnforcesMaxHeaderBytes", func(t *testing.T) {
+		mockS := &mockStorage{}
+		now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, now, nil).Once()
+		mockS.On("Ping", mock.Anything).Return(nil).Once()
+
+		srv := &Server{
+			utilities:          utility.NewMap(mockS),
+			ess:                ess.NewMap(),
+			storage:            mockS,
+			controller:         controller.NewController(),
+			listenAddr:         "127.0.0.1:0",
+			release:            "production",
+			generalRateLimit:   rate.Inf,
+			generalBurst:       30,
+			sensitiveRateLimit: rate.Inf,
+			sensitiveBurst:     5,
+			nowFunc:            func() time.Time { return now },
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		runErr := make(chan error, 1)
+		go func() {
+			runErr <- srv.Run(ctx)
+		}()
+
+		require.Eventually(t, func() bool {
+			return srv.boundAddr() != ""
+		}, 2*time.Second, 5*time.Millisecond)
+
+		assert.Equal(t, maxHTTPHeaderBytes, srv.httpServer.MaxHeaderBytes)
+
+		client := &http.Client{Timeout: 2 * time.Second}
+
+		// Normal request succeeds
+		okResp, err := client.Get("http://" + srv.boundAddr() + "/healthz")
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, okResp.Body)
+		_ = okResp.Body.Close()
+		assert.Equal(t, http.StatusOK, okResp.StatusCode)
+
+		// Oversized header (> 64 KiB + 4 KiB Go slop) is rejected with 431
+		largeReq, err := http.NewRequest(http.MethodGet, "http://"+srv.boundAddr()+"/healthz", nil)
+		require.NoError(t, err)
+		largeReq.Header.Set("X-Oversized", strings.Repeat("a", maxHTTPHeaderBytes+8*1024))
+		largeResp, err := client.Do(largeReq)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, largeResp.Body)
+		_ = largeResp.Body.Close()
+		assert.Equal(t, http.StatusRequestHeaderFieldsTooLarge, largeResp.StatusCode)
+
+		cancel()
+		require.NoError(t, <-runErr)
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestIsMultiSiteAdmin(t *testing.T) {
@@ -1869,5 +1929,108 @@ func TestTraceResponseHeaderMiddleware(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Empty(t, w.Header().Get("X-Trace-Id"))
+	})
+}
+
+func TestParseBareMediaType(t *testing.T) {
+	t.Run("ValidBareType", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidWithParameters", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json; charset=utf-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidFormEncodedWithCharset", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/x-www-form-urlencoded; charset=utf-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/x-www-form-urlencoded", mt)
+	})
+
+	t.Run("CaseInsensitiveAndWhitespaceTrimmed", func(t *testing.T) {
+		mt, err := parseBareMediaType(" \t Application/JSON \t ; charset=UTF-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidVendorStructuredSubtype", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/vnd.api+json; version=1")
+		require.NoError(t, err)
+		assert.Equal(t, "application/vnd.api+json", mt)
+	})
+
+	t.Run("RejectsEmpty", func(t *testing.T) {
+		mt, err := parseBareMediaType("")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsMissingSlash", func(t *testing.T) {
+		mt, err := parseBareMediaType("application")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsEmptySubtype", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsEmptyType", func(t *testing.T) {
+		mt, err := parseBareMediaType("/json")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsExtraSlash", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json/extra")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsInternalWhitespace", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/ json")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsInvalidTokenChars", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json\r\n")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsOversizedSegment", func(t *testing.T) {
+		raw := strings.Repeat("A", 512*1024) + "/" + strings.Repeat("B", 512*1024)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		mt, err := parseBareMediaType(raw)
+		runtime.ReadMemStats(&after)
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(64*1024))
+	})
+
+	t.Run("BoundedAllocationsOn512KiBContinuationParams", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("application/json")
+		for i := 0; b.Len() < 512*1024; i++ {
+			b.WriteString(";k" + strconv.Itoa(i) + "*=1")
+		}
+		header := b.String()
+
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		mt, err := parseBareMediaType(header)
+		runtime.ReadMemStats(&after)
+
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(64*1024))
 	})
 }

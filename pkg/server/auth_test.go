@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -2125,7 +2127,7 @@ func TestHandleLogin(t *testing.T) {
 				SessionSecret: "test-secret-123",
 			}, nil).Once()
 
-			req, logBuf := newLoginRequestWithLogs("application/json; badparam")
+			req, logBuf := newLoginRequestWithLogs("application/json/extra")
 			w := httptest.NewRecorder()
 
 			server.handleLogin(w, req)
@@ -2134,10 +2136,30 @@ func TestHandleLogin(t *testing.T) {
 			records := decodeLogLines(t, logBuf)
 			if assert.Len(t, records, 1) {
 				assert.Equal(t, "login request without application/json Content-Type would be blocked", records[0]["msg"])
-				assert.Equal(t, "application/json; badparam", records[0]["contentType"])
+				assert.Equal(t, "application/json/extra", records[0]["contentType"])
 				assert.NotEmpty(t, records[0]["error"])
 			}
 			assert.True(t, mocks.AssertExpectations(t))
+		})
+
+		t.Run("ContinuationParameterHeaderHasBoundedAllocations", func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("application/json")
+			for i := 0; b.Len() < 512*1024; i++ {
+				b.WriteString(";k" + strconv.Itoa(i) + "*=1")
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader("{"))
+			req.Header.Set("Content-Type", b.String())
+			w := httptest.NewRecorder()
+
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			server.handleLogin(w, req)
+			runtime.ReadMemStats(&after)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1024*1024))
 		})
 
 		t.Run("SetupHandlerCrossSiteTextPlainLogsBothErrorsWithoutBlocking", func(t *testing.T) {
