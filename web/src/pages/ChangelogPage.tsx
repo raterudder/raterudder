@@ -18,6 +18,24 @@ interface ChangelogMonth {
 
 const changelogMonths: ChangelogMonth[] = [
     {
+        month: "December 2026",
+        badge: "Cold-Weather Charge Speeds & Plan Notes",
+        entries: [
+            {
+                category: "engine",
+                categoryLabel: "SmartPlan Engine",
+                title: "Temperature-Aware Battery Charge Speeds & Tighter Pre-Peak Planning",
+                description: "RateRudder now learns how fast your battery actually charges in warm and cold weather from historical charges. When freezing temperatures slow down charging or battery heating pauses charging to warm the cells, your plan automatically starts pre-charging earlier so you still enter peak hours ready."
+            },
+            {
+                category: "ux",
+                categoryLabel: "Forecast & Plan",
+                title: "Improved Plan Notes & Utility Setup Warnings",
+                description: "Added short, plain-English notes to your forecast and plan view that explain why charging, hold, or discharge was chosen at a given time. Also added helpful setup warnings when a utility tariff needs an extra setting, along with new and updated 2026-2027 rates for utilities including PSE&G New Jersey, Con Edison, Eversource CT, PG&E, Xcel Energy, and Idaho Power."
+            }
+        ]
+    },
+    {
         month: "November 2026",
         badge: "Adaptive Battery Physics, Connected Apps & Multi-Model Forecasting",
         entries: [
@@ -25,7 +43,7 @@ const changelogMonths: ChangelogMonth[] = [
                 category: "engine",
                 categoryLabel: "SmartPlan Engine",
                 title: "Adaptive Battery Efficiency, Standby Drain & Cold-Weather Heater Modeling",
-                description: "SmartPlan now learns your battery's real-world charge/discharge efficiency, idle inverter drain, and cold-weather battery heater draw directly from your historical telemetry, along with respecting configured import and export limits."
+                description: "RateRudder now learns your battery's real-world charge/discharge efficiency, idle inverter drain, and cold-weather battery heater draw directly from your historical telemetry, along with respecting configured import and export limits."
             },
             {
                 category: "integrations",
