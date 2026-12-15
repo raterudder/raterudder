@@ -5,12 +5,9 @@ import { Field } from '@base-ui/react/field';
 import { Input } from '@base-ui/react/input';
 import type { UserApp } from '../api';
 import {
-    buildGeminiSummaryPrompt,
     buildMcpPrompt,
     buildOtherSummaryPrompt,
     buildSummaryUrl,
-    getNextGeminiAppName,
-    hasExistingGeminiApp,
 } from '../utils/connectAIUtils';
 import './ConnectAIDialog.css';
 
@@ -24,7 +21,6 @@ interface GeneratedKeyPrompt {
 export interface ConnectAIDialogProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    apps: UserApp[];
     onCreateApp: (name: string) => Promise<{ token: string; app: UserApp }>;
 }
 
@@ -37,7 +33,7 @@ const ASSISTANT_OPTIONS: { id: AssistantOption; title: string; subtitle: string 
     {
         id: 'gemini',
         title: 'Gemini',
-        subtitle: 'Private Summary URL',
+        subtitle: 'MCP via OAuth',
     },
     {
         id: 'other',
@@ -49,13 +45,11 @@ const ASSISTANT_OPTIONS: { id: AssistantOption; title: string; subtitle: string 
 export const ConnectAIDialog = ({
     open,
     onOpenChange,
-    apps,
     onCreateApp,
 }: ConnectAIDialogProps) => {
     const [selectedOption, setSelectedOption] = useState<AssistantOption>('mcp');
     const [otherFallbackOpen, setOtherFallbackOpen] = useState(false);
     const [otherAppName, setOtherAppName] = useState('');
-    const [geminiGenerated, setGeminiGenerated] = useState<GeneratedKeyPrompt | null>(null);
     const [otherGenerated, setOtherGenerated] = useState<GeneratedKeyPrompt | null>(null);
     const [isCreating, setIsCreating] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -68,7 +62,6 @@ export const ConnectAIDialog = ({
             setSelectedOption('mcp');
             setOtherFallbackOpen(false);
             setOtherAppName('');
-            setGeminiGenerated(null);
             setOtherGenerated(null);
             setIsCreating(false);
             setError(null);
@@ -79,8 +72,6 @@ export const ConnectAIDialog = ({
     const origin = window.location.origin;
     const mcpUrl = `${origin}/mcp`;
     const mcpPrompt = buildMcpPrompt(origin);
-    const geminiExists = hasExistingGeminiApp(apps);
-    const nextGeminiName = getNextGeminiAppName(apps);
 
     const handleCopy = async (key: string, text: string) => {
         if (!navigator.clipboard?.writeText) return;
@@ -95,7 +86,7 @@ export const ConnectAIDialog = ({
         }
     };
 
-    const handleCreateKey = async (target: 'gemini' | 'other', name: string) => {
+    const handleCreateKey = async (name: string) => {
         const trimmedName = name.trim();
         if (!trimmedName || isCreating) return;
         setIsCreating(true);
@@ -104,12 +95,8 @@ export const ConnectAIDialog = ({
             const res = await onCreateApp(trimmedName);
             const summaryUrl = buildSummaryUrl(origin, res.token);
             const generated = { name: res.app.name || trimmedName, summaryUrl };
-            if (target === 'gemini') {
-                setGeminiGenerated(generated);
-            } else {
-                setOtherGenerated(generated);
-                setOtherAppName('');
-            }
+            setOtherGenerated(generated);
+            setOtherAppName('');
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Failed to create API key');
         } finally {
@@ -195,82 +182,42 @@ export const ConnectAIDialog = ({
                             </>
                         )}
 
-                        {selectedOption === 'gemini' && !geminiGenerated && (
+                        {selectedOption === 'gemini' && (
                             <>
                                 <div className="connect-ai-info-row">
-                                    <span className="connect-ai-badge warning">Summary URL</span>
+                                    <span className="connect-ai-badge">MCP + OAuth</span>
                                     <span>
-                                        Gemini doesn&apos;t support remote MCP servers yet. Create a read-only key and
-                                        we&apos;ll build a reusable-skill prompt with your private Summary URL.
+                                        No API key needed — connect RateRudder as a custom MCP connector in Gemini.
                                     </span>
                                 </div>
-                                {geminiExists && (
-                                    <div className="connect-ai-warning-box" data-testid="gemini-duplicate-warning">
-                                        You already have a <strong>Gemini</strong> key connected. Creating another will
-                                        add a new key named <strong>{nextGeminiName}</strong> (or revoke the old one in
-                                        Connected Apps).
-                                    </div>
-                                )}
+                                <ol className="connect-ai-steps" data-testid="connect-ai-gemini-steps">
+                                    <li>
+                                        Open the{' '}
+                                        <a href="https://gemini.google.com" target="_blank" rel="noopener noreferrer">
+                                            Gemini web app
+                                        </a>
+                                        .
+                                    </li>
+                                    <li>
+                                        Go to <strong>Customize</strong> &rarr; <strong>Connectors</strong> &rarr;{' '}
+                                        <strong>Add Custom</strong>.
+                                    </li>
+                                    <li>
+                                        Paste the MCP URL below and sign in to RateRudder when prompted.
+                                    </li>
+                                </ol>
+                                <div className="connect-ai-prompt-box" data-testid="connect-ai-gemini-mcp-url">
+                                    {mcpUrl}
+                                </div>
                                 <div className="connect-ai-actions">
                                     <Button
                                         type="button"
                                         className="btn btn-primary"
-                                        disabled={isCreating}
-                                        data-testid="create-gemini-key-btn"
                                         onClick={() => {
-                                            void handleCreateKey('gemini', nextGeminiName);
+                                            void handleCopy('gemini-mcp-url', mcpUrl);
                                         }}
                                     >
-                                        {isCreating
-                                            ? 'Creating...'
-                                            : `Create "${nextGeminiName}" Key & Build Prompt`}
-                                    </Button>
-                                </div>
-                            </>
-                        )}
-
-                        {selectedOption === 'gemini' && geminiGenerated && (
-                            <>
-                                <div className="connect-ai-warning-box" data-testid="gemini-created-banner">
-                                    Created key <strong>{geminiGenerated.name}</strong> — copy this prompt now; the
-                                    private URL won&apos;t be shown again.
-                                </div>
-                                <div className="connect-ai-prompt-box" data-testid="connect-ai-gemini-prompt">
-                                    {buildGeminiSummaryPrompt(geminiGenerated.summaryUrl)}
-                                </div>
-                                <div className="connect-ai-actions">
-                                    <div className="connect-ai-actions-left">
-                                        <Button
-                                            type="button"
-                                            className="btn btn-primary"
-                                            onClick={() => {
-                                                void handleCopy(
-                                                    'gemini-prompt',
-                                                    buildGeminiSummaryPrompt(geminiGenerated.summaryUrl)
-                                                );
-                                            }}
-                                        >
-                                            {copiedKey === 'gemini-prompt' ? 'Copied!' : 'Copy Prompt for Gemini'}
-                                        </Button>
-                                        <Button
-                                            type="button"
-                                            className="connect-ai-subtle-btn"
-                                            onClick={() => {
-                                                setGeminiGenerated(null);
-                                                setError(null);
-                                            }}
-                                        >
-                                            Create another
-                                        </Button>
-                                    </div>
-                                    <Button
-                                        type="button"
-                                        className="connect-ai-link-btn"
-                                        onClick={() => {
-                                            void handleCopy('gemini-url', geminiGenerated.summaryUrl);
-                                        }}
-                                    >
-                                        {copiedKey === 'gemini-url' ? 'Copied URL!' : 'Copy Summary URL only'}
+                                        {copiedKey === 'gemini-mcp-url' ? 'Copied MCP URL!' : 'Copy MCP URL'}
                                     </Button>
                                 </div>
                             </>
@@ -341,7 +288,7 @@ export const ConnectAIDialog = ({
                                                     disabled={isCreating || !otherAppName.trim()}
                                                     data-testid="create-other-key-btn"
                                                     onClick={() => {
-                                                        void handleCreateKey('other', otherAppName);
+                                                        void handleCreateKey(otherAppName);
                                                     }}
                                                 >
                                                     {isCreating ? 'Creating...' : 'Create Key & Prompt'}

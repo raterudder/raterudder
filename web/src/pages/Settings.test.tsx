@@ -4223,7 +4223,7 @@ describe('App & Settings', () => {
             expect(screen.getByTestId('mcp-server-url')).toHaveTextContent('/mcp');
         });
 
-        it('opens Connect AI dialog and adds a newly created Gemini key to connected apps', async () => {
+        it('opens Connect AI dialog with Gemini MCP instructions and adds a newly created fallback key to connected apps', async () => {
             const user = userEvent.setup();
             (api.fetchSettings as any).mockResolvedValue({
                 ...defaultSettings,
@@ -4231,8 +4231,8 @@ describe('App & Settings', () => {
             });
             (api.fetchApps as any).mockResolvedValue([]);
             (api.createApp as any).mockResolvedValue({
-                token: 'rr_gemini_token_456',
-                app: { id: 'app-gem', siteID: 'site1', type: 1, name: 'Gemini', tsCreated: '2026-01-02T00:00:00Z' },
+                token: 'rr_other_token_456',
+                app: { id: 'app-other', siteID: 'site1', type: 1, name: 'Perplexity', tsCreated: '2026-01-02T00:00:00Z' },
             });
 
             await navigateToSettings();
@@ -4241,12 +4241,18 @@ describe('App & Settings', () => {
 
             const dialog = await screen.findByTestId('connect-ai-dialog');
             await user.click(within(dialog).getByTestId('connect-ai-option-gemini'));
-            await user.click(within(dialog).getByTestId('create-gemini-key-btn'));
+            expect(within(dialog).getByTestId('connect-ai-gemini-steps')).toHaveTextContent(/Customize.*Connectors.*Add Custom/i);
+            expect(within(dialog).getByTestId('connect-ai-gemini-mcp-url')).toHaveTextContent('/mcp');
+
+            await user.click(within(dialog).getByTestId('connect-ai-option-other'));
+            await user.click(within(dialog).getByTestId('other-fallback-toggle'));
+            await user.type(within(dialog).getByLabelText(/App Name/i), 'Perplexity');
+            await user.click(within(dialog).getByTestId('create-other-key-btn'));
 
             await waitFor(() => {
-                expect(api.createApp).toHaveBeenCalledWith('site1', 'Gemini');
-                expect(within(dialog).getByTestId('connect-ai-gemini-prompt')).toHaveTextContent('/api/agent/summary?token=rr_gemini_token_456');
-                expect(within(section).getByTestId('app-row-app-gem')).toBeInTheDocument();
+                expect(api.createApp).toHaveBeenCalledWith('site1', 'Perplexity');
+                expect(within(dialog).getByTestId('connect-ai-other-url-prompt')).toHaveTextContent('/api/agent/summary?token=rr_other_token_456');
+                expect(within(section).getByTestId('app-row-app-other')).toBeInTheDocument();
             });
         });
 
