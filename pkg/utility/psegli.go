@@ -4,20 +4,81 @@ package utility
 // - Provider(s): psegli (PSEG Long Island (PSEGLI))
 // - Official Sources:
 //   - https://www.psegliny.com/aboutpseglongisland/ratesandtariffs/rateinformation
-//   - https://www.psegliny.com/aboutpseglongisland/ratesandtariffs/-/media/A0FDA80A6FE44A45973922422E86BD9E.ashx
 //   - https://www.lipower.org/wp-content/uploads/2026/10/LIPA-Tariff-October-2026-linked.pdf
-//   - LIPA Tariff for Electric Service: Service Classification No. 1-VMRP (Rates 190, 191, 192, 193, 5th Rev. Leaf No. 196C & 196D) and Service Classification No. 1-TOD (Rates 194, 195, 19th Rev. Leaf No. 184)
-// - Effective Window: 2026-01-01 through until superseded (modeled through 2027-12-31)
-// - Revision Cadence: Annual (LIPA base delivery tariff revisions effective January 1; monthly variable Power Supply Charge excluded)
-// - Next Audit Due: 2027-01-05 (Check LIPA 2027 annual residential delivery rate sheets for Rates 190-195)
-// - Last Verified: 2026-11-19
-// - Modeling Notes: Models LIPA base volumetric Energy Delivery Charges per kWh; excludes daily fixed Service Charge ($0.56/day) and monthly variable Power Supply Charge / DER / Revenue Decoupling surcharges; 1:1 kWh net metering.
+//   - https://www.lipower.org/tariff-statements-psc/
+//   - https://www.lipower.org/wp-content/uploads/2026/11/Power-Supply-Charge-Statement-119.pdf
+//   - https://www.lipower.org/wp-content/uploads/2026/11/Power-Supply-Charge-Statement-120.pdf
+//   - https://www.lipower.org/wp-content/uploads/2025/12/Stat_DER12.pdf
+//   - https://www.lipower.org/wp-content/uploads/2026/11/Stat_SC-31.pdf
+//   - https://www.lipower.org/wp-content/uploads/2026/11/11.19.2026-Annual-Rate-Update-Memo.pdf
+//   - LIPA Tariff for Electric Service: Leaves 166-169 (TOU Power Supply Charge factors), Leaf 182C (Phase One 1:1 net metering), Service Classification No. 1 (Rate 180, Leaves 184-185), Service Classification No. 1-SH (Rate 580, Leaf 187), Service Classification No. 1-TOD (Rates 194, 195, Leaf 184), and Service Classification No. 1-VMRP (Rates 190-193, Leaves 196C-196D)
+// - Effective Window: 2026-01-01 through until superseded (monthly 2026 Statements 109-PSC through 120-PSC; Dec 2026 $0.124814/kWh carried through 2027-12-31)
+// - Revision Cadence: Monthly (LIPA Power Supply Charge statements) & Annual (Jan 1 LIPA base delivery and DER revisions)
+// - Next Audit Due: 2026-12-20 (Check Dec 16, 2026 LIPA Board vote on 2027 delivery rates and Statement 121-PSC for Jan 2027 supply)
+// - Last Verified: 2026-12-02
+// - Modeling Notes: Bundles LIPA base volumetric Energy Delivery Charges (Tier 1 <= 250 kWh/mo $0.1064/kWh on Rates 180 and 580), monthly Power Supply Charges scaled by Leaves 166-169 TOU factors rounded to 6 decimals, and mandatory $0.006014/kWh DER Cost Recovery Rate (Statement 12-DER); excludes daily fixed Service Charge, net-zero Statement 31-SC securitization/offset charges, and riders below 1% or $0.0025/kWh; 1:1 kWh net metering.
 
 import (
+	"math"
 	"time"
 
 	"github.com/raterudder/raterudder/pkg/types"
 )
+
+const (
+	// psegliDERDollarsPerKWH is the mandatory residential DER Cost Recovery Rate
+	// from LIPA Statement No. 12-DER effective January 1, 2026.
+	psegliDERDollarsPerKWH = 0.006014
+
+	// psegliDec2026BasePSCDollarsPerKWH is the December 2026 base Power Supply Charge
+	// from LIPA Statement No. 120-PSC, carried forward across 2027 until superseded.
+	psegliDec2026BasePSCDollarsPerKWH = 0.124814
+
+	// psegliFlatTier1DeliveryDollarsPerKWH is the Tier 1 (<= 250 kWh/mo) volumetric
+	// delivery charge for Rates 180 and 580 from LIPA Tariff Leaves 184, 185, and 187.
+	psegliFlatTier1DeliveryDollarsPerKWH = 0.1064
+)
+
+// psegliBasePSCDollarsPerKWH returns the monthly LIPA base Power Supply Charge ($/kWh)
+// from Statements 109-PSC through 120-PSC for 2026, carrying Statement 120-PSC forward for 2027.
+func psegliBasePSCDollarsPerKWH(year int, month time.Month) float64 {
+	if year == 2026 {
+		switch month {
+		case time.January:
+			return 0.129777
+		case time.February:
+			return 0.146948
+		case time.March:
+			return 0.165666
+		case time.April:
+			return 0.165927
+		case time.May:
+			return 0.160182
+		case time.June:
+			return 0.151767
+		case time.July:
+			return 0.133723
+		case time.August:
+			return 0.116387
+		case time.September:
+			return 0.139822
+		case time.October:
+			return 0.139200
+		case time.November:
+			return 0.142906
+		case time.December:
+			return psegliDec2026BasePSCDollarsPerKWH
+		}
+	}
+	return psegliDec2026BasePSCDollarsPerKWH
+}
+
+// psegliBundledDollarsPerKWH sums base delivery, scaled supply rounded to 6 decimals
+// per LIPA Tariff Leaves 166-169, and the mandatory DER rate.
+func psegliBundledDollarsPerKWH(deliveryDollarsPerKWH, basePSCDollarsPerKWH, supplyFactor float64) float64 {
+	scaledSupplyDollarsPerKWH := math.Round(basePSCDollarsPerKWH*supplyFactor*1e6) / 1e6
+	return math.Round((deliveryDollarsPerKWH+scaledSupplyDollarsPerKWH+psegliDERDollarsPerKWH)*1e6) / 1e6
+}
 
 // shiftPSEGLIWeekendHoliday shifts Saturday holidays to Friday, and Sunday holidays to Monday.
 func shiftPSEGLIWeekendHoliday(t time.Time) time.Time {
@@ -50,811 +111,403 @@ func getPSEGLIHolidays(year int) []string {
 	return formatHolidays(holidays, year)
 }
 
-// psegliPeriods generates pricing periods for PSEG Long Island (PSEGLI).
+func psegliIsSummer(month time.Month) bool {
+	return month >= time.June && month <= time.September
+}
+
+func psegliVMRPSeason(month time.Month) string {
+	switch month {
+	case time.June, time.July, time.August, time.September:
+		return "Summer"
+	case time.April, time.May, time.October, time.November:
+		return "Shoulder"
+	default:
+		return "Winter"
+	}
+}
+
+// psegliPeriods generates bundled monthly pricing periods for PSEG Long Island (PSEGLI).
 func psegliPeriods(plan string, opts types.UtilityRateOptions, years []int) []types.UtilityFeesPeriod {
 	var periods []types.UtilityFeesPeriod
 
 	for _, year := range years {
 		holidays := getPSEGLIHolidays(year)
+		var simplified []touSimplifiedPeriod
 
-		switch plan {
-		case "psegli_194":
-			// Rate 194: Residential, Time-of-Day
-			// Summer (June 1 - Sept 30): Peak weekdays 3 PM - 7 PM ($0.2217), Off-Peak all other hours ($0.1093)
-			// Winter (Oct 1 - May 31): Peak weekdays 3 PM - 7 PM ($0.1885), Off-Peak all other hours ($0.0929)
-			peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
+		for month := time.January; month <= time.December; month++ {
+			basePSC := psegliBasePSCDollarsPerKWH(year, month)
 
-			summerHols := touSimplifiedPeriod{
-				Year:               year,
-				MonthStart:         time.June,
-				MonthEnd:           time.September,
-				SpecificDates:      holidays,
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1093,
-				OtherDescription:   "PSEGLI Rate 194 Summer Holiday Off-Peak",
-			}
-			summerReg := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.June,
-				MonthEnd:         time.September,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2217,
-						Description:   "PSEGLI Rate 194 Summer Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1093,
-				OtherDescription:   "PSEGLI Rate 194 Summer Off-Peak",
-			}
+			switch plan {
+			case "psegli_180":
+				// Rate 180: Residential Service (Flat, Tier 1 <= 250 kWh/mo delivery $0.1064 + 1.0x PSC + DER)
+				bundled := psegliBundledDollarsPerKWH(psegliFlatTier1DeliveryDollarsPerKWH, basePSC, 1.0)
+				simplified = append(simplified, touSimplifiedPeriod{
+					Year:               year,
+					MonthStart:         month,
+					MonthEnd:           month,
+					OtherDollarsPerKWH: bundled,
+					OtherDescription:   "PSEGLI Rate 180 Bundled Energy Rate",
+				})
 
-			winterHols1 := touSimplifiedPeriod{
-				Year:               year,
-				MonthStart:         time.January,
-				MonthEnd:           time.May,
-				SpecificDates:      holidays,
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 194 Winter Holiday Off-Peak",
-			}
-			winterReg1 := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.January,
-				MonthEnd:         time.May,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.1885,
-						Description:   "PSEGLI Rate 194 Winter Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 194 Winter Off-Peak",
-			}
+			case "psegli_580":
+				// Rate 580: Residential Space Heating (Flat, Tier 1 <= 250 kWh/mo delivery $0.1064 + 1.0x PSC + DER)
+				bundled := psegliBundledDollarsPerKWH(psegliFlatTier1DeliveryDollarsPerKWH, basePSC, 1.0)
+				simplified = append(simplified, touSimplifiedPeriod{
+					Year:               year,
+					MonthStart:         month,
+					MonthEnd:           month,
+					OtherDollarsPerKWH: bundled,
+					OtherDescription:   "PSEGLI Rate 580 Bundled Energy Rate",
+				})
 
-			winterHols2 := touSimplifiedPeriod{
-				Year:               year,
-				MonthStart:         time.October,
-				MonthEnd:           time.December,
-				SpecificDates:      holidays,
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 194 Winter Holiday Off-Peak",
-			}
-			winterReg2 := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.October,
-				MonthEnd:         time.December,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.1885,
-						Description:   "PSEGLI Rate 194 Winter Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 194 Winter Off-Peak",
-			}
+			case "psegli_194":
+				// Rate 194: Residential, Time-of-Day, Off-Peak
+				// Summer (June 1 - Sept 30): Peak weekdays 3 PM - 7 PM (delivery $0.2217, supply 1.9505x), Off-Peak all other hours (delivery $0.1093, supply 0.83x)
+				// Winter (Oct 1 - May 31): Peak weekdays 3 PM - 7 PM (delivery $0.1885, supply 2.1340x), Off-Peak all other hours (delivery $0.0929, supply 0.83x)
+				peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
+				season := "Winter"
+				peakDelivery := 0.1885
+				peakSupplyFactor := 2.1340
+				offPeakDelivery := 0.0929
+				if psegliIsSummer(month) {
+					season = "Summer"
+					peakDelivery = 0.2217
+					peakSupplyFactor = 1.9505
+					offPeakDelivery = 0.1093
+				}
+				peakRate := psegliBundledDollarsPerKWH(peakDelivery, basePSC, peakSupplyFactor)
+				offPeakRate := psegliBundledDollarsPerKWH(offPeakDelivery, basePSC, 0.83)
 
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summerHols, summerReg,
-				winterHols1, winterReg1,
-				winterHols2, winterReg2,
-			})...)
+				simplified = append(simplified,
+					touSimplifiedPeriod{
+						Year:               year,
+						MonthStart:         month,
+						MonthEnd:           month,
+						SpecificDates:      holidays,
+						OtherName:          "Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 194 " + season + " Holiday Off-Peak",
+					},
+					touSimplifiedPeriod{
+						Year:             year,
+						MonthStart:       month,
+						MonthEnd:         month,
+						SpecificDates:    holidays,
+						SpecificDatesNot: true,
+						HoursAndDays: []touSimplifiedHoursAndDays{
+							{
+								Name:          "On-Peak",
+								Hours:         peakHours,
+								Weekday:       true,
+								DollarsPerKWH: peakRate,
+								Description:   "PSEGLI Rate 194 " + season + " Weekday On-Peak",
+							},
+						},
+						OtherName:          "Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 194 " + season + " Off-Peak",
+					},
+				)
 
-		case "psegli_195":
-			// Rate 195: Residential, Time-of-Day, Super Off-Peak
-			// Summer (June 1 - Sept 30): Super Off-Peak 10 PM - 6 AM ($0.0452), Peak weekdays 3 PM - 7 PM ($0.2979), Off-Peak all other hours ($0.1388)
-			// Winter (Oct 1 - May 31): Super Off-Peak 10 PM - 6 AM ($0.0450), Peak weekdays 3 PM - 7 PM ($0.2440), Off-Peak all other hours ($0.0929)
-			peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
-			superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
+			case "psegli_195":
+				// Rate 195: Residential, Time-of-Day, Super Off-Peak
+				// Summer (June 1 - Sept 30): Super Off-Peak 10 PM - 6 AM (delivery $0.0452, supply 0.6x), Peak weekdays 3 PM - 7 PM (delivery $0.2979, supply 1.7419x), Off-Peak all other hours (delivery $0.1388, supply 1.0x)
+				// Winter (Oct 1 - May 31): Super Off-Peak 10 PM - 6 AM (delivery $0.0450, supply 0.6x), Peak weekdays 3 PM - 7 PM (delivery $0.2440, supply 1.9688x), Off-Peak all other hours (delivery $0.0929, supply 1.0x)
+				peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
+				superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
+				season := "Winter"
+				superOffPeakDelivery := 0.0450
+				peakDelivery := 0.2440
+				peakSupplyFactor := 1.9688
+				offPeakDelivery := 0.0929
+				if psegliIsSummer(month) {
+					season = "Summer"
+					superOffPeakDelivery = 0.0452
+					peakDelivery = 0.2979
+					peakSupplyFactor = 1.7419
+					offPeakDelivery = 0.1388
+				}
+				superOffPeakRate := psegliBundledDollarsPerKWH(superOffPeakDelivery, basePSC, 0.6)
+				peakRate := psegliBundledDollarsPerKWH(peakDelivery, basePSC, peakSupplyFactor)
+				offPeakRate := psegliBundledDollarsPerKWH(offPeakDelivery, basePSC, 1.0)
 
-			summerHols := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.June,
-				MonthEnd:      time.September,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0452,
-						Description:   "PSEGLI Rate 195 Summer Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1388,
-				OtherDescription:   "PSEGLI Rate 195 Summer Holiday Off-Peak",
-			}
-			summerReg := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.June,
-				MonthEnd:         time.September,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0452,
-						Description:   "PSEGLI Rate 195 Summer Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2979,
-						Description:   "PSEGLI Rate 195 Summer Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1388,
-				OtherDescription:   "PSEGLI Rate 195 Summer Off-Peak",
-			}
-
-			winterHols1 := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.January,
-				MonthEnd:      time.May,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0450,
-						Description:   "PSEGLI Rate 195 Winter Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 195 Winter Holiday Off-Peak",
-			}
-			winterReg1 := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.January,
-				MonthEnd:         time.May,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0450,
-						Description:   "PSEGLI Rate 195 Winter Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2440,
-						Description:   "PSEGLI Rate 195 Winter Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 195 Winter Off-Peak",
-			}
-
-			winterHols2 := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.October,
-				MonthEnd:      time.December,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0450,
-						Description:   "PSEGLI Rate 195 Winter Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 195 Winter Holiday Off-Peak",
-			}
-			winterReg2 := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.October,
-				MonthEnd:         time.December,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0450,
-						Description:   "PSEGLI Rate 195 Winter Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2440,
-						Description:   "PSEGLI Rate 195 Winter Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.0929,
-				OtherDescription:   "PSEGLI Rate 195 Winter Off-Peak",
-			}
-
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summerHols, summerReg,
-				winterHols1, winterReg1,
-				winterHols2, winterReg2,
-			})...)
-
-		case "psegli_190":
-			// Rate 190: Residential TOU, Short Peak (3 hour)
-			// Super Off-Peak: 10 PM - 6 AM everyday ($0.0694)
-			// On-Peak: Weekdays 4 PM - 7 PM (Summer $0.2697, Shoulder $0.1698, Winter $0.2222)
-			// Off-Peak: all other times ($0.1157)
-			peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}}
-			superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
-
-			// Summer: June - Sept
-			summerHols := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.June,
-				MonthEnd:      time.September,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 190 Summer Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 190 Summer Holiday Off-Peak",
-			}
-			summerReg := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.June,
-				MonthEnd:         time.September,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 190 Summer Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2697,
-						Description:   "PSEGLI Rate 190 Summer Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 190 Summer Off-Peak",
-			}
-
-			// Shoulder: April-May & Oct-Nov
-			shoulderPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.April, time.May},
-				{time.October, time.November},
-			}
-			for _, s := range shoulderPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
+				simplified = append(simplified,
+					touSimplifiedPeriod{
 						Year:          year,
-						MonthStart:    s.mStart,
-						MonthEnd:      s.mEnd,
+						MonthStart:    month,
+						MonthEnd:      month,
 						SpecificDates: holidays,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 190 Shoulder Holiday Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 195 " + season + " Holiday Super Off-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 190 Shoulder Holiday Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 195 " + season + " Holiday Off-Peak",
 					},
-					{
+					touSimplifiedPeriod{
 						Year:             year,
-						MonthStart:       s.mStart,
-						MonthEnd:         s.mEnd,
+						MonthStart:       month,
+						MonthEnd:         month,
 						SpecificDates:    holidays,
 						SpecificDatesNot: true,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 190 Shoulder Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 195 " + season + " Super Off-Peak",
 							},
 							{
 								Name:          "On-Peak",
 								Hours:         peakHours,
 								Weekday:       true,
-								DollarsPerKWH: 0.1698,
-								Description:   "PSEGLI Rate 190 Shoulder Weekday On-Peak",
+								DollarsPerKWH: peakRate,
+								Description:   "PSEGLI Rate 195 " + season + " Weekday On-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 190 Shoulder Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 195 " + season + " Off-Peak",
 					},
-				})...)
-			}
+				)
 
-			// Winter: Dec - March
-			winterPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.January, time.March},
-				{time.December, time.December},
-			}
-			for _, w := range winterPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
+			case "psegli_190":
+				// Rate 190: Residential TOU, Short Peak (3 hour)
+				// Super Off-Peak: 10 PM - 6 AM everyday (delivery $0.0694, supply 0.6x)
+				// On-Peak: Weekdays 4 PM - 7 PM (Summer $0.2697, Shoulder $0.1698, Winter $0.2222; supply 2.0885x)
+				// Off-Peak: all other times (delivery $0.1157, supply 1.0x)
+				peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}}
+				superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
+				season := psegliVMRPSeason(month)
+				var peakDelivery float64
+				switch season {
+				case "Summer":
+					peakDelivery = 0.2697
+				case "Shoulder":
+					peakDelivery = 0.1698
+				default:
+					peakDelivery = 0.2222
+				}
+				superOffPeakRate := psegliBundledDollarsPerKWH(0.0694, basePSC, 0.6)
+				peakRate := psegliBundledDollarsPerKWH(peakDelivery, basePSC, 2.0885)
+				offPeakRate := psegliBundledDollarsPerKWH(0.1157, basePSC, 1.0)
+
+				simplified = append(simplified,
+					touSimplifiedPeriod{
 						Year:          year,
-						MonthStart:    w.mStart,
-						MonthEnd:      w.mEnd,
+						MonthStart:    month,
+						MonthEnd:      month,
 						SpecificDates: holidays,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 190 Winter Holiday Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 190 " + season + " Holiday Super Off-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 190 Winter Holiday Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 190 " + season + " Holiday Off-Peak",
 					},
-					{
+					touSimplifiedPeriod{
 						Year:             year,
-						MonthStart:       w.mStart,
-						MonthEnd:         w.mEnd,
+						MonthStart:       month,
+						MonthEnd:         month,
 						SpecificDates:    holidays,
 						SpecificDatesNot: true,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 190 Winter Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 190 " + season + " Super Off-Peak",
 							},
 							{
 								Name:          "On-Peak",
 								Hours:         peakHours,
 								Weekday:       true,
-								DollarsPerKWH: 0.2222,
-								Description:   "PSEGLI Rate 190 Winter Weekday On-Peak",
+								DollarsPerKWH: peakRate,
+								Description:   "PSEGLI Rate 190 " + season + " Weekday On-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 190 Winter Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 190 " + season + " Off-Peak",
 					},
-				})...)
-			}
+				)
 
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summerHols, summerReg,
-			})...)
+			case "psegli_191":
+				// Rate 191: Residential TOU, Late Peak (4 hour)
+				// Super Off-Peak: 11 PM - 7 AM everyday (delivery $0.0694, supply 0.6x)
+				// On-Peak: Weekdays 4 PM - 8 PM (Summer $0.2324, Shoulder $0.1466, Winter $0.1862; supply 1.7642x)
+				// Off-Peak: all other times (delivery $0.1157, supply 1.0x)
+				peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 20}}
+				superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 23, HourEnd: 24}, {HourStart: 0, HourEnd: 7}}
+				season := psegliVMRPSeason(month)
+				var peakDelivery float64
+				switch season {
+				case "Summer":
+					peakDelivery = 0.2324
+				case "Shoulder":
+					peakDelivery = 0.1466
+				default:
+					peakDelivery = 0.1862
+				}
+				superOffPeakRate := psegliBundledDollarsPerKWH(0.0694, basePSC, 0.6)
+				peakRate := psegliBundledDollarsPerKWH(peakDelivery, basePSC, 1.7642)
+				offPeakRate := psegliBundledDollarsPerKWH(0.1157, basePSC, 1.0)
 
-		case "psegli_191":
-			// Rate 191: Residential TOU, Late Peak (4 hour)
-			// Super Off-Peak: 11 PM - 7 AM everyday ($0.0694)
-			// On-Peak: Weekdays 4 PM - 8 PM (Summer $0.2324, Shoulder $0.1466, Winter $0.1862)
-			// Off-Peak: all other times ($0.1157)
-			peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 20}}
-			superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 23, HourEnd: 24}, {HourStart: 0, HourEnd: 7}}
-
-			// Summer: June - Sept
-			summerHols := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.June,
-				MonthEnd:      time.September,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 191 Summer Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 191 Summer Holiday Off-Peak",
-			}
-			summerReg := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.June,
-				MonthEnd:         time.September,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 191 Summer Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2324,
-						Description:   "PSEGLI Rate 191 Summer Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 191 Summer Off-Peak",
-			}
-
-			// Shoulder: April-May & Oct-Nov
-			shoulderPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.April, time.May},
-				{time.October, time.November},
-			}
-			for _, s := range shoulderPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
+				simplified = append(simplified,
+					touSimplifiedPeriod{
 						Year:          year,
-						MonthStart:    s.mStart,
-						MonthEnd:      s.mEnd,
+						MonthStart:    month,
+						MonthEnd:      month,
 						SpecificDates: holidays,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 191 Shoulder Holiday Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 191 " + season + " Holiday Super Off-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 191 Shoulder Holiday Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 191 " + season + " Holiday Off-Peak",
 					},
-					{
+					touSimplifiedPeriod{
 						Year:             year,
-						MonthStart:       s.mStart,
-						MonthEnd:         s.mEnd,
+						MonthStart:       month,
+						MonthEnd:         month,
 						SpecificDates:    holidays,
 						SpecificDatesNot: true,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 191 Shoulder Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 191 " + season + " Super Off-Peak",
 							},
 							{
 								Name:          "On-Peak",
 								Hours:         peakHours,
 								Weekday:       true,
-								DollarsPerKWH: 0.1466,
-								Description:   "PSEGLI Rate 191 Shoulder Weekday On-Peak",
+								DollarsPerKWH: peakRate,
+								Description:   "PSEGLI Rate 191 " + season + " Weekday On-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 191 Shoulder Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 191 " + season + " Off-Peak",
 					},
-				})...)
-			}
+				)
 
-			// Winter: Dec - March
-			winterPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.January, time.March},
-				{time.December, time.December},
-			}
-			for _, w := range winterPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
+			case "psegli_192":
+				// Rate 192: Residential TOU, Early Peak (4 hour)
+				// Super Off-Peak: 10 PM - 6 AM everyday (delivery $0.0694, supply 0.6x)
+				// On-Peak: Weekdays 3 PM - 7 PM (Summer $0.2336, Shoulder $0.1578, Winter $0.1972; supply 1.8582x)
+				// Off-Peak: all other times (delivery $0.1157, supply 1.0x)
+				peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
+				superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
+				season := psegliVMRPSeason(month)
+				var peakDelivery float64
+				switch season {
+				case "Summer":
+					peakDelivery = 0.2336
+				case "Shoulder":
+					peakDelivery = 0.1578
+				default:
+					peakDelivery = 0.1972
+				}
+				superOffPeakRate := psegliBundledDollarsPerKWH(0.0694, basePSC, 0.6)
+				peakRate := psegliBundledDollarsPerKWH(peakDelivery, basePSC, 1.8582)
+				offPeakRate := psegliBundledDollarsPerKWH(0.1157, basePSC, 1.0)
+
+				simplified = append(simplified,
+					touSimplifiedPeriod{
 						Year:          year,
-						MonthStart:    w.mStart,
-						MonthEnd:      w.mEnd,
+						MonthStart:    month,
+						MonthEnd:      month,
 						SpecificDates: holidays,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 191 Winter Holiday Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 192 " + season + " Holiday Super Off-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 191 Winter Holiday Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 192 " + season + " Holiday Off-Peak",
 					},
-					{
+					touSimplifiedPeriod{
 						Year:             year,
-						MonthStart:       w.mStart,
-						MonthEnd:         w.mEnd,
+						MonthStart:       month,
+						MonthEnd:         month,
 						SpecificDates:    holidays,
 						SpecificDatesNot: true,
 						HoursAndDays: []touSimplifiedHoursAndDays{
 							{
 								Name:          "Super Off-Peak",
 								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 191 Winter Super Off-Peak",
+								DollarsPerKWH: superOffPeakRate,
+								Description:   "PSEGLI Rate 192 " + season + " Super Off-Peak",
 							},
 							{
 								Name:          "On-Peak",
 								Hours:         peakHours,
 								Weekday:       true,
-								DollarsPerKWH: 0.1862,
-								Description:   "PSEGLI Rate 191 Winter Weekday On-Peak",
+								DollarsPerKWH: peakRate,
+								Description:   "PSEGLI Rate 192 " + season + " Weekday On-Peak",
 							},
 						},
 						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 191 Winter Off-Peak",
+						OtherDollarsPerKWH: offPeakRate,
+						OtherDescription:   "PSEGLI Rate 192 " + season + " Off-Peak",
 					},
-				})...)
-			}
+				)
 
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summerHols, summerReg,
-			})...)
+			case "psegli_193":
+				// Rate 193: Residential TOU, Overnight
+				// Night: 11 PM - 6 AM everyday (delivery $0.0694, supply 0.6x)
+				// Day: 6 AM - 11 PM everyday (Summer $0.1438, Winter $0.1173; supply 1.1342x)
+				nightHours := []types.UtilityHourPeriod{{HourStart: 23, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
+				season := "Winter"
+				dayDelivery := 0.1173
+				if psegliIsSummer(month) {
+					season = "Summer"
+					dayDelivery = 0.1438
+				}
+				nightRate := psegliBundledDollarsPerKWH(0.0694, basePSC, 0.6)
+				dayRate := psegliBundledDollarsPerKWH(dayDelivery, basePSC, 1.1342)
 
-		case "psegli_192":
-			// Rate 192: Residential TOU, Early Peak (4 hour)
-			// Super Off-Peak: 10 PM - 6 AM everyday ($0.0694)
-			// On-Peak: Weekdays 3 PM - 7 PM (Summer $0.2336, Shoulder $0.1578, Winter $0.1972)
-			// Off-Peak: all other times ($0.1157)
-			peakHours := []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 19}}
-			superOffPeakHours := []types.UtilityHourPeriod{{HourStart: 22, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
-
-			// Summer: June - Sept
-			summerHols := touSimplifiedPeriod{
-				Year:          year,
-				MonthStart:    time.June,
-				MonthEnd:      time.September,
-				SpecificDates: holidays,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 192 Summer Holiday Super Off-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 192 Summer Holiday Off-Peak",
-			}
-			summerReg := touSimplifiedPeriod{
-				Year:             year,
-				MonthStart:       time.June,
-				MonthEnd:         time.September,
-				SpecificDates:    holidays,
-				SpecificDatesNot: true,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         superOffPeakHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 192 Summer Super Off-Peak",
-					},
-					{
-						Name:          "On-Peak",
-						Hours:         peakHours,
-						Weekday:       true,
-						DollarsPerKWH: 0.2336,
-						Description:   "PSEGLI Rate 192 Summer Weekday On-Peak",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1157,
-				OtherDescription:   "PSEGLI Rate 192 Summer Off-Peak",
-			}
-
-			// Shoulder: April-May & Oct-Nov
-			shoulderPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.April, time.May},
-				{time.October, time.November},
-			}
-			for _, s := range shoulderPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
-						Year:          year,
-						MonthStart:    s.mStart,
-						MonthEnd:      s.mEnd,
-						SpecificDates: holidays,
-						HoursAndDays: []touSimplifiedHoursAndDays{
-							{
-								Name:          "Super Off-Peak",
-								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 192 Shoulder Holiday Super Off-Peak",
-							},
+				simplified = append(simplified, touSimplifiedPeriod{
+					Year:       year,
+					MonthStart: month,
+					MonthEnd:   month,
+					HoursAndDays: []touSimplifiedHoursAndDays{
+						{
+							Name:          "Super Off-Peak",
+							Hours:         nightHours,
+							DollarsPerKWH: nightRate,
+							Description:   "PSEGLI Rate 193 " + season + " Night",
 						},
-						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 192 Shoulder Holiday Off-Peak",
 					},
-					{
-						Year:             year,
-						MonthStart:       s.mStart,
-						MonthEnd:         s.mEnd,
-						SpecificDates:    holidays,
-						SpecificDatesNot: true,
-						HoursAndDays: []touSimplifiedHoursAndDays{
-							{
-								Name:          "Super Off-Peak",
-								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 192 Shoulder Super Off-Peak",
-							},
-							{
-								Name:          "On-Peak",
-								Hours:         peakHours,
-								Weekday:       true,
-								DollarsPerKWH: 0.1578,
-								Description:   "PSEGLI Rate 192 Shoulder Weekday On-Peak",
-							},
-						},
-						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 192 Shoulder Off-Peak",
-					},
-				})...)
+					OtherName:          "Off-Peak",
+					OtherDollarsPerKWH: dayRate,
+					OtherDescription:   "PSEGLI Rate 193 " + season + " Day",
+				})
 			}
-
-			// Winter: Dec - March
-			winterPeriods := []struct {
-				mStart, mEnd time.Month
-			}{
-				{time.January, time.March},
-				{time.December, time.December},
-			}
-			for _, w := range winterPeriods {
-				periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-					{
-						Year:          year,
-						MonthStart:    w.mStart,
-						MonthEnd:      w.mEnd,
-						SpecificDates: holidays,
-						HoursAndDays: []touSimplifiedHoursAndDays{
-							{
-								Name:          "Super Off-Peak",
-								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 192 Winter Holiday Super Off-Peak",
-							},
-						},
-						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 192 Winter Holiday Off-Peak",
-					},
-					{
-						Year:             year,
-						MonthStart:       w.mStart,
-						MonthEnd:         w.mEnd,
-						SpecificDates:    holidays,
-						SpecificDatesNot: true,
-						HoursAndDays: []touSimplifiedHoursAndDays{
-							{
-								Name:          "Super Off-Peak",
-								Hours:         superOffPeakHours,
-								DollarsPerKWH: 0.0694,
-								Description:   "PSEGLI Rate 192 Winter Super Off-Peak",
-							},
-							{
-								Name:          "On-Peak",
-								Hours:         peakHours,
-								Weekday:       true,
-								DollarsPerKWH: 0.1972,
-								Description:   "PSEGLI Rate 192 Winter Weekday On-Peak",
-							},
-						},
-						OtherName:          "Off-Peak",
-						OtherDollarsPerKWH: 0.1157,
-						OtherDescription:   "PSEGLI Rate 192 Winter Off-Peak",
-					},
-				})...)
-			}
-
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summerHols, summerReg,
-			})...)
-
-		case "psegli_193":
-			// Rate 193: Residential TOU, Overnight
-			// Night: 11 PM - 6 AM everyday ($0.0694)
-			// Day: 6 AM - 11 PM everyday (Summer $0.1438, Winter $0.1173)
-			nightHours := []types.UtilityHourPeriod{{HourStart: 23, HourEnd: 24}, {HourStart: 0, HourEnd: 6}}
-
-			// Summer: June - Sept
-			summer := touSimplifiedPeriod{
-				Year:       year,
-				MonthStart: time.June,
-				MonthEnd:   time.September,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         nightHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 193 Summer Night",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1438,
-				OtherDescription:   "PSEGLI Rate 193 Summer Day",
-			}
-
-			// Winter Part 1: Jan - May
-			winter1 := touSimplifiedPeriod{
-				Year:       year,
-				MonthStart: time.January,
-				MonthEnd:   time.May,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         nightHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 193 Winter Night",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1173,
-				OtherDescription:   "PSEGLI Rate 193 Winter Day",
-			}
-
-			// Winter Part 2: Oct - Dec
-			winter2 := touSimplifiedPeriod{
-				Year:       year,
-				MonthStart: time.October,
-				MonthEnd:   time.December,
-				HoursAndDays: []touSimplifiedHoursAndDays{
-					{
-						Name:          "Super Off-Peak",
-						Hours:         nightHours,
-						DollarsPerKWH: 0.0694,
-						Description:   "PSEGLI Rate 193 Winter Night",
-					},
-				},
-				OtherName:          "Off-Peak",
-				OtherDollarsPerKWH: 0.1173,
-				OtherDescription:   "PSEGLI Rate 193 Winter Day",
-			}
-
-			periods = append(periods, buildPeriods(etLocation, []touSimplifiedPeriod{
-				summer, winter1, winter2,
-			})...)
 		}
+
+		periods = append(periods, buildPeriods(etLocation, simplified)...)
 	}
 
 	return periods
@@ -877,6 +530,22 @@ func psegliUtilityInfo() types.UtilityProviderInfo {
 		ID:   "psegli",
 		Name: "PSEG Long Island (PSEGLI)",
 		Rates: []types.UtilityRateInfo{
+			{
+				ID:      "psegli_180",
+				Name:    "Residential Service (Rate 180)",
+				Options: psegliOptions,
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return psegliPeriods("psegli_180", opts, []int{2026, 2027}), nil
+				},
+			},
+			{
+				ID:      "psegli_580",
+				Name:    "Residential Space Heating (Rate 580)",
+				Options: psegliOptions,
+				GetFees: func(opts types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
+					return psegliPeriods("psegli_580", opts, []int{2026, 2027}), nil
+				},
+			},
 			{
 				ID:      "psegli_194",
 				Name:    "Residential, Time-of-Day, Off-Peak (Rate 194)",
