@@ -4138,7 +4138,6 @@ const Settings = ({
                             <ConnectAIDialog
                                 open={isConnectAIDialogOpen}
                                 onOpenChange={setIsConnectAIDialogOpen}
-                                apps={apps}
                                 onCreateApp={handleCreateAppWithName}
                             />
                         </Suspense>

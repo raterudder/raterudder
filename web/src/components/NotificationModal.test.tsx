@@ -371,7 +371,8 @@ describe('NotificationModal', () => {
         });
     });
 
-    it('discards staged changes and closes without saving when Cancel is clicked', async () => {
+    it('prompts for confirmation before discarding staged changes and closing when Cancel is clicked', async () => {
+        const confirmSpy = vi.spyOn(window, 'confirm');
         (api.fetchNotificationSubscriptions as any).mockResolvedValue({
             subscriptions: [
                 {
@@ -410,12 +411,21 @@ describe('NotificationModal', () => {
         });
 
         fireEvent.click(screen.getByRole('switch', { name: /Daily Morning Summary/i }));
+        expect(screen.getByTestId('unsaved-changes-indicator')).toHaveTextContent(`Unsaved changes for ${mockSiteName}`);
 
-        // Click Cancel
-        fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
+        // Declining confirmation keeps modal open
+        confirmSpy.mockReturnValueOnce(false);
+        fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+        expect(mockOnClose).not.toHaveBeenCalled();
 
+        // Accepting confirmation discards edits and closes without saving
+        confirmSpy.mockReturnValueOnce(true);
+        fireEvent.click(screen.getByRole('button', { name: /^Cancel$/i }));
+        expect(confirmSpy).toHaveBeenCalledTimes(2);
         expect(api.updateNotificationSettings).not.toHaveBeenCalled();
         expect(mockOnClose).toHaveBeenCalled();
+        confirmSpy.mockRestore();
     });
 
     it('allows removing an active device from subscriptions list', async () => {
@@ -1458,7 +1468,7 @@ describe('NotificationModal', () => {
 
         await waitFor(() => {
             expect(screen.getByText('Notifications')).toBeInTheDocument();
-            expect(screen.getByText('Subscribed Devices (1)')).toBeInTheDocument();
+            expect(screen.getByText('Subscribed Devices (1 of 10)')).toBeInTheDocument();
             expect(screen.getByTestId('select-site-prompt')).toHaveTextContent(/Select a site to configure alert preferences/i);
         });
 
@@ -1588,6 +1598,436 @@ describe('NotificationModal', () => {
 
         const morningSwitch = await screen.findByRole('switch', { name: /Daily Morning Summary/i });
         expect(morningSwitch).toHaveAttribute('aria-checked', 'true');
+    });
+
+    it('disables subscribing when the 10-device cap is reached', async () => {
+        const tenDevices = Array.from({ length: 10 }, (_, i) => ({
+            id: `sub-${i}`,
+            endpoint: `https://fcm.googleapis.com/fcm/send/device-${i}`,
+            keys: { p256dh: 'k1', auth: 'a1' },
+            userAgent: 'Macintosh Chrome',
+        }));
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: tenDevices,
+            notificationsEnabled: true,
+        });
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID={mockSiteID}
+                siteName={mockSiteName}
+                settings={null}
+                currentUserID={mockUserID}
+            />
+        );
+
+        expect(await screen.findByText('Subscribed Devices (10 of 10)')).toBeInTheDocument();
+        const subscribeBtn = screen.getByRole('button', { name: /Maximum of 10 devices reached/i });
+        expect(subscribeBtn).toBeDisabled();
+        expect(screen.getByTestId('device-limit-notice')).toBeInTheDocument();
+    });
+
+    it('rolls back newly created PushManager subscription when server registration fails', async () => {
+        const unsubscribeRollback = vi.fn().mockResolvedValue(true);
+        mockPushManager.getSubscription.mockResolvedValue(null);
+        mockPushManager.subscribe.mockResolvedValue({
+            endpoint: 'https://fcm.googleapis.com/fcm/send/failed-sub',
+            unsubscribe: unsubscribeRollback,
+            toJSON: () => ({ keys: { p256dh: 'mock-p256dh', auth: 'mock-auth' } }),
+        });
+        (api.subscribePushNotification as any).mockRejectedValueOnce(new Error('Maximum of 10 push subscriptions reached'));
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID={mockSiteID}
+                siteName={mockSiteName}
+                settings={null}
+                currentUserID={mockUserID}
+            />
+        );
+
+        const subscribeBtn = await screen.findByRole('button', { name: /Subscribe this device to notifications/i });
+        fireEvent.click(subscribeBtn);
+
+        expect(await screen.findByText(/Maximum of 10 push subscriptions reached/i)).toBeInTheDocument();
+        expect(unsubscribeRollback).toHaveBeenCalledTimes(1);
+    });
+
+    it('reloads site settings and calls onSaved after subscribing and after removing a device', async () => {
+        const localEndpoint = 'https://fcm.googleapis.com/fcm/send/new-device-sub';
+        (api.fetchNotificationSubscriptions as any)
+            .mockResolvedValueOnce({ subscriptions: [], notificationsEnabled: true })
+            .mockResolvedValueOnce({
+                subscriptions: [{ endpoint: localEndpoint, keys: { p256dh: 'p', auth: 'a' }, userAgent: 'Chrome on Mac' }],
+                notificationsEnabled: true,
+            })
+            .mockResolvedValueOnce({ subscriptions: [], notificationsEnabled: true });
+
+        (api.fetchSettings as any).mockResolvedValue({
+            notifications: {
+                [mockUserID]: {
+                    allAlertSensitivity: 'medium',
+                    morningSummaryEnabled: false,
+                    morningSummaryHour: 7,
+                    morningSummaryFlavor: 'home_planner',
+                    eveningSummaryEnabled: false,
+                    eveningSummaryHour: 20,
+                    eveningSummaryFlavor: 'home_planner',
+                    gridOutageAlert: true,
+                    priceSpikeAlert: 'medium',
+                    solarUnderproductionAlert: 'medium',
+                    highHomeLoadAlert: 'medium',
+                    vppDispatchAlert: true,
+                },
+            },
+        });
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID={mockSiteID}
+                siteName={mockSiteName}
+                settings={{ notifications: {} } as any}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const subscribeBtn = await screen.findByRole('button', { name: /Subscribe this device to notifications/i });
+        fireEvent.click(subscribeBtn);
+
+        await waitFor(() => {
+            expect(api.subscribePushNotification).toHaveBeenCalledTimes(1);
+            expect(mockOnSaved).toHaveBeenCalledTimes(1);
+            expect(api.fetchSettings).toHaveBeenCalledWith(mockSiteID);
+            expect(screen.getByTestId('realtime-active-pill')).toHaveTextContent(/Active • Auto-saved on subscribe/i);
+        });
+
+        // Removing the device also refreshes settings and preserves saved preferences
+        const removeBtn = await screen.findByRole('button', { name: 'Remove' });
+        fireEvent.click(removeBtn);
+
+        await waitFor(() => {
+            expect(api.unsubscribePushNotification).toHaveBeenCalledWith(localEndpoint);
+            expect(mockOnSaved).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    it('renders inline site selector in All Sites Overview, prefixes multi-site previews, guards unsaved changes on site switch, and saves per-site settings', async () => {
+        const user = userEvent.setup();
+        const confirmSpy = vi.spyOn(window, 'confirm');
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: [
+                {
+                    id: 'sub-1',
+                    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+                    keys: { p256dh: 'k1', auth: 'a1' },
+                    userAgent: 'Macintosh Chrome',
+                },
+            ],
+            notificationsEnabled: true,
+        });
+
+        (api.fetchSettings as any).mockImplementation(async (id: string) => {
+            if (id === 'tahoe') {
+                return {
+                    notifications: {
+                        [mockUserID]: {
+                            allAlertSensitivity: 'high',
+                            morningSummaryEnabled: true,
+                            morningSummaryHour: 8,
+                            morningSummaryFlavor: 'home_planner',
+                        },
+                    },
+                };
+            }
+            return {
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'medium',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 7,
+                        morningSummaryFlavor: 'home_planner',
+                    },
+                },
+            };
+        });
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'home', name: 'Main Residence' },
+                    { id: 'tahoe', name: 'Tahoe Cabin' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const siteSelect = await screen.findByTestId('modal-site-select');
+        expect(siteSelect).toHaveTextContent('Main Residence');
+        expect(screen.queryByTestId('select-site-prompt')).not.toBeInTheDocument();
+
+        // Check multi-site [SiteName] prefix in Morning Summary live preview
+        fireEvent.click(await screen.findByRole('button', { name: /Change morning summary settings/i }));
+        expect(await screen.findByText('[Main Residence] ☀️ Great Solar Day Ahead')).toBeInTheDocument();
+
+        // Make an unsaved edit and test Discard Changes button
+        fireEvent.click(screen.getByRole('switch', { name: /Daily Evening Summary/i }));
+        expect(screen.getByTestId('unsaved-changes-indicator')).toHaveTextContent('Unsaved changes for Main Residence');
+        fireEvent.click(screen.getByRole('button', { name: /Discard Changes/i }));
+        expect(screen.queryByTestId('unsaved-changes-indicator')).not.toBeInTheDocument();
+        expect(mockOnClose).not.toHaveBeenCalled();
+
+        // Make another unsaved edit and attempt to switch site inline: declining confirm stays on Main Residence
+        fireEvent.click(screen.getByRole('switch', { name: /Daily Evening Summary/i }));
+        confirmSpy.mockReturnValueOnce(false);
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Tahoe Cabin' }));
+        expect(confirmSpy).toHaveBeenCalledTimes(1);
+        expect(siteSelect).toHaveTextContent('Main Residence');
+
+        // Confirming site switch loads Tahoe Cabin preferences
+        confirmSpy.mockReturnValueOnce(true);
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Tahoe Cabin' }));
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Tahoe Cabin');
+            expect(api.fetchSettings).toHaveBeenCalledWith('tahoe');
+        });
+
+        // Save preferences directly for Tahoe Cabin without leaving All Sites Overview
+        fireEvent.click(screen.getByRole('button', { name: /Save Preferences/i }));
+        await waitFor(() => {
+            expect(api.updateNotificationSettings).toHaveBeenCalledWith(
+                'tahoe',
+                expect.objectContaining({
+                    allAlertSensitivity: 'high',
+                    morningSummaryEnabled: true,
+                    morningSummaryHour: 8,
+                })
+            );
+        });
+        confirmSpy.mockRestore();
+    });
+
+    it('reverts activeSiteID and displays an error when inline site fetchSettings rejects, and disables Save Preferences on initial load failure', async () => {
+        const user = userEvent.setup();
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: [
+                {
+                    id: 'sub-1',
+                    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+                    keys: { p256dh: 'k1', auth: 'a1' },
+                    userAgent: 'Macintosh Chrome',
+                },
+            ],
+            notificationsEnabled: true,
+        });
+
+        // 1. Initial load succeeds for Main Residence, then switching to Tahoe Cabin fails
+        (api.fetchSettings as any).mockImplementation(async (id: string) => {
+            if (id === 'tahoe') {
+                throw new Error('Failed to reach Tahoe site');
+            }
+            return {
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'low',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 6,
+                        morningSummaryFlavor: 'executive',
+                    },
+                },
+            };
+        });
+
+        const { unmount } = render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'home', name: 'Main Residence' },
+                    { id: 'tahoe', name: 'Tahoe Cabin' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const siteSelect = await screen.findByTestId('modal-site-select');
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Main Residence');
+            expect(screen.getByText(/6 AM • Executive Summary/i)).toBeInTheDocument();
+        });
+
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Tahoe Cabin' }));
+
+        // Error is surfaced and activeSiteID reverts to Main Residence so Save Preferences cannot overwrite Tahoe Cabin
+        expect(await screen.findByText('Failed to reach Tahoe site')).toBeInTheDocument();
+        expect(siteSelect).toHaveTextContent('Main Residence');
+
+        fireEvent.click(screen.getByRole('button', { name: /Save Preferences/i }));
+        await waitFor(() => {
+            expect(api.updateNotificationSettings).toHaveBeenCalledWith(
+                'home',
+                expect.objectContaining({
+                    allAlertSensitivity: 'low',
+                    morningSummaryEnabled: true,
+                    morningSummaryHour: 6,
+                })
+            );
+        });
+        expect(api.updateNotificationSettings).not.toHaveBeenCalledWith('tahoe', expect.anything());
+
+        unmount();
+
+        // 2. Initial open load rejection sets siteLoadError and disables Save Preferences
+        (api.fetchSettings as any).mockRejectedValueOnce(new Error('Initial site load failed'));
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'home', name: 'Main Residence' },
+                    { id: 'tahoe', name: 'Tahoe Cabin' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        expect(await screen.findByText('Initial site load failed')).toBeInTheDocument();
+        const saveBtn = screen.getByRole('button', { name: /Save Preferences/i });
+        expect(saveBtn).toBeDisabled();
+    });
+
+    it('ignores out-of-order fetchSettings responses during rapid inline site switches', async () => {
+        const user = userEvent.setup();
+        (api.fetchNotificationSubscriptions as any).mockResolvedValue({
+            subscriptions: [
+                {
+                    id: 'sub-1',
+                    endpoint: 'https://fcm.googleapis.com/fcm/send/sub-1',
+                    keys: { p256dh: 'k1', auth: 'a1' },
+                    userAgent: 'Macintosh Chrome',
+                },
+            ],
+            notificationsEnabled: true,
+        });
+
+        let resolveSiteB!: (val: any) => void;
+        let resolveSiteC!: (val: any) => void;
+
+        (api.fetchSettings as any).mockImplementation((id: string) => {
+            if (id === 'site-b') {
+                return new Promise((resolve) => {
+                    resolveSiteB = resolve;
+                });
+            }
+            if (id === 'site-c') {
+                return new Promise((resolve) => {
+                    resolveSiteC = resolve;
+                });
+            }
+            return Promise.resolve({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'medium',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 7,
+                        morningSummaryFlavor: 'home_planner',
+                    },
+                },
+            });
+        });
+
+        render(
+            <NotificationModal
+                open={true}
+                onClose={mockOnClose}
+                siteID="ALL"
+                siteName="ALL"
+                sites={[
+                    { id: 'site-a', name: 'Site A' },
+                    { id: 'site-b', name: 'Site B' },
+                    { id: 'site-c', name: 'Site C' },
+                ]}
+                settings={null}
+                currentUserID={mockUserID}
+                onSaved={mockOnSaved}
+            />
+        );
+
+        const siteSelect = await screen.findByTestId('modal-site-select');
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Site A');
+            expect(screen.getByText(/7 AM • Home Planner/i)).toBeInTheDocument();
+        });
+
+        // Switch Site A -> Site B (in flight) -> Site C (in flight)
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Site B' }));
+        expect(screen.getByText(/Loading preferences for Site B/i)).toBeInTheDocument();
+
+        await user.click(siteSelect);
+        await user.click(await screen.findByRole('option', { name: 'Site C' }));
+        expect(screen.getByText(/Loading preferences for Site C/i)).toBeInTheDocument();
+
+        // Resolve Site C first (9 AM • Autonomous Pilot)
+        await act(async () => {
+            resolveSiteC({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'high',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 9,
+                        morningSummaryFlavor: 'pilot',
+                    },
+                },
+            });
+        });
+
+        await waitFor(() => {
+            expect(siteSelect).toHaveTextContent('Site C');
+            expect(screen.getByText(/9 AM • Autonomous Pilot/i)).toBeInTheDocument();
+        });
+
+        // Now resolve Site B late (5 AM • Metrics Heavy) — must be ignored!
+        await act(async () => {
+            resolveSiteB({
+                notifications: {
+                    [mockUserID]: {
+                        allAlertSensitivity: 'low',
+                        morningSummaryEnabled: true,
+                        morningSummaryHour: 5,
+                        morningSummaryFlavor: 'metrics_heavy',
+                    },
+                },
+            });
+        });
+
+        expect(siteSelect).toHaveTextContent('Site C');
+        expect(screen.getByText(/9 AM • Autonomous Pilot/i)).toBeInTheDocument();
+        expect(screen.queryByText(/5 AM • Metrics Heavy/i)).not.toBeInTheDocument();
     });
 });
 

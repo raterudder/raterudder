@@ -29,7 +29,7 @@ import (
 
 const (
 	oauthCodeDuration      = 60 * time.Second
-	maxOAuthRedirectURIs   = 5
+	maxOAuthRedirectURIs   = 32
 	maxCIMDRedirectURIs    = 32
 	maxRedirectURILength   = 512
 	maxCIMDClientIDLength  = 512

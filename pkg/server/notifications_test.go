@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/sha256"
@@ -11,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -32,6 +35,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/hkdf"
 	"golang.org/x/time/rate"
 )
 
@@ -1271,6 +1275,176 @@ func TestHandleSubscribe(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, recRace.Code)
 		assert.Contains(t, recRace.Body.String(), "maximum number of push subscriptions reached")
 
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("SeedsMissingMediumSensitivityDefaultsBeforeWelcomePushAndPreservesExisting", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Maybe()
+
+		privB64, _ := generateTestVAPIDKeys(t)
+		privKey, pubKey, err := parseVAPIDPrivateKey(privB64)
+		require.NoError(t, err)
+
+		now := time.Date(2026, 9, 4, 14, 10, 0, 0, time.UTC)
+		srv := &Server{
+			storage:              mockS,
+			controller:           controller.NewController(),
+			vapidKey:             privKey,
+			vapidPublicKey:       pubKey,
+			vapidSubject:         "mailto:support@raterudder.com",
+			sessionEncryptionKey: "FAKE_SESSION_KEY_0123456789ABCDE",
+			generalRateLimit:     rate.Every(time.Minute / 30),
+			generalBurst:         30,
+			sensitiveRateLimit:   rate.Every(time.Minute / 10),
+			sensitiveBurst:       10,
+			nowFunc:              func() time.Time { return now },
+		}
+
+		userID := "user-seed-1"
+		sessionToken, err := srv.createSessionToken(userID, "seeduser@example.com", "MOCK_SEED_SECRET", time.Hour)
+		require.NoError(t, err)
+
+		clientPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		clientPubB64 := base64.RawURLEncoding.EncodeToString(clientPriv.PublicKey().Bytes())
+		clientAuthB64 := base64.RawURLEncoding.EncodeToString([]byte("1234567812345678"))
+		endpoint := "https://fcm.googleapis.com/fcm/send/seed-device-1"
+
+		customExisting := types.UserNotificationSettings{
+			MorningSummaryEnabled: true,
+			MorningSummaryHour:    6,
+			MorningSummaryFlavor:  "executive",
+			EveningSummaryHour:    21,
+			EveningSummaryFlavor:  "pilot",
+			AllAlertSensitivity:   "low",
+			GridOutageAlert:       false,
+			PriceSpikeAlert:       "low",
+		}
+		configuredStore := attachAtomicSettingsStore(mockS, "site-configured", types.Settings{
+			Notifications: map[string]types.UserNotificationSettings{
+				userID: customExisting,
+			},
+		}, types.CurrentSettingsVersion, now)
+		unconfiguredStore := attachAtomicSettingsStore(mockS, "site-unconfigured", types.Settings{}, types.CurrentSettingsVersion, now)
+
+		mockS.On("GetUser", mock.Anything, userID).Return(types.User{
+			ID:            userID,
+			Email:         "seeduser@example.com",
+			SessionSecret: "MOCK_SEED_SECRET",
+			Sites: []types.UserSite{
+				{ID: "site-configured", Name: "Primary Home"},
+				{ID: "site-unconfigured", Name: "Lake Cabin"},
+				{ID: "site-unauthorized", Name: "Viewer Site"},
+			},
+		}, nil).Once()
+
+		mockS.On("GetSite", mock.Anything, "site-configured").Return(types.Site{
+			ID:          "site-configured",
+			Permissions: []types.SitePermissions{{UserID: userID}},
+		}, nil).Once()
+		mockS.On("GetSite", mock.Anything, "site-unconfigured").Return(types.Site{
+			ID:          "site-unconfigured",
+			Permissions: []types.SitePermissions{{UserID: userID}},
+		}, nil).Once()
+		mockS.On("GetSite", mock.Anything, "site-unauthorized").Return(types.Site{
+			ID:          "site-unauthorized",
+			Permissions: []types.SitePermissions{{UserID: "other-owner"}},
+		}, nil).Once()
+
+		var storedSub types.PushSubscription
+		mockS.On("AddUserPushSubscription", mock.Anything, userID, mock.MatchedBy(func(sub types.PushSubscription) bool {
+			storedSub = sub
+			return sub.Endpoint == endpoint
+		})).Return(nil).Once()
+
+		var seededBeforeWelcomePush bool
+		var pushPayloads []pushPayload
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			snap, _, _, _ := unconfiguredStore.snapshot()
+			if seeded, ok := snap.Notifications[userID]; ok && seeded.AllAlertSensitivity == "medium" {
+				seededBeforeWelcomePush = true
+			}
+			rawBody, readErr := io.ReadAll(r.Body)
+			require.NoError(t, readErr)
+			decrypted := decryptTestWebPushPayload(t, rawBody, clientPriv, clientAuthB64)
+			var p pushPayload
+			require.NoError(t, json.Unmarshal(decrypted, &p))
+			pushPayloads = append(pushPayloads, p)
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		handler := srv.setupHandler()
+		subBody, err := json.Marshal(subscribeRequest{
+			Subscription: types.PushSubscription{
+				Endpoint: endpoint,
+				Keys:     types.PushSubscriptionKeys{P256DH: clientPubB64, Auth: clientAuthB64},
+				AppType:  types.PushSubscriptionAppTypeStandalone,
+			},
+			SendTest: true,
+		})
+		require.NoError(t, err)
+
+		req := httptest.NewRequest(http.MethodPost, "/api/notifications/subscribe", bytes.NewReader(subBody))
+		req.AddCookie(&http.Cookie{Name: sessionTokenCookie, Value: sessionToken})
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.True(t, seededBeforeWelcomePush, "missing site defaults must be seeded before welcome push is sent")
+		mockS.AssertNotCalled(t, "UpdateSettings", mock.Anything, "site-unauthorized", mock.Anything)
+
+		// Configured site kept its custom preferences untouched
+		confSnap, _, _, _ := configuredStore.snapshot()
+		assert.Equal(t, customExisting, confSnap.Notifications[userID])
+
+		// Unconfigured site received Medium Sensitivity defaults
+		unconfSnap, _, _, _ := unconfiguredStore.snapshot()
+		expectedDefaults := defaultUserNotificationSettings()
+		assert.Equal(t, expectedDefaults, unconfSnap.Notifications[userID])
+
+		// Immediately running VPP dispatch notifications on site-unconfigured sends an alert without a second manual Save click
+		subscribedUser := types.User{
+			ID:    userID,
+			Email: "seeduser@example.com",
+			Sites: []types.UserSite{
+				{ID: "site-configured", Name: "Primary Home"},
+				{ID: "site-unconfigured", Name: "Lake Cabin"},
+			},
+			Subscriptions: []types.PushSubscription{storedSub},
+		}
+		mockS.On("GetNotificationLogs", mock.Anything, "site-unconfigured", mock.Anything, mock.Anything).Return([]types.NotificationLog{}, nil).Once()
+		mockS.On("AppendNotificationLogs", mock.Anything, "site-unconfigured", mock.MatchedBy(func(logs []types.NotificationLog) bool {
+			return len(logs) == 1 && logs[0].Type == types.NotificationTypeVPPDispatch
+		})).Return(nil).Once()
+
+		getNotifState := srv.newSiteRecentNotificationsFetcher(context.Background(), "site-unconfigured", now)
+		srv.handleVPPDispatchNotifications(
+			context.Background(),
+			"site-unconfigured",
+			unconfSnap.Notifications,
+			types.SystemStatus{
+				Timestamp:          now,
+				BatterySOC:         82,
+				BatteryCapacityKWH: 13.5,
+				BatteryKW:          4.8,
+				VPPActive:          true,
+			},
+			types.UtilityVPPInfo{},
+			now,
+			getNotifState,
+			mockUserGetter(subscribedUser),
+		)
+
+		require.Len(t, pushPayloads, 2)
+		assert.Equal(t, "RateRudder Notifications Enabled", pushPayloads[0].Title)
+		assert.Contains(t, pushPayloads[1].Title, "[Lake Cabin] ")
+		assert.Equal(t, "/dashboard?siteID=site-unconfigured", pushPayloads[1].Data["url"])
 		mockS.AssertExpectations(t)
 	})
 
@@ -2669,6 +2843,115 @@ func TestDispatchPushToUser(t *testing.T) {
 		}
 	})
 
+	t.Run("MultiSiteTitlePrefixingSiteIDURLAndConciseSingleSiteTitles", func(t *testing.T) {
+		mockS := &storagemock.MockDatabase{}
+		now := time.Date(2026, 9, 4, 7, 5, 0, 0, time.UTC)
+		srv := createTestNotificationServer(t, mockS, now)
+
+		clientPriv, err := ecdh.P256().GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		clientPubB64 := base64.RawURLEncoding.EncodeToString(clientPriv.PublicKey().Bytes())
+		clientAuthB64 := base64.RawURLEncoding.EncodeToString([]byte("1234567812345678"))
+
+		endpoint := "https://fcm.googleapis.com/fcm/send/sub-route-test"
+		sub := types.PushSubscription{
+			ID:       "sub-route-test",
+			Endpoint: endpoint,
+			AppType:  types.PushSubscriptionAppTypeWebAPK,
+			Keys:     types.PushSubscriptionKeys{P256DH: clientPubB64, Auth: clientAuthB64},
+		}
+
+		var delivered []pushPayload
+		srv.pushHTTPClient = newMockPushHTTPClient(func(r *http.Request) (*http.Response, error) {
+			raw, readErr := io.ReadAll(r.Body)
+			require.NoError(t, readErr)
+			decrypted := decryptTestWebPushPayload(t, raw, clientPriv, clientAuthB64)
+			var p pushPayload
+			require.NoError(t, json.Unmarshal(decrypted, &p))
+			delivered = append(delivered, p)
+			return &http.Response{
+				StatusCode: http.StatusCreated,
+				Body:       http.NoBody,
+				Header:     make(http.Header),
+				Request:    r,
+			}, nil
+		})
+
+		mockS.On("AppendNotificationLogs", mock.Anything, mock.Anything, mock.Anything).Return(nil).Times(3)
+
+		// 1. Multi-site user gets "[Tahoe Cabin] " prefix and ?siteID= URL on /dashboard and /forecast
+		multiSiteUser := types.User{
+			ID:    "user-multisite",
+			Email: "multi@example.com",
+			Sites: []types.UserSite{
+				{ID: "site-main", Name: "Main Home"},
+				{ID: "site-cabin", Name: "Tahoe Cabin"},
+			},
+			Subscriptions: []types.PushSubscription{sub},
+		}
+		srv.dispatchPushToUser(
+			context.Background(),
+			"site-cabin",
+			"user-multisite",
+			types.NotificationTypeGridOutage,
+			"",
+			"⚠️ Grid Outage Detected",
+			"Grid power is unavailable.",
+			"/dashboard",
+			nil,
+			mockUserGetter(multiSiteUser),
+		)
+		srv.dispatchPushToUser(
+			context.Background(),
+			"site-cabin",
+			"user-multisite",
+			types.NotificationTypePriceSpike,
+			"medium",
+			"🚨 Price Spike",
+			"Rates spiked.",
+			"/forecast",
+			nil,
+			mockUserGetter(multiSiteUser),
+		)
+
+		// 2. Single-site user keeps concise title without redundant "[Main Home]" prefix
+		singleSiteUser := types.User{
+			ID:    "user-singlesite",
+			Email: "single@example.com",
+			Sites: []types.UserSite{
+				{ID: "site-main", Name: "Main Home"},
+			},
+			Subscriptions: []types.PushSubscription{sub},
+		}
+		srv.dispatchPushToUser(
+			context.Background(),
+			"site-main",
+			"user-singlesite",
+			types.NotificationTypeGridOutage,
+			"",
+			"⚠️ Grid Outage Detected",
+			"Grid power is unavailable.",
+			"/dashboard",
+			nil,
+			mockUserGetter(singleSiteUser),
+		)
+
+		require.Len(t, delivered, 3)
+		assert.Equal(t, "[Tahoe Cabin] ⚠️ Grid Outage Detected", delivered[0].Title)
+		assert.Equal(t, "/dashboard?siteID=site-cabin", delivered[0].Data["url"])
+		assert.Equal(t, "/transparent_192.png", delivered[0].Icon)
+
+		assert.Equal(t, "[Tahoe Cabin] 🚨 Price Spike", delivered[1].Title)
+		assert.Equal(t, "/forecast?siteID=site-cabin", delivered[1].Data["url"])
+
+		assert.Equal(t, "⚠️ Grid Outage Detected", delivered[2].Title)
+		assert.Equal(t, "/dashboard?siteID=site-main", delivered[2].Data["url"])
+
+		assert.Equal(t, "⚠️ Grid Outage Detected", formatSitePushTitle("⚠️ Grid Outage Detected", SiteIDAll, multiSiteUser.Sites))
+		assert.Equal(t, "⚠️ Grid Outage Detected", formatSitePushTitle("⚠️ Grid Outage Detected", types.SiteIDNone, multiSiteUser.Sites))
+		mockS.AssertExpectations(t)
+	})
+
 	t.Run("DeadEndpoints404And410PruneAtDebugWithoutWarnAndAdvanceLastLog", func(t *testing.T) {
 		for _, deadStatus := range []int{http.StatusNotFound, http.StatusGone} {
 			t.Run(fmt.Sprintf("HTTP_%d", deadStatus), func(t *testing.T) {
@@ -3068,6 +3351,55 @@ func TestDispatchPushToUser(t *testing.T) {
 		assert.Contains(t, logsOut, "failed to get user for push notification")
 		assert.Contains(t, logsOut, `"siteID":"mock-site-user-err"`)
 	})
+}
+
+func decryptTestWebPushPayload(t *testing.T, body []byte, clientPriv *ecdh.PrivateKey, clientAuthB64 string) []byte {
+	t.Helper()
+	require.Greater(t, len(body), 86)
+	salt := body[:16]
+	idLen := int(body[20])
+	require.Equal(t, 65, idLen)
+	serverPubBytes := body[21 : 21+idLen]
+	ciphertext := body[21+idLen:]
+
+	serverPub, err := ecdh.P256().NewPublicKey(serverPubBytes)
+	require.NoError(t, err)
+	sharedSecret, err := clientPriv.ECDH(serverPub)
+	require.NoError(t, err)
+	authBytes, err := decodeBase64Key(clientAuthB64)
+	require.NoError(t, err)
+
+	prkHKDF := hkdf.Extract(sha256.New, sharedSecret, authBytes)
+	var keyInfo bytes.Buffer
+	keyInfo.WriteString("WebPush: info\x00")
+	keyInfo.Write(clientPriv.PublicKey().Bytes())
+	keyInfo.Write(serverPubBytes)
+	ikmReader := hkdf.Expand(sha256.New, prkHKDF, keyInfo.Bytes())
+	ikm := make([]byte, 32)
+	_, err = io.ReadFull(ikmReader, ikm)
+	require.NoError(t, err)
+
+	prk := hkdf.Extract(sha256.New, ikm, salt)
+	cekReader := hkdf.Expand(sha256.New, prk, []byte("Content-Encoding: aes128gcm\x00"))
+	cek := make([]byte, 16)
+	_, err = io.ReadFull(cekReader, cek)
+	require.NoError(t, err)
+
+	nonceReader := hkdf.Expand(sha256.New, prk, []byte("Content-Encoding: nonce\x00"))
+	nonce := make([]byte, 12)
+	_, err = io.ReadFull(nonceReader, nonce)
+	require.NoError(t, err)
+
+	block, err := aes.NewCipher(cek)
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, plaintext)
+	require.Equal(t, byte(0x02), plaintext[len(plaintext)-1])
+	return plaintext[:len(plaintext)-1]
 }
 
 func createTestPushUser(t *testing.T, userID, endpoint string) types.User {
