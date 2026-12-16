@@ -71,6 +71,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         category: 'realtime',
         blurb: 'Fetches live Eversource CT Rate 7 Variable Peak Pricing (VPP) daily rates, models CT Renewable Energy Solutions (2022-2026) export adjustments, and automatically pre-charges to 100% before ConnectedSolutions VPP events.'
     },
+    national_grid_ma: {
+        region: 'Massachusetts',
+        category: 'tou',
+        blurb: 'Models National Grid Massachusetts Electric and Nantucket Electric Rate R-1 and Rate R-1 Heat Pump seasonal winter delivery discounts with Basic Service Fixed or Monthly Variable supply and M.D.P.U. No. 1625 Standard (100%) or Market (60%) net metering.'
+    },
     duke_carolinas_nc: {
         region: 'North Carolina',
         category: 'tou',
