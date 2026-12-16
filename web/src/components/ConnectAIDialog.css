@@ -86,6 +86,31 @@
   line-height: 1.45;
 }
 
+.connect-ai-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.connect-ai-steps strong {
+  color: var(--on-surface);
+}
+
+.connect-ai-steps a {
+  color: var(--primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.connect-ai-steps a:hover {
+  text-decoration: underline;
+}
+
 .connect-ai-badge {
   display: inline-block;
   flex-shrink: 0;

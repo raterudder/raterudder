@@ -388,12 +388,18 @@ func TestHandleMCP(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, wMismatchName.Code)
 		assert.Equal(t, -32020, decodeRPCError(t, wMismatchName).Code)
 
-		// Notifications under 2026-07-28 still require Mcp-Method
+		// Notifications under 2026-07-28 do not require Mcp-Method (go-sdk >= v1.9.1),
+		// but a mismatched Mcp-Method header is still rejected with 400 + -32020.
 		reqNotif2026 := newReq(rawToken, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`, map[string]string{"MCP-Protocol-Version": "2026-07-28"})
 		wNotif2026 := httptest.NewRecorder()
 		handler.ServeHTTP(wNotif2026, reqNotif2026)
-		require.Equal(t, http.StatusBadRequest, wNotif2026.Code)
-		assert.Equal(t, -32020, decodeRPCError(t, wNotif2026).Code)
+		require.Equal(t, http.StatusAccepted, wNotif2026.Code)
+
+		reqNotifMismatch := newReq(rawToken, `{"jsonrpc": "2.0", "method": "notifications/initialized"}`, headers2026("notifications/cancelled", ""))
+		wNotifMismatch := httptest.NewRecorder()
+		handler.ServeHTTP(wNotifMismatch, reqNotifMismatch)
+		require.Equal(t, http.StatusBadRequest, wNotifMismatch.Code)
+		assert.Equal(t, -32020, decodeRPCError(t, wNotifMismatch).Code)
 	})
 
 	t.Run("Discover20260728AndLegacy20251125Shim", func(t *testing.T) {

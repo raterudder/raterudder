@@ -6,7 +6,7 @@ import Header from './components/Header';
 import Footer from './components/Footer';
 import ChunkErrorBoundary from './components/ChunkErrorBoundary';
 import './App.css';
-import { fetchAuthStatus, login, logout, fetchSettings, type AuthStatus, type UserSite, type Settings as SettingsType } from './api';
+import { fetchAuthStatus, login, logout, fetchSettings, unsubscribePushNotification, type AuthStatus, type UserSite, type Settings as SettingsType } from './api';
 import { routeImporters } from './utils/routePreload';
 import { checkAndStoreEnabledParam } from './utils/enabledProviders';
 import { FeaturesProvider } from './utils/features';
@@ -124,6 +124,10 @@ function AppContent() {
         const queryParams = new URLSearchParams(search);
         return queryParams.get('viewSite');
     }, [search]);
+    const requestedSiteID = React.useMemo(() => {
+        const queryParams = new URLSearchParams(search);
+        return queryParams.get('siteID');
+    }, [search]);
     const [loading, setLoading] = useState(() => !isMarketingRoute(window.location.pathname));
     const [hasAttemptedFetch, setHasAttemptedFetch] = useState(false);
 
@@ -162,12 +166,25 @@ function AppContent() {
         ? [...sites, { id: viewSiteOverride, name: "" }]
         : sites;
 
-    const normalizedSelectedSiteID = selectedSiteID === 'ALL' && effectiveSites.length <= 1
+    const matchedRequestedSiteID = requestedSiteID && sites.some(site => site.id === requestedSiteID)
+        ? requestedSiteID
+        : "";
+    const baseSelectedSiteID = matchedRequestedSiteID || selectedSiteID;
+
+    const normalizedSelectedSiteID = baseSelectedSiteID === 'ALL' && effectiveSites.length <= 1
         ? (sites[0]?.id || "")
-        : selectedSiteID;
+        : baseSelectedSiteID;
 
     const effectiveSiteID = viewSiteOverride || normalizedSelectedSiteID;
-    const effectiveSettings = effectiveSiteID === 'ALL' ? null : settings;
+    const effectiveSettings = (effectiveSiteID === 'ALL' || settingsSiteID !== effectiveSiteID) ? null : settings;
+
+    const [prevRequestedSiteID, setPrevRequestedSiteID] = useState(matchedRequestedSiteID);
+    if (matchedRequestedSiteID !== prevRequestedSiteID) {
+        setPrevRequestedSiteID(matchedRequestedSiteID);
+        if (matchedRequestedSiteID && selectedSiteID !== matchedRequestedSiteID) {
+            setSelectedSiteID(matchedRequestedSiteID);
+        }
+    }
 
     const loadSettings = React.useCallback(async (siteID: string, force = false) => {
         if (!siteID || siteID === 'ALL') {
@@ -258,9 +275,25 @@ function AppContent() {
             setCurrentUserID("");
         }
 
-        // Default select first site if not selected or invalid
+        const currentSearchParams = new URLSearchParams(window.location.search);
+        const urlSiteID = currentSearchParams.get('siteID');
+        let fromSiteID: string | null = null;
+        const fromParam = currentSearchParams.get('from');
+        if (fromParam && fromParam.startsWith('/') && !fromParam.startsWith('//') && !fromParam.startsWith('/\\')) {
+            try {
+                fromSiteID = new URL(fromParam, window.location.origin).searchParams.get('siteID');
+            } catch {
+                // Ignore invalid URL
+            }
+        }
+        const preferredSiteID = urlSiteID || fromSiteID;
+
+        // Default select ?siteID= if valid, otherwise first site if not selected or invalid
         if (newSites.length > 0) {
             setSelectedSiteID(current => {
+                if (preferredSiteID && newSites.some(site => site.id === preferredSiteID)) {
+                    return preferredSiteID;
+                }
                 if (current === 'ALL' && newSites.length > 1) {
                     return 'ALL';
                 }
@@ -288,9 +321,11 @@ function AppContent() {
                 navigate('/welcome');
             } else {
                 const targetSiteID = viewSiteOverrideRef.current || (
-                    newSites.length > 0
-                        ? (selectedSiteIDRef.current && newSites.some(site => site.id === selectedSiteIDRef.current) ? selectedSiteIDRef.current : newSites[0].id)
-                        : ""
+                    preferredSiteID && newSites.some(site => site.id === preferredSiteID)
+                        ? preferredSiteID
+                        : (newSites.length > 0
+                            ? (selectedSiteIDRef.current && newSites.some(site => site.id === selectedSiteIDRef.current) ? selectedSiteIDRef.current : newSites[0].id)
+                            : "")
                 );
                 try {
                     const settingsData = await fetchSettings(targetSiteID);
@@ -383,8 +418,38 @@ function AppContent() {
     };
 
     const handleLogout = async () => {
+        let pushEndpoint: string | undefined;
+        if (typeof window !== 'undefined' && 'serviceWorker' in navigator && 'PushManager' in window) {
+            const cleanupPromise = (async () => {
+                try {
+                    const reg = typeof navigator.serviceWorker.getRegistration === 'function'
+                        ? await navigator.serviceWorker.getRegistration()
+                        : await navigator.serviceWorker.ready;
+                    const sub = await reg?.pushManager?.getSubscription?.();
+                    if (sub) {
+                        pushEndpoint = sub.endpoint;
+                        await Promise.allSettled([
+                            sub.unsubscribe(),
+                            unsubscribePushNotification(sub.endpoint),
+                        ]);
+                    }
+                } catch {
+                    // Best-effort cleanup; never block logout on push/SW errors
+                }
+            })();
+
+            let timeoutID: ReturnType<typeof setTimeout> | undefined;
+            const timeoutPromise = new Promise<void>(resolve => {
+                timeoutID = setTimeout(resolve, 1000);
+            });
+            await Promise.race([cleanupPromise, timeoutPromise]);
+            if (timeoutID !== undefined) {
+                clearTimeout(timeoutID);
+            }
+        }
+
         try {
-            await logout();
+            await logout(pushEndpoint);
             checkStatus();
             setSites([]);
             setSelectedSiteID("");
@@ -417,19 +482,20 @@ function AppContent() {
 
         const params = new URLSearchParams(window.location.search);
         params.delete('viewSite');
+        params.delete('siteID');
         const searchStr = params.toString();
         const nextSiteID = id === 'ALL' && (effectiveSites.length <= 1 || sites.length <= 1)
             ? (sites[0]?.id || "")
             : id;
         const nextLocation = id === 'ALL' ? '/dashboard' : location;
-        navigate(nextLocation + (searchStr ? '?' + searchStr : ''), { preserveViewSite: false });
-
         setSelectedSiteID(nextSiteID);
         setIsNotificationModalOpen(false);
 
         // Immediately reset settings when switching sites to prevent stale flashes
         setSettings(null);
         setSettingsSiteID("");
+
+        navigate(nextLocation + (searchStr ? '?' + searchStr : ''), { preserveViewSite: false });
     };
 
     return (
@@ -605,6 +671,7 @@ function AppContent() {
                             onClose={() => setIsNotificationModalOpen(false)}
                             siteID={effectiveSiteID}
                             siteName={effectiveSites.find(s => s.id === effectiveSiteID)?.name || effectiveSiteID}
+                            sites={viewSiteOverride ? sites.filter(s => s.id === viewSiteOverride) : sites}
                             settings={effectiveSettings}
                             currentUserID={currentUserID}
                             onSaved={handleSettingsSaved}

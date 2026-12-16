@@ -69,10 +69,17 @@ export const login = async (token: string, client?: string): Promise<void> => {
     }
 };
 
-export const logout = async (): Promise<void> => {
-    const response = await fetch('/api/auth/logout', {
+export const logout = async (endpoint?: string): Promise<void> => {
+    const init: RequestInit = {
         method: 'POST',
-    });
+    };
+    if (endpoint) {
+        init.headers = {
+            'Content-Type': 'application/json',
+        };
+        init.body = JSON.stringify({ endpoint });
+    }
+    const response = await fetch('/api/auth/logout', init);
     if (!response.ok) {
         throw new Error(await extractError(response, 'Logout failed'));
     }
