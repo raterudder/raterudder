@@ -866,7 +866,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		log.Ctx(ctx).InfoContext(ctx, "triggering history summary update after settings backfill")
 		ctx, done := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer done()
-		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now().In(newSettings.TimeLocation())); err != nil {
+		if _, err := s.backfillHistorySummaries(ctx, siteID, s.now().In(newSettings.TimeLocation()), newSettings.Location != nil, nil); err != nil {
 			log.Ctx(ctx).ErrorContext(ctx, "failed to backfill history summaries after settings update", slog.Any("error", err))
 		}
 	}

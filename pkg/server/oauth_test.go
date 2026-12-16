@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -293,6 +294,58 @@ func TestHandleOAuthRegister(t *testing.T) {
 		assert.True(t, strings.HasPrefix(regRes.ClientID, oauthClientIDPrefix))
 		assert.Equal(t, "Claude", regRes.ClientName)
 		assert.Len(t, regRes.RedirectURIs, 2)
+	})
+
+	t.Run("RegistersMultipleRedirectURIs", func(t *testing.T) {
+		uris := make([]string, 0, maxOAuthRedirectURIs)
+		for i := range maxOAuthRedirectURIs {
+			uris = append(uris, fmt.Sprintf("https://oauth-redirect.googleusercontent.com/r/client-%d", i))
+		}
+		bodyBytes, err := json.Marshal(map[string]any{
+			"client_name":   "Google",
+			"redirect_uris": uris,
+		})
+		require.NoError(t, err)
+
+		reqMany := httptest.NewRequest(http.MethodPost, "/oauth/register", bytes.NewReader(bodyBytes))
+		wMany := httptest.NewRecorder()
+		handler.ServeHTTP(wMany, reqMany)
+		require.Equal(t, http.StatusCreated, wMany.Code)
+
+		var regRes struct {
+			ClientID     string   `json:"client_id"`
+			ClientName   string   `json:"client_name"`
+			RedirectURIs []string `json:"redirect_uris"`
+		}
+		require.NoError(t, json.NewDecoder(wMany.Body).Decode(&regRes))
+		assert.True(t, strings.HasPrefix(regRes.ClientID, oauthClientIDPrefix))
+		assert.Equal(t, "Google", regRes.ClientName)
+		assert.Equal(t, uris, regRes.RedirectURIs)
+	})
+
+	t.Run("RejectsEmptyOrTooManyRedirectURIs", func(t *testing.T) {
+		reqEmpty := httptest.NewRequest(http.MethodPost, "/oauth/register", strings.NewReader(`{
+			"client_name": "Empty Client",
+			"redirect_uris": []
+		}`))
+		wEmpty := httptest.NewRecorder()
+		handler.ServeHTTP(wEmpty, reqEmpty)
+		assert.Equal(t, http.StatusBadRequest, wEmpty.Code)
+
+		tooMany := make([]string, 0, maxOAuthRedirectURIs+1)
+		for i := range maxOAuthRedirectURIs + 1 {
+			tooMany = append(tooMany, fmt.Sprintf("https://example.com/callback/%d", i))
+		}
+		bodyBytes, err := json.Marshal(map[string]any{
+			"client_name":   "Too Many Client",
+			"redirect_uris": tooMany,
+		})
+		require.NoError(t, err)
+
+		reqTooMany := httptest.NewRequest(http.MethodPost, "/oauth/register", bytes.NewReader(bodyBytes))
+		wTooMany := httptest.NewRecorder()
+		handler.ServeHTTP(wTooMany, reqTooMany)
+		assert.Equal(t, http.StatusBadRequest, wTooMany.Code)
 	})
 
 	t.Run("CORSAndMethodNotAllowed", func(t *testing.T) {

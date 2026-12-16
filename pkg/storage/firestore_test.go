@@ -1870,8 +1870,8 @@ func TestFirestoreProvider(t *testing.T) {
 		assert.Equal(t, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), rawEarliest.(time.Time).UTC())
 		assert.Equal(t, time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC), rawLatest.(time.Time).UTC())
 
-		t.Run("EnergyOnlyDateBoundsIgnoreWeather", func(t *testing.T) {
-			weatherSiteID := "test-site-weather-ignored-bounds"
+		t.Run("UnionDateBoundsIncludeWeatherAndEnergy", func(t *testing.T) {
+			weatherSiteID := "test-site-weather-union-bounds"
 			wDay1 := time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC)
 			wDay2 := time.Date(2026, 8, 10, 0, 0, 0, 0, time.UTC)
 
@@ -1902,12 +1902,14 @@ func TestFirestoreProvider(t *testing.T) {
 			wDoc, err := wColl.Doc("2026-08").Get(ctx)
 			require.NoError(t, err)
 
-			// Weather-only summaries intentionally omit earliestDate and latestDate so weather
-			// never advances summary date bounds ahead of delayed energy data.
-			_, err = wDoc.DataAt("earliestDate")
-			assert.Error(t, err)
-			_, err = wDoc.DataAt("latestDate")
-			assert.Error(t, err)
+			// Weather-only summaries persist earliestDate and latestDate so GetHistorySummaries
+			// returns them instead of re-triggering repeated monthly backfills.
+			woEarliest, err := wDoc.DataAt("earliestDate")
+			require.NoError(t, err)
+			woLatest, err := wDoc.DataAt("latestDate")
+			require.NoError(t, err)
+			assert.Equal(t, wDay1, woEarliest.(time.Time).UTC())
+			assert.Equal(t, wDay2, woLatest.(time.Time).UTC())
 
 			gotWeatherOnly, err := f.GetHistorySummaries(
 				ctx,
@@ -1916,10 +1918,13 @@ func TestFirestoreProvider(t *testing.T) {
 				time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
 			)
 			require.NoError(t, err)
-			assert.Empty(t, gotWeatherOnly)
+			if assert.Len(t, gotWeatherOnly, 1) {
+				assert.Empty(t, gotWeatherOnly[0].Energy)
+				assert.Len(t, gotWeatherOnly[0].Weather, 2)
+			}
 
 			// Merge Energy (Aug 5 and Aug 12) alongside wider Weather (Aug 1 and Aug 20):
-			// earliestDate and latestDate must reflect only the Energy bounds.
+			// earliestDate and latestDate must reflect the union across Energy and Weather.
 			wEarly := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 			eStart := time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC)
 			eEnd := time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC)
@@ -1943,8 +1948,8 @@ func TestFirestoreProvider(t *testing.T) {
 			require.NoError(t, err)
 			mixedLatest, err := wDocMixed.DataAt("latestDate")
 			require.NoError(t, err)
-			assert.Equal(t, eStart, mixedEarliest.(time.Time).UTC())
-			assert.Equal(t, eEnd, mixedLatest.(time.Time).UTC())
+			assert.Equal(t, wEarly, mixedEarliest.(time.Time).UTC())
+			assert.Equal(t, wLate, mixedLatest.(time.Time).UTC())
 
 			gotMixed, err := f.GetHistorySummaries(
 				ctx,
@@ -1956,6 +1961,115 @@ func TestFirestoreProvider(t *testing.T) {
 			if assert.Len(t, gotMixed, 1) {
 				assert.Len(t, gotMixed[0].Energy, 2)
 				assert.Len(t, gotMixed[0].Weather, 4)
+			}
+		})
+
+		t.Run("PositiveOffsetTimezonesWithoutLoadingThirdMonth", func(t *testing.T) {
+			londonLoc, err := time.LoadLocation("Europe/London")
+			require.NoError(t, err)
+			sydneyLoc, err := time.LoadLocation("Australia/Sydney")
+			require.NoError(t, err)
+
+			assertPositiveOffsetSummaries := func(t *testing.T, siteID string, loc *time.Location) {
+				t.Helper()
+				may31 := time.Date(2026, 5, 31, 0, 0, 0, 0, loc)
+				jun01 := time.Date(2026, 6, 1, 0, 0, 0, 0, loc)
+				jun15 := time.Date(2026, 6, 15, 0, 0, 0, 0, loc)
+				jul01 := time.Date(2026, 7, 1, 0, 0, 0, 0, loc)
+				jul05 := time.Date(2026, 7, 5, 0, 0, 0, 0, loc)
+
+				_, err := f.UpdateHistorySummary(ctx, siteID, "2026-05", types.HistorySummary{
+					Energy: []types.DailyEnergyStats{
+						{TSDayStart: may31, TimeLocation: loc.String()},
+					},
+				})
+				require.NoError(t, err)
+
+				_, err = f.UpdateHistorySummary(ctx, siteID, "2026-06", types.HistorySummary{
+					Energy: []types.DailyEnergyStats{
+						{TSDayStart: jun01, TimeLocation: loc.String()},
+						{TSDayStart: jun15, TimeLocation: loc.String()},
+					},
+				})
+				require.NoError(t, err)
+
+				_, err = f.UpdateHistorySummary(ctx, siteID, "2026-07", types.HistorySummary{
+					Energy: []types.DailyEnergyStats{
+						{TSDayStart: jul01, TimeLocation: loc.String()},
+						{TSDayStart: jul05, TimeLocation: loc.String()},
+					},
+				})
+				require.NoError(t, err)
+
+				// Mid-June through July query (both localized and UTC) must include 2026-06 even though
+				// jun01 in UTC falls on 2026-05-31 (23:00Z in London, 14:00Z in Sydney).
+				resMidLocal, err := f.GetHistorySummaries(ctx, siteID, jun15, jul05.AddDate(0, 0, 1))
+				require.NoError(t, err)
+				if assert.Len(t, resMidLocal, 2) {
+					assert.Equal(t, "2026-06-01", resMidLocal[0].Energy[0].TSDayStart.In(loc).Format("2006-01-02"))
+					assert.Equal(t, "2026-07-01", resMidLocal[1].Energy[0].TSDayStart.In(loc).Format("2006-01-02"))
+				}
+
+				resMidUTC, err := f.GetHistorySummaries(ctx, siteID, jun15.UTC(), jul05.AddDate(0, 0, 1).UTC())
+				require.NoError(t, err)
+				assert.Len(t, resMidUTC, 2)
+
+				// Query starting on local day 1 of June spanning into July must return only June and July
+				// (2 months), without stepping back and loading May (a 3rd month).
+				resDay1Local, err := f.GetHistorySummaries(ctx, siteID, jun01, jul05.AddDate(0, 0, 1))
+				require.NoError(t, err)
+				if assert.Len(t, resDay1Local, 2) {
+					assert.Equal(t, "2026-06-01", resDay1Local[0].Energy[0].TSDayStart.In(loc).Format("2006-01-02"))
+					assert.Equal(t, "2026-07-01", resDay1Local[1].Energy[0].TSDayStart.In(loc).Format("2006-01-02"))
+				}
+			}
+
+			t.Run("EuropeLondonBST", func(t *testing.T) {
+				assertPositiveOffsetSummaries(t, "test-site-london-summaries", londonLoc)
+			})
+			t.Run("AustraliaSydneyAEST", func(t *testing.T) {
+				assertPositiveOffsetSummaries(t, "test-site-sydney-summaries", sydneyLoc)
+			})
+		})
+
+		t.Run("UTCDay1QueryIncludesPriorMonthForNegativeOffsetSite", func(t *testing.T) {
+			chicagoLoc, err := time.LoadLocation("America/Chicago")
+			require.NoError(t, err)
+
+			chicagoSiteID := "test-site-chicago-utc-day1"
+			may01 := time.Date(2026, 5, 1, 0, 0, 0, 0, chicagoLoc)
+			may31 := time.Date(2026, 5, 31, 0, 0, 0, 0, chicagoLoc)
+			jun01 := time.Date(2026, 6, 1, 0, 0, 0, 0, chicagoLoc)
+
+			_, err = f.UpdateHistorySummary(ctx, chicagoSiteID, "2026-05", types.HistorySummary{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: may01, TimeLocation: chicagoLoc.String()},
+					{TSDayStart: may31, TimeLocation: chicagoLoc.String()},
+				},
+			})
+			require.NoError(t, err)
+
+			_, err = f.UpdateHistorySummary(ctx, chicagoSiteID, "2026-06", types.HistorySummary{
+				Energy: []types.DailyEnergyStats{
+					{TSDayStart: jun01, TimeLocation: chicagoLoc.String()},
+				},
+			})
+			require.NoError(t, err)
+
+			// 2026-06-01T02:00:00Z is 2026-05-31 21:00 CDT in America/Chicago; within the first
+			// 12 hours of a UTC month, GetHistorySummaries must step back to 2026-05 so May 31 CDT
+			// is included alongside June 1 CDT.
+			resUTCDay1, err := f.GetHistorySummaries(
+				ctx,
+				chicagoSiteID,
+				time.Date(2026, 6, 1, 2, 0, 0, 0, time.UTC),
+				time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC),
+			)
+			require.NoError(t, err)
+			if assert.Len(t, resUTCDay1, 2) {
+				assert.Equal(t, "2026-05-01", resUTCDay1[0].Energy[0].TSDayStart.In(chicagoLoc).Format("2006-01-02"))
+				assert.Equal(t, "2026-05-31", resUTCDay1[0].Energy[1].TSDayStart.In(chicagoLoc).Format("2006-01-02"))
+				assert.Equal(t, "2026-06-01", resUTCDay1[1].Energy[0].TSDayStart.In(chicagoLoc).Format("2006-01-02"))
 			}
 		})
 	})
@@ -2025,24 +2139,48 @@ func TestFirestoreProvider(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, gotSettings.Notifications, userID)
 
-		// Remove last subscription - user has 0 subscriptions, so site notification settings should be cleaned up!
+		// Remove last subscription - user has 0 subscriptions, but saved site notification settings MUST remain intact
 		require.NoError(t, f.RemoveUserPushSubscription(ctx, userID, sub2.Endpoint))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
 		assert.Len(t, gotUser.Subscriptions, 0)
 
+		// Removing an already-removed endpoint when subscriptionIDs already matches is a Firestore no-op
+		snapBeforeNoOp, err := f.client.Collection("users").Doc(userID).Get(ctx)
+		require.NoError(t, err)
+		require.NoError(t, f.RemoveUserPushSubscription(ctx, userID, sub2.Endpoint))
+		snapAfterNoOp, err := f.client.Collection("users").Doc(userID).Get(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, snapBeforeNoOp.UpdateTime, snapAfterNoOp.UpdateTime)
+
 		gotSettings, _, _, err = f.GetSettings(ctx, siteID)
 		require.NoError(t, err)
-		assert.NotContains(t, gotSettings.Notifications, userID)
+		assert.Contains(t, gotSettings.Notifications, userID)
 
-		// Test ReplaceUserPushSubscription (renewal and revocation)
-		sub1.TSCreated = time.Date(2026, 9, 1, 12, 30, 0, 0, time.UTC)
-		require.NoError(t, f.AddUserPushSubscription(ctx, userID, sub1))
+		// Test ReplaceUserPushSubscription (renewal preserving AppType/UserAgent/TSCreated and revocation preserving site settings)
+		origCreated := time.Date(2026, 9, 1, 12, 30, 0, 0, time.UTC)
+		subWebAPK := sub1
+		subWebAPK.AppType = types.PushSubscriptionAppTypeWebAPK
+		subWebAPK.TSCreated = origCreated
+		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPK))
+
+		// Re-subscribing same endpoint with empty AppType and zero TSCreated preserves existing AppType and TSCreated
+		subWebAPKRefresh := sub1
+		subWebAPKRefresh.AppType = ""
+		subWebAPKRefresh.TSCreated = time.Time{}
+		require.NoError(t, f.AddUserPushSubscription(ctx, userID, subWebAPKRefresh))
+		gotUser, err = f.GetUser(ctx, userID)
+		require.NoError(t, err)
+		if assert.Len(t, gotUser.Subscriptions, 1) {
+			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
+			assert.True(t, origCreated.Equal(gotUser.Subscriptions[0].TSCreated))
+		}
 
 		sub1Rotated := types.PushSubscription{
 			ID:       "sub-1-rotated",
 			Endpoint: "https://fcm.googleapis.com/fcm/send/sub-1-rotated",
 			Keys:     types.PushSubscriptionKeys{P256DH: "key1-rot", Auth: "auth1-rot"},
+			// AppType, UserAgent, and TSCreated omitted as during background Service Worker pushsubscriptionchange
 		}
 
 		// Wrong auth secret fails with ErrPushSubscriptionAuthMismatch
@@ -2053,11 +2191,7 @@ func TestFirestoreProvider(t *testing.T) {
 		err = f.ReplaceUserPushSubscription(ctx, "https://fcm.googleapis.com/fcm/send/nonexistent-endpoint", "any-auth", &sub1Rotated)
 		assert.ErrorIs(t, err, ErrUserNotFound)
 
-		// Valid replacement succeeds and preserves AppType, UserAgent, and TSCreated when omitted
-		sub1WebAPK := sub1
-		sub1WebAPK.AppType = types.PushSubscriptionAppTypeWebAPK
-		sub1WebAPK.TSCreated = time.Time{} // AddUserPushSubscription also preserves existing TSCreated when zero
-		require.NoError(t, f.AddUserPushSubscription(ctx, userID, sub1WebAPK))
+		// Valid replacement succeeds and preserves AppType, UserAgent, and TSCreated when omitted by Service Worker
 		require.NoError(t, f.ReplaceUserPushSubscription(ctx, sub1.Endpoint, sub1.Keys.Auth, &sub1Rotated))
 		gotUser, err = f.GetUser(ctx, userID)
 		require.NoError(t, err)
@@ -2066,7 +2200,7 @@ func TestFirestoreProvider(t *testing.T) {
 			assert.Equal(t, "https://fcm.googleapis.com/fcm/send/sub-1-rotated", gotUser.Subscriptions[0].Endpoint)
 			assert.Equal(t, types.PushSubscriptionAppTypeWebAPK, gotUser.Subscriptions[0].AppType)
 			assert.Equal(t, sub1.UserAgent, gotUser.Subscriptions[0].UserAgent)
-			assert.True(t, sub1.TSCreated.Equal(gotUser.Subscriptions[0].TSCreated))
+			assert.True(t, origCreated.Equal(gotUser.Subscriptions[0].TSCreated))
 		}
 
 		// Revocation with nil newSub removes subscription
@@ -2075,7 +2209,7 @@ func TestFirestoreProvider(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, gotUser.Subscriptions, 0)
 
-		t.Run("UpdateUserIndexesEndpointHashAndNilReplaceCleansSiteNotifications", func(t *testing.T) {
+		t.Run("UpdateUserIndexesEndpointHashAndNilReplacePreservesSiteNotifications", func(t *testing.T) {
 			require.NoError(t, f.UpdateSiteNotificationSettings(ctx, siteID, userID, types.UserNotificationSettings{
 				MorningSummaryEnabled: true,
 				MorningSummaryHour:    7,
@@ -2113,13 +2247,13 @@ func TestFirestoreProvider(t *testing.T) {
 			assert.Contains(t, rawSubIDs, hex.EncodeToString(h2[:]))
 
 			// Revoking customSub1 via nil ReplaceUserPushSubscription finds the user via endpoint hash
-			// and preserves site.Notifications because customSub2 remains
+			// and preserves site.Notifications
 			require.NoError(t, f.ReplaceUserPushSubscription(ctx, customSub1.Endpoint, customSub1.Keys.Auth, nil))
 			gotSettingsMid, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
 			assert.Contains(t, gotSettingsMid.Notifications, userID)
 
-			// Revoking the final subscription via nil ReplaceUserPushSubscription cleans up site.Notifications[userID]
+			// Revoking the final subscription via nil ReplaceUserPushSubscription ALSO preserves site.Notifications[userID]
 			require.NoError(t, f.ReplaceUserPushSubscription(ctx, customSub2.Endpoint, customSub2.Keys.Auth, nil))
 			gotUserAfter, err := f.GetUser(ctx, userID)
 			require.NoError(t, err)
@@ -2127,7 +2261,7 @@ func TestFirestoreProvider(t *testing.T) {
 
 			gotSettingsAfter, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
-			assert.NotContains(t, gotSettingsAfter.Notifications, userID)
+			assert.Contains(t, gotSettingsAfter.Notifications, userID)
 		})
 
 		t.Run("EnforcesMaxSubscriptionsAndAllowsResubscribeAtCap", func(t *testing.T) {
@@ -2277,8 +2411,8 @@ func TestFirestoreProvider(t *testing.T) {
 			}
 			gotSettingsShared, _, _, err := f.GetSettings(ctx, siteID)
 			require.NoError(t, err)
-			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserA)
-			assert.NotContains(t, gotSettingsShared.Notifications, sharedUserB)
+			assert.Contains(t, gotSettingsShared.Notifications, sharedUserA)
+			assert.Contains(t, gotSettingsShared.Notifications, sharedUserB)
 		})
 	})
 

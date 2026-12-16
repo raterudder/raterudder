@@ -3,6 +3,8 @@ package utility
 // Tariff Audit Metadata
 // - Provider(s): nv_energy (NV Energy)
 // - Official Sources:
+//   - https://puc-onbase.nv.gov/ (PUCN Docket 26-11012, NPC South Notice No. 26-04 / Advice No. 569-R, 161st Rev. Sheet No. 10 & 107th Rev. Sheet No. 10H, filed 2026-11-13, Effective 2027-01-01)
+//   - https://pucweb1.state.nv.us/puc2/Dktinfo.aspx?Util=All (PUCN Docket 26-11013, SPPC North Notice No. 26-04(E) / Advice No. 696-E-R, 112th Rev. Sheet No. 63G & 40th Rev. Sheet No. 63H(1), filed 2026-11-13, Effective 2027-01-01)
 //   - https://www.nvenergy.com/publish/content/dam/nvenergy/brochures_arch/about-nvenergy/rates-regulatory/electric-schedules-south/StatementofRates.pdf (Nevada Power Company Tariff No. 1-B Statement of Rates, Advice No. 26-03, Effective 2026-10-01, PUCN Sheet Nos. 10 & 10H)
 //   - https://www.nvenergy.com/publish/content/dam/nvenergy/brochures_arch/about-nvenergy/rates-regulatory/electric-schedules-south/ORS_TOU_South.pdf (NPC Schedule ORS-TOU, 14th Rev. PUCN Sheet No. 11D, 6:01 p.m. to 9:00 p.m. Daily June-September)
 //   - https://www.nvenergy.com/publish/content/dam/nvenergy/brochures_arch/about-nvenergy/rates-regulatory/electric-schedules-south/REVRR_TOU_SOUTH.pdf (NPC Schedule REVRR-TOU, 6th Rev. PUCN Sheet No. 11O, 12:01 a.m. to 8:00 a.m. Daily)
@@ -13,10 +15,10 @@ package utility
 //   - https://www.nvenergy.com/publish/content/dam/nvenergy/brochures_arch/about-nvenergy/rates-regulatory/electric-schedules-north/OD_REVRR_TOU.pdf (SPPC Schedule OD-REVRR-TOU, 4th Rev. PUCN Sheet No. 64E(1), 12:01 a.m. to 8:00 a.m. Daily)
 //   - https://www.nvenergy.com/publish/content/dam/nvenergy/brochures_arch/about-nvenergy/rates-regulatory/electric-schedules-north/NMR-2025_North.pdf (SPPC Schedule NMR-2025, 75% excess energy credit)
 //   - https://www.nvenergy.com/about-nvenergy/rates-regulatory/daily-demand (NV Energy Daily Demand starting January 2027)
-// - Effective Window: 2026-10-01 through until superseded (modeled across 2026-2027)
+// - Effective Window: 2026-10-01 through 2026-12-31 (Q4 2026 baseline) and 2027-01-01 through until superseded (Q1 2027 reset; modeled across 2026-2027)
 // - Revision Cadence: Quarterly (Jan/Apr/Jul/Oct 1 DEAA & BTER Statement of Rates)
-// - Next Audit Due: 2027-01-05 (Q1 2027 Statement of Rates & NV Energy Daily Demand implementation)
-// - Last Verified: 2026-11-21
+// - Next Audit Due: 2027-04-05 (Q2 2027 BTER and DEAA resets)
+// - Last Verified: 2026-12-09
 // - Modeling Notes: NV Energy Daily Demand (https://www.nvenergy.com/about-nvenergy/rates-regulatory/daily-demand) starts in January 2027 and fixed monthly customer charges and per-kW demand charges stay excluded. Models 6:01 p.m. to 9:00 p.m. Summer On-Peak and 12:01 a.m. to 8:00 a.m. EV Recharge windows as [18:00, 21:00) and [00:00, 08:00) daily in America/Los_Angeles without holiday shifts. Supports 75% excess energy export credits under NPC Schedule NMR-405 and SPPC Schedule NMR-2025 alongside legacy Schedule NMR-G 1:1 net metering (omitting the de minimis $0.00039/kWh UEC delivery fee under the < $0.01/kWh materiality rule).
 
 import (
@@ -80,7 +82,7 @@ func nvEnergyPeriods(plan string, opts types.UtilityRateOptions, years []int) ([
 		return creditDollarsPerKWH
 	}
 
-	flatSchedules := map[string]nvEnergyFlatSchedule{
+	flatSchedules2026 := map[string]nvEnergyFlatSchedule{
 		"nv_energy_south_rs": {
 			importDollarsPerKWH: 0.11441,
 			creditDollarsPerKWH: 0.08347,
@@ -103,7 +105,30 @@ func nvEnergyPeriods(plan string, opts types.UtilityRateOptions, years []int) ([
 		},
 	}
 
-	touSchedules := map[string]nvEnergyTOUSchedule{
+	flatSchedules2027 := map[string]nvEnergyFlatSchedule{
+		"nv_energy_south_rs": {
+			importDollarsPerKWH: 0.10480,
+			creditDollarsPerKWH: 0.07565,
+			description:         "NV Energy South RS Flat Rate",
+		},
+		"nv_energy_south_rm": {
+			importDollarsPerKWH: 0.09577,
+			creditDollarsPerKWH: 0.06897,
+			description:         "NV Energy South RM Flat Rate",
+		},
+		"nv_energy_north_d1": {
+			importDollarsPerKWH: 0.11172,
+			creditDollarsPerKWH: 0.07782,
+			description:         "NV Energy North D-1 Flat Rate",
+		},
+		"nv_energy_north_dm1": {
+			importDollarsPerKWH: 0.10790,
+			creditDollarsPerKWH: 0.07485,
+			description:         "NV Energy North DM-1 Flat Rate",
+		},
+	}
+
+	touSchedules2026 := map[string]nvEnergyTOUSchedule{
 		"nv_energy_south_ors_tou": {
 			summerPeakDollarsPerKWH:          0.46974,
 			summerPeakCreditDollarsPerKWH:    0.34997,
@@ -158,8 +183,63 @@ func nvEnergyPeriods(plan string, opts types.UtilityRateOptions, years []int) ([
 		},
 	}
 
-	flatSched, isFlat := flatSchedules[plan]
-	touSched, isTOU := touSchedules[plan]
+	touSchedules2027 := map[string]nvEnergyTOUSchedule{
+		"nv_energy_south_ors_tou": {
+			summerPeakDollarsPerKWH:          0.46013,
+			summerPeakCreditDollarsPerKWH:    0.34215,
+			summerOffPeakDollarsPerKWH:       0.06163,
+			summerOffPeakCreditDollarsPerKWH: 0.04327,
+			winterDollarsPerKWH:              0.07516,
+			winterCreditDollarsPerKWH:        0.05342,
+			summerEVDollarsPerKWH:            0.05447,
+			summerEVCreditDollarsPerKWH:      0.03790,
+			winterEVDollarsPerKWH:            0.06665,
+			winterEVCreditDollarsPerKWH:      0.04704,
+			label:                            "NV Energy South ORS-TOU",
+		},
+		"nv_energy_south_orm_tou": {
+			summerPeakDollarsPerKWH:          0.35393,
+			summerPeakCreditDollarsPerKWH:    0.26259,
+			summerOffPeakDollarsPerKWH:       0.08639,
+			summerOffPeakCreditDollarsPerKWH: 0.06194,
+			winterDollarsPerKWH:              0.05920,
+			winterCreditDollarsPerKWH:        0.04155,
+			summerEVDollarsPerKWH:            0.07674,
+			summerEVCreditDollarsPerKWH:      0.05470,
+			winterEVDollarsPerKWH:            0.05227,
+			winterEVCreditDollarsPerKWH:      0.03635,
+			label:                            "NV Energy South ORM-TOU",
+		},
+		"nv_energy_north_od1_tou": {
+			summerPeakDollarsPerKWH:          0.49446,
+			summerPeakCreditDollarsPerKWH:    0.36487,
+			summerOffPeakDollarsPerKWH:       0.08642,
+			summerOffPeakCreditDollarsPerKWH: 0.05884,
+			winterDollarsPerKWH:              0.08637,
+			winterCreditDollarsPerKWH:        0.05880,
+			summerEVDollarsPerKWH:            0.07704,
+			summerEVCreditDollarsPerKWH:      0.05181,
+			winterEVDollarsPerKWH:            0.07700,
+			winterEVCreditDollarsPerKWH:      0.05178,
+			label:                            "NV Energy North OD-1-TOU",
+		},
+		"nv_energy_north_odm1_tou": {
+			summerPeakDollarsPerKWH:          0.33270,
+			summerPeakCreditDollarsPerKWH:    0.24345,
+			summerOffPeakDollarsPerKWH:       0.10365,
+			summerOffPeakCreditDollarsPerKWH: 0.07167,
+			winterDollarsPerKWH:              0.08983,
+			winterCreditDollarsPerKWH:        0.06130,
+			summerEVDollarsPerKWH:            0.09256,
+			summerEVCreditDollarsPerKWH:      0.06335,
+			winterEVDollarsPerKWH:            0.08013,
+			winterEVCreditDollarsPerKWH:      0.05403,
+			label:                            "NV Energy North ODM-1-TOU",
+		},
+	}
+
+	_, isFlat := flatSchedules2026[plan]
+	_, isTOU := touSchedules2026[plan]
 	if !isFlat && !isTOU {
 		return nil, fmt.Errorf("unknown NV Energy rate plan: %s", plan)
 	}
@@ -170,6 +250,10 @@ func nvEnergyPeriods(plan string, opts types.UtilityRateOptions, years []int) ([
 	var periods []types.UtilityFeesPeriod
 	for _, year := range years {
 		if isFlat {
+			flatSched := flatSchedules2026[plan]
+			if year >= 2027 {
+				flatSched = flatSchedules2027[plan]
+			}
 			periods = append(periods, buildPeriods(ptLocation, []touSimplifiedPeriod{
 				{
 					Year:                               year,
@@ -182,6 +266,11 @@ func nvEnergyPeriods(plan string, opts types.UtilityRateOptions, years []int) ([
 				},
 			})...)
 			continue
+		}
+
+		touSched := touSchedules2026[plan]
+		if year >= 2027 {
+			touSched = touSchedules2027[plan]
 		}
 
 		summerHoursAndDays := []touSimplifiedHoursAndDays{
