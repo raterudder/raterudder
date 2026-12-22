@@ -13,11 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"cloud.google.com/go/firestore"
 	"github.com/raterudder/raterudder/pkg/feats"
 	"github.com/raterudder/raterudder/pkg/log"
 	"github.com/raterudder/raterudder/pkg/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+	"google.golang.org/api/iterator"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -2980,5 +2985,749 @@ func TestIsAttemptTimeout(t *testing.T) {
 		defer cancel()
 
 		assert.False(t, isAttemptTimeout(parentCtx, attemptCtx, status.Error(codes.NotFound, "not found")))
+	})
+}
+
+type fakeDocIterator struct {
+	nextFn  func() (*firestore.DocumentSnapshot, error)
+	stopped int
+}
+
+func (it *fakeDocIterator) Next() (*firestore.DocumentSnapshot, error) {
+	return it.nextFn()
+}
+
+func (it *fakeDocIterator) Stop() {
+	it.stopped++
+}
+
+type recordingTestSpan struct {
+	noop.Span
+	mu    sync.Mutex
+	attrs map[attribute.Key]attribute.Value
+}
+
+func newRecordingTestSpan() *recordingTestSpan {
+	return &recordingTestSpan{
+		attrs: make(map[attribute.Key]attribute.Value),
+	}
+}
+
+func (s *recordingTestSpan) IsRecording() bool { return true }
+
+func (s *recordingTestSpan) SetAttributes(kv ...attribute.KeyValue) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, attr := range kv {
+		s.attrs[attr.Key] = attr.Value
+	}
+}
+
+func (s *recordingTestSpan) intAttr(key string) (int64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.attrs[attribute.Key(key)]
+	if !ok {
+		return 0, false
+	}
+	return v.AsInt64(), true
+}
+
+func fakeDocSnapshot(id string) *firestore.DocumentSnapshot {
+	return &firestore.DocumentSnapshot{
+		Ref: &firestore.DocumentRef{ID: id},
+	}
+}
+
+func parseWarnLogEntries(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var entries []map[string]any
+	for _, line := range bytes.Split(bytes.TrimSpace(buf.Bytes()), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal(line, &entry))
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+func TestQueryFirstDocWithRetry(t *testing.T) {
+	t.Run("RecoversFromUnavailableAndLogsWarn", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+		span := newRecordingTestSpan()
+		ctx = trace.ContextWithSpan(ctx, span)
+
+		wantDoc := fakeDocSnapshot("latest-1")
+		attempts := 0
+		var iters []*fakeDocIterator
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(attemptCtx context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				it := &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						if cur == 1 {
+							return nil, status.Error(codes.Unavailable, "connection reset by peer")
+						}
+						return wantDoc, nil
+					},
+				}
+				iters = append(iters, it)
+				return it
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(ctx, "GetLatestPriceHistoryTime", firestore.Query{})
+		require.NoError(t, err)
+		assert.Same(t, wantDoc, got)
+		assert.Equal(t, 2, attempts)
+		for _, it := range iters {
+			assert.Equal(t, 1, it.stopped)
+		}
+
+		entries := parseWarnLogEntries(t, &logBuf)
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "WARN", entries[0]["level"])
+			assert.Equal(t, "GetLatestPriceHistoryTime", entries[0]["operation"])
+			assert.Equal(t, float64(1), entries[0]["attempt"])
+			assert.Contains(t, fmt.Sprint(entries[0]["error"]), "connection reset by peer")
+		}
+
+		retryCount, ok := span.intAttr("retryCount")
+		require.True(t, ok)
+		assert.Equal(t, int64(1), retryCount)
+	})
+
+	t.Run("RecoversFromResourceExhausted", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+		span := newRecordingTestSpan()
+		ctx = trace.ContextWithSpan(ctx, span)
+
+		wantDoc := fakeDocSnapshot("latest-2")
+		attempts := 0
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						if cur < 3 {
+							return nil, status.Error(codes.ResourceExhausted, "quota exceeded")
+						}
+						return wantDoc, nil
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(ctx, "GetLatestWeatherTime", firestore.Query{})
+		require.NoError(t, err)
+		assert.Same(t, wantDoc, got)
+		assert.Equal(t, 3, attempts)
+
+		entries := parseWarnLogEntries(t, &logBuf)
+		assert.Len(t, entries, 2)
+
+		retryCount, ok := span.intAttr("retryCount")
+		require.True(t, ok)
+		assert.Equal(t, int64(2), retryCount)
+	})
+
+	t.Run("IteratorDoneReturnsNilWithoutRetry", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+		attempts := 0
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, iterator.Done
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(ctx, "GetLatestAction", firestore.Query{})
+		require.NoError(t, err)
+		assert.Nil(t, got)
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, logBuf.String())
+	})
+
+	t.Run("NonRetryableInvalidArgumentFailsImmediately", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+		attempts := 0
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, status.Error(codes.InvalidArgument, "bad query")
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(ctx, "GetLatestEnergyHistoryTime", firestore.Query{})
+		require.Error(t, err)
+		assert.Nil(t, got)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, logBuf.String())
+	})
+
+	t.Run("NonRetryablePermissionDeniedFailsImmediately", func(t *testing.T) {
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, status.Error(codes.PermissionDenied, "denied")
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(context.Background(), "GetLatestAction", firestore.Query{})
+		require.Error(t, err)
+		assert.Nil(t, got)
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.Equal(t, 1, attempts)
+	})
+
+	t.Run("AttemptTimeoutCaps60sAnd90sParentDeadlines", func(t *testing.T) {
+		checkCap := func(t *testing.T, parentTimeout time.Duration) {
+			t.Helper()
+			parentCtx, cancel := context.WithTimeout(context.Background(), parentTimeout)
+			defer cancel()
+
+			before := time.Now()
+			var gotDeadline time.Time
+			var hasDeadline bool
+
+			f := &FirestoreProvider{
+				queryDocumentsFn: func(attemptCtx context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+					gotDeadline, hasDeadline = attemptCtx.Deadline()
+					return &fakeDocIterator{
+						nextFn: func() (*firestore.DocumentSnapshot, error) {
+							return fakeDocSnapshot("doc-1"), nil
+						},
+					}
+				},
+			}
+
+			got, err := f.queryFirstDocWithRetry(parentCtx, "GetLatestAction", firestore.Query{})
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			require.True(t, hasDeadline)
+			remaining := gotDeadline.Sub(before)
+			assert.GreaterOrEqual(t, remaining, defaultAttemptTimeout-time.Second)
+			assert.LessOrEqual(t, remaining, defaultAttemptTimeout+time.Second)
+		}
+
+		checkCap(t, 60*time.Second)
+		checkCap(t, 90*time.Second)
+	})
+
+	t.Run("StalledAttemptTimesOutAndRetriesUnder90sDeadline", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		parentCtx, cancel := context.WithTimeout(ctxWithCapturedWarnLogger(&logBuf), 90*time.Second)
+		defer cancel()
+
+		wantDoc := fakeDocSnapshot("recovered-doc")
+		attempts := 0
+		f := &FirestoreProvider{
+			attemptTimeout: 20 * time.Millisecond,
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(attemptCtx context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						if cur == 1 {
+							<-attemptCtx.Done()
+							return nil, attemptCtx.Err()
+						}
+						return wantDoc, nil
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(parentCtx, "GetLatestEnergyHistoryTime", firestore.Query{})
+		require.NoError(t, err)
+		assert.Same(t, wantDoc, got)
+		assert.Equal(t, 2, attempts)
+		assert.Len(t, parseWarnLogEntries(t, &logBuf), 1)
+	})
+
+	t.Run("ParentContextCanceledDoesNotRetry", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		parentCtx, cancel := context.WithCancel(ctxWithCapturedWarnLogger(&logBuf))
+		cancel()
+
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, status.Error(codes.Unavailable, "unavailable after cancel")
+					},
+				}
+			},
+		}
+
+		got, err := f.queryFirstDocWithRetry(parentCtx, "GetLatestAction", firestore.Query{})
+		require.Error(t, err)
+		assert.Nil(t, got)
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, logBuf.String())
+	})
+}
+
+func TestQueryDocsWithRetry(t *testing.T) {
+	t.Run("CursorResumeRecoversMidStreamUnavailable", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+		span := newRecordingTestSpan()
+		ctx = trace.ContextWithSpan(ctx, span)
+
+		doc1 := fakeDocSnapshot("2026-01")
+		doc2 := fakeDocSnapshot("2026-02")
+		doc3 := fakeDocSnapshot("2026-03")
+
+		attempts := 0
+		var seenCursors []*firestore.DocumentSnapshot
+		var iters []*fakeDocIterator
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, startAfter *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				seenCursors = append(seenCursors, startAfter)
+				step := 0
+				it := &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						step++
+						if cur == 1 {
+							if step == 1 {
+								return doc1, nil
+							}
+							return nil, status.Error(codes.Unavailable, "mid-stream reset")
+						}
+						switch step {
+						case 1:
+							return doc2, nil
+						case 2:
+							return doc3, nil
+						default:
+							return nil, iterator.Done
+						}
+					},
+				}
+				iters = append(iters, it)
+				return it
+			},
+		}
+
+		var gotIDs []string
+		err := f.queryDocsWithRetry(ctx, "GetPriceHistory", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(doc *firestore.DocumentSnapshot) error {
+			gotIDs = append(gotIDs, doc.Ref.ID)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"2026-01", "2026-02", "2026-03"}, gotIDs)
+		assert.Equal(t, 2, attempts)
+		if assert.Len(t, seenCursors, 2) {
+			assert.Nil(t, seenCursors[0])
+			assert.Same(t, doc1, seenCursors[1])
+		}
+		for _, it := range iters {
+			assert.Equal(t, 1, it.stopped)
+		}
+
+		entries := parseWarnLogEntries(t, &logBuf)
+		if assert.Len(t, entries, 1) {
+			assert.Equal(t, "WARN", entries[0]["level"])
+			assert.Equal(t, "GetPriceHistory", entries[0]["operation"])
+			assert.Equal(t, float64(1), entries[0]["attempt"])
+			assert.Equal(t, "2026-01", entries[0]["lastDocID"])
+			assert.Contains(t, fmt.Sprint(entries[0]["error"]), "mid-stream reset")
+		}
+
+		retryCount, ok := span.intAttr("retryCount")
+		require.True(t, ok)
+		assert.Equal(t, int64(1), retryCount)
+	})
+
+	t.Run("CursorResumeProgressAllowsUpToMaxTotalAttempts", func(t *testing.T) {
+		docs := []*firestore.DocumentSnapshot{
+			fakeDocSnapshot("d1"),
+			fakeDocSnapshot("d2"),
+			fakeDocSnapshot("d3"),
+			fakeDocSnapshot("d4"),
+			fakeDocSnapshot("d5"),
+		}
+
+		attempts := 0
+		var seenCursors []*firestore.DocumentSnapshot
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, startAfter *firestore.DocumentSnapshot) docIterator {
+				cur := attempts
+				attempts++
+				seenCursors = append(seenCursors, startAfter)
+				emitted := false
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						if !emitted {
+							emitted = true
+							return docs[cur], nil
+						}
+						if cur < maxStreamTotalAttempts-1 {
+							if cur%2 == 0 {
+								return nil, status.Error(codes.ResourceExhausted, "quota")
+							}
+							return nil, status.Error(codes.Unavailable, "unavailable")
+						}
+						return nil, iterator.Done
+					},
+				}
+			},
+		}
+
+		var gotIDs []string
+		err := f.queryDocsWithRetry(context.Background(), "GetActionHistory", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(doc *firestore.DocumentSnapshot) error {
+			gotIDs = append(gotIDs, doc.Ref.ID)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, maxStreamTotalAttempts, attempts)
+		assert.Equal(t, []string{"d1", "d2", "d3", "d4", "d5"}, gotIDs)
+		if assert.Len(t, seenCursors, maxStreamTotalAttempts) {
+			assert.Nil(t, seenCursors[0])
+			assert.Same(t, docs[0], seenCursors[1])
+			assert.Same(t, docs[1], seenCursors[2])
+			assert.Same(t, docs[2], seenCursors[3])
+			assert.Same(t, docs[3], seenCursors[4])
+		}
+	})
+
+	t.Run("CursorResumeStopsAtMaxConsecutiveFailures", func(t *testing.T) {
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, status.Error(codes.Unavailable, "persistent outage")
+					},
+				}
+			},
+		}
+
+		err := f.queryDocsWithRetry(context.Background(), "GetWeather", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(_ *firestore.DocumentSnapshot) error {
+			return nil
+		})
+		require.Error(t, err)
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+		assert.Equal(t, maxStreamConsecutiveFailures, attempts)
+	})
+
+	t.Run("CleanRestartResetsAccumulatorWithoutDuplicates", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		ctx := ctxWithCapturedWarnLogger(&logBuf)
+
+		doc1 := fakeDocSnapshot("site-1")
+		doc2 := fakeDocSnapshot("site-2")
+		doc3 := fakeDocSnapshot("site-3")
+
+		attempts := 0
+		resets := 0
+		var seenCursors []*firestore.DocumentSnapshot
+
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, startAfter *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				seenCursors = append(seenCursors, startAfter)
+				step := 0
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						step++
+						if cur == 1 {
+							switch step {
+							case 1:
+								return doc1, nil
+							case 2:
+								return doc2, nil
+							default:
+								return nil, status.Error(codes.ResourceExhausted, "throttled")
+							}
+						}
+						switch step {
+						case 1:
+							return doc1, nil
+						case 2:
+							return doc2, nil
+						case 3:
+							return doc3, nil
+						default:
+							return nil, iterator.Done
+						}
+					},
+				}
+			},
+		}
+
+		var gotIDs []string
+		err := f.queryDocsWithRetry(ctx, "ListSitesSettings", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: false,
+			Reset: func() {
+				resets++
+				gotIDs = nil
+			},
+		}, func(doc *firestore.DocumentSnapshot) error {
+			gotIDs = append(gotIDs, doc.Ref.ID)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"site-1", "site-2", "site-3"}, gotIDs)
+		assert.Equal(t, 2, attempts)
+		assert.Equal(t, 2, resets)
+		if assert.Len(t, seenCursors, 2) {
+			assert.Nil(t, seenCursors[0])
+			assert.Nil(t, seenCursors[1])
+		}
+		assert.Len(t, parseWarnLogEntries(t, &logBuf), 1)
+	})
+
+	t.Run("CleanRestartCapsAtMaxConsecutiveFailures", func(t *testing.T) {
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				step := 0
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						step++
+						if step == 1 {
+							return fakeDocSnapshot("site-1"), nil
+						}
+						return nil, status.Error(codes.Unavailable, "stream broken")
+					},
+				}
+			},
+		}
+
+		var gotIDs []string
+		err := f.queryDocsWithRetry(context.Background(), "ListSites", firestore.Query{}, streamQueryOptions{
+			Reset: func() { gotIDs = nil },
+		}, func(doc *firestore.DocumentSnapshot) error {
+			gotIDs = append(gotIDs, doc.Ref.ID)
+			return nil
+		})
+		require.Error(t, err)
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+		assert.Equal(t, maxStreamConsecutiveFailures, attempts)
+	})
+
+	t.Run("AttemptTimeoutCaps60sAnd90sDeadlinesAndRetriesStall", func(t *testing.T) {
+		checkCap := func(t *testing.T, parentTimeout time.Duration) {
+			t.Helper()
+			parentCtx, cancel := context.WithTimeout(context.Background(), parentTimeout)
+			defer cancel()
+
+			before := time.Now()
+			var gotDeadline time.Time
+			var hasDeadline bool
+
+			f := &FirestoreProvider{
+				queryDocumentsFn: func(attemptCtx context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+					gotDeadline, hasDeadline = attemptCtx.Deadline()
+					return &fakeDocIterator{
+						nextFn: func() (*firestore.DocumentSnapshot, error) {
+							return nil, iterator.Done
+						},
+					}
+				},
+			}
+
+			err := f.queryDocsWithRetry(parentCtx, "GetHistorySummaries", firestore.Query{}, streamQueryOptions{
+				ResumeWithCursor: true,
+			}, func(_ *firestore.DocumentSnapshot) error {
+				return nil
+			})
+			require.NoError(t, err)
+			require.True(t, hasDeadline)
+			remaining := gotDeadline.Sub(before)
+			assert.GreaterOrEqual(t, remaining, defaultAttemptTimeout-time.Second)
+			assert.LessOrEqual(t, remaining, defaultAttemptTimeout+time.Second)
+		}
+
+		checkCap(t, 60*time.Second)
+		checkCap(t, 90*time.Second)
+
+		// Verify a stalled stream under a 90-second parent deadline fails fast at attemptTimeout and resumes.
+		parentCtx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+
+		doc1 := fakeDocSnapshot("m1")
+		doc2 := fakeDocSnapshot("m2")
+		attempts := 0
+		f := &FirestoreProvider{
+			attemptTimeout: 20 * time.Millisecond,
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(attemptCtx context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				cur := attempts
+				step := 0
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						step++
+						if cur == 1 {
+							if step == 1 {
+								return doc1, nil
+							}
+							<-attemptCtx.Done()
+							return nil, attemptCtx.Err()
+						}
+						if step == 1 {
+							return doc2, nil
+						}
+						return nil, iterator.Done
+					},
+				}
+			},
+		}
+
+		var gotIDs []string
+		err := f.queryDocsWithRetry(parentCtx, "GetHistorySummaries", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(doc *firestore.DocumentSnapshot) error {
+			gotIDs = append(gotIDs, doc.Ref.ID)
+			return nil
+		})
+		require.NoError(t, err)
+		assert.Equal(t, 2, attempts)
+		assert.Equal(t, []string{"m1", "m2"}, gotIDs)
+	})
+
+	t.Run("NonRetryableAndUnmarshalErrorsFailImmediately", func(t *testing.T) {
+		// Non-retryable gRPC error (InvalidArgument).
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, status.Error(codes.InvalidArgument, "missing index")
+					},
+				}
+			},
+		}
+		err := f.queryDocsWithRetry(context.Background(), "ListFeedback", firestore.Query{}, streamQueryOptions{}, func(_ *firestore.DocumentSnapshot) error {
+			return nil
+		})
+		require.Error(t, err)
+		assert.Equal(t, codes.InvalidArgument, status.Code(err))
+		assert.Equal(t, 1, attempts)
+
+		// Non-retryable gRPC error (PermissionDenied).
+		attempts = 0
+		f.queryDocumentsFn = func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+			attempts++
+			return &fakeDocIterator{
+				nextFn: func() (*firestore.DocumentSnapshot, error) {
+					return nil, status.Error(codes.PermissionDenied, "permission denied")
+				},
+			}
+		}
+		err = f.queryDocsWithRetry(context.Background(), "ListUsers", firestore.Query{}, streamQueryOptions{}, func(_ *firestore.DocumentSnapshot) error {
+			return nil
+		})
+		require.Error(t, err)
+		assert.Equal(t, codes.PermissionDenied, status.Code(err))
+		assert.Equal(t, 1, attempts)
+
+		// Document unmarshal error from handleDoc stops immediately and calls iter.Stop().
+		attempts = 0
+		var it *fakeDocIterator
+		f.queryDocumentsFn = func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+			attempts++
+			it = &fakeDocIterator{
+				nextFn: func() (*firestore.DocumentSnapshot, error) {
+					return fakeDocSnapshot("bad-doc"), nil
+				},
+			}
+			return it
+		}
+		unmarshalErr := errors.New("invalid json payload")
+		err = f.queryDocsWithRetry(context.Background(), "GetEnergyHistory", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(_ *firestore.DocumentSnapshot) error {
+			return unmarshalErr
+		})
+		require.ErrorIs(t, err, unmarshalErr)
+		assert.Equal(t, 1, attempts)
+		require.NotNil(t, it)
+		assert.Equal(t, 1, it.stopped)
+	})
+
+	t.Run("ParentContextExpiredDoesNotRetry", func(t *testing.T) {
+		var logBuf bytes.Buffer
+		parentCtx, cancel := context.WithDeadline(ctxWithCapturedWarnLogger(&logBuf), time.Now().Add(-time.Second))
+		defer cancel()
+
+		attempts := 0
+		f := &FirestoreProvider{
+			initialBackoff: time.Millisecond,
+			queryDocumentsFn: func(_ context.Context, _ firestore.Query, _ *firestore.DocumentSnapshot) docIterator {
+				attempts++
+				return &fakeDocIterator{
+					nextFn: func() (*firestore.DocumentSnapshot, error) {
+						return nil, context.DeadlineExceeded
+					},
+				}
+			},
+		}
+
+		err := f.queryDocsWithRetry(parentCtx, "GetNotificationLogs", firestore.Query{}, streamQueryOptions{
+			ResumeWithCursor: true,
+		}, func(_ *firestore.DocumentSnapshot) error {
+			return nil
+		})
+		require.Error(t, err)
+		assert.Equal(t, 1, attempts)
+		assert.Empty(t, logBuf.String())
 	})
 }
