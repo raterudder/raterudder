@@ -186,6 +186,13 @@ func detectPlanNote(
 		}
 	}
 
+	// Priority 5: Skipped/paused Direct Solar Export during an active daytime peak export window.
+	if settings.GridExportSolar && settings.ManageTOUSchedules {
+		if note := detectSkippedSolarExportNote(winningPath, timeline, limit); note != nil {
+			return note
+		}
+	}
+
 	return nil
 }
 
@@ -282,9 +289,10 @@ func detectSkippedBatteryExportNote(
 	var windowHours float64
 	var dischargesForLoad bool
 	var maxLoadImportRate float64
+	hasScheduledExport := false
 	for i := expStartIdx; i < expEndIdx; i++ {
 		if winningPath.actions[i].batteryMode == types.BatteryModeExport {
-			return nil
+			hasScheduledExport = true
 		}
 		if timeline[i].batteryExportRate > maxExportRate {
 			maxExportRate = timeline[i].batteryExportRate
@@ -301,10 +309,45 @@ func detectSkippedBatteryExportNote(
 		}
 	}
 
+	// Restrict replacement/charge cost to pre-window intervals when available;
+	// when already inside the export window (expStartIdx == 0), fall back to horizon minImportRate.
+	preWindowMinImport := minImportRate
+	if expStartIdx > 0 {
+		preWindowMinImport = timeline[0].importRate
+		for i := 1; i < expStartIdx; i++ {
+			if timeline[i].importRate < preWindowMinImport {
+				preWindowMinImport = timeline[i].importRate
+			}
+		}
+	}
+
 	// Only relevant when export rate is at least as high as the window's import rate;
 	// if exporting pays less than importing in the same window, using battery for home
 	// load first is obvious and shouldn't generate a note.
 	if maxExportRate < maxWindowImportRate-priceMaterialityThresholdDollars {
+		return nil
+	}
+
+	if hasScheduledExport {
+		// Even when a small leftover-SOC tail export is scheduled at the end of peak,
+		// still surface a margin note when GridChargeBatteries is enabled, the battery
+		// enters peak below full, and MinBatteryExportDifference prevented charging to 100%
+		// for battery export arbitrage.
+		if settings.GridChargeBatteries &&
+			expStartIdx > 0 &&
+			expStartIdx < len(winningPath.states) &&
+			winningPath.states[expStartIdx].soc < 100.0-socTargetTolerancePct &&
+			settings.MinBatteryExportDifferenceDollarsPerKWH > 0 &&
+			maxExportRate > preWindowMinImport &&
+			(maxExportRate-preWindowMinImport) < settings.MinBatteryExportDifferenceDollarsPerKWH {
+			return &types.PlanNote{
+				Kind:        types.PlanNoteSkippedBatteryExport,
+				Cause:       types.PlanNoteCauseMargin,
+				WindowStart: timeline[expStartIdx].startTime,
+				WindowEnd:   timeline[expEndIdx-1].endTime,
+				TargetSOC:   int(math.Round(winningPath.states[expStartIdx].soc)),
+			}
+		}
 		return nil
 	}
 
@@ -318,18 +361,6 @@ func detectSkippedBatteryExportNote(
 	}
 	if !hasUsableEnergy && (!settings.GridChargeBatteries || expStartIdx == 0) {
 		return nil
-	}
-
-	// Restrict replacement/charge cost to pre-window intervals when available;
-	// when already inside the export window (expStartIdx == 0), fall back to horizon minImportRate.
-	preWindowMinImport := minImportRate
-	if expStartIdx > 0 {
-		preWindowMinImport = timeline[0].importRate
-		for i := 1; i < expStartIdx; i++ {
-			if timeline[i].importRate < preWindowMinImport {
-				preWindowMinImport = timeline[i].importRate
-			}
-		}
 	}
 
 	// Also check if battery is preserved for a later higher-import peak
@@ -372,5 +403,102 @@ func detectSkippedBatteryExportNote(
 		Cause:       cause,
 		WindowStart: timeline[expStartIdx].startTime,
 		WindowEnd:   timeline[expEndIdx-1].endTime,
+	}
+}
+
+// detectSkippedSolarExportNote checks whether we are currently inside a higher-export
+// peak window with active daytime solar and usable battery SOC, yet the plan chose
+// self-consumption (BatteryModeLoad + SolarModeAny) instead of Direct Solar Export.
+func detectSkippedSolarExportNote(
+	winningPath *planPath,
+	timeline []planInterval,
+	limit int,
+) *types.PlanNote {
+	act0 := winningPath.actions[0]
+	if act0.batteryMode != types.BatteryModeLoad ||
+		act0.solarMode == types.SolarModeExport ||
+		act0.solarMode == types.SolarModeNoExport {
+		return nil
+	}
+	iv0 := timeline[0]
+	if iv0.price.BuyAllSellAll || iv0.durationHours <= 0 || iv0.exportRate <= 0 {
+		return nil
+	}
+	if iv0.solarKWH < minSolarGenerationKW*iv0.durationHours {
+		return nil
+	}
+	if winningPath.states[0].soc <= iv0.minSOC+solarExportReserveMarginPct {
+		return nil
+	}
+
+	minImportRate := iv0.importRate
+	minExportRate := iv0.exportRate
+	maxExportRate := iv0.exportRate
+	for i := 1; i < limit; i++ {
+		if timeline[i].importRate < minImportRate {
+			minImportRate = timeline[i].importRate
+		}
+		if timeline[i].exportRate < minExportRate {
+			minExportRate = timeline[i].exportRate
+		}
+		if timeline[i].exportRate > maxExportRate {
+			maxExportRate = timeline[i].exportRate
+		}
+	}
+	if minImportRate > 0 && iv0.exportRate < minImportRate {
+		return nil
+	}
+	if maxExportRate <= minExportRate+priceMaterialityThresholdDollars {
+		return nil
+	}
+	exportThreshold := maxExportRate - priceMaterialityThresholdDollars
+	if iv0.exportRate < exportThreshold {
+		return nil
+	}
+
+	// Find the end of the current contiguous peak export window and check whether
+	// BatteryModeExport or SolarModeExport is scheduled later in this window.
+	winEndIdx := 1
+	deferredBatExportIdx := -1
+	hasLaterSolarExport := false
+	for winEndIdx < limit && timeline[winEndIdx].exportRate >= exportThreshold {
+		if deferredBatExportIdx < 0 && winningPath.actions[winEndIdx].batteryMode == types.BatteryModeExport {
+			deferredBatExportIdx = winEndIdx
+		}
+		if winningPath.actions[winEndIdx].solarMode == types.SolarModeExport {
+			hasLaterSolarExport = true
+		}
+		winEndIdx++
+	}
+	winEnd := timeline[winEndIdx-1].endTime
+
+	if hasLaterSolarExport {
+		return nil
+	}
+
+	if deferredBatExportIdx >= 0 {
+		return &types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseDeferredExport,
+			WindowStart: timeline[deferredBatExportIdx].startTime,
+			WindowEnd:   winEnd,
+		}
+	}
+
+	solarKW := iv0.solarKWH / iv0.durationHours
+	if solarKW < minSignificantSolarKW {
+		return &types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseLowSolar,
+			WindowStart: iv0.startTime,
+			WindowEnd:   winEnd,
+		}
+	}
+
+	return &types.PlanNote{
+		Kind:        types.PlanNoteSkippedSolarExport,
+		Cause:       types.PlanNoteCauseNeededForLoad,
+		WindowStart: iv0.startTime,
+		WindowEnd:   winEnd,
 	}
 }

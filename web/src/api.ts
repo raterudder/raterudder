@@ -188,13 +188,16 @@ export type PlanNoteKind =
     | 'skippedPeakCharge'
     | 'solarExpectedForPeak'
     | 'skippedBatteryExport'
-    | 'partialPeakCharge';
+    | 'partialPeakCharge'
+    | 'skippedSolarExport';
 
 export type PlanNoteCause =
     | 'efficiency'
     | 'wear'
     | 'margin'
-    | 'neededForLoad';
+    | 'neededForLoad'
+    | 'lowSolar'
+    | 'deferredExport';
 
 export interface PlanNote {
     kind: PlanNoteKind;

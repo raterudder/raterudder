@@ -104,6 +104,64 @@ func TestPopulatePlanNoteText(t *testing.T) {
 		assert.Contains(t, note.Description, "stops at 54%")
 	})
 
+	t.Run("SkippedBatteryExport_MarginCappedPreCharge", func(t *testing.T) {
+		noteBefore := populatePlanNoteText(&types.PlanNote{
+			Kind:        types.PlanNoteSkippedBatteryExport,
+			Cause:       types.PlanNoteCauseMargin,
+			WindowStart: winStart,
+			WindowEnd:   winEnd,
+			TargetSOC:   78,
+		}, types.Settings{}, loc, beforeWin)
+		require.NotNil(t, noteBefore)
+		assert.Equal(t, "Capping 12 PM peak prep at 78% (below export margin)", noteBefore.Summary)
+		assert.Contains(t, noteBefore.Description, "won't top off to 100%")
+
+		noteDuring := populatePlanNoteText(&types.PlanNote{
+			Kind:        types.PlanNoteSkippedBatteryExport,
+			Cause:       types.PlanNoteCauseMargin,
+			WindowStart: winStart,
+			WindowEnd:   winEnd,
+			TargetSOC:   78,
+		}, types.Settings{}, loc, duringWin)
+		require.NotNil(t, noteDuring)
+		assert.Equal(t, "Capped 12 PM peak prep at 78% (below export margin)", noteDuring.Summary)
+		assert.Contains(t, noteDuring.Description, "didn't top off to 100%")
+	})
+
+	t.Run("SkippedSolarExport_Causes", func(t *testing.T) {
+		expStart := time.Date(2026, 11, 30, 19, 40, 0, 0, loc)
+		expEnd := time.Date(2026, 11, 30, 20, 0, 0, 0, loc)
+		deferred := populatePlanNoteText(&types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseDeferredExport,
+			WindowStart: expStart,
+			WindowEnd:   expEnd,
+		}, types.Settings{}, loc, duringWin)
+		require.NotNil(t, deferred)
+		assert.Equal(t, "Solar powering home (saving export for 7:40 PM)", deferred.Summary)
+		assert.Contains(t, deferred.Description, "7:40 PM")
+
+		lowSolar := populatePlanNoteText(&types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseLowSolar,
+			WindowStart: duringWin,
+			WindowEnd:   winEnd,
+		}, types.Settings{}, loc, duringWin)
+		require.NotNil(t, lowSolar)
+		assert.Equal(t, "Using solar for home (low solar output)", lowSolar.Summary)
+		assert.Contains(t, lowSolar.Description, "too low")
+
+		needed := populatePlanNoteText(&types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseNeededForLoad,
+			WindowStart: duringWin,
+			WindowEnd:   winEnd,
+		}, types.Settings{}, loc, duringWin)
+		require.NotNil(t, needed)
+		assert.Equal(t, "Using solar for home (saving battery for peak)", needed.Summary)
+		assert.Contains(t, needed.Description, "preserve battery charge")
+	})
+
 	t.Run("UnknownKindOrCauseLeavesTextEmpty", func(t *testing.T) {
 		unknownCause := populatePlanNoteText(&types.PlanNote{
 			Kind:        types.PlanNoteSkippedPeakCharge,
@@ -247,6 +305,35 @@ func TestResolveActivePlanNote(t *testing.T) {
 			{Timestamp: laterMorningTS, SystemStatus: types.SystemStatus{GridUnavailable: true}},
 		}
 		assert.Nil(t, resolveActivePlanNote(latest, earlierOutage, types.Settings{}, loc, afternoonTS))
+	})
+
+	t.Run("SkippedSolarExportNotCarriedRetrospectively", func(t *testing.T) {
+		solarNote := &types.PlanNote{
+			Kind:        types.PlanNoteSkippedSolarExport,
+			Cause:       types.PlanNoteCauseLowSolar,
+			WindowStart: time.Date(2026, 11, 30, 13, 0, 0, 0, loc),
+			WindowEnd:   winEnd,
+		}
+		earlier := []types.Action{
+			{
+				Timestamp:   time.Date(2026, 11, 30, 13, 20, 0, 0, loc),
+				BatteryMode: types.BatteryModeLoad,
+				SolarMode:   types.SolarModeAny,
+				Reason:      types.ActionReasonSufficientBattery,
+				Plan:        &types.Plan{Note: solarNote},
+			},
+		}
+		// After sunset (18:00), latest action has no note -> must NOT carry lowSolar note into dark hours.
+		eveningTS := time.Date(2026, 11, 30, 18, 0, 0, 0, loc)
+		latest := &types.Action{
+			Timestamp:   eveningTS,
+			BatteryMode: types.BatteryModeLoad,
+			SolarMode:   types.SolarModeAny,
+			Reason:      types.ActionReasonSufficientBattery,
+			Plan:        &types.Plan{},
+		}
+		resolved := resolveActivePlanNote(latest, earlier, types.Settings{}, loc, eveningTS)
+		assert.Nil(t, resolved, "skippedSolarExport must not be carried retrospectively after solar stops")
 	})
 }
 

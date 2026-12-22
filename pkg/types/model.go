@@ -576,16 +576,19 @@ const (
 	PlanNoteSolarExpectedForPeak PlanNoteKind = "solarExpectedForPeak"
 	PlanNoteSkippedBatteryExport PlanNoteKind = "skippedBatteryExport"
 	PlanNotePartialPeakCharge    PlanNoteKind = "partialPeakCharge"
+	PlanNoteSkippedSolarExport   PlanNoteKind = "skippedSolarExport"
 )
 
 // PlanNoteCause identifies the underlying reason for a PlanNote.
 type PlanNoteCause string
 
 const (
-	PlanNoteCauseEfficiency    PlanNoteCause = "efficiency"
-	PlanNoteCauseWear          PlanNoteCause = "wear"
-	PlanNoteCauseMargin        PlanNoteCause = "margin"
-	PlanNoteCauseNeededForLoad PlanNoteCause = "neededForLoad"
+	PlanNoteCauseEfficiency     PlanNoteCause = "efficiency"
+	PlanNoteCauseWear           PlanNoteCause = "wear"
+	PlanNoteCauseMargin         PlanNoteCause = "margin"
+	PlanNoteCauseNeededForLoad  PlanNoteCause = "neededForLoad"
+	PlanNoteCauseLowSolar       PlanNoteCause = "lowSolar"
+	PlanNoteCauseDeferredExport PlanNoteCause = "deferredExport"
 )
 
 // PlanNote captures a single prioritized, structured plan-level explanation.

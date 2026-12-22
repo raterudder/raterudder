@@ -852,6 +852,221 @@ describe('dashboardUtils', () => {
             };
             expect(getPlanStatusSubvalue(fullSolarAction, undefined, '$')).toBe('Holding at 100% on solar until 3:00 PM');
         });
+
+        it('uses solar export window end (stopping at sunset) for Direct Solar Export', () => {
+            const directSolarAction: Action = {
+                timestamp: '2026-12-21T12:01:00-05:00',
+                batteryMode: BatteryMode.Load,
+                solarMode: SolarMode.Export,
+                reason: ActionReason.DirectExport,
+                description: 'Direct Solar Export: battery covers load; solar exports.',
+                systemStatus: {
+                    timestamp: '2026-12-21T12:01:00-05:00',
+                    batterySOC: 80,
+                    batteryCapacityKWH: 25,
+                    solarKW: 1.3,
+                    homeKW: 0.4,
+                    gridKW: -1.2,
+                    batteryKW: 0.4,
+                    batteryCharging: false,
+                    gridUnavailable: false,
+                },
+                plan: {
+                    tsCreated: '2026-12-21T12:01:00-05:00',
+                    horizonHours: 24,
+                    periods: [
+                        {
+                            tsStart: '2026-12-21T12:01:00-05:00',
+                            tsEnd: '2026-12-21T13:00:00-05:00',
+                            durationHours: 1,
+                            importDollars: 0.3,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Export,
+                            reason: ActionReason.DirectExport,
+                            startSoc: 80,
+                            endSoc: 78,
+                            solarKWH: 1.0,
+                            loadKWH: 0.5,
+                            gridImportKWH: 0,
+                            gridExportKWH: 1.0,
+                            costDollars: -0.29,
+                        },
+                        {
+                            tsStart: '2026-12-21T13:00:00-05:00',
+                            tsEnd: '2026-12-21T16:00:00-05:00',
+                            durationHours: 3,
+                            importDollars: 0.3,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Export,
+                            reason: ActionReason.DirectExport,
+                            startSoc: 78,
+                            endSoc: 69,
+                            solarKWH: 0.8,
+                            loadKWH: 2.0,
+                            gridImportKWH: 0,
+                            gridExportKWH: 0.8,
+                            costDollars: -0.23,
+                        },
+                        {
+                            tsStart: '2026-12-21T16:00:00-05:00',
+                            tsEnd: '2026-12-21T19:40:00-05:00',
+                            durationHours: 3.67,
+                            importDollars: 0.3,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Export,
+                            reason: ActionReason.SufficientBattery,
+                            startSoc: 69,
+                            endSoc: 54,
+                            solarKWH: 0,
+                            loadKWH: 3.5,
+                            gridImportKWH: 0,
+                            gridExportKWH: 0,
+                            costDollars: 0,
+                        },
+                    ],
+                },
+            };
+            expect(getPlanStatusSubvalue(directSolarAction, '2026-12-21T12:01:00-05:00', '$', 'America/New_York'))
+                .toBe('Exporting to grid until 4:00 PM');
+        });
+
+        it('surfaces upcoming end-of-peak battery export while covering home load', () => {
+            const loadBeforeExportAction: Action = {
+                timestamp: '2026-12-21T13:23:00-05:00',
+                batteryMode: BatteryMode.Load,
+                solarMode: SolarMode.Any,
+                reason: ActionReason.SufficientBattery,
+                description: 'Solar covering household load; battery on standby.',
+                systemStatus: {
+                    timestamp: '2026-12-21T13:23:00-05:00',
+                    batterySOC: 78,
+                    batteryCapacityKWH: 25,
+                    solarKW: 0.38,
+                    homeKW: 0.32,
+                    gridKW: 0,
+                    batteryKW: 0,
+                    batteryCharging: false,
+                    gridUnavailable: false,
+                },
+                plan: {
+                    tsCreated: '2026-12-21T13:23:00-05:00',
+                    horizonHours: 24,
+                    periods: [
+                        {
+                            tsStart: '2026-12-21T13:23:00-05:00',
+                            tsEnd: '2026-12-21T19:40:00-05:00',
+                            durationHours: 6.28,
+                            importDollars: 0.3,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Any,
+                            reason: ActionReason.SufficientBattery,
+                            startSoc: 78,
+                            endSoc: 59,
+                            solarKWH: 0.8,
+                            loadKWH: 5.0,
+                            gridImportKWH: 0,
+                            gridExportKWH: 0,
+                            costDollars: 0,
+                        },
+                        {
+                            tsStart: '2026-12-21T19:40:00-05:00',
+                            tsEnd: '2026-12-21T20:00:00-05:00',
+                            durationHours: 0.33,
+                            importDollars: 0.3,
+                            batteryMode: BatteryMode.Export,
+                            solarMode: SolarMode.Any,
+                            reason: ActionReason.DirectExport,
+                            startSoc: 59,
+                            endSoc: 50,
+                            solarKWH: 0,
+                            loadKWH: 0.3,
+                            gridImportKWH: 0,
+                            gridExportKWH: 2.2,
+                            costDollars: -0.65,
+                        },
+                    ],
+                },
+            };
+            expect(getPlanStatusSubvalue(loadBeforeExportAction, '2026-12-21T13:23:00-05:00', '$', 'America/New_York'))
+                .toBe('Covering home load • Exporting surplus at 7:40 PM');
+
+            // When deferredExport PlanNote is already present, avoid duplicating the 7:40 PM time in the subvalue
+            const withDeferredNote: Action = {
+                ...loadBeforeExportAction,
+                plan: {
+                    ...loadBeforeExportAction.plan!,
+                    note: {
+                        kind: 'skippedSolarExport',
+                        cause: 'deferredExport',
+                        summary: 'Solar powering home (saving export for 7:40 PM)',
+                    },
+                },
+            };
+            expect(getPlanStatusSubvalue(withDeferredNote, '2026-12-21T13:23:00-05:00', '$', 'America/New_York'))
+                .toBe('Powering home on solar & battery');
+
+            // Must NOT bleed across overnight off-peak / morning solar charge into tomorrow's export
+            const crossDayAction: Action = {
+                ...loadBeforeExportAction,
+                timestamp: '2026-12-21T21:00:00-05:00',
+                plan: {
+                    tsCreated: '2026-12-21T21:00:00-05:00',
+                    horizonHours: 24,
+                    periods: [
+                        {
+                            tsStart: '2026-12-21T21:00:00-05:00',
+                            tsEnd: '2026-12-22T09:00:00-05:00',
+                            durationHours: 12,
+                            importDollars: 0.2075,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Any,
+                            reason: ActionReason.SufficientBattery,
+                            startSoc: 70,
+                            endSoc: 55,
+                            solarKWH: 0,
+                            loadKWH: 4.0,
+                            gridImportKWH: 0,
+                            gridExportKWH: 0,
+                            costDollars: 0,
+                        },
+                        {
+                            tsStart: '2026-12-22T09:00:00-05:00',
+                            tsEnd: '2026-12-22T12:00:00-05:00',
+                            durationHours: 3,
+                            importDollars: 0.2075,
+                            batteryMode: BatteryMode.Load,
+                            solarMode: SolarMode.Any,
+                            reason: ActionReason.SufficientBattery,
+                            startSoc: 55,
+                            endSoc: 80,
+                            solarKWH: 8.0,
+                            loadKWH: 1.5,
+                            gridImportKWH: 0,
+                            gridExportKWH: 0,
+                            costDollars: 0,
+                        },
+                        {
+                            tsStart: '2026-12-22T19:40:00-05:00',
+                            tsEnd: '2026-12-22T20:00:00-05:00',
+                            durationHours: 0.33,
+                            importDollars: 0.2998,
+                            batteryMode: BatteryMode.Export,
+                            solarMode: SolarMode.Any,
+                            reason: ActionReason.DirectExport,
+                            startSoc: 60,
+                            endSoc: 50,
+                            solarKWH: 0,
+                            loadKWH: 0.3,
+                            gridImportKWH: 0,
+                            gridExportKWH: 2.2,
+                            costDollars: -0.65,
+                        },
+                    ],
+                },
+            };
+            expect(getPlanStatusSubvalue(crossDayAction, '2026-12-21T21:00:00-05:00', '$', 'America/New_York'))
+                .toBe('Powering home on solar & battery');
+        });
     });
 
     describe('getBatteryPillLabel', () => {

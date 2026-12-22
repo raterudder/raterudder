@@ -7210,3 +7210,117 @@ func TestInterpolateHorizonLoadKWH(t *testing.T) {
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.Inf(1)}, 10.0), 1e-9)
 	})
 }
+
+func TestResolvePlanActionReason(t *testing.T) {
+	base := time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC)
+
+	t.Run("SufficientBattery_SolarCoveringLoadWithBatteryOnStandby", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.13,
+				loadKWH:       0.12,
+				minSOC:        50,
+			},
+			{
+				startTime:     base.Add(20 * time.Minute),
+				endTime:       base.Add(40 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states: []planState{{soc: 78}, {soc: 78}, {soc: 77}},
+			metrics: []intervalMetrics{
+				{batSuppliedHomeKWH: 0},
+				{batSuppliedHomeKWH: 0.2},
+			},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, types.Settings{}, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Solar covering household load; battery on standby.", desc)
+	})
+
+	t.Run("SufficientBattery_SolarCoveringLoadAndChargingBattery", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.50,
+				loadKWH:       0.12,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 80}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0}},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, types.Settings{}, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Solar covering household load and charging battery.", desc)
+	})
+
+	t.Run("SufficientBattery_DischargingBatteryWhenNoSolar", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0,
+				loadKWH:       0.30,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 76}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.30}},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, types.Settings{}, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Discharging battery to cover household load.", desc)
+	})
+
+	t.Run("SufficientBattery_DoesNotClaimSolarCoversLoadWhenGridImportingOrBatterySupplying", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.06,
+				loadKWH:       0.30,
+				minSOC:        50,
+			},
+		}
+		// Small solar (0.18 kW) + battery supplying 0.24 kWh (0.72 kW) -> battery is discharging
+		batPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 77}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.08}}, // 0.24 kW > 0.05 kW
+		}
+		_, descBat, _ := resolvePlanActionReason(batPath, 0, timeline, types.Settings{}, 0.20, 0.20)
+		assert.Equal(t, "Discharging battery to cover household load.", descBat)
+
+		// Small solar + grid importing -> must not claim solar covers load
+		gridPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 51}, {soc: 50}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.0, gridImportKWH: 0.24}},
+		}
+		_, descGrid, _ := resolvePlanActionReason(gridPath, 0, timeline, types.Settings{}, 0.20, 0.20)
+		assert.Equal(t, "Discharging battery to cover household load.", descGrid)
+	})
+}
