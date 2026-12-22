@@ -2125,7 +2125,7 @@ func TestHandleLogin(t *testing.T) {
 				SessionSecret: "test-secret-123",
 			}, nil).Once()
 
-			req, logBuf := newLoginRequestWithLogs("application/json; badparam")
+			req, logBuf := newLoginRequestWithLogs("application/json/extra")
 			w := httptest.NewRecorder()
 
 			server.handleLogin(w, req)
@@ -2134,7 +2134,7 @@ func TestHandleLogin(t *testing.T) {
 			records := decodeLogLines(t, logBuf)
 			if assert.Len(t, records, 1) {
 				assert.Equal(t, "login request without application/json Content-Type would be blocked", records[0]["msg"])
-				assert.Equal(t, "application/json; badparam", records[0]["contentType"])
+				assert.Equal(t, "application/json/extra", records[0]["contentType"])
 				assert.NotEmpty(t, records[0]["error"])
 			}
 			assert.True(t, mocks.AssertExpectations(t))

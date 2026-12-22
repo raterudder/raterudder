@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -546,7 +545,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
-	if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || mediaType != "application/json" {
+	if mediaType, err := parseBareMediaType(contentType); err != nil || mediaType != "application/json" {
 		log.Ctx(r.Context()).ErrorContext(
 			r.Context(),
 			"login request without application/json Content-Type would be blocked",

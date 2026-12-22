@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -636,8 +635,8 @@ func (s *Server) fetchCIMDClient(ctx context.Context, clientID string) (*resolve
 		}
 
 		rawContentType := resp.Header.Get("Content-Type")
-		mediaType, _, mediaErr := mime.ParseMediaType(rawContentType)
-		if mediaErr != nil || !strings.EqualFold(mediaType, "application/json") {
+		mediaType, mediaErr := parseBareMediaType(rawContentType)
+		if mediaErr != nil || mediaType != "application/json" {
 			log.Ctx(ctx).WarnContext(ctx, "oauth client metadata document rejected: invalid content-type", slog.String("clientID", clientID), slog.String("contentType", truncateLogString(rawContentType, 128)))
 			return nil, errors.New("client metadata document must have application/json Content-Type")
 		}
@@ -1105,8 +1104,8 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	var grantType, code, codeVerifier, redirectURI, clientID, resource string
 
 	contentType := r.Header.Get("Content-Type")
-	mediaType, _, _ := mime.ParseMediaType(contentType)
-	if strings.EqualFold(mediaType, "application/json") {
+	mediaType, _ := parseBareMediaType(contentType)
+	if mediaType == "application/json" {
 		var req struct {
 			GrantType    string `json:"grant_type"`
 			Code         string `json:"code"`
@@ -1126,7 +1125,7 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 		clientID = req.ClientID
 		resource = req.Resource
 	} else {
-		if contentType != "" && !strings.EqualFold(mediaType, "application/x-www-form-urlencoded") {
+		if contentType != "" && mediaType != "application/x-www-form-urlencoded" {
 			writeOAuthError(w, http.StatusBadRequest, "invalid_request", "unsupported Content-Type")
 			return
 		}
