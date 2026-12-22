@@ -144,7 +144,7 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
     psegli: {
         region: 'New York (Long Island)',
         category: 'tou',
-        blurb: 'Models all 6 PSEG Long Island Time-of-Day and TOU rates (Rates 190, 191, 192, 193, 194, and 195) to pre-charge during Super Off-Peak overnight windows.'
+        blurb: 'Models PSEG Long Island residential flat rates (Rates 180 and 580) and all 6 Time-of-Day and TOU rates (Rates 190, 191, 192, 193, 194, and 195) with bundled monthly Power Supply and DER charges.'
     },
     bge: {
         region: 'Maryland',
