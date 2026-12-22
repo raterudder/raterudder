@@ -50,6 +50,7 @@ export interface SystemStatus {
     vppEvents?: VPPEvent[];
     managedTouMode?: boolean;
     batteryHeating?: boolean;
+    batteryUnderTemp?: boolean;
     dcCoupled?: boolean;
 }
 
@@ -805,6 +806,8 @@ export interface EnergyStats {
     batteryToGridKWH: number;
     alarms?: SystemAlarm[];
     hadBatteryHeating?: boolean;
+    hadBatteryUnderTemp?: boolean;
+    preHeatStallMinutes?: number;
     hadVppActive?: boolean;
     hadGridUnavailable?: boolean;
     hadEmergencyMode?: boolean;

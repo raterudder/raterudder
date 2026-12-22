@@ -1015,6 +1015,88 @@ func TestExpandBlockAction(t *testing.T) {
 			assert.Same(t, firstMetricsPtr, &gotMetrics[0], "expandAndStepBlockPlanInto must reuse scratch.trialMetrics backing array")
 		}
 	})
+
+	t.Run("ColdExposedOvernightBlockFrontLoadsChargingWhileWarm", func(t *testing.T) {
+		now := time.Date(2026, 12, 20, 21, 0, 0, 0, time.UTC)
+		settings := types.Settings{
+			GridChargeBatteries: true,
+			MinBatterySOC:       20.0,
+		}
+		// 9-hour flat-rate overnight block (27 x 20m intervals) cooling from 0°C at 21:00 to -5°C at 06:00.
+		timeline := make([]planInterval, 27)
+		for i := range timeline {
+			tempC := 0.0 - 5.0*float64(i)/26.0
+			timeline[i] = planInterval{
+				startTime:     now.Add(time.Duration(i*20) * time.Minute),
+				endTime:       now.Add(time.Duration((i+1)*20) * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.10,
+				exportRate:    0.05,
+				minSOC:        20.0,
+				loadKWH:       0.5,
+				tempC:         tempC,
+				hasTemp:       true,
+				tempMin6hC:    tempC,
+				hasTempMin6h:  true,
+			}
+		}
+		block := timelineBlock{
+			startIdx:      0,
+			endIdx:        26,
+			avgImportRate: 0.10,
+			minSOC:        20.0,
+		}
+		choice := blockActionChoice{actionType: blockActionCharge, targetSOC: 70.0}
+
+		// Cold-exposed site (heaterModel.Detected=true) entering warm -> front-loads at index 0 (21:00).
+		coldSiteState := planState{
+			time:           now,
+			soc:            40.0,
+			energyKWH:      12.0,
+			capacityKWH:    30.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+			heaterModel: BatteryHeaterModel{
+				Detected:                 true,
+				HasHeater:                true,
+				TriggerTempC:             5.0,
+				PeakPowerKW:              0.80,
+				PreHeatStallHours:        1.0,
+				PreHeatStallSubZeroHours: 1.0,
+				PreHeatStallColdHours:    0.5,
+			},
+			planStartTime: now,
+		}
+		coldActs := expandBlockAction(nil, nil, block, choice, coldSiteState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		assert.Equal(t, types.BatteryModeChargeAny, coldActs[0].batteryMode, "cold-exposed overnight block should front-load charging at 21:00 before cold soak")
+
+		// Warming daytime cold block (-4°C -> +6°C) should place charging in the warmest window with margin, even if step 0 has BatteryUnderTemp.
+		warmTimeline := make([]planInterval, 18) // 6 hours at 20m
+		for i := 0; i < 18; i++ {
+			ti := now.Add(time.Duration(i*20) * time.Minute)
+			tempC := -4.0 + 10.0*(float64(i)/17.0)
+			warmTimeline[i] = planInterval{
+				startTime:     ti,
+				endTime:       ti.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.10,
+				exportRate:    0.05,
+				minSOC:        20.0,
+				tempC:         tempC,
+				hasTemp:       true,
+			}
+		}
+		warmBlock := timelineBlock{startIdx: 0, endIdx: 17, durationHours: 6.0, minSOC: 20.0, minImportRate: 0.10, avgImportRate: 0.10, maxImportRate: 0.10}
+		warmActs := expandBlockAction(nil, nil, warmBlock, choice, coldSiteState, warmTimeline, nil, settings, types.SystemStatus{BatteryUnderTemp: true}, nil, nil)
+		assert.NotEqual(t, types.BatteryModeChargeAny, warmActs[0].batteryMode, "warming cold block should wait for warmer window rather than front-loading at -4°C")
+		assert.NotEqual(t, types.BatteryModeChargeAny, warmActs[17].batteryMode, "warming cold block should leave completion margin before block end")
+
+		// Indoor site (heaterModel.Detected=false) -> preserves just-in-time tail placement.
+		indoorState := coldSiteState
+		indoorState.heaterModel = BatteryHeaterModel{}
+		indoorActs := expandBlockAction(nil, nil, block, choice, indoorState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		assert.Equal(t, types.BatteryModeStandby, indoorActs[0].batteryMode, "indoor site should keep just-in-time charging at end of overnight block")
+	})
 }
 
 func TestIsBlockActionAllowed(t *testing.T) {

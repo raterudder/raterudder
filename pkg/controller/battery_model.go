@@ -105,6 +105,20 @@ const (
 	// warmup window (06:00–08:59 local) where ~84% of FranklinWH heating cycles occur.
 	batteryHeaterMorningStartHour = 6
 	batteryHeaterMorningEndHour   = 9
+
+	// Cold-start pre-heat stall learning and thermal soak parameters.
+	// When an outdoor battery cold-soaks below TriggerTempC, commanding ChargeAny triggers a
+	// resistive pre-heat phase during which DC charging is stalled (0 kW net SOC gain) until
+	// the cells warm above the BMS charge-under-temperature cutoff.
+	batteryPreHeatStallPriorHours  = 0.50 // 30 min Bayesian prior for cold (0..TriggerTempC) pre-heat stall
+	batteryPreHeatStallPriorWeight = 1.0  // 1 pseudo-observation so 1-2 real cold stalls adapt rapidly
+	batteryPreHeatStallMinHours    = 0.33 // 20 min minimum modeled pre-heat stall
+	batteryPreHeatStallMaxHours    = 2.00 // 120 min maximum modeled pre-heat stall (empirical fleet max ~120m)
+	batteryPreHeatSubZeroFallback  = 0.75 // 45 min Bayesian prior for sub-zero (<0°C) pre-heat stall
+	batteryColdSoakThresholdHours  = 5.50 // weighted idle cold hours before pack requires pre-heating (empirically calibrated)
+	batteryColdSoakSubZeroMult     = 1.25 // faster thermal cooling rate when ambient < 0°C (~4.4h sub-zero vs 5.5h above freezing)
+	batteryThermalActiveCRate      = 0.06 // minimum C-rate (e.g. 1.8 kW on 30 kWh) generating meaningful cell self-heating
+	batteryThermalActiveMinKW      = 1.00 // floor (kW) on active thermal self-heating power threshold
 )
 
 // BatteryModel holds physical battery conversion parameters for SOC simulation.
@@ -229,6 +243,7 @@ func collectBatteryModelBlocks(
 		// emergency backup, or VPP events that distort normal SOC-to-energy ratios.
 		for j = i; j < len(sorted) &&
 			!sorted[j].HadBatteryHeating &&
+			!sorted[j].HadBatteryUnderTemp &&
 			!sorted[j].HadGridUnavailable &&
 			!sorted[j].HadEmergencyMode &&
 			!sorted[j].HadVPPActive &&
@@ -423,12 +438,17 @@ func filterBatterySamplesByMAD(
 	return tx, ty
 }
 
-// BatteryHeaterModel holds per-site learned resistive battery heater parameters.
+// BatteryHeaterModel holds per-site learned cold-weather and resistive battery heater parameters.
 type BatteryHeaterModel struct {
-	Detected     bool
-	TriggerTempC float64
-	PeakPowerKW  float64
-	FlaggedHours int
+	Detected                 bool    // True when site is cold-exposed (HadBatteryHeating or HadBatteryUnderTemp observed)
+	HasHeater                bool    // True when active resistive battery heating (HadBatteryHeating) was observed
+	TriggerTempC             float64 // Outdoor temperature threshold (°C) below which cold heating/soak applies
+	PeakPowerKW              float64 // Full-on resistive heater power draw (kW); 0 when HasHeater is false
+	PreHeatStallHours        float64 // Headline learned pre-heat stall duration (hours) for reporting
+	PreHeatStallColdHours    float64 // Learned pre-heat stall duration (hours) for 0°C <= temp < TriggerTempC
+	PreHeatStallSubZeroHours float64 // Learned pre-heat stall duration (hours) for temp < 0°C (>= PreHeatStallColdHours)
+	StallEpisodes            int     // Total observed stall episodes across both temperature bins
+	FlaggedHours             int     // Total clean heating/under-temp flagged hours
 }
 
 // BatteryHeaterState carries per-day morning warmup accounting across forward simulation steps.
@@ -471,18 +491,39 @@ func LearnBatteryHeaterModel(
 	// and P75 + Bayesian shrinkage toward priorPeakKW absorbs occasional partial-hour clamping.
 	minReserveSOC := max(settings.MinBatterySOC, batteryModelMinReserveFloorSOC)
 
-	var flaggedTemps, flaggedExtras []float64
-	for _, h := range history {
-		if !h.HadBatteryHeating || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive {
+	sorted := make([]types.EnergyStats, len(history))
+	copy(sorted, history)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].TSHourStart.Before(sorted[j].TSHourStart)
+	})
+
+	var heatingTemps, underTempTemps, flaggedExtras []float64
+	var heatingFlaggedHours int
+	hasModernStallTelemetry := false
+	for i := 0; i < len(sorted); i++ {
+		h := sorted[i]
+		if h.PreHeatStallMinutes > 0 {
+			hasModernStallTelemetry = true
+		}
+		if (!h.HadBatteryHeating && !h.HadBatteryUnderTemp) || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive {
 			continue
 		}
 		hm.FlaggedHours++
-		if tempC, ok := tempByHour[h.TSHourStart.Truncate(time.Hour).UTC().Unix()]; ok {
-			flaggedTemps = append(flaggedTemps, tempC)
+		tempC, hasTemp := tempByHour[h.TSHourStart.Truncate(time.Hour).UTC().Unix()]
+		if h.HadBatteryHeating {
+			heatingFlaggedHours++
+			if hasTemp {
+				heatingTemps = append(heatingTemps, tempC)
+			}
+		} else if hasTemp {
+			underTempTemps = append(underTempTemps, tempC)
 		}
 
-		// Estimate full-on heater draw (kW) on mid-SOC non-charging hours where SOC delta
-		// is free of reserve/full clamping and solar/grid charge mixing.
+		// Estimate full-on heater draw (kW) on mid-SOC non-charging hours where HadBatteryHeating
+		// is active and SOC delta is free of reserve/full clamping and solar/grid charge mixing.
+		if !h.HadBatteryHeating {
+			continue
+		}
 		inMidSOC := h.MinBatterySOC > minReserveSOC+batteryModelReserveMarginSOC && h.MaxBatterySOC < batteryModelMaxDischargeSOC
 		if !inMidSOC || h.BatteryChargedKWH >= batteryModelMaxOppositeFlowKWH || h.SolarToBatteryKWH >= batteryModelMaxOppositeFlowKWH {
 			continue
@@ -492,41 +533,204 @@ func LearnBatteryHeaterModel(
 			actualKW := ((h.MaxBatterySOC - h.MinBatterySOC) / 100.0) * capKWH
 			extraKW = actualKW - (dischargeFixedKW + h.BatteryUsedKWH/dischargeEff)
 		} else if h.BatteryUsedKWH < 0.10 {
-			extraKW = ((h.MaxBatterySOC - h.MinBatterySOC) / 100.0) * capKWH
+			actualKW := ((h.MaxBatterySOC - h.MinBatterySOC) / 100.0) * capKWH
+			extraKW = actualKW
 		}
 		if extraKW > 0 && extraKW < batteryHeaterMaxSampleCapFrac*capKWH {
 			flaggedExtras = append(flaggedExtras, extraKW)
 		}
 	}
 
+	// Extract cold-start pre-heat stall episode durations binned by ambient temperature (<0°C vs >=0°C).
+	// Prefer direct PreHeatStallMinutes when modern telemetry is present; only fall back to contiguous
+	// HadBatteryHeating runs when no hour in history has PreHeatStallMinutes > 0.
+	var subZeroStallEpisodes, coldStallEpisodes []float64
+	recordEpisode := func(stallH float64, minTempC float64, hasTemp bool) {
+		if hasTemp && minTempC < 0 {
+			subZeroStallEpisodes = append(subZeroStallEpisodes, stallH)
+		} else {
+			coldStallEpisodes = append(coldStallEpisodes, stallH)
+		}
+	}
+	for i := 0; i < len(sorted); {
+		h := sorted[i]
+		isDirect := h.PreHeatStallMinutes > 0
+		isLegacyHeat := !hasModernStallTelemetry && h.HadBatteryHeating
+		if (!isDirect && !isLegacyHeat) || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive ||
+			(isLegacyHeat && h.BatteryChargedKWH >= 0.15*capKWH) {
+			i++
+			continue
+		}
+		j := i + 1
+		directMins := h.PreHeatStallMinutes
+		epMinTemp, epHasTemp := tempByHour[h.TSHourStart.Truncate(time.Hour).UTC().Unix()]
+		netGridCharge := max(0.0, h.BatteryChargedKWH-h.SolarToBatteryKWH)
+		hasGridCharge := netGridCharge > 0.2
+		stalledHours := 0
+		if isLegacyHeat && h.BatteryChargedKWH < 0.15*capKWH {
+			stalledHours = 1
+		}
+		for j < len(sorted) {
+			prevH := sorted[j-1]
+			nextH := sorted[j]
+			dt := nextH.TSHourStart.Sub(prevH.TSHourStart)
+			if dt <= 0 || dt > 90*time.Minute {
+				break
+			}
+			if nextH.HadGridUnavailable || nextH.HadEmergencyMode || nextH.HadVPPActive {
+				break
+			}
+			if isDirect {
+				if nextH.PreHeatStallMinutes <= 0 {
+					break
+				}
+				directMins += nextH.PreHeatStallMinutes
+			} else {
+				if !nextH.HadBatteryHeating {
+					break
+				}
+				nextNetGrid := max(0.0, nextH.BatteryChargedKWH-nextH.SolarToBatteryKWH)
+				if nextNetGrid > 0.2 {
+					hasGridCharge = true
+				}
+				if nextH.BatteryChargedKWH < 0.15*capKWH {
+					stalledHours++
+				} else {
+					// Active full-rate charging while heating: do not count subsequent full-rate hours as stalled.
+					j++
+					break
+				}
+			}
+			if t, ok := tempByHour[nextH.TSHourStart.Truncate(time.Hour).UTC().Unix()]; ok {
+				if !epHasTemp || t < epMinTemp {
+					epMinTemp = t
+					epHasTemp = true
+				}
+			}
+			j++
+		}
+		// For legacy runs, require net grid charging (excluding solar) in or immediately following the run.
+		if !isDirect && !hasGridCharge && j < len(sorted) {
+			dt := sorted[j].TSHourStart.Sub(sorted[j-1].TSHourStart)
+			if dt > 0 && dt <= 90*time.Minute && max(0.0, sorted[j].BatteryChargedKWH-sorted[j].SolarToBatteryKWH) > 0.5 {
+				hasGridCharge = true
+			}
+		}
+
+		if isDirect && directMins >= 15 {
+			stallH := min(max(float64(directMins)/60.0, batteryPreHeatStallMinHours), batteryPreHeatStallMaxHours)
+			recordEpisode(stallH, epMinTemp, epHasTemp)
+		} else if !isDirect && hasGridCharge && stalledHours >= 1 {
+			var stallH float64
+			if stalledHours == 1 {
+				stallH = batteryPreHeatStallPriorHours
+			} else {
+				stallH = min(batteryPreHeatStallMaxHours, float64(stalledHours-1)*0.67+0.33)
+			}
+			recordEpisode(stallH, epMinTemp, epHasTemp)
+		}
+		i = j
+	}
+
 	if hm.FlaggedHours < batteryHeaterMinFlaggedHours {
 		return hm
 	}
 	hm.Detected = true
+	hm.HasHeater = heatingFlaggedHours >= batteryHeaterMinFlaggedHours
 
+	// Prefer HadBatteryHeating temperatures for TriggerTempC so deep-freeze standby under-temp hours
+	// do not drag the trigger threshold down; fall back to under-temp temperatures if no heater hours exist.
 	hm.TriggerTempC = batteryHeaterDefaultTriggerTempC
-	if len(flaggedTemps) >= 2 {
-		hm.TriggerTempC = min(max(linearPercentile(flaggedTemps, 0.85)+batteryHeaterTriggerMarginC, batteryHeaterMinTriggerTempC), batteryHeaterMaxTriggerTempC)
+	triggerTemps := heatingTemps
+	if len(triggerTemps) < 2 {
+		triggerTemps = underTempTemps
+	}
+	if len(triggerTemps) >= 2 {
+		hm.TriggerTempC = min(max(linearPercentile(triggerTemps, 0.85)+batteryHeaterTriggerMarginC, batteryHeaterMinTriggerTempC), batteryHeaterMaxTriggerTempC)
 	}
 
-	priorPeakKW := batteryHeaterPeakPriorCapFrac * capKWH
-	if len(flaggedExtras) > 0 {
-		obsPeakKW := linearPercentile(flaggedExtras, 0.75)
-		n := float64(len(flaggedExtras))
-		shrunkKW := (n*obsPeakKW + batteryHeaterPeakPriorWeight*priorPeakKW) / (n + batteryHeaterPeakPriorWeight)
-		hm.PeakPowerKW = min(max(shrunkKW, batteryHeaterMinPeakCapFrac*capKWH), batteryHeaterMaxPeakCapFrac*capKWH)
+	if hm.HasHeater {
+		priorPeakKW := batteryHeaterPeakPriorCapFrac * capKWH
+		if len(flaggedExtras) > 0 {
+			obsPeakKW := linearPercentile(flaggedExtras, 0.75)
+			n := float64(len(flaggedExtras))
+			shrunkKW := (n*obsPeakKW + batteryHeaterPeakPriorWeight*priorPeakKW) / (n + batteryHeaterPeakPriorWeight)
+			hm.PeakPowerKW = min(max(shrunkKW, batteryHeaterMinPeakCapFrac*capKWH), batteryHeaterMaxPeakCapFrac*capKWH)
+		} else {
+			hm.PeakPowerKW = priorPeakKW
+		}
+	}
+
+	// Shrink each temperature bin independently toward its physical prior, then enforce monotonicity
+	// (sub-zero stall >= above-freezing cold stall) so a mild stall never degrades sub-zero predictions.
+	hm.StallEpisodes = len(subZeroStallEpisodes) + len(coldStallEpisodes)
+	hm.PreHeatStallColdHours = batteryPreHeatStallPriorHours
+	if len(coldStallEpisodes) > 0 {
+		obsColdH := linearPercentile(coldStallEpisodes, 0.75)
+		n := float64(len(coldStallEpisodes))
+		shrunkCold := (n*obsColdH + batteryPreHeatStallPriorWeight*batteryPreHeatStallPriorHours) / (n + batteryPreHeatStallPriorWeight)
+		hm.PreHeatStallColdHours = min(max(shrunkCold, batteryPreHeatStallMinHours), batteryPreHeatStallMaxHours)
+	}
+	hm.PreHeatStallSubZeroHours = max(batteryPreHeatSubZeroFallback, hm.PreHeatStallColdHours)
+	if len(subZeroStallEpisodes) > 0 {
+		obsSubZeroH := linearPercentile(subZeroStallEpisodes, 0.75)
+		n := float64(len(subZeroStallEpisodes))
+		shrunkSubZero := (n*obsSubZeroH + batteryPreHeatStallPriorWeight*batteryPreHeatSubZeroFallback) / (n + batteryPreHeatStallPriorWeight)
+		hm.PreHeatStallSubZeroHours = min(max(shrunkSubZero, hm.PreHeatStallColdHours), batteryPreHeatStallMaxHours)
+	}
+	if len(subZeroStallEpisodes) > 0 {
+		hm.PreHeatStallHours = hm.PreHeatStallSubZeroHours
 	} else {
-		hm.PeakPowerKW = priorPeakKW
+		hm.PreHeatStallHours = hm.PreHeatStallColdHours
 	}
 
 	log.Ctx(ctx).DebugContext(ctx, "learned per-site battery heater model",
+		slog.Bool("hasHeater", hm.HasHeater),
 		slog.Float64("triggerTempC", hm.TriggerTempC),
 		slog.Float64("peakPowerKW", hm.PeakPowerKW),
+		slog.Float64("preHeatStallColdHours", hm.PreHeatStallColdHours),
+		slog.Float64("preHeatStallSubZeroHours", hm.PreHeatStallSubZeroHours),
+		slog.Int("stallEpisodes", hm.StallEpisodes),
 		slog.Int("flaggedHours", hm.FlaggedHours),
 		slog.Int("powerSamples", len(flaggedExtras)),
 	)
 
 	return hm
+}
+
+// EffectivePreHeatStallHours returns the expected cold-start pre-heat stall duration (hours)
+// before DC battery charging can proceed at the given ambient temperature.
+// Returns 0 when the site is not cold-exposed or when ambient temperature is at/above TriggerTempC.
+func (hm BatteryHeaterModel) EffectivePreHeatStallHours(tempC float64, hasTemp bool) float64 {
+	if !hm.Detected {
+		return 0
+	}
+	validTemp := hasTemp && !math.IsNaN(tempC) && !math.IsInf(tempC, 0)
+	if validTemp && hm.TriggerTempC > 0 && tempC >= hm.TriggerTempC {
+		return 0
+	}
+	var stallH float64
+	if validTemp && tempC < 0 {
+		stallH = hm.PreHeatStallSubZeroHours
+		if stallH <= 0 {
+			stallH = max(hm.PreHeatStallHours, batteryPreHeatSubZeroFallback)
+		}
+	} else {
+		stallH = hm.PreHeatStallColdHours
+		if stallH <= 0 {
+			stallH = hm.PreHeatStallHours
+		}
+		if stallH <= 0 {
+			stallH = batteryPreHeatStallPriorHours
+		}
+	}
+	return min(max(stallH, batteryPreHeatStallMinHours), batteryPreHeatStallMaxHours)
+}
+
+// batteryThermalActiveThresholdKW returns the minimum average charge/discharge power (kW)
+// that generates enough internal cell heat to prevent cold soak for a given battery capacity.
+func batteryThermalActiveThresholdKW(capacityKWH float64) float64 {
+	return max(batteryThermalActiveMinKW, batteryThermalActiveCRate*capacityKWH)
 }
 
 // HeaterPowerKW returns the modeled resistive heater draw (kW) for a simulation interval
@@ -543,7 +747,7 @@ func (hm BatteryHeaterModel) HeaterPowerKW(
 	hasTemp bool,
 	st BatteryHeaterState,
 ) (float64, BatteryHeaterState) {
-	if !hm.Detected || durationHours <= 0 || math.IsNaN(durationHours) || math.IsInf(durationHours, 0) {
+	if !hm.Detected || hm.PeakPowerKW <= 0 || durationHours <= 0 || math.IsNaN(durationHours) || math.IsInf(durationHours, 0) {
 		return 0, st
 	}
 	dayKey := localTime.Year()*1000 + localTime.YearDay()
@@ -761,7 +965,7 @@ func LearnBatteryChargeRateModel(
 		if h.ObservedGridChargeKW <= 0 || math.IsNaN(h.ObservedGridChargeKW) || math.IsInf(h.ObservedGridChargeKW, 0) {
 			continue
 		}
-		if h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive || h.HadBatteryHeating {
+		if h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive || h.HadBatteryHeating || h.HadBatteryUnderTemp {
 			continue
 		}
 		obsKW := h.ObservedGridChargeKW

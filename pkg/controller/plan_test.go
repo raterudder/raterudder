@@ -2756,6 +2756,266 @@ func TestStepPhysics(t *testing.T) {
 		assert.InDelta(t, 15.0, nextSunHeat.energyKWH, 1e-6, "step-0 initialHeating must stall DC solar battery charging too")
 		assert.InDelta(t, 2.0-0.60*stepHrs, metSunHeat.solarExportKWH, 1e-6, "excess solar beyond heater draw exports to grid")
 	})
+
+	t.Run("AnticipatoryColdSoakPreHeatStallAndActiveReset", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 21, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0, // 60 min stall
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:           t0,
+			energyKWH:      12.0,
+			soc:            40.0,
+			capacityKWH:    30.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+			heaterModel:    hm,
+			planStartTime:  t0,
+		}
+		coldSubZero := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.10,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			tempC:         -4.0,
+			hasTemp:       true,
+			tempMin6hC:    -4.0,
+			hasTempMin6h:  true,
+		}
+
+		// 1. While warm (idleColdHours=0), charging immediately flows without pre-heat stall.
+		warmNext, warmMet := stepPhysics(st, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, coldSubZero, settings, 0.90)
+		assert.Greater(t, warmMet.gridChargeKWH, 4.0, "warm battery should charge immediately without pre-heat stall")
+		assert.Zero(t, warmNext.preHeatRemainingHours)
+
+		// 2. Sitting idle in sub-zero (-4°C) for 14 steps (4.67h * 1.25x = 5.83h >= 5.5h) triggers pre-heat stall.
+		soaked := st
+		for i := 0; i < 14; i++ {
+			it := coldSubZero
+			it.startTime = t0.Add(time.Duration(i*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			soaked, _ = stepPhysics(soaked, actionCandidate{
+				batteryMode: types.BatteryModeStandby,
+				solarMode:   types.SolarModeAny,
+			}, it, settings, 0.90)
+		}
+		assert.InDelta(t, 1.0, soaked.preHeatRemainingHours, 1e-6, "cold-soaked battery must anticipate 1.0h pre-heat stall")
+
+		// 3. First 3 ChargeAny steps (60 min) are stalled on resistive heating; 4th step charges normally.
+		cur := soaked
+		for i := 0; i < 3; i++ {
+			it := coldSubZero
+			it.startTime = t0.Add(time.Duration((14+i)*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			var m intervalMetrics
+			cur, m = stepPhysics(cur, actionCandidate{
+				batteryMode: types.BatteryModeChargeAny,
+				solarMode:   types.SolarModeAny,
+				targetSOC:   100.0,
+			}, it, settings, 0.90)
+			assert.Zero(t, m.gridChargeKWH, "pre-heat stall step %d should deliver 0 DC charge", i)
+			assert.InDelta(t, 0.90*stepHrs, m.gridImportKWH, 1e-6, "pre-heat stall step %d should draw heater power", i)
+		}
+		assert.InDelta(t, 0.0, cur.preHeatRemainingHours, 1e-6)
+
+		it4 := coldSubZero
+		it4.startTime = t0.Add(3 * time.Hour)
+		it4.endTime = it4.startTime.Add(20 * time.Minute)
+		_, m4 := stepPhysics(cur, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, it4, settings, 0.90)
+		assert.Greater(t, m4.gridChargeKWH, 4.0, "step after pre-heat completes should charge at full power")
+
+		// 4. Non-resetting step-0 heating timer: after 20m in prev hour + 20m in current hour = 40m elapsed of 60m stall -> 20m remains.
+		now := t0.Add(20 * time.Minute) // 21:20 (20m into current hour)
+		lastAct := &types.Action{
+			Timestamp:    t0, // 21:00
+			SystemStatus: types.SystemStatus{BatteryHeating: true},
+		}
+		hist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-1 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20},
+		}
+		_, rem := estimateInitialThermalState(now, types.SystemStatus{BatteryHeating: true}, lastAct, hist, nil, hm, -4.0, true)
+		assert.InDelta(t, 1.0/3.0, rem, 0.02, "step-0 active heating should subtract elapsed heating duration without double-counting across hour boundary")
+
+		// 5. Historical per-hour weather cold soak: 5 idle hours at -3°C (5 * 1.25 = 6.25h >= 5.5h) even if current temp is +2°C.
+		histWeather := []types.Weather{{
+			TSDayStart: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: t0.Add(-5 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-4 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-3 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-2 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-1 * time.Hour), TemperatureC: -3.0},
+			},
+		}}
+		coldIdleHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-5 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-4 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-3 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-2 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-1 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+		}
+		idleH, remCold := estimateInitialThermalState(t0, types.SystemStatus{BatteryCapacityKWH: 30}, nil, coldIdleHist, histWeather, hm, 2.0, true)
+		assert.GreaterOrEqual(t, idleH, 5.5, "5 sub-zero idle hours at 1.25x weight should accumulate 6.25h cold soak")
+		assert.InDelta(t, 0.5, remCold, 1e-6, "cold-soaked battery at +2°C should arm cold-bin pre-heat stall")
+	})
+
+	t.Run("PreHeat_InitialHeatingStandbyDoesNotZeroOrReEnter", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 4, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0,
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:                  t0,
+			energyKWH:             12.0,
+			soc:                   40.0,
+			capacityKWH:           30.0,
+			maxChargeKW:           15.0,
+			maxDischargeKW:        15.0,
+			heaterModel:           hm,
+			initialHeating:        true,
+			preHeatRemainingHours: 1.0,
+			planStartTime:         t0,
+		}
+		it0 := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.10,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			tempC:         -4.0,
+			hasTemp:       true,
+			tempMin6hC:    -4.0,
+			hasTempMin6h:  true,
+		}
+
+		// Standby during initialHeating should decrement preHeatRemainingHours proportionally (1.0 -> 2/3), NOT zero it.
+		s1, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, it0, settings, 0.90)
+		assert.InDelta(t, 2.0/3.0, s1.preHeatRemainingHours, 1e-6, "Standby with active heater must not zero preHeatRemainingHours")
+
+		// Finish remaining 40m of pre-heat via ChargeAny; initialHeating must be cleared so step 3 charges cleanly.
+		cur := s1
+		for i := 1; i <= 2; i++ {
+			it := it0
+			it.startTime = t0.Add(time.Duration(i*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			var m intervalMetrics
+			cur, m = stepPhysics(cur, actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0}, it, settings, 0.90)
+			assert.Zero(t, m.gridChargeKWH, "remaining pre-heat step %d must stay stalled", i)
+		}
+		assert.Zero(t, cur.preHeatRemainingHours)
+		assert.False(t, cur.initialHeating, "initialHeating must clear once preHeatRemainingHours finishes")
+		assert.Greater(t, cur.heaterState.MorningBurstUsedHours, 0.0, "early-morning pre-heat must credit MorningBurstUsedHours")
+
+		// Next step at 05:00 must charge immediately without legacy initialHeating re-entry.
+		it3 := it0
+		it3.startTime = t0.Add(time.Hour)
+		it3.endTime = it3.startTime.Add(20 * time.Minute)
+		_, m3 := stepPhysics(cur, actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0}, it3, settings, 0.90)
+		assert.Greater(t, m3.gridChargeKWH, 4.0, "step after pre-heat must charge at full power")
+	})
+
+	t.Run("PreHeat_SolarExportDisabledTinySolarAndWarmThaw", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0,
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:                  t0,
+			energyKWH:             12.0,
+			soc:                   40.0,
+			capacityKWH:           30.0,
+			maxChargeKW:           15.0,
+			maxDischargeKW:        15.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         3.0,
+			planStartTime:         t0,
+		}
+		coldSunny := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.15,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			solarKWH:      2.0,
+			loadKWH:       0.5,
+			tempC:         -2.0,
+			hasTemp:       true,
+		}
+
+		// SolarModeExport must NOT trigger solar pre-heat stall.
+		sExp, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeExport}, coldSunny, settings, 0.90)
+		assert.InDelta(t, 1.0, sExp.preHeatRemainingHours, 1e-6, "SolarModeExport must not consume preHeatRemainingHours")
+
+		// BatteryModeExport must NOT trigger solar pre-heat stall.
+		sBatExp, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny}, coldSunny, settings, 0.90)
+		assert.InDelta(t, 1.0, sBatExp.preHeatRemainingHours, 1e-6, "BatteryModeExport must not clear preHeatRemainingHours via discharge")
+
+		// Tiny solar surplus (0.01 kWh = 0.03 kW < minSolarGenerationKW 0.05 kW) must NOT trigger solar pre-heat stall.
+		tinySolar := coldSunny
+		tinySolar.solarKWH = 0.51
+		tinySolar.loadKWH = 0.50
+		sTiny, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, tinySolar, settings, 0.90)
+		assert.InDelta(t, 1.0, sTiny.preHeatRemainingHours, 1e-6, "tiny solar surplus must not trigger pre-heat")
+
+		// Light discharge (1.2 kW < 0.08*30 kW = 2.4 kW) must NOT clear preHeatRemainingHours.
+		lightLoad := coldSunny
+		lightLoad.solarKWH = 0
+		lightLoad.loadKWH = 0.4 // 1.2 kW over 20m
+		sLight, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}, lightLoad, settings, 0.90)
+		assert.InDelta(t, 1.0, sLight.preHeatRemainingHours, 1e-6, "light discharge must not clear armed preHeatRemainingHours")
+
+		// Warm ambient (>= TriggerTempC) thaws idleColdHours and clears stale preHeatRemainingHours.
+		warmIt := coldSunny
+		warmIt.solarKWH = 0
+		warmIt.loadKWH = 0.2
+		warmIt.tempC = 8.0
+		curWarm := st
+		for i := 0; i < 6; i++ {
+			curWarm, _ = stepPhysics(curWarm, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, warmIt, settings, 0.90)
+		}
+		assert.Less(t, curWarm.idleColdHours, batteryColdSoakThresholdHours, "warm ambient must decay idleColdHours")
+		assert.Zero(t, curWarm.preHeatRemainingHours, "warm ambient thaw must clear stale preHeatRemainingHours")
+	})
 }
 
 // TestCalculateTerminalValuation tests ending battery valuation (replacement cost vs banked credit).

@@ -66,35 +66,36 @@ func calculateMinFuturePrice(priceHistory []types.Price, start time.Time) float6
 }
 
 var planBaselines = map[string]float64{
-	"site1_march.json":           -3.910,
-	"site1_may.json":             -15.588,
-	"site1_september.json":       38.093,
-	"site2_april.json":           0.787,
-	"site2_march.json":           9.765,
-	"site2_may.json":             1.623,
-	"site2_september.json":       1.634,
-	"site3_march.json":           -1.714,
-	"site3_may.json":             -6.903,
-	"site4_late-may.json":        1.012,
-	"site4_may.json":             2.362,
-	"site4_october.json":         -0.982,
-	"site4_september.json":       -4.261,
-	"site5_june.json":            20.780,
-	"site5_october.json":         -1.107,
-	"site5_september.json":       15.022,
-	"site7_june.json":            32.014,
-	"site8_june.json":            -10.374,
-	"site9_september.json":       -14.303,
-	"site10_september.json":      5.881,
-	"site11_october.json":        -13.399,
-	"site13_october.json":        12.439,
-	"site14_october.json":        15.854,
-	"site15_october.json":        5.052,
-	"site15_september.json":      3.371,
-	"site16_late-september.json": 3.066,
-	"site5_mid-october.json":     1.789,
-	"site19_nov-cold.json":       2.562,
-	"site20_nov-nem2.json":       13.274,
+	"site1_march.json":             -3.910,
+	"site1_may.json":               -15.588,
+	"site1_september.json":         38.093,
+	"site2_april.json":             0.787,
+	"site2_march.json":             9.765,
+	"site2_may.json":               1.623,
+	"site2_september.json":         1.634,
+	"site3_march.json":             -1.714,
+	"site3_may.json":               -6.903,
+	"site4_late-may.json":          1.012,
+	"site4_may.json":               2.362,
+	"site4_october.json":           -0.982,
+	"site4_september.json":         -4.261,
+	"site5_june.json":              20.780,
+	"site5_october.json":           -1.107,
+	"site5_september.json":         15.022,
+	"site7_june.json":              32.014,
+	"site8_june.json":              -10.374,
+	"site9_september.json":         -14.303,
+	"site10_september.json":        5.881,
+	"site11_october.json":          -13.399,
+	"site13_october.json":          12.439,
+	"site14_october.json":          15.854,
+	"site15_october.json":          5.052,
+	"site15_september.json":        3.371,
+	"site16_late-september.json":   3.066,
+	"site5_mid-october.json":       1.789,
+	"site19_nov-cold.json":         2.562,
+	"site20_nov-nem2.json":         13.274,
+	"site21_dec-cold-preheat.json": 21.654,
 }
 
 // TestPlanHistory evaluates the Plan engine against real-world recorded site history datasets.
@@ -329,6 +330,8 @@ func TestPlanHistory(t *testing.T) {
 			var planModes []types.BatteryMode
 			var planReasons []types.ActionReason
 			sawLearnedHeater := false
+			maxLearnedPreHeatStallHours := 0.0
+			sawPredictedOver30MinPreHeatStall := false
 
 			for i := 0; i < len(activeActions); i++ {
 				action := activeActions[i]
@@ -472,6 +475,26 @@ func TestPlanHistory(t *testing.T) {
 				require.NoError(t, err)
 				if decision.SimulationParams.BatteryHeaterPowerKW > 0 {
 					sawLearnedHeater = true
+				}
+				if decision.SimulationParams.BatteryPreHeatStallHours > maxLearnedPreHeatStallHours {
+					maxLearnedPreHeatStallHours = decision.SimulationParams.BatteryPreHeatStallHours
+				}
+				if dataset.SiteID == "site21" && !sawPredictedOver30MinPreHeatStall {
+					// Verify a generated plan anticipates >30 minutes of pre-heat stall (consecutive
+					// ChargeAny periods with ~0% SOC gain) followed by active charging.
+					var stalledMin float64
+					for _, p := range plan.Periods {
+						if p.BatteryMode == types.BatteryModeChargeAny && p.EndSOC <= p.StartSOC+0.5 && p.StartSOC < 95.0 {
+							stalledMin += p.TSEnd.Sub(p.TSStart).Minutes()
+						} else if p.BatteryMode == types.BatteryModeChargeAny && p.EndSOC > p.StartSOC+1.0 {
+							if stalledMin > 30.0 {
+								sawPredictedOver30MinPreHeatStall = true
+							}
+							break
+						} else {
+							stalledMin = 0
+						}
+					}
 				}
 				violations := findDominatedPlanPeriods(plan)
 				if len(violations) > 0 {
@@ -682,6 +705,13 @@ func TestPlanHistory(t *testing.T) {
 
 			if dataset.SiteID == "site19" {
 				assert.True(t, sawLearnedHeater, "cold-weather heater dataset must trigger LearnHeaterModel")
+			}
+			if dataset.SiteID == "site21" {
+				assert.True(t, sawLearnedHeater, "cold pre-heat dataset must trigger LearnBatteryHeaterModel")
+				assert.Greater(t, maxLearnedPreHeatStallHours, 0.50,
+					"cold pre-heat dataset must learn >30 minutes of pre-heat stall")
+				assert.True(t, sawPredictedOver30MinPreHeatStall,
+					"cold pre-heat dataset must anticipate >30 minutes of pre-heat stall in a planned ChargeAny window")
 			}
 			if dataset.SiteID == "site20" {
 				assert.GreaterOrEqual(t, modeCounts[types.BatteryModeStandby], 80,

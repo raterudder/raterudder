@@ -1206,6 +1206,14 @@ func TestFranklin(t *testing.T) {
 								"level":            1,
 								"time":             "2023-10-27 04:30:00",
 							},
+							{
+								"logName":          "NO.1 BMS Discharge Under Temperature",
+								"alarmExplanation": "Low ambient temperature",
+								"alarmCode":        "610F",
+								"commonAlarmCode":  "6#0F",
+								"level":            1,
+								"time":             "2023-10-27 04:35:00",
+							},
 						},
 					},
 				})
@@ -1229,6 +1237,7 @@ func TestFranklin(t *testing.T) {
 		assert.Empty(t, status.Alarms, "BMS Charge Under Temperature alarms should be ignored across multiple batteries")
 		assert.False(t, status.BatteryChargingDisabled, "BatteryChargingDisabled should not be set for BMS Charge Under Temperature")
 		assert.True(t, status.BatteryHeating, "BatteryHeating should be true when bms_heat_state has active entries")
+		assert.True(t, status.BatteryUnderTemp, "BatteryUnderTemp should be true when BMS Charge Under Temperature alarms are present")
 	})
 
 	t.Run("GetStatus Level 1 Alarm In Fault Status", func(t *testing.T) {

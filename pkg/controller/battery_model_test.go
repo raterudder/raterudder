@@ -571,6 +571,76 @@ func TestLearnBatteryHeaterModel(t *testing.T) {
 		assert.Equal(t, batteryHeaterDefaultTriggerTempC, hmNaN.TriggerTempC)
 		assert.InDelta(t, batteryHeaterPeakPriorCapFrac*30.0, hmNaN.PeakPowerKW, 1e-6)
 	})
+
+	t.Run("LearnsPreHeatStallDurationAndUnderTempDetection", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -3.0),
+			makeWeatherDay(day1, -2.0),
+		}
+		// Site has HadBatteryUnderTemp + two 80-minute direct pre-heat stall episodes spanning 2 hours each.
+		hist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, HadBatteryUnderTemp: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, HadBatteryUnderTemp: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+		}
+		hm := LearnBatteryHeaterModel(ctx, hist, bm30, weather, settings)
+		assert.True(t, hm.Detected)
+		assert.True(t, hm.HasHeater)
+		assert.Equal(t, 2, hm.StallEpisodes)
+		// Two 1.333h sub-zero episodes shrunk toward 0.75h sub-zero prior (weight 1.0): (2*1.333 + 0.75) / 3 ≈ 1.139h.
+		assert.InDelta(t, 1.139, hm.PreHeatStallSubZeroHours, 0.03)
+		assert.Greater(t, hm.EffectivePreHeatStallHours(-3.0, true), 1.0)
+		assert.Zero(t, hm.EffectivePreHeatStallHours(10.0, true), "warm ambient >= TriggerTempC must return 0 stall")
+
+		// Under-temp-only history (no HadBatteryHeating yet) still detects cold exposure without hallucinating a heater draw.
+		underTempOnly := []types.EnergyStats{
+			{TSHourStart: day0.Add(22 * time.Hour), HadBatteryUnderTemp: true},
+			{TSHourStart: day0.Add(23 * time.Hour), HadBatteryUnderTemp: true},
+		}
+		hmUT := LearnBatteryHeaterModel(ctx, underTempOnly, bm30, weather, settings)
+		assert.True(t, hmUT.Detected)
+		assert.False(t, hmUT.HasHeater, "under-temp-only site without HadBatteryHeating must not set HasHeater")
+		assert.Zero(t, hmUT.PeakPowerKW, "under-temp-only site must not hallucinate heater kW draw")
+		assert.Equal(t, 0, hmUT.StallEpisodes)
+		assert.InDelta(t, batteryPreHeatSubZeroFallback, hmUT.EffectivePreHeatStallHours(-2.0, true), 1e-6)
+		assert.InDelta(t, batteryPreHeatStallPriorHours, hmUT.EffectivePreHeatStallHours(1.0, true), 1e-6)
+		assert.Zero(t, hmUT.EffectivePreHeatStallHours(2.0, true), "at/above TriggerTempC (2°C) must return 0")
+	})
+
+	t.Run("PreHeatStallBinsMonotonicAndLegacyFallbackGated", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		day2 := baseDay.AddDate(0, 0, 2)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -5.0),
+			makeWeatherDay(day1, 2.0),
+			makeWeatherDay(day2, 2.0),
+		}
+		// One 80m sub-zero stall and two 20m mild-cold stalls: mild stalls must not shrink the sub-zero bin.
+		hist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day2.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+		}
+		hm := LearnBatteryHeaterModel(ctx, hist, bm30, weather, settings)
+		assert.Greater(t, hm.PreHeatStallSubZeroHours, 1.0, "sub-zero stall must stay > 60m despite mild 20m stalls")
+		assert.Less(t, hm.PreHeatStallColdHours, 0.5, "mild-cold stall should shrink below 0.5h prior")
+		assert.GreaterOrEqual(t, hm.PreHeatStallSubZeroHours, hm.PreHeatStallColdHours)
+
+		// Legacy fallback only runs when no modern PreHeatStallMinutes exist, and ignores solar-charged or non-stalled heating hours.
+		legacyHist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 1.0},                         // stalled (< 0.15*30=4.5 kWh)
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0},                         // grid charge started
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0, SolarToBatteryKWH: 8.0}, // solar-only, not grid charge
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 10.0},
+		}
+		hmLegacy := LearnBatteryHeaterModel(ctx, legacyHist, bm30, weather, settings)
+		assert.Equal(t, 1, hmLegacy.StallEpisodes, "only the genuine stalled-then-grid-charged legacy episode should count")
+	})
 }
 
 func TestHeaterPowerKW(t *testing.T) {
@@ -765,6 +835,7 @@ func TestLearnBatteryChargeRateModel(t *testing.T) {
 			{TSHourStart: baseDay.Add(8 * time.Hour), ObservedGridChargeKW: 1.0, HadEmergencyMode: true},
 			{TSHourStart: baseDay.Add(9 * time.Hour), ObservedGridChargeKW: 1.0, HadVPPActive: true},
 			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 50.0}, // > 2x nameplate spike
+			{TSHourStart: baseDay.Add(11 * time.Hour), ObservedGridChargeKW: 2.0, HadBatteryUnderTemp: true},
 		}
 		m := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
 		assert.False(t, m.Learned, "all dirty/spike samples must be excluded")

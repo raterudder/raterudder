@@ -2497,8 +2497,10 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 
 	// Extract clean mid-SOC, full-rate observed grid-charge power (kW) per hour from consecutive
 	// ChargeAny polls so LearnBatteryChargeRateModel can learn per-site temperature-dependent
-	// charge acceptance without partial-hour kWh dilution.
+	// charge acceptance without partial-hour kWh dilution. Also accumulate cold pre-heat stall
+	// minutes per hour so LearnBatteryHeaterModel can learn per-site warmup stall duration.
 	observedChargeKWByHour := make(map[int64]float64)
+	preHeatStallMinsByHour := make(map[int64]int)
 	for i := 1; i < len(sortedActions); i++ {
 		prev := sortedActions[i-1]
 		curr := sortedActions[i]
@@ -2524,10 +2526,27 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 		if prevSt.BatteryChargingDisabled || st.BatteryChargingDisabled {
 			continue
 		}
-		if prevSt.BatteryHeating || prevSt.GridUnavailable || prevSt.EmergencyMode || prevSt.VPPActive || len(prevSt.Alarms) > 0 {
+		if prevSt.GridUnavailable || prevSt.EmergencyMode || prevSt.VPPActive || len(prevSt.Alarms) > 0 {
 			continue
 		}
-		if st.BatteryHeating || st.GridUnavailable || st.EmergencyMode || st.VPPActive || len(st.Alarms) > 0 {
+		if st.GridUnavailable || st.EmergencyMode || st.VPPActive || len(st.Alarms) > 0 {
+			continue
+		}
+		// Exclude intervals where site grid-import limit leaves negligible charging headroom,
+		// before attributing stalled intervals to cold pre-heating.
+		if st.MaxGridImportKW > 0 && (st.MaxGridImportKW-st.HomeKW+st.SolarKW) < 0.5 {
+			continue
+		}
+		// Record cold pre-heat stall intervals where ChargeAny was active while the battery was
+		// heating or under-temperature, SOC did not meaningfully rise (allowing <=1% OCV/integer
+		// rebound), and net battery charge power stayed below active DC charging thresholds.
+		if prevSt.BatteryHeating || st.BatteryHeating || prevSt.BatteryUnderTemp || st.BatteryUnderTemp {
+			hasHeadroom := prevSt.BatterySOC < 95.0 && (prev.ChargeToSOC == 0 || prevSt.BatterySOC < float64(prev.ChargeToSOC)-2.0)
+			maxStallChargeKW := max(1.2, 0.05*st.BatteryCapacityKWH)
+			if hasHeadroom && st.BatterySOC <= prevSt.BatterySOC+1.0 && (-st.BatteryKW) < maxStallChargeKW {
+				hourKey := prevTS.Add(dt / 2).Truncate(time.Hour).Unix()
+				preHeatStallMinsByHour[hourKey] = min(60, preHeatStallMinsByHour[hourKey]+int(math.Round(dt.Minutes())))
+			}
 			continue
 		}
 		// Exclude high-SOC taper and near-target / half-rate (delta <= 10%) charging windows.
@@ -2573,10 +2592,16 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 			if obsKW, ok := observedChargeKWByHour[hourKey]; ok && obsKW > stat.ObservedGridChargeKW {
 				stat.ObservedGridChargeKW = obsKW
 			}
+			if stallMins, ok := preHeatStallMinsByHour[hourKey]; ok && stallMins > stat.PreHeatStallMinutes {
+				stat.PreHeatStallMinutes = min(60, stallMins)
+			}
 			hourActions := actionsByHour[hourKey]
 			for _, a := range hourActions {
 				if a.SystemStatus.BatteryHeating {
 					stat.HadBatteryHeating = true
+				}
+				if a.SystemStatus.BatteryUnderTemp {
+					stat.HadBatteryUnderTemp = true
 				}
 				if a.SystemStatus.VPPActive || a.Reason == types.ActionReasonVPPActive {
 					stat.HadVPPActive = true

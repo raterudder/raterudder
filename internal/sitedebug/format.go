@@ -45,7 +45,7 @@ func FormatSolarMode(mode types.SolarMode) string {
 }
 
 // FormatActionFlags returns a compact status badge string for an action.
-// Markers: P=Paused, F=Fault, !=Failed, D=DryRun, V=VPPActive.
+// Markers: P=Paused, F=Fault, !=Failed, D=DryRun, V=VPPActive, H=Heating, C=Cold/UnderTemp.
 func FormatActionFlags(a types.Action) string {
 	var b strings.Builder
 	if a.Paused {
@@ -62,6 +62,12 @@ func FormatActionFlags(a types.Action) string {
 	}
 	if a.SystemStatus.VPPActive || a.Reason == types.ActionReasonVPPActive {
 		b.WriteByte('V')
+	}
+	if a.SystemStatus.BatteryHeating {
+		b.WriteByte('H')
+	}
+	if a.SystemStatus.BatteryUnderTemp {
+		b.WriteByte('C')
 	}
 	if b.Len() == 0 {
 		return "-"
@@ -249,8 +255,13 @@ func FormatSimulationParams(p types.SimulationParams) string {
 			p.BatteryChargeEfficiency*100, p.BatteryDischargeEfficiency*100, p.BatteryDischargeFixedKW))
 	}
 	if p.BatteryHeaterPowerKW > 0 {
-		parts = append(parts, fmt.Sprintf("Heater(Trigger=%.1fC, Peak=%.2fkW)",
-			p.BatteryHeaterTriggerTempC, p.BatteryHeaterPowerKW))
+		if p.BatteryPreHeatStallHours > 0 {
+			parts = append(parts, fmt.Sprintf("Heater(Trigger=%.1fC, Peak=%.2fkW, PreHeat=%.0fm)",
+				p.BatteryHeaterTriggerTempC, p.BatteryHeaterPowerKW, p.BatteryPreHeatStallHours*60))
+		} else {
+			parts = append(parts, fmt.Sprintf("Heater(Trigger=%.1fC, Peak=%.2fkW)",
+				p.BatteryHeaterTriggerTempC, p.BatteryHeaterPowerKW))
+		}
 	}
 	if p.BatteryChargeRateWarmKW > 0 {
 		parts = append(parts, fmt.Sprintf("ChargeRate(Cold0to5=%.2fkW, Warm=%.2fkW)",

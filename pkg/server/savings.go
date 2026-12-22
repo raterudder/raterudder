@@ -986,6 +986,8 @@ func (s *Server) getSiteSavingsWithSettings(
 					BatteryToGridKWH:     stat.BatteryToGridKWH * dur,
 					Alarms:               stat.Alarms,
 					HadBatteryHeating:    stat.HadBatteryHeating,
+					HadBatteryUnderTemp:  stat.HadBatteryUnderTemp,
+					PreHeatStallMinutes:  int(math.Round(float64(stat.PreHeatStallMinutes) * dur)),
 					HadVPPActive:         stat.HadVPPActive,
 					HadGridUnavailable:   stat.HadGridUnavailable,
 					HadEmergencyMode:     stat.HadEmergencyMode,

@@ -244,6 +244,8 @@ type SimulationParams struct {
 	BatteryHeaterTriggerTempC float64 `json:"batteryHeaterTriggerTempC,omitempty"`
 	// BatteryHeaterPowerKW is the per-site learned full-on resistive battery heater draw (kW).
 	BatteryHeaterPowerKW float64 `json:"batteryHeaterPowerKW,omitempty"`
+	// BatteryPreHeatStallHours is the per-site learned cold-start pre-heat stall duration (hours) before DC charge acceptance.
+	BatteryPreHeatStallHours float64 `json:"batteryPreHeatStallHours,omitempty"`
 	// BatteryChargeRateWarmKW is the per-site learned warm-weather (>=15°C) max charge rate (kW).
 	BatteryChargeRateWarmKW float64 `json:"batteryChargeRateWarmKW,omitempty"`
 	// BatteryChargeRateColdKW is the per-site learned cold-weather (0-5°C) max charge rate (kW).
@@ -278,6 +280,8 @@ type EnergyStats struct {
 	// Miscellaneous
 	Alarms               []SystemAlarm `json:"alarms,omitempty"`
 	HadBatteryHeating    bool          `json:"hadBatteryHeating,omitempty"`
+	HadBatteryUnderTemp  bool          `json:"hadBatteryUnderTemp,omitempty"`
+	PreHeatStallMinutes  int           `json:"preHeatStallMinutes,omitempty"`
 	HadVPPActive         bool          `json:"hadVppActive,omitempty"`
 	HadGridUnavailable   bool          `json:"hadGridUnavailable,omitempty"`
 	HadEmergencyMode     bool          `json:"hadEmergencyMode,omitempty"`
@@ -343,9 +347,10 @@ type SystemStatus struct {
 	VPPKW                   float64       `json:"vppKW,omitempty"`     // Power going to/from the VPP
 	VPPSOC                  float64       `json:"vppSOC,omitempty"`    // Active VPP minimum discharge floor SOC
 	VPPEvents               []VPPEvent    `json:"vppEvents,omitempty"`
-	ManagedTOUMode          bool          `json:"managedTouMode,omitempty"` // True if battery is operating in RateRudder-managed Time-of-Use mode
-	BatteryHeating          bool          `json:"batteryHeating,omitempty"` // True if battery heating blankets are active
-	DCCoupled               bool          `json:"dcCoupled,omitempty"`      // True if solar is DC-coupled directly to the battery inverter (e.g., Powerwall 3)
+	ManagedTOUMode          bool          `json:"managedTouMode,omitempty"`   // True if battery is operating in RateRudder-managed Time-of-Use mode
+	BatteryHeating          bool          `json:"batteryHeating,omitempty"`   // True if battery heating blankets are active
+	BatteryUnderTemp        bool          `json:"batteryUnderTemp,omitempty"` // True if BMS reports under-temperature condition (charge or discharge)
+	DCCoupled               bool          `json:"dcCoupled,omitempty"`        // True if solar is DC-coupled directly to the battery inverter (e.g., Powerwall 3)
 }
 
 // BatteryMode represents the mode of the battery.

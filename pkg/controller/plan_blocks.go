@@ -1030,6 +1030,28 @@ func expandBlockAction(
 			}
 		}
 
+		// Inspect block temperatures to detect cold-exposed blocks where delaying charging to the
+		// tail of an equal-rate window risks cold-soaking into a BMS pre-heat stall.
+		var blockMinTempC, startTempC, endTempC float64
+		hasBlockTemp, hasStartTemp, hasEndTemp := false, false, false
+		for k := block.startIdx; k <= block.endIdx; k++ {
+			if timeline[k].hasTemp {
+				t := timeline[k].tempC
+				if !hasBlockTemp || t < blockMinTempC {
+					blockMinTempC = t
+					hasBlockTemp = true
+				}
+				if !hasStartTemp {
+					startTempC = t
+					hasStartTemp = true
+				}
+				endTempC = t
+				hasEndTemp = true
+			}
+		}
+		isColdBlock := startState.preHeatRemainingHours > 0 ||
+			(startState.heaterModel.Detected && hasBlockTemp && blockMinTempC < startState.heaterModel.TriggerTempC)
+
 		for K := 1; K <= L; K++ {
 			// Note: buildTimelineBlocks never merges intervals that differ by more than maxPriceBandMergeDollars
 			// so any materially more expensive hour is already in a separate block. Within a merged
@@ -1044,11 +1066,14 @@ func expandBlockAction(
 			//   and step 0 fits within the 20-minute initial reserve deferral buffer).
 			// - If an active grid charge session is already underway at step 0, or when a VPP event is ahead,
 			//   break ties to the earliest tied position (tiedPositions[0]).
-			// - Otherwise, prefer the latest tied window (just-in-time charging minimizes high-SOC holding time)
-			//   that finishes 1-2 intervals (20-40m) before block.endIdx so charging completes with a safety
-			//   buffer before the block boundary (where rates increase or a higher reserve tier begins). If the
-			//   final intervals are strictly cheaper, tiedPositions only contains the end of the block and bestStart
-			//   remains tiedPositions[len(tiedPositions)-1].
+			// - On cold-exposed blocks (where ambient temp < heaterModel.TriggerTempC or pre-heating is active):
+			//   * If already actively heating at step 0, or if the block is cooling/flat (e.g. overnight),
+			//     front-load to tiedPositions[0] to finish active heating or avoid cold-soaking into a
+			//     60-80m BMS pre-heat stall.
+			//   * If the block is warming significantly (daytime cold block), pick the warmest tied window
+			//     that leaves a completion safety margin before block.endIdx.
+			// - Otherwise (warm weather or indoor battery), prefer the latest tied window (just-in-time charging
+			//   minimizes high-SOC holding time) that finishes 1-2 intervals (20-40m) before block.endIdx.
 			bestStart := tiedPositions[len(tiedPositions)-1]
 			if inReserveDeficit {
 				bestStart = block.startIdx
@@ -1065,6 +1090,43 @@ func expandBlockAction(
 				}
 			} else if isContinuingCharge || choice.targetSOC <= block.minSOC || hasVPPAhead {
 				bestStart = tiedPositions[0]
+			} else if isColdBlock {
+				isWarmingBlock := hasStartTemp && hasEndTemp && endTempC > startTempC+2.0
+				if (block.startIdx == 0 && currentStatus.BatteryHeating) ||
+					!isWarmingBlock {
+					bestStart = tiedPositions[0]
+				} else {
+					// Since the K-window simulation already accounts for PreHeatStallHours via stepPhysics,
+					// reserve a modest completion uncertainty margin (~40m) rather than double-counting stallH.
+					stepDurH := timeline[block.endIdx].durationHours
+					if stepDurH <= 0 {
+						stepDurH = 1.0 / 3.0
+					}
+					marginSteps := max(1, int(math.Round((40.0/60.0)/stepDurH)))
+					coldBufferSteps := min(marginSteps, L-K)
+					bestStart = tiedPositions[0]
+					bestAvgTemp := -math.MaxFloat64
+					for _, pos := range tiedPositions {
+						if pos+K-1 > block.endIdx-coldBufferSteps {
+							continue
+						}
+						var sumT float64
+						var cntT int
+						for s := pos; s < pos+K; s++ {
+							if timeline[s].hasTemp {
+								sumT += timeline[s].tempC
+								cntT++
+							}
+						}
+						if cntT > 0 {
+							avgT := sumT / float64(cntT)
+							if avgT > bestAvgTemp+0.1 {
+								bestAvgTemp = avgT
+								bestStart = pos
+							}
+						}
+					}
+				}
 			} else {
 				bufferSteps := min(2, L-K)
 				for i := len(tiedPositions) - 1; i >= 0; i-- {

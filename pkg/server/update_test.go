@@ -7676,4 +7676,90 @@ func TestEnrichDailyEnergyStatsWithActions(t *testing.T) {
 		assert.Zero(t, daily[0].Hourly[2].ObservedGridChargeKW, "grid-import-capped interval must be excluded")
 		assert.Zero(t, daily[0].Hourly[3].ObservedGridChargeKW, "prev.BatteryHeating=true interval must be excluded")
 	})
+
+	t.Run("RecordsHadBatteryUnderTempAndPreHeatStallMinutes", func(t *testing.T) {
+		h4 := time.Date(2026, 12, 20, 4, 0, 0, 0, time.UTC)
+		h5 := h4.Add(time.Hour)
+		daily := []types.DailyEnergyStats{{
+			TSDayStart: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+			Hourly: []types.EnergyStats{
+				{TSHourStart: h4},
+				{TSHourStart: h5},
+			},
+		}}
+		actions := []types.Action{
+			{
+				Timestamp:   h4.Add(3 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 75,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         40.0,
+					BatteryUnderTemp:   true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h4.Add(23 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 75,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         40.1,
+					BatteryKW:          -0.87,
+					BatteryHeating:     true,
+					BatteryUnderTemp:   true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				Timestamp:   h4.Add(43 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 75,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         41.0, // +0.9% integer/BMS noise with low heater draw -> still stalled
+					BatteryKW:          -0.87,
+					BatteryHeating:     true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				// h5+03: active charging resumed (-5.0 kW) -> NOT a stall even if SOC delta <= 1.0
+				Timestamp:   h5.Add(3 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 75,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         42.0,
+					BatteryKW:          -5.0,
+					BatteryHeating:     true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+			{
+				// h5+23: grid-import-capped interval (MaxGridImportKW=5, HomeKW=4.8 -> headroom 0.2 < 0.5) -> NOT a stall
+				Timestamp:   h5.Add(23 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 75,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 30,
+					BatterySOC:         42.0,
+					BatteryKW:          -0.5,
+					HomeKW:             4.8,
+					MaxGridImportKW:    5.0,
+					BatteryHeating:     true,
+					MaxBatteryChargeKW: 16,
+				},
+			},
+		}
+
+		enrichDailyEnergyStatsWithActions(daily, actions)
+
+		assert.True(t, daily[0].Hourly[0].HadBatteryHeating)
+		assert.True(t, daily[0].Hourly[0].HadBatteryUnderTemp)
+		assert.Equal(t, 40, daily[0].Hourly[0].PreHeatStallMinutes)
+		assert.Zero(t, daily[0].Hourly[0].ObservedGridChargeKW, "under-temp / heating stall intervals must not pollute ObservedGridChargeKW")
+		assert.Zero(t, daily[0].Hourly[1].PreHeatStallMinutes, "active charging and grid-import-capped intervals must not be counted as pre-heat stalls")
+	})
 }

@@ -34,13 +34,15 @@ func TestFormatSolarMode(t *testing.T) {
 func TestFormatActionFlags(t *testing.T) {
 	t.Run("CombinesActiveMarkers", func(t *testing.T) {
 		assert.Equal(t, "-", FormatActionFlags(types.Action{}))
-		assert.Equal(t, "PF!DV", FormatActionFlags(types.Action{
+		assert.Equal(t, "PF!DVHC", FormatActionFlags(types.Action{
 			Paused: true,
 			Fault:  true,
 			Failed: true,
 			DryRun: true,
 			SystemStatus: types.SystemStatus{
-				VPPActive: true,
+				VPPActive:        true,
+				BatteryHeating:   true,
+				BatteryUnderTemp: true,
 			},
 		}))
 	})

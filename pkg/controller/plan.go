@@ -234,21 +234,23 @@ type planInterval struct {
 
 // planState tracks the physical battery state at a point in time during forward simulation.
 type planState struct {
-	time             time.Time
-	energyKWH        float64
-	soc              float64
-	capacityKWH      float64
-	maxChargeKW      float64
-	maxDischargeKW   float64
-	maxGridImportKW  float64
-	maxGridExportKW  float64
-	chargingDisabled bool
-	batteryModel     BatteryModel
-	heaterModel      BatteryHeaterModel
-	chargeRateModel  BatteryChargeRateModel
-	heaterState      BatteryHeaterState
-	planStartTime    time.Time
-	initialHeating   bool
+	time                  time.Time
+	energyKWH             float64
+	soc                   float64
+	capacityKWH           float64
+	maxChargeKW           float64
+	maxDischargeKW        float64
+	maxGridImportKW       float64
+	maxGridExportKW       float64
+	chargingDisabled      bool
+	batteryModel          BatteryModel
+	heaterModel           BatteryHeaterModel
+	chargeRateModel       BatteryChargeRateModel
+	heaterState           BatteryHeaterState
+	planStartTime         time.Time
+	initialHeating        bool
+	idleColdHours         float64
+	preHeatRemainingHours float64
 }
 
 // actionCandidate represents a permissible control action pair for an interval.
@@ -535,6 +537,7 @@ func (c *Controller) Plan(
 	if heaterModel.Detected {
 		simParams.BatteryHeaterTriggerTempC = heaterModel.TriggerTempC
 		simParams.BatteryHeaterPowerKW = heaterModel.PeakPowerKW
+		simParams.BatteryPreHeatStallHours = heaterModel.PreHeatStallHours
 	}
 	capKWH := currentStatus.BatteryCapacityKWH
 	maxChargeKW := resolveBatteryPowerKW(currentStatus.MaxBatteryChargeKW, capKWH)
@@ -544,22 +547,33 @@ func (c *Controller) Plan(
 		simParams.BatteryChargeRateWarmKW = chargeRateModel.WarmBaseKW
 		simParams.BatteryChargeRateColdKW = chargeRateModel.BinsKW[1]
 	}
+	var step0TempC float64
+	var step0HasTemp bool
+	if len(timeline) > 0 {
+		step0TempC = timeline[0].tempC
+		step0HasTemp = timeline[0].hasTemp
+	}
+	initIdleColdHours, initPreHeatRemHours := estimateInitialThermalState(
+		now, currentStatus, lastAction, completedHistory, weather, heaterModel, step0TempC, step0HasTemp,
+	)
 	initialEnergy := capKWH * (currentStatus.BatterySOC / 100.0)
 	initialState := planState{
-		time:             now,
-		energyKWH:        initialEnergy,
-		soc:              currentStatus.BatterySOC,
-		capacityKWH:      capKWH,
-		maxChargeKW:      maxChargeKW,
-		maxDischargeKW:   maxDischargeKW,
-		maxGridImportKW:  resolveGridLimitKW(currentStatus.MaxGridImportKW),
-		maxGridExportKW:  resolveGridLimitKW(currentStatus.MaxGridExportKW),
-		chargingDisabled: currentStatus.BatteryChargingDisabled,
-		batteryModel:     batteryModel,
-		heaterModel:      heaterModel,
-		chargeRateModel:  chargeRateModel,
-		planStartTime:    now,
-		initialHeating:   currentStatus.BatteryHeating,
+		time:                  now,
+		energyKWH:             initialEnergy,
+		soc:                   currentStatus.BatterySOC,
+		capacityKWH:           capKWH,
+		maxChargeKW:           maxChargeKW,
+		maxDischargeKW:        maxDischargeKW,
+		maxGridImportKW:       resolveGridLimitKW(currentStatus.MaxGridImportKW),
+		maxGridExportKW:       resolveGridLimitKW(currentStatus.MaxGridExportKW),
+		chargingDisabled:      currentStatus.BatteryChargingDisabled,
+		batteryModel:          batteryModel,
+		heaterModel:           heaterModel,
+		chargeRateModel:       chargeRateModel,
+		planStartTime:         now,
+		initialHeating:        currentStatus.BatteryHeating,
+		idleColdHours:         initIdleColdHours,
+		preHeatRemainingHours: initPreHeatRemHours,
 	}
 
 	// 5. Perform the two-pass regime block plan search across the timeline
@@ -1474,12 +1488,59 @@ func stepPhysics(
 	maxGridImportKW := resolveGridLimitKW(state.maxGridImportKW)
 	maxGridExportKW := resolveGridLimitKW(state.maxGridExportKW)
 
-	// Active BMS heating at step 0 stalls DC battery charging (both solar and grid) during the
-	// warmup burst while still allowing the resistive heater blanket to draw power.
+	// Pre-heat stall modeling:
+	// 1. Anticipatory / tracked stall (state.preHeatRemainingHours > 0) applies whenever actual
+	//    charging is attempted on a cold-soaked or under-temperature battery (with positive charge
+	//    headroom and charging enabled), consuming heater energy before DC charge current flows.
+	// 2. Legacy step-0 fallback when a unit test sets initialHeating=true directly with
+	//    preHeatRemainingHours=0.
 	activeChargeHours := dHours
-	isInitialHeatingStall := state.initialHeating && !state.planStartTime.IsZero() &&
-		elapsedHours >= 0 && elapsedHours < batteryHeaterBurstHours
-	if isInitialHeatingStall {
+	nextPreHeatRem := state.preHeatRemainingHours
+	nextInitialHeating := state.initialHeating
+	isInitialHeatingStall := false
+	if state.preHeatRemainingHours > 0 && !state.chargingDisabled {
+		wantsGridCharge := false
+		if action.batteryMode == types.BatteryModeChargeAny {
+			targetLimitKWH := capacityKWH
+			if action.targetSOC > 0 && action.targetSOC < 100 {
+				targetLimitKWH = capacityKWH * action.targetSOC / 100.0
+			}
+			wantsGridCharge = state.energyKWH < targetLimitKWH-1e-6
+		}
+		wantsSolarCharge := action.batteryMode != types.BatteryModeExport &&
+			action.solarMode != types.SolarModeExport &&
+			state.energyKWH < capacityKWH-1e-6 &&
+			(interval.solarKWH-interval.loadKWH) >= minSolarGenerationKW*dHours
+		if wantsGridCharge || wantsSolarCharge {
+			isInitialHeatingStall = true
+			remHeatHours := min(dHours, state.preHeatRemainingHours)
+			activeChargeHours = max(0.0, dHours-remHeatHours)
+			nextPreHeatRem = max(0.0, state.preHeatRemainingHours-remHeatHours)
+			if state.heaterModel.Detected && state.heaterModel.PeakPowerKW > 0 {
+				minPreHeatKWH := state.heaterModel.PeakPowerKW * remHeatHours
+				if heaterEnergyKWH < minPreHeatKWH {
+					heaterEnergyKWH = minPreHeatKWH
+				}
+			}
+			// Credit overnight/early-morning pre-heating toward the morning warmup burst so
+			// HeaterPowerKW does not fire a duplicate 30m burst right after pre-heating finishes.
+			h := interval.startTime.Hour()
+			if h >= batteryHeaterMorningStartHour-2 && h < batteryHeaterMorningEndHour {
+				dayKey := interval.startTime.Year()*1000 + interval.startTime.YearDay()
+				if nextHeaterState.MorningBurstDay != dayKey {
+					nextHeaterState.MorningBurstDay = dayKey
+					nextHeaterState.MorningBurstUsedHours = 0
+				}
+				nextHeaterState.MorningBurstUsedHours = min(batteryHeaterBurstHours, nextHeaterState.MorningBurstUsedHours+remHeatHours)
+			}
+			if nextPreHeatRem <= 1e-9 {
+				nextPreHeatRem = 0
+				nextInitialHeating = false
+			}
+		}
+	} else if state.initialHeating && state.preHeatRemainingHours == 0 && !state.planStartTime.IsZero() &&
+		elapsedHours >= 0 && elapsedHours < batteryHeaterBurstHours {
+		isInitialHeatingStall = true
 		remHeatHours := min(dHours, batteryHeaterBurstHours-elapsedHours)
 		activeChargeHours = max(0.0, dHours-remHeatHours)
 	}
@@ -1685,25 +1746,234 @@ func stepPhysics(
 		solarCurtailedKW:         solarCurtailedKWH / dHours,
 	}
 
+	// Update thermal soak state for subsequent intervals:
+	// - Active high-rate charging/discharging (>= 0.08C, min 1.0 kW) keeps warm cells warm.
+	//   Only active charging or completed resistive heating clears an already-armed pre-heat stall;
+	//   discharge alone cannot erase an existing BMS charge-under-temperature lockout.
+	// - Resistive heater activity decrements preHeatRemainingHours proportionally rather than zeroing it.
+	// - Warm ambient (>= TriggerTempC) gradually decays idle cold soak and clears stale stalls.
+	// - Sitting idle in cold ambient (< TriggerTempC) accumulates cold soak until pre-heat is armed.
+	nextIdleColdHours := state.idleColdHours
+	activeThermalKW := batteryThermalActiveThresholdKW(capacityKWH)
+	avgChargeKW := (gridChargeKWH + max(0.0, solarToBatKWH-heaterFromSolarKWH)) / dHours
+	avgDischargeKW := (batSuppliedHomeKWH + batExportKWH) / dHours
+	if avgChargeKW >= activeThermalKW {
+		nextIdleColdHours = 0
+		nextPreHeatRem = 0
+		nextInitialHeating = false
+	} else if avgDischargeKW >= activeThermalKW {
+		nextIdleColdHours = 0
+	} else if isInitialHeatingStall {
+		if state.preHeatRemainingHours > 0 && nextPreHeatRem <= 1e-9 {
+			nextIdleColdHours = 0
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		} else if state.preHeatRemainingHours == 0 && elapsedHours+dHours >= batteryHeaterBurstHours-1e-9 {
+			nextIdleColdHours = 0
+			nextInitialHeating = false
+		}
+	} else if heaterEnergyKWH > 0 && state.heaterModel.PeakPowerKW > 0 {
+		// Passive/morning resistive heater burst warms the pack proportionally to its active duration.
+		heaterActiveHours := min(dHours, heaterEnergyKWH/state.heaterModel.PeakPowerKW)
+		nextPreHeatRem = max(0.0, nextPreHeatRem-heaterActiveHours)
+		if state.preHeatRemainingHours > 0 && nextPreHeatRem <= 1e-9 {
+			nextIdleColdHours = 0
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		}
+	} else if interval.hasTemp && state.heaterModel.Detected && interval.tempC >= state.heaterModel.TriggerTempC {
+		// Ambient warming above TriggerTempC gradually thaws idle cold soak.
+		nextIdleColdHours = max(0.0, state.idleColdHours-dHours)
+		if nextIdleColdHours < batteryColdSoakThresholdHours || interval.tempC >= state.heaterModel.TriggerTempC+3.0 {
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		}
+	} else if state.heaterModel.Detected && interval.hasTemp && interval.tempC < state.heaterModel.TriggerTempC {
+		soakMult := 1.0
+		if interval.tempC < 0 {
+			soakMult = batteryColdSoakSubZeroMult
+		}
+		nextIdleColdHours = min(2.0*batteryColdSoakThresholdHours, state.idleColdHours+dHours*soakMult)
+		if nextIdleColdHours >= batteryColdSoakThresholdHours {
+			targetStall := state.heaterModel.EffectivePreHeatStallHours(interval.tempC, interval.hasTemp)
+			if targetStall > nextPreHeatRem {
+				nextPreHeatRem = targetStall
+			}
+		}
+	}
+
 	newState := planState{
-		time:             interval.endTime,
-		energyKWH:        newEnergy,
-		soc:              endingSOC,
-		capacityKWH:      capacityKWH,
-		maxChargeKW:      nameplateMaxChargeKW,
-		maxDischargeKW:   maxDischargeKW,
-		maxGridImportKW:  maxGridImportKW,
-		maxGridExportKW:  maxGridExportKW,
-		chargingDisabled: state.chargingDisabled,
-		batteryModel:     state.batteryModel,
-		heaterModel:      state.heaterModel,
-		chargeRateModel:  state.chargeRateModel,
-		heaterState:      nextHeaterState,
-		planStartTime:    state.planStartTime,
-		initialHeating:   state.initialHeating,
+		time:                  interval.endTime,
+		energyKWH:             newEnergy,
+		soc:                   endingSOC,
+		capacityKWH:           capacityKWH,
+		maxChargeKW:           nameplateMaxChargeKW,
+		maxDischargeKW:        maxDischargeKW,
+		maxGridImportKW:       maxGridImportKW,
+		maxGridExportKW:       maxGridExportKW,
+		chargingDisabled:      state.chargingDisabled,
+		batteryModel:          state.batteryModel,
+		heaterModel:           state.heaterModel,
+		chargeRateModel:       state.chargeRateModel,
+		heaterState:           nextHeaterState,
+		planStartTime:         state.planStartTime,
+		initialHeating:        nextInitialHeating,
+		idleColdHours:         nextIdleColdHours,
+		preHeatRemainingHours: nextPreHeatRem,
 	}
 
 	return newState, metrics
+}
+
+// estimateInitialThermalState derives step-0 idle cold soak and remaining pre-heat stall duration
+// from real-time BMS telemetry (BatteryHeating, BatteryUnderTemp), lastAction, weather, and recent history.
+func estimateInitialThermalState(
+	now time.Time,
+	status types.SystemStatus,
+	lastAction *types.Action,
+	completedHistory []types.EnergyStats,
+	weather []types.Weather,
+	heaterModel BatteryHeaterModel,
+	step0TempC float64,
+	step0HasTemp bool,
+) (idleColdHours, preHeatRemainingHours float64) {
+	learnedStall := heaterModel.EffectivePreHeatStallHours(step0TempC, step0HasTemp)
+	if learnedStall <= 0 && (status.BatteryHeating || status.BatteryUnderTemp) {
+		if step0HasTemp && !math.IsNaN(step0TempC) && !math.IsInf(step0TempC, 0) && step0TempC < 0 {
+			learnedStall = batteryPreHeatSubZeroFallback
+		} else {
+			learnedStall = batteryPreHeatStallPriorHours
+		}
+	}
+
+	// Build a chronological slice of recent completed hours within the last 12 hours so overnight
+	// cold soaks above batteryColdSoakThresholdHours (5.5h) are captured.
+	cutoff := now.Add(-12 * time.Hour)
+	recent := make([]types.EnergyStats, 0, 12)
+	for _, h := range completedHistory {
+		if !h.TSHourStart.Before(cutoff) && h.TSHourStart.Before(now) {
+			recent = append(recent, h)
+		}
+	}
+	sort.Slice(recent, func(i, j int) bool {
+		return recent[i].TSHourStart.Before(recent[j].TSHourStart)
+	})
+
+	if status.BatteryHeating {
+		// Estimate already-elapsed heating time without double-counting across hour boundaries.
+		var elapsed float64
+		var latestCountedHourEnd time.Time
+		expectedEnd := now.Truncate(time.Hour)
+		for i := len(recent) - 1; i >= 0; i-- {
+			h := recent[i]
+			hEnd := h.TSHourStart.Add(time.Hour)
+			if hEnd.After(expectedEnd.Add(time.Minute)) {
+				continue
+			}
+			if expectedEnd.Sub(hEnd) > time.Minute {
+				break
+			}
+			if h.PreHeatStallMinutes > 0 {
+				elapsed += float64(h.PreHeatStallMinutes) / 60.0
+			} else if h.HadBatteryHeating {
+				elapsed += 0.33
+			} else {
+				break
+			}
+			if latestCountedHourEnd.IsZero() {
+				latestCountedHourEnd = hEnd
+			}
+			expectedEnd = h.TSHourStart
+		}
+		if lastAction != nil && lastAction.SystemStatus.BatteryHeating {
+			effStart := lastAction.Timestamp
+			if !latestCountedHourEnd.IsZero() && effStart.Before(latestCountedHourEnd) {
+				effStart = latestCountedHourEnd
+			}
+			dt := now.Sub(effStart).Hours()
+			if dt > 0 && dt <= 0.6 {
+				elapsed += dt
+			}
+		}
+		// Always leave at least 10 minutes while BMS actively reports heating.
+		return batteryColdSoakThresholdHours, max(1.0/6.0, learnedStall-elapsed)
+	}
+
+	if status.BatteryUnderTemp {
+		return batteryColdSoakThresholdHours, learnedStall
+	}
+
+	if !heaterModel.Detected || !step0HasTemp || step0TempC >= heaterModel.TriggerTempC {
+		return 0, 0
+	}
+
+	// Battery is in cold ambient without an active heating/under-temp flag yet.
+	// Estimate recent idle cold soak using actual per-hour historical temperatures and capacity-scaled
+	// thermal activity thresholds.
+	activeThermalKW := batteryThermalActiveThresholdKW(status.BatteryCapacityKWH)
+	if math.Abs(status.BatteryKW) >= activeThermalKW {
+		return 0, 0
+	}
+	if lastAction != nil && now.Sub(lastAction.Timestamp) <= 30*time.Minute && math.Abs(lastAction.SystemStatus.BatteryKW) >= activeThermalKW {
+		return 0, 0
+	}
+
+	tempByHour := make(map[int64]float64, len(weather)*24)
+	for _, w := range weather {
+		for _, hw := range w.ForecastHours {
+			if !math.IsNaN(hw.TemperatureC) && !math.IsInf(hw.TemperatureC, 0) {
+				tempByHour[hw.TSHourStart.Truncate(time.Hour).UTC().Unix()] = hw.TemperatureC
+			}
+		}
+	}
+
+	var idleH float64
+	// Include elapsed idle time in the current partial hour (up to 1h).
+	partialH := now.Sub(now.Truncate(time.Hour)).Hours()
+	if partialH > 0 && partialH <= 1.0 {
+		mult := 1.0
+		if step0TempC < 0 {
+			mult = batteryColdSoakSubZeroMult
+		}
+		idleH += partialH * mult
+	}
+
+	expectedEnd := now.Truncate(time.Hour)
+	for i := len(recent) - 1; i >= 0; i-- {
+		h := recent[i]
+		hEnd := h.TSHourStart.Add(time.Hour)
+		if hEnd.After(expectedEnd.Add(time.Minute)) {
+			continue
+		}
+		if expectedEnd.Sub(hEnd) > time.Minute {
+			break
+		}
+		if h.HadBatteryHeating {
+			break
+		}
+		totalActivityKWH := h.BatteryUsedKWH + h.BatteryChargedKWH + h.SolarToBatteryKWH
+		if totalActivityKWH >= activeThermalKW {
+			break
+		}
+		hTemp, hasHTemp := tempByHour[h.TSHourStart.Truncate(time.Hour).UTC().Unix()]
+		if !hasHTemp {
+			hTemp = step0TempC
+		}
+		if hTemp >= heaterModel.TriggerTempC {
+			break
+		}
+		mult := 1.0
+		if hTemp < 0 {
+			mult = batteryColdSoakSubZeroMult
+		}
+		idleH += mult
+		expectedEnd = h.TSHourStart
+	}
+	idleH = min(2.0*batteryColdSoakThresholdHours, idleH)
+	if idleH >= batteryColdSoakThresholdHours {
+		return idleH, learnedStall
+	}
+	return idleH, 0
 }
 
 // calculateVPPDeficitSOC calculates the SOC deficit score (in integer percentage points of shortfall)
@@ -2357,6 +2627,10 @@ func finalizeDecisionAndPlan(
 
 	if immediateAction.reason == types.ActionReasonBatteryAtReserve && isAbnormal {
 		immediateAction.description = "Battery is at reserve. Recent usage was well above normal. Home powered from solar/grid."
+		resolvedActions[0].description = immediateAction.description
+	}
+	if immediateAction.batteryMode == types.BatteryModeChargeAny && (initialStatus.BatteryHeating || initialStatus.BatteryUnderTemp) {
+		immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
 		resolvedActions[0].description = immediateAction.description
 	}
 
