@@ -24,6 +24,7 @@ func TestDetectPlanNote(t *testing.T) {
 			importRate:        imp,
 			exportRate:        exp,
 			batteryExportRate: exp,
+			solarKWH:          solar,
 			expectedSolarKWH:  solar,
 			loadKWH:           load,
 			minSOC:            minSOC,
@@ -439,6 +440,202 @@ func TestDetectPlanNote(t *testing.T) {
 		settings := types.Settings{GridChargeBatteries: true}
 		note := detectPlanNote(ctx, path, timeline, types.SystemStatus{BatterySOC: 30}, types.ActionReasonDeficitChargeNow, settings, base)
 		assert.Nil(t, note, "must not emit partialPeakCharge when peakStartSOC is at reserve")
+	})
+
+	t.Run("SkippedBatteryExport_MarginBlocksFullChargeDespiteIncidentalTailExport", func(t *testing.T) {
+		// Off-Peak $0.2075 -> On-Peak $0.2998 import / $0.2948 export (spread $0.0873 < $0.10 MinExportDiff).
+		// Battery pre-charged to 78% for peak load (not 100%) and schedules a small leftover-SOC export tail.
+		timeline := []planInterval{
+			makeInterval(0, 2, 0.2075, 0.2025, 0.5, 0.5, 50),
+			makeInterval(2, 6, 0.2998, 0.2948, 0.5, 3.0, 50),
+			makeInterval(8, 2, 0.2998, 0.2948, 0.0, 0.5, 50),
+			makeInterval(10, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad},
+				{batteryMode: types.BatteryModeLoad},
+				{batteryMode: types.BatteryModeExport, targetSOC: 50},
+				{batteryMode: types.BatteryModeLoad},
+			},
+			states:  []planState{{soc: 78}, {soc: 78}, {soc: 58}, {soc: 50}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {batSuppliedHomeKWH: 2.5}, {batExportKWH: 1.5}, {}},
+		}
+		settings := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.10,
+		}
+		note := detectPlanNote(ctx, path, timeline, types.SystemStatus{BatterySOC: 78}, types.ActionReasonSufficientBattery, settings, base)
+		require.NotNil(t, note)
+		assert.Equal(t, types.PlanNoteSkippedBatteryExport, note.Kind)
+		assert.Equal(t, types.PlanNoteCauseMargin, note.Cause)
+		assert.Equal(t, 78, note.TargetSOC)
+		assert.Equal(t, timeline[1].startTime, note.WindowStart)
+		assert.Equal(t, timeline[2].endTime, note.WindowEnd)
+	})
+
+	t.Run("SkippedSolarExport_DeferredToEndOfPeakBatteryExport", func(t *testing.T) {
+		timeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 0.4, 0.35, 50),
+			makeInterval(1, 5, 0.2998, 0.2948, 0.0, 2.0, 50),
+			makeInterval(6, 1, 0.2998, 0.2948, 0.0, 0.3, 50),
+			makeInterval(7, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny, targetSOC: 50},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states:  []planState{{soc: 78}, {soc: 78}, {soc: 59}, {soc: 50}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {batSuppliedHomeKWH: 2.0}, {batExportKWH: 2.0}, {}},
+		}
+		settings := types.Settings{
+			GridExportSolar:     true,
+			GridExportBatteries: true,
+			ManageTOUSchedules:  true,
+		}
+		note := detectPlanNote(ctx, path, timeline, types.SystemStatus{BatterySOC: 78}, types.ActionReasonSufficientBattery, settings, base)
+		require.NotNil(t, note)
+		assert.Equal(t, types.PlanNoteSkippedSolarExport, note.Kind)
+		assert.Equal(t, types.PlanNoteCauseDeferredExport, note.Cause)
+		assert.Equal(t, timeline[2].startTime, note.WindowStart)
+		assert.Equal(t, timeline[2].endTime, note.WindowEnd)
+	})
+
+	t.Run("SkippedSolarExport_LowSolarOutput", func(t *testing.T) {
+		timeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 0.35, 0.4, 50),
+			makeInterval(1, 5, 0.2998, 0.2948, 0.0, 2.0, 50),
+			makeInterval(6, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states:  []planState{{soc: 75}, {soc: 74}, {soc: 55}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {batSuppliedHomeKWH: 2.0}, {}},
+		}
+		settings := types.Settings{
+			GridExportSolar:    true,
+			ManageTOUSchedules: true,
+		}
+		note := detectPlanNote(ctx, path, timeline, types.SystemStatus{BatterySOC: 75}, types.ActionReasonSufficientBattery, settings, base)
+		require.NotNil(t, note)
+		assert.Equal(t, types.PlanNoteSkippedSolarExport, note.Kind)
+		assert.Equal(t, types.PlanNoteCauseLowSolar, note.Cause)
+	})
+
+	t.Run("SkippedSolarExport_NeededForLoad", func(t *testing.T) {
+		timeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 1.5, 0.4, 50),
+			makeInterval(1, 5, 0.2998, 0.2948, 0.0, 5.0, 50),
+			makeInterval(6, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states:  []planState{{soc: 60}, {soc: 65}, {soc: 50}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {batSuppliedHomeKWH: 5.0}, {}},
+		}
+		settings := types.Settings{
+			GridExportSolar:    true,
+			ManageTOUSchedules: true,
+		}
+		note := detectPlanNote(ctx, path, timeline, types.SystemStatus{BatterySOC: 60}, types.ActionReasonSufficientBattery, settings, base)
+		require.NotNil(t, note)
+		assert.Equal(t, types.PlanNoteSkippedSolarExport, note.Kind)
+		assert.Equal(t, types.PlanNoteCauseNeededForLoad, note.Cause)
+	})
+
+	t.Run("SkippedSolarExport_NotEmittedWhenDarkOrAlreadyExporting", func(t *testing.T) {
+		settings := types.Settings{
+			GridExportSolar:    true,
+			ManageTOUSchedules: true,
+		}
+		// Dark interval (0 solar)
+		darkTimeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 0.0, 0.4, 50),
+			makeInterval(1, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		darkPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad}, {batteryMode: types.BatteryModeLoad}},
+			states:  []planState{{soc: 75}, {soc: 70}, {soc: 60}},
+			metrics: []intervalMetrics{{}, {}},
+		}
+		assert.Nil(t, detectPlanNote(ctx, darkPath, darkTimeline, types.SystemStatus{BatterySOC: 75}, types.ActionReasonSufficientBattery, settings, base))
+
+		// Already exporting solar
+		sunnyTimeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 1.5, 0.4, 50),
+			makeInterval(1, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		exportingPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeExport}, {batteryMode: types.BatteryModeLoad}},
+			states:  []planState{{soc: 75}, {soc: 73}, {soc: 60}},
+			metrics: []intervalMetrics{{solarExportKWH: 1.5}, {}},
+		}
+		assert.Nil(t, detectPlanNote(ctx, exportingPath, sunnyTimeline, types.SystemStatus{BatterySOC: 75}, types.ActionReasonDirectExport, settings, base))
+
+		// Low-FIT TOU tariff (peak export $0.08 < min import $0.15): DirectSolarExport is never eligible
+		lowFitTimeline := []planInterval{
+			makeInterval(0, 1, 0.40, 0.08, 1.5, 0.4, 50),
+			makeInterval(1, 4, 0.15, 0.03, 0.0, 1.0, 50),
+		}
+		lowFitPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad}, {batteryMode: types.BatteryModeLoad}},
+			states:  []planState{{soc: 75}, {soc: 78}, {soc: 60}},
+			metrics: []intervalMetrics{{}, {}},
+		}
+		assert.Nil(t, detectPlanNote(ctx, lowFitPath, lowFitTimeline, types.SystemStatus{BatterySOC: 75}, types.ActionReasonSufficientBattery, settings, base))
+
+		// SolarModeExport scheduled later in same peak window + BatteryModeExport tail -> must not emit DeferredExport
+		rampingTimeline := []planInterval{
+			makeInterval(0, 1, 0.2998, 0.2948, 0.3, 0.4, 50),
+			makeInterval(1, 2, 0.2998, 0.2948, 2.0, 0.8, 50),
+			makeInterval(3, 1, 0.2998, 0.2948, 0.0, 0.4, 50),
+			makeInterval(4, 4, 0.2075, 0.2025, 0.0, 1.0, 50),
+		}
+		rampingPath := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeExport},
+				{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny, targetSOC: 50},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states:  []planState{{soc: 75}, {soc: 74}, {soc: 65}, {soc: 50}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {}, {batExportKWH: 1.5}, {}},
+		}
+		assert.Nil(t, detectPlanNote(ctx, rampingPath, rampingTimeline, types.SystemStatus{BatterySOC: 75}, types.ActionReasonSufficientBattery, settings, base))
+
+		// Pre-window import exceeds export rate -> hasScheduledExport must NOT falsely blame MinBatteryExportDifference
+		invertedTimeline := []planInterval{
+			makeInterval(0, 2, 0.30, 0.20, 0.0, 0.5, 50),
+			makeInterval(2, 2, 0.25, 0.25, 0.0, 0.5, 50),
+			makeInterval(4, 4, 0.10, 0.05, 0.0, 1.0, 50),
+		}
+		invertedPath := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad},
+				{batteryMode: types.BatteryModeExport, targetSOC: 50},
+				{batteryMode: types.BatteryModeLoad},
+			},
+			states:  []planState{{soc: 78}, {soc: 75}, {soc: 50}, {soc: 50}},
+			metrics: []intervalMetrics{{}, {batExportKWH: 1.5}, {}},
+		}
+		invertedSettings := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.10,
+		}
+		assert.Nil(t, detectPlanNote(ctx, invertedPath, invertedTimeline, types.SystemStatus{BatterySOC: 78}, types.ActionReasonSufficientBattery, invertedSettings, base))
 	})
 
 	t.Run("DisabledByFeatureFlag", func(t *testing.T) {

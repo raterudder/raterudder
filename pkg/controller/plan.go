@@ -2275,6 +2275,14 @@ func resolvePlanActionReason(
 		}
 
 		// 6. Default Load
+		if interval.solarKWH >= minSolarGenerationKW*interval.durationHours &&
+			metrics.batSuppliedHomeKWH <= minSolarGenerationKW*interval.durationHours &&
+			metrics.gridImportKWH <= minSolarGenerationKW*interval.durationHours {
+			if stepIdx+1 < len(winningPath.states) && winningPath.states[stepIdx+1].soc > state.soc+0.1 {
+				return types.ActionReasonSufficientBattery, "Solar covering household load and charging battery.", nil
+			}
+			return types.ActionReasonSufficientBattery, "Solar covering household load; battery on standby.", nil
+		}
 		return types.ActionReasonSufficientBattery, "Discharging battery to cover household load.", nil
 	}
 

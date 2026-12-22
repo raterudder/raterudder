@@ -32,6 +32,7 @@ type planNoteInvalidationRule struct {
 	solarModes              []types.SolarMode
 	reasons                 []types.ActionReason
 	invalidateOnAbnormalUse bool
+	noRetrospective         bool
 }
 
 var commonInvalidatingReasons = []types.ActionReason{
@@ -60,6 +61,12 @@ var planNoteInvalidationRules = map[types.PlanNoteKind]planNoteInvalidationRule{
 	types.PlanNotePartialPeakCharge: {
 		reasons:                 commonInvalidatingReasons,
 		invalidateOnAbnormalUse: true,
+	},
+	types.PlanNoteSkippedSolarExport: {
+		batteryModes:    []types.BatteryMode{types.BatteryModeExport},
+		solarModes:      []types.SolarMode{types.SolarModeExport},
+		reasons:         commonInvalidatingReasons,
+		noRetrospective: true,
 	},
 }
 
@@ -121,6 +128,9 @@ func resolveActivePlanNote(
 			continue
 		}
 		note := act.Plan.Note
+		if rule, ok := planNoteInvalidationRules[note.Kind]; ok && rule.noRetrospective {
+			continue
+		}
 		if note.WindowStart.IsZero() || note.WindowEnd.IsZero() {
 			continue
 		}
@@ -327,7 +337,15 @@ func populatePlanNoteText(note *types.PlanNote, settings types.Settings, loc *ti
 				out.Description = fmt.Sprintf("Battery export during %s isn't scheduled because export credits wouldn't cover battery charging and discharging losses.", windowStr)
 			}
 		case types.PlanNoteCauseMargin:
-			if inOrPastWindow {
+			if out.TargetSOC > 0 {
+				if inOrPastWindow {
+					out.Summary = fmt.Sprintf("Capped %s peak prep at %d%% (below export margin)", startStr, out.TargetSOC)
+					out.Description = fmt.Sprintf("Grid charging for the %s peak didn't top off to 100%% for battery export because the export spread was below your Minimum Export Difference setting.", windowStr)
+				} else {
+					out.Summary = fmt.Sprintf("Capping %s peak prep at %d%% (below export margin)", startStr, out.TargetSOC)
+					out.Description = fmt.Sprintf("Grid charging for the %s peak won't top off to 100%% for battery export because the export spread is below your Minimum Export Difference setting.", windowStr)
+				}
+			} else if inOrPastWindow {
 				out.Summary = fmt.Sprintf("Skipped %s battery export (below your minimum margin)", startStr)
 				out.Description = fmt.Sprintf("Battery export during %s was skipped because the export rate was below your Minimum Export Difference setting.", windowStr)
 			} else {
@@ -353,6 +371,21 @@ func populatePlanNoteText(note *types.PlanNote, settings types.Settings, loc *ti
 		} else {
 			out.Summary = fmt.Sprintf("Charging to %d%% for %s peak (enough for forecasted use)", out.TargetSOC, startStr)
 			out.Description = fmt.Sprintf("Pre-charging stops at %d%% because that's enough to cover your forecasted %s peak usage without buying extra grid power.", out.TargetSOC, windowStr)
+		}
+
+	case types.PlanNoteSkippedSolarExport:
+		switch out.Cause {
+		case types.PlanNoteCauseDeferredExport:
+			out.Summary = fmt.Sprintf("Solar powering home (saving export for %s)", startStr)
+			out.Description = fmt.Sprintf("Solar is powering your home directly instead of exporting to avoid battery inverter losses, with surplus battery energy scheduled to export at %s.", startStr)
+		case types.PlanNoteCauseLowSolar:
+			out.Summary = "Using solar for home (low solar output)"
+			out.Description = "Direct solar export isn't active because current solar output is too low to outweigh battery discharge losses, so solar is powering your home directly."
+		case types.PlanNoteCauseNeededForLoad:
+			out.Summary = "Using solar for home (saving battery for peak)"
+			out.Description = "Direct solar export is paused so solar can cover your home and preserve battery charge for the rest of the peak period."
+		default:
+			slog.Warn("unknown plan note cause", slog.String("kind", string(out.Kind)), slog.String("cause", string(out.Cause)))
 		}
 
 	default:
