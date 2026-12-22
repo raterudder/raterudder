@@ -2927,6 +2927,93 @@ func TestCalculateTerminalValuation(t *testing.T) {
 		assert.InDelta(t, expectedCost, valuation, 1e-4, "ending below scheduled TOU reserve with grid charging enabled must be valued at replacement rate using timeline minSOC")
 	})
 
+	t.Run("ScheduledTOUReserveDeficit_NoGridCharge_UsesBaseReserveNoCliff", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		// Stepped reserve: 15% during On-Peak, 20% overnight, 40% during 14:00-16:00 at horizon end.
+		// With GridChargeBatteries=false, ending at 30% (above baseReserve=15%, below final minSOC=40%)
+		// must NOT incur a $1.00/kWh emergency deficit penalty; instead it must be credited smoothly
+		// above baseReserve=15% via post-horizon slices.
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 20.0, importRate: 0.2847},
+			{startTime: now.Add(2 * time.Hour), endTime: now.Add(3 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+
+		finalState := planState{
+			energyKWH: capacityKWH * 0.30,
+			soc:       30.0,
+		}
+		ph := postHorizonValuation{
+			knownPostHorizonRate: 0.31,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 4.0, importRate: 0.3206},
+			},
+		}
+
+		valuation := calculateTerminalValuation(finalState, ph, noChargeSettings, steppedTimeline, capacityKWH, roundTripEff)
+		// Energy above baseReserve (15%) is 15% of capacityKWH, valued negatively (credit) at Tier 1 slice rate.
+		assert.Less(t, valuation, 0.0, "ending above base reserve with GridChargeBatteries=false must receive banked credit, not a penalty")
+		oneWayEff := math.Sqrt(roundTripEff)
+		expectedCredit := -(capacityKWH * 0.15) * (0.3206 * oneWayEff * terminalTier1DiscountFactor)
+		assert.InDelta(t, expectedCredit, valuation, 1e-4)
+	})
+
+	t.Run("BaseReserveDeficit_NoGridCharge_StillPenalized", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+
+		// Ending at 12% (< baseReserve 15% - 0.75% tolerance) must still incur the emergency deficit penalty.
+		finalState := planState{
+			energyKWH: capacityKWH * 0.12,
+			soc:       12.0,
+		}
+
+		valuation := calculateTerminalValuation(finalState, postHorizon, noChargeSettings, steppedTimeline, capacityKWH, roundTripEff)
+		oneWayEff := math.Sqrt(roundTripEff)
+		deficitKWH := (0.15 - 0.12) * capacityKWH
+		expectedPenalty := (deficitKWH / oneWayEff) * minReserveDeficitPenaltyDollarsPerKWH
+		assert.InDelta(t, expectedPenalty, valuation, 1e-4, "ending below base emergency reserve must still incur the $1.00/kWh deficit penalty")
+	})
+
+	t.Run("ScheduledTOUReserveDeficit_ChargingDisabled_UsesBaseReserve", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		chargeEnabledSettings := settings
+		chargeEnabledSettings.GridChargeBatteries = true
+		chargeEnabledSettings.MinBatterySOC = 15.0
+
+		finalState := planState{
+			energyKWH:        capacityKWH * 0.30,
+			soc:              30.0,
+			chargingDisabled: true,
+		}
+		ph := postHorizonValuation{
+			knownPostHorizonRate: 0.31,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.3206}},
+		}
+
+		valuation := calculateTerminalValuation(finalState, ph, chargeEnabledSettings, steppedTimeline, capacityKWH, roundTripEff)
+		assert.Less(t, valuation, 0.0, "when chargingDisabled=true, elevated final minSOC must not penalize ending above baseReserve")
+	})
+
 	t.Run("NegativePostHorizonRate_DoesNotPenalizeStoredEnergy", func(t *testing.T) {
 		t.Parallel()
 
