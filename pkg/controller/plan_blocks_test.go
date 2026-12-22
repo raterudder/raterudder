@@ -3188,6 +3188,68 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		statesDeficit := []planState{withinTolSt, deficitSt, deficitSt}
 		assert.True(t, blk.hasReserveDeficitStep(actsDeficit, statesDeficit, tl))
 	})
+
+	t.Run("NarrowBandPartialStandbyFloor_DischargesPeakDownToDownstreamReserve", func(t *testing.T) {
+		t.Parallel()
+		// Reproduces narrow [minSOC=15%, startSOC=31%] On-Peak block followed by an overnight 20% reserve
+		// step-up and a morning Off-Peak block with GridChargeBatteries=true where recharging at Off-Peak
+		// ($0.2847 + RTE + wear > $0.3206) is uneconomical. Full Load on On-Peak drains below 20% (~17.6%),
+		// forcing an uneconomical 20% reserve recovery charge at 21:00. Pass 1's adaptive Standby floors
+		// (downstream 20% + midpoint 25%) must allow partial On-Peak discharge down to ~20% rather than
+		// holding all of On-Peak in Standby and discharging Off-Peak.
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportBatteries: false,
+			GridExportSolar:     true,
+			MinBatterySOC:       15.0,
+		}
+		var tl []planInterval
+		// 16:00-21:00 On-Peak ($0.3206, minSOC 15%), 15 x 20min intervals, 0.38 kWh load each (~13.5% SOC on 42 kWh)
+		tPeak := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+		for i := 0; i < 15; i++ {
+			ts := tPeak.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3206, exportRate: 0.10, batteryExportRate: 0.10,
+				loadKWH: 0.38, minSOC: 15.0,
+			})
+		}
+		// 21:00-07:00 Overnight Off-Peak ($0.2847, minSOC 20%), 30 x 20min intervals
+		tNight := tPeak.Add(5 * time.Hour)
+		for i := 0; i < 30; i++ {
+			ts := tNight.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.09, batteryExportRate: 0.09,
+				loadKWH: 0.30, minSOC: 20.0,
+			})
+		}
+		// 07:00-11:00 Morning Off-Peak ($0.2847, minSOC 20%), 12 x 20min intervals
+		tMorn := tNight.Add(10 * time.Hour)
+		for i := 0; i < 12; i++ {
+			ts := tMorn.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.08, batteryExportRate: 0.08,
+				loadKWH: 0.50, solarKWH: 0.20, minSOC: 20.0,
+			})
+		}
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{}, nil)
+		initSt := planState{
+			time: tPeak, soc: 31.1, energyKWH: 42.0 * 0.311, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.3206,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.3206}},
+		}
+		choices, _ := critiqueBlockPlan(ctx, blocks, tl, initSt, nil, post, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotEmpty(t, choices)
+		// Block 0 (16:00-21:00 On-Peak) must choose partial-Load Standby with a positive floor near 20%
+		// (not pure Standby and not full Load which violates the 20% overnight step-up).
+		assert.Equal(t, blockActionStandby, choices[0].actionType, "On-Peak block must select partial-Load Standby to respect the 20%% overnight step-up")
+		assert.InDelta(t, 20.0, choices[0].targetSOC, 6.0, "On-Peak partial-Load Standby floor must target the ~20%% downstream reserve")
+	})
 }
 
 func TestOptimizeBlockTargets(t *testing.T) {
@@ -4286,6 +4348,205 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		assert.Equal(t, snapshotStates1, gotPath1.states, "Reusing planSearchScratch must not mutate prior planPath.states")
 		assert.Equal(t, snapshotMetrics1, gotPath1.metrics, "Reusing planSearchScratch must not mutate prior planPath.metrics")
 		assert.Equal(t, wantPath2, gotPath2)
+	})
+
+	t.Run("StandbyFloor_EndDropGuard_AllowsStealingFromCheaperDownstreamLoad", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+
+		// Block 0: On-Peak ($0.3206/kWh, minSOC 15%), 5h in Pass 1 Standby (targetSOC=0)
+		// Block 1: Off-Peak ($0.2847/kWh, minSOC 20%), 4h in Pass 1 Load draining 31% -> 20% (no solar)
+		// Pass 2 must allow shifting discharge from cheaper Block 1 ($0.2847) into pricier Block 0 ($0.3206)
+		// even though endDropSOC < blockDropSOC and solarGainSOC == 0.
+		var tl []planInterval
+		for i := 0; i < 15; i++ {
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3206, exportRate: 0.10, batteryExportRate: 0.10,
+				loadKWH: 0.38, minSOC: 15.0,
+			})
+		}
+		for i := 0; i < 12; i++ {
+			ts := t0.Add(5*time.Hour + time.Duration(i*20)*time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.08, batteryExportRate: 0.08,
+				loadKWH: 0.40, minSOC: 20.0,
+			})
+		}
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 14, durationHours: 5.0, minSOC: 15.0, avgImportRate: 0.3206, minImportRate: 0.3206, maxImportRate: 0.3206, maxExportRate: 0.10, maxBatteryExportRate: 0.10, netSolarKWH: -5.7},
+			{startIdx: 15, endIdx: 26, durationHours: 4.0, minSOC: 20.0, avgImportRate: 0.2847, minImportRate: 0.2847, maxImportRate: 0.2847, maxExportRate: 0.08, maxBatteryExportRate: 0.08, netSolarKWH: -4.8},
+		}
+		initChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionLoad},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+		initSt := planState{
+			time: t0, soc: 31.1, energyKWH: 42.0 * 0.311, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.2847,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.2847}},
+		}
+
+		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		var peakDischargeKWH float64
+		for i := 0; i < 15; i++ {
+			peakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+		}
+		assert.Greater(t, peakDischargeKWH, 3.0, "Pass 2 must shift discharge from cheaper Off-Peak Load into pricier On-Peak Standby")
+	})
+
+	t.Run("StandbyFloor_EndDropGuard_BlocksStealingFromEqualOrPricierDownstreamLoad", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+
+		// Block 0: Off-Peak ($0.28/kWh) in Pass 1 Standby (t=0..16h, undiscounted)
+		// Block 1: Solar recharge + Equal/Pricier Peak ($0.28/kWh) at t=17..23h (horizon-discounted < 1.0)
+		// Pass 2 must NOT steal battery discharge from Block 1 (same or higher import rate) just because
+		// Block 1 is >16h away and horizon-discounted.
+		var tl []planInterval
+		// 6h Off-Peak at $0.28 (Standby)
+		for i := 0; i < 6; i++ {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 1.0, minSOC: 20.0,
+			})
+		}
+		// 12h intermediate Standby/solar (small solar +1.5 kWh, does not hit 100%)
+		for i := 6; i < 18; i++ {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			sol := 0.0
+			if i == 12 {
+				sol = 2.0
+			}
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 0.5, solarKWH: sol, minSOC: 20.0,
+			})
+		}
+		// 6h downstream Load at same rate $0.28 (t=18..24h, horizon-discounted)
+		for i := 18; i < 24; i++ {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 1.5, minSOC: 20.0,
+			})
+		}
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 5, durationHours: 6.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -6.0},
+			{startIdx: 6, endIdx: 17, durationHours: 12.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -4.0},
+			{startIdx: 18, endIdx: 23, durationHours: 6.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -9.0},
+		}
+		initChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionStandby},
+			{actionType: blockActionLoad},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		// Battery starts at 50% (6.75 kWh, 4.05 kWh usable above 20%); solar adds ~1.4 kWh, total ~5.45 kWh < 9 kWh
+		// downstream Load demand, so any discharge in Block 0 steals directly from Block 2's equal-rate Load.
+		initSt := planState{
+			time: t0, soc: 50.0, energyKWH: 13.5 * 0.50, capacityKWH: 13.5,
+			maxChargeKW: 5.0, maxDischargeKW: 5.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.28,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.28}},
+		}
+
+		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		for i := 0; i < 6; i++ {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[i].batteryMode,
+				"Pass 2 must not steal discharge from an equal-price downstream Load block (interval %d)", i)
+		}
+	})
+
+	t.Run("SteppedMinSOCNoGridCharge_DischargesOnPeakNotOffPeak", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		c := &Controller{}
+		// End-to-end reproduction of stepped MinSOCPeriods (00:00-14:00=20%, 14:00-16:00=40%, 16:00-24:00=15%)
+		// with GridChargeBatteries=false starting at 14:20 (horizon ending at 14:40 tomorrow inside the 40% period).
+		t0 := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		var tl []planInterval
+		for i := 0; i < 73; i++ {
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			hr := ts.Hour()
+			imp := 0.2847
+			exp := 0.08
+			minSOC := 20.0
+			load := 0.33
+			sol := 0.0
+			switch {
+			case hr >= 14 && hr < 15:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0727, 40.0, 0.34, 0.45
+			case hr >= 15 && hr < 16:
+				imp, exp, minSOC, load, sol = 0.2985, 0.0810, 40.0, 0.34, 0.23
+			case hr >= 16 && hr < 21:
+				imp, exp, minSOC, load = 0.3206, 0.1017, 15.0, 0.37
+			case hr >= 21:
+				imp, exp, minSOC, load = 0.2985, 0.1013, 15.0, 0.31
+			case hr >= 0 && hr < 7:
+				imp, exp, minSOC, load = 0.2847, 0.0980, 20.0, 0.28
+			case hr >= 7 && hr < 11:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0800, 20.0, 0.65, 0.35
+			case hr >= 11 && hr < 14:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0720, 20.0, 0.50, 1.50
+			}
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: imp, exportRate: exp, batteryExportRate: exp,
+				loadKWH: load, solarKWH: sol, minSOC: minSOC,
+			})
+		}
+		noChargeSettings := types.Settings{
+			GridChargeBatteries: false,
+			GridExportBatteries: true,
+			GridExportSolar:     true,
+			MinBatterySOC:       15.0,
+		}
+		initSt := planState{
+			time: t0, soc: 30.7, energyKWH: 42.0 * 0.307, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.315,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 3.0, importRate: 0.3206},
+				{loadKWH: 1.0, importRate: 0.2985},
+			},
+		}
+
+		path := c.searchOptimalPlanBlocks(ctx, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		var peakDischargeKWH, morningOffPeakDischargeKWH float64
+		for i, it := range tl {
+			hr := it.startTime.Hour()
+			if hr >= 16 && hr < 21 {
+				peakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+			}
+			if hr >= 7 && hr < 11 {
+				morningOffPeakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+			}
+		}
+		assert.Greater(t, peakDischargeKWH, 4.0, "Must discharge battery during On-Peak ($0.3206/kWh)")
+		assert.InDelta(t, 0.0, morningOffPeakDischargeKWH, 0.1, "Must not hold through On-Peak to discharge during cheaper morning Off-Peak ($0.2847/kWh)")
 	})
 }
 

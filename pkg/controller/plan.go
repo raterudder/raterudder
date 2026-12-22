@@ -1840,8 +1840,17 @@ func calculateTerminalValuation(
 	roundTripEfficiency float64,
 ) float64 {
 	// Derive baseReserveSOC from the lowest reserve floor on the timeline (and targetReserveSOC from the
-	// final timeline interval's minSOC) rather than reading settings.MinBatterySOC directly, because
-	// settings.MinBatterySOC is not updated when a user switches into variable reserve (MinBatterySOCPeriods).
+	// final timeline interval's minSOC when grid charging is enabled) rather than reading settings.MinBatterySOC
+	// directly, because settings.MinBatterySOC is not updated when a user switches into variable reserve
+	// (MinBatterySOCPeriods).
+	//
+	// When GridChargeBatteries is false, MinBatterySOCPeriods acts strictly as a local discharge floor
+	// (mid-timeline reserve step-ups do not enforce grid recharge or pre-hoarding). Keeping
+	// targetReserveSOC = baseReserveSOC when grid charging is disabled prevents an artificial $1.00/kWh
+	// terminal cliff whenever horizonEnd happens to land inside a temporary elevated reserve window
+	// (e.g., 14:00-16:00 = 40% before 16:00-24:00 = 15%), while still penalizing deficits below
+	// baseReserveSOC and valuing all energy above baseReserveSOC smoothly via post-horizon load slices.
+	canGridCharge := settings.GridChargeBatteries && !finalState.chargingDisabled
 	baseReserveSOC := settings.MinBatterySOC
 	targetReserveSOC := baseReserveSOC
 	if len(timeline) > 0 {
@@ -1851,7 +1860,11 @@ func calculateTerminalValuation(
 				baseReserveSOC = it.minSOC
 			}
 		}
-		targetReserveSOC = timeline[len(timeline)-1].minSOC
+		if canGridCharge {
+			targetReserveSOC = timeline[len(timeline)-1].minSOC
+		} else {
+			targetReserveSOC = baseReserveSOC
+		}
 	} else if len(settings.MinBatterySOCPeriods) > 0 {
 		baseReserveSOC = settings.MinBatterySOCPeriods[0].MinBatterySOC
 		for _, p := range settings.MinBatterySOCPeriods[1:] {
@@ -1890,7 +1903,7 @@ func calculateTerminalValuation(
 	minAcceptableTargetKWH := capacityKWH * ((targetReserveSOC - reserveFloorToleranceSOC) / 100.0)
 	if finalState.energyKWH < minAcceptableTargetKWH {
 		deficitKWH := targetEnergyKWH - finalState.energyKWH
-		if settings.GridChargeBatteries && replacementRate > 0 {
+		if canGridCharge && replacementRate > 0 {
 			return (deficitKWH / chargeEff) * replacementRate
 		}
 		deficitPenaltyRate := max(minReserveDeficitPenaltyDollarsPerKWH, replacementRate*reserveDeficitPenaltyMultiplier)
@@ -2149,18 +2162,20 @@ func resolvePlanActionReason(
 		// Applies during off-peak/shoulder if no higher peak intervenes between now and that charge.
 		if !isTruePeak {
 			chargeIdx := -1
+			var chargePrice *types.Price
 			for j := stepIdx + 1; j < len(winningPath.actions) && j < len(timeline); j++ {
 				if winningPath.actions[j].batteryMode == types.BatteryModeChargeAny {
 					chargeIdx = j
+					chargePrice = &timeline[j].price
 					break
 				}
 				if winningPath.actions[j].batteryMode != types.BatteryModeStandby {
 					break
 				}
 			}
-			if chargeIdx != -1 {
+			if chargePrice != nil {
 				hasInterveningPeak := false
-				for p := stepIdx + 1; p < chargeIdx; p++ {
+				for p := stepIdx + 1; p < chargeIdx && p < len(timeline); p++ {
 					if timeline[p].importRate > importRate+priceMaterialityThresholdDollars {
 						hasInterveningPeak = true
 						break
@@ -2168,7 +2183,7 @@ func resolvePlanActionReason(
 				}
 				if !hasInterveningPeak {
 					return types.ActionReasonWaitingToCharge,
-						"Waiting to charge at scheduled window.", &timeline[chargeIdx].price
+						"Waiting to charge at scheduled window.", chargePrice
 				}
 			}
 		}

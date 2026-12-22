@@ -761,6 +761,7 @@ type planSearchScratch struct {
 	bestStates     []planState
 	initActs       []actionCandidate
 	initStates     []planState
+	initMetrics    []intervalMetrics
 	coarseGridC    []float64
 	coarseGridE    []float64
 	blockEntry     []planState
@@ -791,6 +792,7 @@ func newPlanSearchScratch(numIntervals, numBlocks int) *planSearchScratch {
 		bestStates:     make([]planState, 0, numIntervals+1),
 		initActs:       make([]actionCandidate, 0, numIntervals),
 		initStates:     make([]planState, 0, numIntervals+1),
+		initMetrics:    make([]intervalMetrics, 0, numIntervals),
 		coarseGridC:    make([]float64, 0, 16),
 		coarseGridE:    make([]float64, 0, 16),
 		blockEntry:     make([]planState, numBlocks),
@@ -2353,7 +2355,8 @@ func critiqueBlockPlan(
 					changed = true
 				}
 			}
-			if tcRec[k].actionType == blockActionLoad && blockStartState.soc > endState.soc+socTargetTolerancePct {
+			if (tcRec[k].actionType == blockActionLoad || (tcRec[k].actionType == blockActionStandby && tcRec[k].targetSOC > 0)) &&
+				blockStartState.soc > endState.soc+socTargetTolerancePct {
 				blockDrainedSOC[k] = blockStartState.soc - endState.soc
 			}
 			if tcRec[k].actionType == blockActionExport || endState.soc >= almostFullSOC {
@@ -2640,18 +2643,19 @@ func critiqueBlockPlan(
 					}
 				}
 			}
-			// Allow Pass 1 to discover partial-Load Standby (discharge down to a coarse floor, then hold
-			// the remainder of the block in Standby) when a multi-interval net-load block starts well above
-			// its reserve floor (e.g., 100% SOC entering a pre-peak Off-Peak block that is too large to
-			// cover in full without depleting energy needed for the upcoming peak or a reserve step-up).
-			if blocks[b].netSolarKWH < 0 && blocks[b].endIdx > blocks[b].startIdx && blockStartState.soc > minSOC+10.0 {
-				for _, coarseFloor := range []float64{20, 40, 60, 80} {
-					if coarseFloor > minSOC+5.0 && coarseFloor < blockStartState.soc-5.0 {
-						candidateTypes = append(candidateTypes, blockActionChoice{
-							actionType: blockActionStandby,
-							targetSOC:  coarseFloor,
-						})
-					}
+			// Allow Pass 1 to discover partial-Load Standby (discharge down to a floor, then hold
+			// the remainder of the block in Standby) when a multi-interval net-load block starts above
+			// its reserve floor (e.g., entering a peak or pre-peak block that is too large to cover in
+			// full without depleting energy needed for a downstream peak or minSOC step-up).
+			// Include downstream minSOC step-ups, the midpoint of [minSOC, startSOC], and 10%-step coarse
+			// floors deduplicated within 2% SOC so narrow cushions (e.g., 15%->31%) are always covered.
+			if blocks[b].netSolarKWH < 0 && blocks[b].endIdx > blocks[b].startIdx && blockStartState.soc > minSOC+5.0 {
+				var standbyFloorBuf [12]float64
+				for _, floor := range appendAdaptiveStandbyFloorsInto(standbyFloorBuf[:0], b, blocks, minSOC, blockStartState.soc, true) {
+					candidateTypes = append(candidateTypes, blockActionChoice{
+						actionType: blockActionStandby,
+						targetSOC:  floor,
+					})
 				}
 			}
 			for _, cand := range candidateTypes {
@@ -2833,6 +2837,24 @@ func critiqueBlockPlan(
 						{actionType: blockActionCharge, targetSOC: minSOCB},
 					},
 				)
+				// Partial-Load Standby at a + Standby at b: when block a is a pricier multi-interval net-load
+				// block that cannot be full Load (e.g., due to a downstream minSOC step-up) and block b is a
+				// cheaper downstream block currently draining battery in Load, allow Pass 1 to shift discharge
+				// from b into a partial discharge at a.
+				if currentChoices[b].actionType == blockActionLoad &&
+					blocks[a].avgImportRate > blocks[b].avgImportRate+priceEpsilonForEquality &&
+					blocks[a].netSolarKWH < 0 &&
+					blocks[a].endIdx > blocks[a].startIdx &&
+					blocks[a].startIdx < len(currentStates) &&
+					currentStates[blocks[a].startIdx].soc > minSOCA+5.0 {
+					var pairFloorBuf [6]float64
+					for _, floor := range appendAdaptiveStandbyFloorsInto(pairFloorBuf[:0], a, blocks, minSOCA, currentStates[blocks[a].startIdx].soc, false) {
+						pairedTrials = append(pairedTrials, [2]blockActionChoice{
+							{actionType: blockActionStandby, targetSOC: floor},
+							{actionType: blockActionStandby},
+						})
+					}
+				}
 				// Charge at a + partial-Load Standby at b: when block b is a pricier multi-interval net-load
 				// block (e.g., Off-Peak between Super Off-Peak and On-Peak) that is too large to cover in full
 				// without depleting energy needed for a downstream peak or minSOC step-up, allow Pass 1 to pair
@@ -3119,6 +3141,48 @@ func critiqueBlockPlan(
 // coarseSOCGridInto appends coarse SOC candidates from minSOC to maxSOC into dst[:0], including minSOC
 // and every multiple of 10% in (minSOC, maxSOC] so standard reserve boundaries (20%, 40%, 50%, etc.)
 // are always evaluated even when minSOC is not a multiple of 10% (e.g. 5% or 25%).
+// appendAdaptiveStandbyFloorsInto populates dst (up to its capacity) with deduplicated partial-Load
+// Standby floor candidates for blockIdx: downstream minSOC step-ups, the midpoint of [minSOC, startSOC],
+// and optional 10%-step coarse floors when includeCoarse is true.
+func appendAdaptiveStandbyFloorsInto(
+	dst []float64,
+	blockIdx int,
+	blocks []timelineBlock,
+	minSOC, startSOC float64,
+	includeCoarse bool,
+) []float64 {
+	floors := dst[:0]
+	addFloor := func(floor float64) {
+		if len(floors) >= cap(floors) ||
+			floor <= minSOC+socTargetTolerancePct ||
+			floor >= startSOC-socTargetTolerancePct {
+			return
+		}
+		for _, existing := range floors {
+			if math.Abs(existing-floor) <= 2.0 {
+				return
+			}
+		}
+		floors = append(floors, floor)
+	}
+	for j := blockIdx + 1; j < len(blocks); j++ {
+		if blocks[j].minSOC > minSOC+socTargetTolerancePct {
+			addFloor(blocks[j].minSOC)
+		}
+	}
+	midFloor := math.Round(((minSOC+startSOC)/2.0)/5.0) * 5.0
+	if midFloor <= minSOC+socTargetTolerancePct || midFloor >= startSOC-socTargetTolerancePct {
+		midFloor = (minSOC + startSOC) / 2.0
+	}
+	addFloor(midFloor)
+	if includeCoarse {
+		for _, coarseFloor := range []float64{20, 30, 40, 50, 60, 70, 80} {
+			addFloor(coarseFloor)
+		}
+	}
+	return floors
+}
+
 func coarseSOCGridInto(dst []float64, minSOC, maxSOC float64) []float64 {
 	grid := append(dst[:0], minSOC)
 	firstTen := math.Ceil((minSOC+socTargetTolerancePct)/10.0) * 10.0
@@ -3376,14 +3440,18 @@ func optimizeBlockTargets(
 				scratch.initActs = append(scratch.initActs[:0], tInitActs...)
 				initActs := scratch.initActs
 				var initStates []planState
+				var initMetrics []intervalMetrics
 				if len(initActs) > 0 {
 					if valid, _ := validateTrajectoryStates(tInitActs, tInitStates, tInitMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
 						bestScore, _ = scoreTrajectoryStates(tInitActs, tInitStates, tInitMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
 						scratch.initStates = append(scratch.initStates[:0], tInitStates...)
 						initStates = scratch.initStates
+						scratch.initMetrics = append(scratch.initMetrics[:0], tInitMetrics...)
+						initMetrics = scratch.initMetrics
 					}
 				}
 				initialE := choices[b].targetSOC
+				standbyInTier2 := false
 				if choices[b].actionType == blockActionStandby {
 					if blocks[b].startIdx >= len(initStates) || len(timeline) == 0 || blocks[b].buyAllSellAll {
 						// Under Buy-All / Sell-All, solar generation earns VoS whether exported or stored, while
@@ -3396,34 +3464,58 @@ func optimizeBlockTargets(
 						continue
 					}
 					maxE = min(100.0, math.Ceil(startSOC))
-					if initialE <= 0 {
-						var solarGainSOC float64
-						hitFullSolar := false
-						for k := blocks[b].endIdx + 1; k < len(initActs) && k+1 < len(initStates); k++ {
-							if initActs[k].batteryMode != types.BatteryModeChargeAny && initStates[k+1].soc > initStates[k].soc {
-								solarGainSOC += initStates[k+1].soc - initStates[k].soc
-								if initStates[k+1].soc >= almostFullSOC {
-									hitFullSolar = true
-								}
+					_, dischargeEff, _ := initial.batteryModel.resolveEfficiencies(roundTripEff)
+					var tier1LoadKWH float64
+					for _, slice := range postHorizon.postHorizonSlices {
+						tier1LoadKWH += slice.loadKWH / dischargeEff
+					}
+					// Match calculateTerminalValuation's Tier 1 anchor: use the final interval's minSOC when
+					// grid charging is enabled, or the lowest minSOC across the timeline when disabled.
+					tier1BaseSOC := timeline[len(timeline)-1].minSOC
+					if !settings.GridChargeBatteries || initial.chargingDisabled {
+						tier1BaseSOC = timeline[0].minSOC
+						for _, it := range timeline[1:] {
+							if it.minSOC < tier1BaseSOC {
+								tier1BaseSOC = it.minSOC
 							}
 						}
-						if solarGainSOC <= socTargetTolerancePct {
+					}
+					tier1CeilingSOC := tier1BaseSOC + (tier1LoadKWH/initial.capacityKWH)*100.0
+					initEndSOC := initStates[len(initStates)-1].soc
+					var solarGainSOC, cheaperDownstreamLoadKWH float64
+					hitFullSolar := false
+					for k := blocks[b].endIdx + 1; k < len(initActs) && k+1 < len(initStates); k++ {
+						if initActs[k].batteryMode != types.BatteryModeChargeAny && initStates[k+1].soc > initStates[k].soc {
+							solarGainSOC += initStates[k+1].soc - initStates[k].soc
+							if initStates[k+1].soc >= almostFullSOC {
+								hitFullSolar = true
+							}
+						}
+						if k < len(initMetrics) &&
+							initMetrics[k].batSuppliedHomeKWH > 1e-4 &&
+							timeline[k].importRate < blocks[b].minImportRate-priceEpsilonForEquality {
+							cheaperDownstreamLoadKWH += initMetrics[k].batSuppliedHomeKWH
+						}
+					}
+					hasCheaperDownstreamLoad := cheaperDownstreamLoadKWH > 1e-4
+					standbyInTier2 = !hitFullSolar && initEndSOC > tier1CeilingSOC+socTargetTolerancePct
+					if initialE <= 0 {
+						if solarGainSOC <= socTargetTolerancePct && !hasCheaperDownstreamLoad {
 							continue
 						}
 						// Do not liquidate multi-day battery cushion sitting in Tier 2 of terminal valuation
 						// (above the 4-hour postHorizonSlices Tier 1 window, where terminalSurplusDiscountFactor = 0.70
-						// applies a 30% haircut meant to discourage grid overcharging) unless downstream solar caps at 100%.
-						_, dischargeEff, _ := initial.batteryModel.resolveEfficiencies(roundTripEff)
-						var tier1LoadKWH float64
-						for _, slice := range postHorizon.postHorizonSlices {
-							tier1LoadKWH += slice.loadKWH / dischargeEff
-						}
-						tier1CeilingSOC := timeline[len(timeline)-1].minSOC + (tier1LoadKWH/initial.capacityKWH)*100.0
-						initEndSOC := initStates[len(initStates)-1].soc
-						if !hitFullSolar && initEndSOC > tier1CeilingSOC+socTargetTolerancePct {
+						// applies a 30% haircut meant to discourage grid overcharging) unless downstream solar caps at 100%
+						// or a strictly cheaper downstream Load interval is already discharging battery (in which case
+						// isBetterExportFloor still prevents reducing initEndSOC).
+						if standbyInTier2 && !hasCheaperDownstreamLoad {
 							continue
 						}
-						minE = max(minE, math.Floor(startSOC-solarGainSOC))
+						cheaperDownstreamLoadSOC := 0.0
+						if initial.capacityKWH > 0 && dischargeEff > 0 {
+							cheaperDownstreamLoadSOC = ((cheaperDownstreamLoadKWH / dischargeEff) / initial.capacityKWH) * 100.0
+						}
+						minE = max(minE, math.Floor(startSOC-(solarGainSOC+cheaperDownstreamLoadSOC)))
 						if startSOC <= minE+socTargetTolerancePct {
 							continue
 						}
@@ -3441,19 +3533,26 @@ func optimizeBlockTargets(
 					}
 				}
 
-				isBetterExportFloor := func(score, E float64, states []planState) (bool, float64) {
+				isBetterExportFloor := func(score, E float64, states []planState, metrics []intervalMetrics) (bool, float64) {
 					if choices[b].actionType == blockActionStandby &&
-						choices[b].targetSOC <= 0 &&
+						(choices[b].targetSOC <= 0 || E < initialE-socTargetTolerancePct) &&
 						len(states) == len(initStates) && len(states) > blocks[b].endIdx+1 {
+						endDropSOC := initStates[len(initStates)-1].soc - states[len(states)-1].soc
+						// Never liquidate multi-day Tier 2 battery cushion by lowering ending SOC (shifting
+						// discharge away from cheaper downstream Load keeps endDropSOC <= tolerance).
+						if standbyInTier2 && endDropSOC > socTargetTolerancePct {
+							return false, 0
+						}
 						// Use maxImportRate() rather than knownPostHorizonRate (a 4-hour average) so partial
 						// Standby discharge does not drain SOC needed for a 1-hour post-horizon price spike.
-						if blocks[b].avgImportRate < postHorizon.maxImportRate()-priceEpsilonForEquality &&
-							states[len(states)-1].soc < initStates[len(initStates)-1].soc-socTargetTolerancePct {
+						if blocks[b].minImportRate < postHorizon.maxImportRate()-priceEpsilonForEquality &&
+							endDropSOC > socTargetTolerancePct {
 							return false, 0
 						}
 						// Ensure partial Load in a Standby block only sheds excess battery that would otherwise
-						// remain unused at the end of the horizon (or be capped at 100% by solar), rather than
-						// stealing battery discharge from a downstream Load block.
+						// remain unused at the end of the horizon (or be capped at 100% by solar), OR shifts
+						// discharge away from strictly cheaper downstream Load intervals — never stealing
+						// battery discharge from equal-price or more-expensive downstream Load/Export/Charge/SolarExport intervals.
 						hitFull := false
 						for k := blocks[b].endIdx + 1; k < len(initActs) && k+1 < len(initStates); k++ {
 							if initActs[k].batteryMode != types.BatteryModeChargeAny && initStates[k+1].soc >= almostFullSOC {
@@ -3463,9 +3562,37 @@ func optimizeBlockTargets(
 						}
 						if !hitFull {
 							blockDropSOC := initStates[blocks[b].endIdx+1].soc - states[blocks[b].endIdx+1].soc
-							endDropSOC := initStates[len(initStates)-1].soc - states[len(states)-1].soc
 							if endDropSOC < blockDropSOC-socTargetTolerancePct {
-								return false, 0
+								stoleFromSameOrPricier := false
+								if len(metrics) == len(initMetrics) {
+									for k := blocks[b].endIdx + 1; k < len(metrics); k++ {
+										if initMetrics[k].batSuppliedHomeKWH-metrics[k].batSuppliedHomeKWH > 1e-4 &&
+											timeline[k].importRate >= blocks[b].minImportRate-priceEpsilonForEquality {
+											stoleFromSameOrPricier = true
+											break
+										}
+										if initMetrics[k].batExportKWH-metrics[k].batExportKWH > 1e-4 &&
+											timeline[k].batteryExportRate >= blocks[b].minImportRate-priceEpsilonForEquality {
+											stoleFromSameOrPricier = true
+											break
+										}
+										if metrics[k].gridChargeKWH-initMetrics[k].gridChargeKWH > 1e-4 &&
+											(timeline[k].importRate+wear.gridChargePerKWH)/roundTripEff >= blocks[b].minImportRate-priceEpsilonForEquality {
+											stoleFromSameOrPricier = true
+											break
+										}
+										if initMetrics[k].solarExportKWH-metrics[k].solarExportKWH > 1e-4 &&
+											timeline[k].exportRate >= blocks[b].minImportRate-priceEpsilonForEquality {
+											stoleFromSameOrPricier = true
+											break
+										}
+									}
+								} else {
+									stoleFromSameOrPricier = true
+								}
+								if stoleFromSameOrPricier {
+									return false, 0
+								}
 							}
 						}
 					}
@@ -3502,7 +3629,7 @@ func optimizeBlockTargets(
 						continue
 					}
 					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
-					if better, blockMinSOC := isBetterExportFloor(score, E, states); better {
+					if better, blockMinSOC := isBetterExportFloor(score, E, states, metrics); better {
 						bestScore = score
 						bestE = E
 						bestBlockMinSOC = blockMinSOC
@@ -3520,7 +3647,7 @@ func optimizeBlockTargets(
 						continue
 					}
 					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
-					if better, blockMinSOC := isBetterExportFloor(score, E, states); better {
+					if better, blockMinSOC := isBetterExportFloor(score, E, states, metrics); better {
 						bestScore = score
 						bestE = E
 						bestBlockMinSOC = blockMinSOC
