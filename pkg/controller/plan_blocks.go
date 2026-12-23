@@ -36,6 +36,13 @@ const (
 	// survival buffer penalties (~$1e-4) to steer timing while breaking true floating-point ties deterministically.
 	planScoreTieEpsilon = 1e-6
 
+	// step0LoadToStandbyHysteresisDollars ($0.0025, or 0.25¢) is the minimum total-horizon score
+	// improvement required to flip step 0 from BatteryModeLoad to BatteryModeStandby when continuing
+	// Load is both allowed and valid. Requiring a small positive margin to leave self-consumption
+	// prevents 20-minute Load <-> Standby flapping on razor's-edge NEM 2.0 or narrow-spread tariffs
+	// (and tiny cloud-dip blips) without ever trapping a site in Standby when Load is better.
+	step0LoadToStandbyHysteresisDollars = 0.0025
+
 	// solarExportReserveMarginPct is the minimum SOC margin (in % SOC) required above the reserve floor
 	// to initiate or sustain direct solar export (BatteryModeLoad + SolarModeExport). Because direct solar
 	// export routes all solar to the grid while the battery covers household load, requiring a 5% buffer
@@ -1602,58 +1609,44 @@ func isBlockActionAllowed(
 		return false
 
 	case blockActionStandby:
-		// Under Buy-All / Sell-All or high-export Net Metering (e.g., NEM 1.0/2.0) with solar export
-		// enabled on a site with rooftop solar, discharging 1 AC kWh outside of peak hours saves
-		// block.minImportRate, whereas recharging that energy from solar incurs either R_solar / modelRTE
-		// in on-site consumption charges (Buy-All / Sell-All) or minSolarExportRate / modelRTE in forgone
-		// export credits (NEM). Holding in Standby is justified on non-peak blocks when solar recharge
-		// exceeds block.minImportRate * modelRTE (avoiding unconditional Standby during On-Peak or on
-		// battery-only sites without solar).
-		solarRechargeAvoidance := false
-		if settings.GridExportSolar && !block.isHighestPrice {
-			chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
-			modelRTE := chargeEff * dischargeEff
-			if block.buyAllSellAll {
-				if hasTimelineSolar(timeline) {
-					if knownPostHorizonRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
-						solarRechargeAvoidance = true
-					}
-					for j := blockIdx + 1; j < len(blocks) && !solarRechargeAvoidance; j++ {
-						if blocks[j].maxImportRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
-							solarRechargeAvoidance = true
-						}
-					}
-				}
-			} else if _, ok := solarExportBeatsBatteryCycle(timeline, settings, block.minImportRate, chargeEff, dischargeEff); ok {
-				solarRechargeAvoidance = true
-			}
-		}
+		solarRechargeAvoidance := blockSolarRechargeAvoidance(blockIdx, block, blocks, startState, timeline, knownPostHorizonRate, settings, effRT)
 
 		// Disallow holding in Standby on any block when no VPP event, no higher import rate
 		// (in downstream blocks or post-horizon slices), no export rate exceeding this block's
 		// minimum import rate, no Buy-All/Sell-All or NEM solar recharge avoidance, and no downstream
 		// reserve floor step-up where recharging later would cost at least as much as importing now
-		// (or grid charging is disabled) lies ahead. (A much cheaper downstream block's minSOC
-		// step-up, such as On-Peak $0.31 -> Off-Peak $0.10 with minSOC 5% -> 20%, must not allow
-		// Standby during On-Peak since recharging during the cheaper block is strictly cheaper even
-		// after RTE and wear.) Using block.minImportRate (without gating on block.isHighestPrice)
-		// handles <$0.10 TOU spreads (such as Eversource CT Rate 7) as well as merged dynamic-tariff
-		// blocks safely.
-		if !hasVPPAhead && !solarRechargeAvoidance {
-			canGridRecharge := settings.GridChargeBatteries && !startState.chargingDisabled
-			hasReasonToHold := knownPostHorizonRate > block.minImportRate+priceEpsilonForEquality
-			for j := blockIdx + 1; j < len(blocks) && !hasReasonToHold; j++ {
-				stepUpJustifiesHold := blocks[j].minSOC > block.minSOC+socTargetTolerancePct &&
-					(!canGridRecharge || (blocks[j].maxImportRate+wear.gridChargePerKWH)/effRT >= block.minImportRate-priceEpsilonForEquality)
-				if blocks[j].maxImportRate > block.minImportRate+priceEpsilonForEquality ||
-					stepUpJustifiesHold ||
-					(settings.GridExportBatteries && blocks[j].maxBatteryExportRate > block.minImportRate+priceEpsilonForEquality) ||
-					(settings.GridExportSolar && !blocks[j].buyAllSellAll && blocks[j].maxExportRate > block.minImportRate+priceEpsilonForEquality) {
-					hasReasonToHold = true
-				}
-			}
-			if !hasReasonToHold {
+		// (or grid charging is disabled) lies ahead. When a downstream reserve floor step-up is the
+		// SOLE justification for Standby (e.g., On-Peak 20% -> Off-Peak 40% on a narrow-spread tariff),
+		// scope Standby strictly to that reserve floor: partial-Load Standby may not target a floor
+		// above maxStepUpMinSOC, and full-block Standby (targetSOC <= 0) is only allowed when already
+		// at/below maxStepUpMinSOC or when discharging even the first interval would breach it.
+		hasNonStepUpReason, maxStepUpMinSOC := standbyStepUpFloorCap(
+			blockIdx, block, blocks, startState, hasVPPAhead, solarRechargeAvoidance,
+			knownPostHorizonRate, settings, wear, effRT,
+		)
+		if !hasNonStepUpReason {
+			if maxStepUpMinSOC <= 0 {
 				return false
+			}
+			if cand.targetSOC > 0 {
+				if cand.targetSOC > maxStepUpMinSOC+socTargetTolerancePct {
+					return false
+				}
+			} else if startState.soc > maxStepUpMinSOC+socTargetTolerancePct {
+				if block.startIdx >= len(timeline) {
+					return false
+				}
+				defaultSolarMode := types.SolarModeAny
+				if !settings.GridExportSolar || block.maxExportRate < 0 {
+					defaultSolarMode = types.SolarModeNoExport
+				}
+				nextState, _ := stepPhysics(startState, actionCandidate{
+					batteryMode: types.BatteryModeLoad,
+					solarMode:   defaultSolarMode,
+				}, timeline[block.startIdx], settings, effRT)
+				if nextState.soc >= maxStepUpMinSOC-socTargetTolerancePct {
+					return false
+				}
 			}
 		}
 		if blockIdx == 0 && startState.soc >= almostFullSOC && !block.isHighestPrice && !hasVPPAhead {
@@ -1701,6 +1694,81 @@ func isBlockActionAllowed(
 		return true
 	}
 	return true
+}
+
+// blockSolarRechargeAvoidance reports whether holding in Standby on a non-peak solar block is
+// justified because solar recharge under Buy-All / Sell-All or high-export Net Metering (e.g.,
+// NEM 1.0/2.0) costs more than importing at block.minImportRate * modelRTE.
+func blockSolarRechargeAvoidance(
+	blockIdx int,
+	block timelineBlock,
+	blocks []timelineBlock,
+	startState planState,
+	timeline []planInterval,
+	knownPostHorizonRate float64,
+	settings types.Settings,
+	effRT float64,
+) bool {
+	if !settings.GridExportSolar || block.isHighestPrice {
+		return false
+	}
+	chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
+	modelRTE := chargeEff * dischargeEff
+	if block.buyAllSellAll {
+		if !hasTimelineSolar(timeline) {
+			return false
+		}
+		if knownPostHorizonRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
+			return true
+		}
+		for j := blockIdx + 1; j < len(blocks); j++ {
+			if blocks[j].maxImportRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
+				return true
+			}
+		}
+		return false
+	}
+	_, ok := solarExportBeatsBatteryCycle(timeline, settings, block.minImportRate, chargeEff, dischargeEff)
+	return ok
+}
+
+// standbyStepUpFloorCap evaluates why blockActionStandby may be allowed on blockIdx.
+// It returns hasNonStepUpReason=true when VPP, solarRechargeAvoidance, or a higher future/post-horizon
+// import or export rate independently justifies Standby (no step-up ceiling applies). Otherwise it
+// returns maxStepUpMinSOC as the highest downstream minSOC (> block.minSOC) whose recharge cost
+// justifies holding above that floor.
+func standbyStepUpFloorCap(
+	blockIdx int,
+	block timelineBlock,
+	blocks []timelineBlock,
+	startState planState,
+	hasVPPAhead bool,
+	solarRechargeAvoidance bool,
+	knownPostHorizonRate float64,
+	settings types.Settings,
+	wear wearRates,
+	effRT float64,
+) (hasNonStepUpReason bool, maxStepUpMinSOC float64) {
+	if hasVPPAhead || solarRechargeAvoidance || knownPostHorizonRate > block.minImportRate+priceEpsilonForEquality {
+		return true, 0
+	}
+	chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
+	modelRTE := sanitizeRoundTripEfficiency(chargeEff * dischargeEff)
+	canGridRecharge := settings.GridChargeBatteries && !startState.chargingDisabled
+	for j := blockIdx + 1; j < len(blocks); j++ {
+		if blocks[j].maxImportRate > block.minImportRate+priceEpsilonForEquality ||
+			(settings.GridExportBatteries && blocks[j].maxBatteryExportRate > block.minImportRate+priceEpsilonForEquality) ||
+			(settings.GridExportSolar && !blocks[j].buyAllSellAll && blocks[j].maxExportRate > block.minImportRate+priceEpsilonForEquality) {
+			return true, 0
+		}
+		if blocks[j].minSOC > block.minSOC+socTargetTolerancePct &&
+			(!canGridRecharge || (blocks[j].maxImportRate+wear.gridChargePerKWH)/modelRTE >= block.minImportRate-priceEpsilonForEquality) {
+			if blocks[j].minSOC > maxStepUpMinSOC {
+				maxStepUpMinSOC = blocks[j].minSOC
+			}
+		}
+	}
+	return false, maxStepUpMinSOC
 }
 
 // computeInitialDeficitWait checks whether the previous action (lastAction) was already in a
@@ -2759,12 +2827,18 @@ func critiqueBlockPlan(
 				}
 			}
 			// Allow Pass 1 to discover partial-Load Standby (discharge down to a floor, then hold
-			// the remainder of the block in Standby) when a multi-interval net-load block starts above
+			// the remainder of the block in Standby) when a multi-interval block starts above
 			// its reserve floor (e.g., entering a peak or pre-peak block that is too large to cover in
 			// full without depleting energy needed for a downstream peak or minSOC step-up).
+			// Also cover sunny-then-load blocks (netSolarKWH >= 0 with evening net-load intervals)
+			// and narrow cushions (minSOC < startSOC <= minSOC + 5%) whenever a downstream minSOC
+			// step-up exists, since full-block Standby is gated off above the step-up floor.
 			// Include downstream minSOC step-ups, the midpoint of [minSOC, startSOC], and 10%-step coarse
 			// floors deduplicated within 2% SOC so narrow cushions (e.g., 15%->31%) are always covered.
-			if blocks[b].netSolarKWH < 0 && blocks[b].endIdx > blocks[b].startIdx && blockStartState.soc > minSOC+5.0 {
+			allowPartialStandby := blocks[b].endIdx > blocks[b].startIdx &&
+				((blocks[b].netSolarKWH < 0 && blockStartState.soc > minSOC+5.0) ||
+					(hasHigherExportFloor && blockStartState.soc > minSOC+socTargetTolerancePct && blockHasNetLoadInterval(blocks[b], timeline)))
+			if allowPartialStandby {
 				var standbyFloorBuf [12]float64
 				for _, floor := range appendAdaptiveStandbyFloorsInto(standbyFloorBuf[:0], b, blocks, minSOC, blockStartState.soc, true) {
 					candidateTypes = append(candidateTypes, blockActionChoice{
@@ -2956,12 +3030,19 @@ func critiqueBlockPlan(
 				// block that cannot be full Load (e.g., due to a downstream minSOC step-up) and block b is a
 				// cheaper downstream block currently draining battery in Load, allow Pass 1 to shift discharge
 				// from b into a partial discharge at a.
+				hasStepUpAfterA := false
+				for j := a + 1; j < len(blocks); j++ {
+					if blocks[j].minSOC > minSOCA+socTargetTolerancePct {
+						hasStepUpAfterA = true
+						break
+					}
+				}
 				if currentChoices[b].actionType == blockActionLoad &&
 					blocks[a].avgImportRate > blocks[b].avgImportRate+priceEpsilonForEquality &&
-					blocks[a].netSolarKWH < 0 &&
 					blocks[a].endIdx > blocks[a].startIdx &&
 					blocks[a].startIdx < len(currentStates) &&
-					currentStates[blocks[a].startIdx].soc > minSOCA+5.0 {
+					((blocks[a].netSolarKWH < 0 && currentStates[blocks[a].startIdx].soc > minSOCA+5.0) ||
+						(hasStepUpAfterA && currentStates[blocks[a].startIdx].soc > minSOCA+socTargetTolerancePct && blockHasNetLoadInterval(blocks[a], timeline))) {
 					var pairFloorBuf [6]float64
 					for _, floor := range appendAdaptiveStandbyFloorsInto(pairFloorBuf[:0], a, blocks, minSOCA, currentStates[blocks[a].startIdx].soc, false) {
 						pairedTrials = append(pairedTrials, [2]blockActionChoice{
@@ -3259,6 +3340,15 @@ func critiqueBlockPlan(
 // appendAdaptiveStandbyFloorsInto populates dst (up to its capacity) with deduplicated partial-Load
 // Standby floor candidates for blockIdx: downstream minSOC step-ups, the midpoint of [minSOC, startSOC],
 // and optional 10%-step coarse floors when includeCoarse is true.
+func blockHasNetLoadInterval(block timelineBlock, timeline []planInterval) bool {
+	for k := block.startIdx; k <= block.endIdx && k < len(timeline); k++ {
+		if timeline[k].loadKWH > timeline[k].solarKWH+1e-6 {
+			return true
+		}
+	}
+	return false
+}
+
 func appendAdaptiveStandbyFloorsInto(
 	dst []float64,
 	blockIdx int,
@@ -3567,6 +3657,7 @@ func optimizeBlockTargets(
 				}
 				initialE := choices[b].targetSOC
 				standbyInTier2 := false
+				allowCollapseToFullStandby := true
 				if choices[b].actionType == blockActionStandby {
 					if blocks[b].startIdx >= len(initStates) || len(timeline) == 0 || blocks[b].buyAllSellAll {
 						// Under Buy-All / Sell-All, solar generation earns VoS whether exported or stored, while
@@ -3579,6 +3670,31 @@ func optimizeBlockTargets(
 						continue
 					}
 					maxE = min(100.0, math.Ceil(startSOC))
+					// Respect the same downstream reserve step-up ceiling enforced by Pass 1 so Pass 2
+					// cannot escalate a step-up-only partial-Load Standby floor above maxStepUpMinSOC
+					// or collapse it back into full-block Standby.
+					hasVPPAhead := false
+					for _, vpp := range vppEvents {
+						if blocks[b].startIdx < len(timeline) && vpp.eventStart.After(timeline[blocks[b].startIdx].startTime) {
+							hasVPPAhead = true
+							break
+						}
+					}
+					blockStartSt := initStates[blocks[b].startIdx]
+					solarAvoid := blockSolarRechargeAvoidance(b, blocks[b], blocks, blockStartSt, timeline, postHorizon.maxImportRate(), settings, roundTripEff)
+					hasNonStepUpReason, maxStepUpMinSOC := standbyStepUpFloorCap(
+						b, blocks[b], blocks, blockStartSt, hasVPPAhead, solarAvoid,
+						postHorizon.maxImportRate(), settings, wear, roundTripEff,
+					)
+					if !hasNonStepUpReason && maxStepUpMinSOC > 0 {
+						if maxStepUpMinSOC < maxE {
+							maxE = maxStepUpMinSOC
+						}
+						allowCollapseToFullStandby = startSOC <= maxStepUpMinSOC+socTargetTolerancePct
+						if maxE <= minE+socTargetTolerancePct {
+							continue
+						}
+					}
 					_, dischargeEff, _ := initial.batteryModel.resolveEfficiencies(roundTripEff)
 					var tier1LoadKWH float64
 					for _, slice := range postHorizon.postHorizonSlices {
@@ -3769,7 +3885,7 @@ func optimizeBlockTargets(
 					}
 				}
 				if initialE != bestE {
-					if choices[b].actionType == blockActionStandby && bestE >= maxE-socTargetTolerancePct {
+					if choices[b].actionType == blockActionStandby && allowCollapseToFullStandby && bestE >= maxE-socTargetTolerancePct {
 						choices[b].targetSOC = 0
 					} else {
 						choices[b].targetSOC = bestE
@@ -3789,7 +3905,7 @@ func optimizeBlockTargets(
 		}
 	}
 
-	// 3. Final trajectory execution and step-0 mode comparison debug log.
+	// 3. Final trajectory execution, step-0 Load<->Standby hysteresis, and step-0 mode comparison debug log.
 	winActs, winStates, winMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 	score, totalPhys := scoreTrajectoryStates(winActs, winStates, winMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
 
@@ -3799,6 +3915,46 @@ func optimizeBlockTargets(
 	copy(finalStates, winStates)
 	finalMetrics := make([]intervalMetrics, len(winMetrics))
 	copy(finalMetrics, winMetrics)
+
+	// Step-0 Load -> Standby hysteresis: when the previous poll (lastAction) was Load and the
+	// optimizer wants to flip a Standby block (choices[0].actionType == blockActionStandby) to
+	// Standby with the same solar mode, require at least step0LoadToStandbyHysteresisDollars
+	// ($0.0025) of total-horizon score improvement over keeping Load on Block 0 (when Load is
+	// valid). Gating on choices[0].actionType == blockActionStandby ensures hysteresis never
+	// cancels a scheduled blockActionCharge whose WaitingToCharge prefix emits Standby at step 0.
+	if lastAction != nil && len(blocks) > 0 && len(finalActs) > 0 && choices[0].actionType == blockActionStandby {
+		prevMode := lastAction.BatteryMode
+		currMode := finalActs[0].batteryMode
+		sameSolar := lastAction.SolarMode == finalActs[0].solarMode || lastAction.SolarMode == types.SolarModeNoChange
+		if prevMode == types.BatteryModeLoad && currMode == types.BatteryModeStandby && sameSolar {
+			keepChoice := blockActionChoice{actionType: blockActionLoad}
+			copy(trialChoices, choices)
+			trialChoices[0] = keepChoice
+			keepActs, keepStates, keepMetrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
+			if len(keepActs) == len(finalActs) &&
+				keepActs[0].batteryMode == types.BatteryModeLoad &&
+				keepActs[0].solarMode == finalActs[0].solarMode {
+				if valid, _ := validateTrajectoryStates(keepActs, keepStates, keepMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
+					keepScore, keepPhys := scoreTrajectoryStates(keepActs, keepStates, keepMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					if keepScore-score < step0LoadToStandbyHysteresisDollars {
+						log.Ctx(ctx).DebugContext(ctx, "plan step 0 hysteresis retained load mode",
+							slog.Any("retainedMode", prevMode),
+							slog.Any("candidateMode", currMode),
+							slog.Float64("retainedScoreDollars", keepScore),
+							slog.Float64("candidateScoreDollars", score),
+							slog.Float64("scoreDeltaDollars", keepScore-score),
+						)
+						choices[0] = keepChoice
+						copy(finalActs, keepActs)
+						copy(finalStates, keepStates)
+						copy(finalMetrics, keepMetrics)
+						score = keepScore
+						totalPhys = keepPhys
+					}
+				}
+			}
+		}
+	}
 
 	if len(blocks) > 0 && len(finalActs) > 0 {
 		defaultSolarMode := types.SolarModeAny

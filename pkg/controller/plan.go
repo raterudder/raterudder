@@ -2496,6 +2496,12 @@ func resolvePlanActionReason(
 				return types.ActionReasonHoldSimilarPrice,
 					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
 			}
+			for j := stepIdx + 1; j < len(timeline); j++ {
+				if timeline[j].minSOC > minSOC+socTargetTolerancePct && state.soc <= timeline[j].minSOC+5.0 {
+					return types.ActionReasonDeficitSaveForPeak,
+						"Preserving battery in standby for upcoming reserve target.", &timeline[j].price
+				}
+			}
 		}
 
 		// 5. Fallback
