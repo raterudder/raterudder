@@ -45,18 +45,18 @@ func TestMetedPeriods(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.217580, p.DollarsPerKWH, 1e-6)
 
-		// 2027 continuity with Supp. 42 USC ($0.076428 + $0.144191 = $0.220619/kWh) across Jan-Mar (Feb 10, 2027), Apr-May (Apr 15, 2027), and Jun-Dec (Aug 15, 2027)
+		// 2027 USC Supp. 42 & Q1 DSIC Supp. 45 across Jan-Mar (Feb 10, 2027), Apr-May (Apr 15, 2027), and Jun-Dec (Aug 15, 2027): $0.077432 + $0.144191 = $0.221623/kWh
 		p, err = u.priceForTime(time.Date(2027, time.February, 10, 12, 0, 0, 0, etLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.220619, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.221623, p.DollarsPerKWH, 1e-6)
 
 		p, err = u.priceForTime(time.Date(2027, time.April, 15, 12, 0, 0, 0, etLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.220619, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.221623, p.DollarsPerKWH, 1e-6)
 
 		p, err = u.priceForTime(time.Date(2027, time.August, 15, 12, 0, 0, 0, etLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.220619, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.221623, p.DollarsPerKWH, 1e-6)
 
 		periods, err := u.GetPeriods(context.Background())
 		require.NoError(t, err)
@@ -202,33 +202,33 @@ func TestMetedPeriods(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.319379, p.DollarsPerKWH, 1e-6)
 
-		// Verify 2027 windows (Jan-Mar, Apr-May, Jun-Dec) apply Supp. 42 USC ($0.076428 non-supply) + Winter 2026-2027 PTC
+		// Verify 2027 windows (Jan-Mar, Apr-May, Jun-Dec) apply 2027 USC Supp. 42 & Q1 DSIC Supp. 45 + Winter 2026-2027 PTC
 		janMon := time.Date(2027, time.January, 11, 0, 0, 0, 0, etLocation)
 
-		// 2027 Super Off-Peak: 05:30 AM ($0.166043/kWh)
+		// Super Off-Peak: 05:30 AM ($0.167047/kWh)
 		p, err = u.priceForTime(janMon.Add(5*time.Hour + 30*time.Minute))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.166043, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.167047, p.DollarsPerKWH, 1e-6)
 
-		// 2027 Off-Peak: 10:00 PM ($0.197506/kWh)
+		// Off-Peak: 10:00 PM ($0.198509/kWh)
 		p, err = u.priceForTime(janMon.Add(22 * time.Hour))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.197506, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.198509, p.DollarsPerKWH, 1e-6)
 
-		// 2027 On-Peak: 6:00 PM ($0.322418/kWh) across Jan-Mar, Apr-May, and Jun-Dec windows
+		// On-Peak: 6:00 PM ($0.323422/kWh)
 		p, err = u.priceForTime(janMon.Add(18 * time.Hour))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.322418, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.323422, p.DollarsPerKWH, 1e-6)
 
 		aprWed := time.Date(2027, time.April, 14, 18, 0, 0, 0, etLocation)
 		p, err = u.priceForTime(aprWed)
 		require.NoError(t, err)
-		assert.InDelta(t, 0.322418, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.323422, p.DollarsPerKWH, 1e-6)
 
 		julMon := time.Date(2027, time.July, 12, 18, 0, 0, 0, etLocation)
 		p, err = u.priceForTime(julMon)
 		require.NoError(t, err)
-		assert.InDelta(t, 0.322418, p.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.323422, p.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("Supplement Boundary Transitions and Forward Continuity", func(t *testing.T) {
@@ -257,17 +257,17 @@ func TestMetedPeriods(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.217580, pDecStart.DollarsPerKWH, 1e-6)
 
-		// Dec 31, 2026 23:00 -> Jan 1, 2027 00:00 USC Supp. 42 transition ($0.217580 -> $0.220619)
+		// Dec 31, 2026 23:00 -> Jan 1, 2027 00:00 USC Supp. 42 & Q1 DSIC Supp. 45 transition ($0.217580 -> $0.221623)
 		pDecEnd, err := u.priceForTime(time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation))
 		require.NoError(t, err)
 		assert.InDelta(t, 0.217580, pDecEnd.DollarsPerKWH, 1e-6)
 
 		pJan2027Start, err := u.priceForTime(time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.220619, pJan2027Start.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.221623, pJan2027Start.DollarsPerKWH, 1e-6)
 
-		// Verify 180-day forward continuity across [2026-11-21, 2027-05-20]
-		start := time.Date(2026, time.November, 21, 0, 0, 0, 0, etLocation)
+		// Verify 180-day forward continuity across [2026-12-22, 2027-06-20]
+		start := time.Date(2026, time.December, 22, 0, 0, 0, 0, etLocation)
 		end := start.AddDate(0, 0, 180)
 		confirmed, err := u.GetConfirmedPrices(context.Background(), start, end)
 		require.NoError(t, err)
