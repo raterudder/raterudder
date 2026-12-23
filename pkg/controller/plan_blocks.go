@@ -43,13 +43,18 @@ const (
 	solarExportReserveMarginPct = 5.0
 
 	// reserveDeficitChargeTolerancePct is the SOC tolerance (1.05% SOC) below interval.minSOC required
-	// before triggering emergency reserve grid top-ups and hard deficit trajectory pruning. ESS BMS
-	// telemetry (e.g. Tesla Powerwall) frequently reports a resting battery 1.0% below its configured
-	// reserve floor (such as 19.0% on a 20% reserve or 9.0% on a 10% reserve) due to integer SOC
-	// quantization and standby tare. Allowing 1.05% tolerance prevents 1% BMS drift from triggering
-	// nuisance grid top-ups (including during peak rates), while still immediately recharging genuine
-	// reserve deficits (e.g. <= 18.9% on a 20% reserve).
+	// before triggering emergency reserve grid top-ups and hard deficit trajectory pruning for planned
+	// reserve step-ups or active discharging. Allowing 1.05% tolerance prevents 1% BMS quantization
+	// drift from triggering nuisance grid top-ups while preventing the optimizer from intentionally
+	// draining below a downstream period's reserve floor.
 	reserveDeficitChargeTolerancePct = 1.05
+
+	// initialReserveDriftTolerancePct is the SOC tolerance (5.05% SOC) below step 0's minSOC tolerated
+	// when the battery is already resting below its current reserve at the start of planning (e.g.
+	// overnight standby tare or Powerwall firmware hysteresis drifting 1–3% below reserve). This avoids
+	// forcing ineffective nuisance grid top-ups for small resting drift while still promptly triggering
+	// active recovery once drift exceeds 5.05% (e.g. < 14.95% on a 20% reserve).
+	initialReserveDriftTolerancePct = 5.05
 
 	// almostFullSOC is the SOC threshold (98.0%) at or above which a battery is considered nearly full
 	// for initiating a new grid charge, pruning redundant Standby holds, and detecting full solar refills.
@@ -997,7 +1002,16 @@ func expandBlockAction(
 			testState, _ = stepPhysics(testState, cand, timeline[k], settings, effRT)
 		}
 		effectiveTarget := min(choice.targetSOC, testState.soc)
-		inReserveDeficit := startState.soc < block.minSOC-reserveDeficitChargeTolerancePct
+		initialSOC := currentStatus.BatterySOC
+		if block.startIdx == 0 {
+			initialSOC = startState.soc
+		}
+		initialMinSOC := block.minSOC
+		if len(timeline) > 0 {
+			initialMinSOC = timeline[0].minSOC
+		}
+		deficitFloor := reserveDeficitFloorSOC(block.minSOC, initialSOC, initialMinSOC)
+		inReserveDeficit := startState.soc < deficitFloor
 		chargingDisabled := startState.chargingDisabled || currentStatus.BatteryChargingDisabled
 
 		// If the battery enters the block already at or above effectiveTarget (e.g. after prior solar gain
@@ -1402,7 +1416,16 @@ func isBlockActionAllowed(
 			return false
 		}
 		isContinuingCharge := blockIdx == 0 && lastAction != nil && lastAction.BatteryMode == types.BatteryModeChargeAny
-		almostFullLimit := max(almostFullSOC, block.minSOC-reserveDeficitChargeTolerancePct)
+		initialSOC := currentStatus.BatterySOC
+		if block.startIdx == 0 {
+			initialSOC = startState.soc
+		}
+		initialMinSOC := block.minSOC
+		if len(timeline) > 0 {
+			initialMinSOC = timeline[0].minSOC
+		}
+		deficitFloor := reserveDeficitFloorSOC(block.minSOC, initialSOC, initialMinSOC)
+		almostFullLimit := max(almostFullSOC, deficitFloor)
 		if hasVPPAhead || isContinuingCharge {
 			almostFullLimit = max(almostFullLimit, vppMinFullCapacitySOC)
 		}
@@ -1422,7 +1445,7 @@ func isBlockActionAllowed(
 		}
 		// Reserve deficit recovery (targetSOC == minSOC) is allowed in any block whenever SOC is below reserve.
 		if cand.isReserveRecoveryCharge(block.minSOC) {
-			return startState.soc < block.minSOC-reserveDeficitChargeTolerancePct
+			return startState.soc < deficitFloor
 		}
 		// Discretionary arbitrage charging is forbidden in the horizon's highest-price block.
 		if block.isHighestPrice {
@@ -1686,11 +1709,11 @@ func isBlockActionAllowed(
 // its reserve floor on lastAction and did not charge, it has exhausted its 1-period deferral buffer
 // and must begin charging immediately at step 0.
 func computeInitialDeficitWait(initial planState, timeline []planInterval, lastAction *types.Action) time.Duration {
-	if len(timeline) == 0 || initial.soc >= timeline[0].minSOC-reserveDeficitChargeTolerancePct {
+	if len(timeline) == 0 || initial.soc >= timeline[0].minSOC-initialReserveDriftTolerancePct {
 		return 0
 	}
 	if lastAction != nil && lastAction.BatteryMode != types.BatteryModeChargeAny &&
-		lastAction.ReserveSOC > lastAction.SystemStatus.BatterySOC+reserveDeficitChargeTolerancePct {
+		lastAction.ReserveSOC > lastAction.SystemStatus.BatterySOC+initialReserveDriftTolerancePct {
 		return chargeCompletionBufferDuration
 	}
 	return 0
@@ -1944,8 +1967,10 @@ func validateTrajectoryStates(
 	// continuous BatteryModeChargeAny when minSOC is physically unreachable within the window.
 	if len(timeline) > 0 && settings.GridChargeBatteries && !initialState.chargingDisabled {
 		deficitStartIdx := -1
+		initialSOC := initialState.soc
+		initialMinSOC := timeline[0].minSOC
 		for i := 0; i < len(timeline); i++ {
-			if !timeline[i].isReserveDeficitStep(states[i], states[i+1], actions[i]) {
+			if !timeline[i].isReserveDeficitStep(states[i], states[i+1], actions[i], initialSOC, initialMinSOC) {
 				deficitStartIdx = -1
 				continue
 			}
@@ -1959,7 +1984,7 @@ func validateTrajectoryStates(
 				}
 				if deficitStartIdx != 0 || waitOffset < chargeCompletionBufferDuration {
 					deficitStartTime := timeline[deficitStartIdx].startTime
-					if isDeficitRecoveredInBuffer(i, 0, actions, states, timeline, deficitStartTime, waitOffset) {
+					if isDeficitRecoveredInBuffer(i, 0, actions, states, timeline, deficitStartTime, waitOffset, initialSOC, initialMinSOC) {
 						continue
 					}
 				}
@@ -1977,6 +2002,25 @@ func validateTrajectoryStates(
 	return true, ""
 }
 
+// reserveDeficitFloorSOC returns the SOC threshold below which an interval with intervalMinSOC
+// is considered in an actionable reserve deficit requiring grid recovery.
+//
+// Normally this is intervalMinSOC - reserveDeficitChargeTolerancePct (1.05%) so the planner
+// cannot intentionally discharge or export below a future reserve step-up. However, when the
+// battery is already resting at step 0 slightly below its current reserve (within
+// initialReserveDriftTolerancePct = 5.05% due to overnight standby tare or ESS firmware
+// hysteresis), we tolerate that existing passive drift on intervals at or below initialMinSOC
+// rather than forcing ineffective nuisance grid charges.
+func reserveDeficitFloorSOC(intervalMinSOC, initialSOC, initialMinSOC float64) float64 {
+	strictFloor := intervalMinSOC - reserveDeficitChargeTolerancePct
+	if intervalMinSOC <= initialMinSOC &&
+		initialSOC < strictFloor &&
+		initialSOC >= initialMinSOC-initialReserveDriftTolerancePct {
+		return initialMinSOC - initialReserveDriftTolerancePct
+	}
+	return strictFloor
+}
+
 // isReserveDeficitExemptAction reports whether an interval action is exempt from
 // reserve deficit grid-charge enforcement (either because it already charges from
 // the grid or because a hard operational override controls the interval).
@@ -1990,8 +2034,8 @@ func isReserveDeficitExemptAction(act actionCandidate) bool {
 
 // isReserveDeficitStep reports whether an interval starts and ends below its active
 // reserve deficit floor without an exempt action (grid charging or a hard override).
-func (it planInterval) isReserveDeficitStep(startState, endState planState, act actionCandidate) bool {
-	floorSOC := it.minSOC - reserveDeficitChargeTolerancePct
+func (it planInterval) isReserveDeficitStep(startState, endState planState, act actionCandidate, initialSOC, initialMinSOC float64) bool {
+	floorSOC := reserveDeficitFloorSOC(it.minSOC, initialSOC, initialMinSOC)
 	return startState.soc < floorSOC &&
 		endState.soc < floorSOC &&
 		!isReserveDeficitExemptAction(act)
@@ -2000,8 +2044,13 @@ func (it planInterval) isReserveDeficitStep(startState, endState planState, act 
 // hasReserveDeficitStep reports whether any interval in b starts and ends in an
 // unexempt reserve deficit across the precomputed actions and states.
 func (b timelineBlock) hasReserveDeficitStep(acts []actionCandidate, states []planState, timeline []planInterval) bool {
+	if len(timeline) == 0 || len(states) == 0 {
+		return false
+	}
+	initialSOC := states[0].soc
+	initialMinSOC := timeline[0].minSOC
 	for tIdx := b.startIdx; tIdx <= b.endIdx; tIdx++ {
-		if timeline[tIdx].isReserveDeficitStep(states[tIdx], states[tIdx+1], acts[tIdx]) {
+		if timeline[tIdx].isReserveDeficitStep(states[tIdx], states[tIdx+1], acts[tIdx], initialSOC, initialMinSOC) {
 			return true
 		}
 	}
@@ -2020,8 +2069,10 @@ func isDeficitRecoveredInBuffer(
 	timeline []planInterval,
 	deficitStartTime time.Time,
 	waitOffset time.Duration,
+	initialSOC float64,
+	initialMinSOC float64,
 ) bool {
-	requiredMinSOC := timeline[baseIdx+stepOffset].minSOC - reserveDeficitChargeTolerancePct
+	requiredMinSOC := reserveDeficitFloorSOC(timeline[baseIdx+stepOffset].minSOC, initialSOC, initialMinSOC)
 	for j := stepOffset + 1; j < len(actions); j++ {
 		tIdx := baseIdx + j
 		if timeline[tIdx].startTime.Sub(deficitStartTime)+waitOffset > chargeCompletionBufferDuration+time.Minute {
@@ -2048,13 +2099,15 @@ func hasUnrecoveredBlockDeficit(
 	hasPriorCharge bool,
 	priorDeficitStartIdx int,
 	initialDeficitWait time.Duration,
+	initialSOC float64,
+	initialMinSOC float64,
 ) bool {
 	seenCharge := hasPriorCharge
 	deficitStartIdx := priorDeficitStartIdx
 	for idx := 0; idx < blockLen; idx++ {
 		tIdx := block.startIdx + idx
 		act := checkActs[idx]
-		if !timeline[tIdx].isReserveDeficitStep(checkStates[idx], checkStates[idx+1], act) {
+		if !timeline[tIdx].isReserveDeficitStep(checkStates[idx], checkStates[idx+1], act, initialSOC, initialMinSOC) {
 			deficitStartIdx = -1
 		} else {
 			if deficitStartIdx == -1 {
@@ -2066,7 +2119,7 @@ func hasUnrecoveredBlockDeficit(
 			}
 			if seenCharge ||
 				(deficitStartIdx == 0 && waitOffset >= chargeCompletionBufferDuration) ||
-				!isDeficitRecoveredInBuffer(idx, block.startIdx, checkActs, checkStates, timeline, timeline[deficitStartIdx].startTime, waitOffset) {
+				!isDeficitRecoveredInBuffer(idx, block.startIdx, checkActs, checkStates, timeline, timeline[deficitStartIdx].startTime, waitOffset, initialSOC, initialMinSOC) {
 				return true
 			}
 		}
@@ -2328,7 +2381,7 @@ func critiqueBlockPlan(
 			for idx, act := range expanded {
 				tIdx := block.startIdx + idx
 				stepStates[idx+1], _ = stepPhysics(stepStates[idx], act, timeline[tIdx], settings, roundTripEff)
-				if !timeline[tIdx].isReserveDeficitStep(stepStates[idx], stepStates[idx+1], act) {
+				if !timeline[tIdx].isReserveDeficitStep(stepStates[idx], stepStates[idx+1], act, initialState.soc, timeline[0].minSOC) {
 					blockDeficitStartIdx = -1
 				} else if blockDeficitStartIdx == -1 {
 					blockDeficitStartIdx = tIdx
@@ -2402,7 +2455,7 @@ func critiqueBlockPlan(
 						avoidableByEarlierHold = true
 					}
 				}
-				if !avoidableByEarlierHold && hasUnrecoveredBlockDeficit(blocks[k], len(expanded), checkActs, checkStates, timeline, hasPriorCharge, deficitStartIdx, initialDeficitWait) {
+				if !avoidableByEarlierHold && hasUnrecoveredBlockDeficit(blocks[k], len(expanded), checkActs, checkStates, timeline, hasPriorCharge, deficitStartIdx, initialDeficitWait, initialState.soc, timeline[0].minSOC) {
 					cand := blockActionChoice{actionType: blockActionCharge, targetSOC: blocks[k].minSOC}
 					if isBlockActionAllowed(k, blocks[k], cand, blocks, blockStartState, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
 						tcRec[k] = cand

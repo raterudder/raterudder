@@ -1885,8 +1885,8 @@ func TestTesla(t *testing.T) {
 			assert.Equal(t, 100.0, (*lastReq)["backup_reserve_percent"])
 		})
 
-		t.Run("ChargeToSOC bulk backup mode when delta > 10", func(t *testing.T) {
-			sys, ts, mode, backup, _, lastReq := setupTesla(t, "self_consumption", 20.0, true, "pv_only", 50.0, false, types.Settings{
+		t.Run("ChargeToSOC bulk backup mode when delta > 5", func(t *testing.T) {
+			sys, ts, mode, backup, _, lastReq := setupTesla(t, "self_consumption", 20.0, true, "pv_only", 14.5, false, types.Settings{
 				ESS:                 "tesla",
 				GridChargeBatteries: true,
 				GridExportSolar:     true,
@@ -1894,14 +1894,14 @@ func TestTesla(t *testing.T) {
 			})
 			defer ts.Close()
 
-			_, err := sys.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 85})
+			_, err := sys.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{ChargeToSOC: 20})
 			require.NoError(t, err)
 			assert.True(t, *mode)
 			assert.True(t, *backup)
 			assert.Equal(t, 100.0, (*lastReq)["backup_reserve_percent"])
 		})
 
-		t.Run("ChargeToSOC tail self_consumption mode when delta <= 10", func(t *testing.T) {
+		t.Run("ChargeToSOC tail self_consumption mode when delta <= 5", func(t *testing.T) {
 			sys, ts, _, backup, _, lastReq := setupTesla(t, "self_consumption", 20.0, true, "pv_only", 80.0, false, types.Settings{
 				ESS:                 "tesla",
 				GridChargeBatteries: true,
@@ -4171,7 +4171,7 @@ func TestTesla(t *testing.T) {
 			case "/api/1/energy_sites/1234/live_status":
 				json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
-						"percentage_charged": 80.0,
+						"percentage_charged": 84.0,
 						"battery_power":      0.0,
 						"solar_power":        0.0,
 						"grid_power":         0.0,
@@ -4228,7 +4228,7 @@ func TestTesla(t *testing.T) {
 			case "/api/1/energy_sites/1234/live_status":
 				json.NewEncoder(w).Encode(map[string]any{
 					"response": map[string]any{
-						"percentage_charged": 80.0,
+						"percentage_charged": 84.0,
 						"battery_power":      0.0,
 						"solar_power":        0.0,
 						"grid_power":         0.0,

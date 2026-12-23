@@ -1675,7 +1675,7 @@ func computeTeslaChargeTarget(ctx context.Context, opts types.ModesOptions, live
 		targetSOC = opts.ChargeToSOC
 	}
 	socDelta := float64(targetSOC) - liveSOC
-	if socDelta > 10.0 {
+	if socDelta > 5.0 {
 		log.Ctx(ctx).DebugContext(ctx, "using backup mode to reach target SOC",
 			slog.Int("targetSOC", targetSOC),
 			slog.Float64("liveSOC", liveSOC),

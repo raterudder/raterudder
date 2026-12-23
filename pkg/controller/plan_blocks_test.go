@@ -817,8 +817,8 @@ func TestExpandBlockAction(t *testing.T) {
 		}
 		block := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.12, avgImportRate: 0.12, maxImportRate: 0.12}
 		cappedDeficitState := planState{
-			soc:             15.0,
-			energyKWH:       13.5 * 0.15,
+			soc:             14.0,
+			energyKWH:       13.5 * 0.14,
 			capacityKWH:     13.5,
 			maxChargeKW:     5.0,
 			maxDischargeKW:  5.0,
@@ -862,7 +862,7 @@ func TestExpandBlockAction(t *testing.T) {
 		}
 
 		// 4. Keep Standby when choice.targetSOC does not exceed startState.soc + socTargetTolerancePct.
-		lowTargetActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 15.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		lowTargetActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 14.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, lowTargetActs, 3) {
 			for i := 0; i < 3; i++ {
 				assert.Equal(t, types.BatteryModeStandby, lowTargetActs[i].batteryMode)
@@ -895,7 +895,7 @@ func TestExpandBlockAction(t *testing.T) {
 			}
 		}
 		sunnyBlock := timelineBlock{startIdx: 0, endIdx: 5, durationHours: 3.0, minSOC: 50.0, minImportRate: 0.10, avgImportRate: 0.10, maxImportRate: 0.10}
-		deficit15 := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		deficit14 := planState{soc: 14.0, energyKWH: 13.5 * 0.14, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
 		sunnyDeficit := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 6.5, maxDischargeKW: 5.0, time: now}
 
 		sunnyActs := expandBlockAction(nil, nil, sunnyBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, sunnyDeficit, sunnyTimeline, nil, settings, types.SystemStatus{}, nil, nil)
@@ -912,7 +912,7 @@ func TestExpandBlockAction(t *testing.T) {
 			{startTime: now.Add(40 * time.Minute), endTime: now.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.05, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.2, minSOC: 20.0},
 		}
 		deferBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.05, avgImportRate: 0.10, maxImportRate: 0.20}
-		deferActs := expandBlockAction(nil, nil, deferBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficit15, deferTimeline, nil, settings, types.SystemStatus{}, nil, nil)
+		deferActs := expandBlockAction(nil, nil, deferBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficit14, deferTimeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, deferActs, 3) {
 			assert.Equal(t, types.BatteryModeStandby, deferActs[0].batteryMode, "Step 0 may defer 20 minutes to capture cheaper step 1 rate")
 			assert.Equal(t, types.BatteryModeChargeAny, deferActs[1].batteryMode, "Step 1 must recharge to minSOC")
@@ -928,7 +928,7 @@ func TestExpandBlockAction(t *testing.T) {
 			{startTime: now.Add(20 * time.Minute), endTime: now.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.2, minSOC: 20.0},
 		}
 		sliverBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 45.0/3600.0 + 2.0/3.0, minSOC: 20.0, minImportRate: 0.10, avgImportRate: 0.11, maxImportRate: 0.13}
-		deficitAtSliver := deficit15
+		deficitAtSliver := deficit14
 		deficitAtSliver.time = sliverStart
 
 		freshSliverActs := expandBlockAction(nil, nil, sliverBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficitAtSliver, sliverTimeline, nil, settings, types.SystemStatus{}, nil, nil)
@@ -941,7 +941,7 @@ func TestExpandBlockAction(t *testing.T) {
 			Timestamp:    sliverStart.Add(-20 * time.Minute),
 			BatteryMode:  types.BatteryModeStandby,
 			ReserveSOC:   20.0,
-			SystemStatus: types.SystemStatus{BatterySOC: 15.0},
+			SystemStatus: types.SystemStatus{BatterySOC: 14.0},
 		}
 		exhaustedSliverActs := expandBlockAction(nil, nil, sliverBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficitAtSliver, sliverTimeline, nil, settings, types.SystemStatus{}, exhaustedLastAct, nil)
 		if assert.Len(t, exhaustedSliverActs, 3) {
@@ -1705,18 +1705,21 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			}
 		}
 
-		// 98.0% and 98.8% SOC (< 100.0 - 1.05 = 98.95%) are genuine reserve deficits and must be allowed to charge to 100%.
-		state98 := planState{soc: 98.0, capacityKWH: 13.5, time: now}
-		state988 := planState{soc: 98.8, capacityKWH: 13.5, time: now}
-		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state98, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"98.0%% SOC deficit on a 100%% reserve block must be allowed to charge")
-		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state988, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"98.8%% SOC deficit (< 98.95%%) on a 100%% reserve block must be allowed to charge")
+		// 94.0% and 94.8% SOC (< 100.0 - 5.05 = 94.95%) are substantial step-0 reserve deficits and must be allowed to charge to 100%.
+		state94 := planState{soc: 94.0, capacityKWH: 13.5, time: now}
+		state948 := planState{soc: 94.8, capacityKWH: 13.5, time: now}
+		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state94, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"94.0%% SOC deficit on a 100%% reserve block must be allowed to charge")
+		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state948, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"94.8%% SOC deficit (< 94.95%%) on a 100%% reserve block must be allowed to charge")
 
-		// 99.0% SOC (>= 98.95%, within reserveDeficitChargeTolerancePct) must remain disallowed to avoid nuisance top-ups.
+		// 98.0% and 99.0% SOC (>= 94.95%, within initialReserveDriftTolerancePct) must remain disallowed to avoid nuisance top-ups.
+		state98 := planState{soc: 98.0, capacityKWH: 13.5, time: now}
 		state99 := planState{soc: 99.0, capacityKWH: 13.5, time: now}
+		assert.False(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state98, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"98.0%% SOC within 5.05%% initial drift tolerance of 100%% reserve must remain disallowed")
 		assert.False(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state99, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"99.0%% SOC within 1.05%% BMS tolerance of 100%% reserve must remain disallowed")
+			"99.0%% SOC within 5.05%% initial drift tolerance of 100%% reserve must remain disallowed")
 
 		// Normal 20% reserve block at 98.0% SOC must still be pruned by almostFullSOC.
 		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, state98, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
@@ -2254,8 +2257,8 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 		// Step-0 deficit with exhausted initialDeficitWait (20m) must still be rejected (no perpetual deferral),
 		// even when step 0 is a short 45-second partial interval.
 		tlStep0Deficit := tlSolarRecovers[1:]
-		state115At0900 := planState{soc: 11.5, energyKWH: 15.0 * 0.115, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0900}
-		validExhausted, reasonExhausted := validateCandidateTrajectory(allLoad[:2], tlStep0Deficit, settings, wear, 0.90, state115At0900, chargeCompletionBufferDuration)
+		state95At0900 := planState{soc: 9.5, energyKWH: 15.0 * 0.095, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0900}
+		validExhausted, reasonExhausted := validateCandidateTrajectory(allLoad[:2], tlStep0Deficit, settings, wear, 0.90, state95At0900, chargeCompletionBufferDuration)
 		assert.False(t, validExhausted)
 		assert.Equal(t, "DeficitNeverRecharged", reasonExhausted)
 
@@ -2267,7 +2270,7 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
 			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny},
 		}
-		validShort, reasonShort := validateCandidateTrajectory(actsShortStep0, tlShortStep0, settings, wear, 0.90, state115At0900, chargeCompletionBufferDuration)
+		validShort, reasonShort := validateCandidateTrajectory(actsShortStep0, tlShortStep0, settings, wear, 0.90, state95At0900, chargeCompletionBufferDuration)
 		assert.False(t, validShort)
 		assert.Equal(t, "ExceededMaxReserveDeficitWait", reasonShort)
 
@@ -2280,18 +2283,18 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 			{startTime: t0900, endTime: t0900.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, batteryExportRate: 0.0238, loadKWH: 0.65, solarKWH: 0.20, minSOC: 15.0},
 			{startTime: t0900.Add(20 * time.Minute), endTime: t0900.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, batteryExportRate: 0.0238, loadKWH: 0.65, solarKWH: 0.20, minSOC: 15.0},
 		}
-		stateSliver := state115At0900
+		stateSliver := state95At0900
 		stateSliver.time = sliverStart
 		lastActExhausted := &types.Action{
 			Timestamp:    sliverStart.Add(-20 * time.Minute),
 			BatteryMode:  types.BatteryModeStandby,
 			ReserveSOC:   15.0,
-			SystemStatus: types.SystemStatus{BatterySOC: 11.5},
+			SystemStatus: types.SystemStatus{BatterySOC: 9.5},
 		}
 		sliverBlocks := buildTimelineBlocks(context.Background(), tlSliverCheaperStep1, nil, settings, types.SystemStatus{}, nil)
 		_, sliverScore := critiqueBlockPlan(context.Background(), sliverBlocks, tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{}, lastActExhausted, chargeCompletionBufferDuration, nil, nil)
 		assert.Less(t, sliverScore, math.MaxFloat64, "critiqueBlockPlan must find a valid trajectory on a 45s deficit sliver with exhausted wait")
-		sliverPath := cSliver.searchOptimalPlanBlocks(context.Background(), tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{BatteryCapacityKWH: 15.0, BatterySOC: 11.5}, lastActExhausted, nil)
+		sliverPath := cSliver.searchOptimalPlanBlocks(context.Background(), tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{BatteryCapacityKWH: 15.0, BatterySOC: 9.5}, lastActExhausted, nil)
 		if assert.NotEmpty(t, sliverPath.actions) {
 			assert.Equal(t, types.BatteryModeChargeAny, sliverPath.actions[0].batteryMode, "Must recharge immediately on 45s boundary sliver when initialDeficitWait is exhausted")
 			validSliverPath, reasonSliverPath := validateCandidateTrajectory(sliverPath.actions, tlSliverCheaperStep1, settings, wear, 0.90, stateSliver, chargeCompletionBufferDuration)
@@ -3075,7 +3078,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		capStatus := types.SystemStatus{MaxGridImportKW: 5.0}
 		capBlocks := buildTimelineBlocks(ctx, capTimeline, nil, settings, capStatus, nil)
 		require.Len(t, capBlocks, 2)
-		capState := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, maxGridImportKW: 5.0, time: now}
+		capState := planState{soc: 14.0, energyKWH: 13.5 * 0.14, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, maxGridImportKW: 5.0, time: now}
 		winCap, capScore := critiqueBlockPlan(ctx, capBlocks, capTimeline, capState, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, capStatus, nil, 0, nil, nil)
 		assert.Less(t, capScore, math.MaxFloat64, "Import-capped initial deficit must produce a valid trajectory")
 		if assert.Len(t, winCap, 2) {
@@ -3104,7 +3107,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			}
 		}
 
-		// 3. 100% reserve floor with 98.2% SOC (< 98.95%) recharges to 100%, while 99.2% SOC (>= 98.95%) stays in Load.
+		// 3. 100% reserve floor with 94.2% SOC (< 94.95%) recharges to 100%, while 97.5% SOC (>= 94.95%) stays in Load.
 		fullReserveSettings := settings
 		fullReserveSettings.MinBatterySOC = 100.0
 		fullReserveTimeline := make([]planInterval, 4)
@@ -3113,23 +3116,23 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			fullReserveTimeline[i].minSOC = 100.0
 		}
 		fullReserveBlocks := buildTimelineBlocks(ctx, fullReserveTimeline, nil, fullReserveSettings, types.SystemStatus{}, nil)
-		state982 := planState{soc: 98.2, energyKWH: 13.5 * 0.982, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
-		win982, score982 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state982, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
-		assert.Less(t, score982, math.MaxFloat64, "98.2%% SOC on 100%% reserve must find a valid recovery plan")
-		if assert.NotEmpty(t, win982) {
-			assert.Equal(t, blockActionCharge, win982[0].actionType)
+		state942 := planState{soc: 94.2, energyKWH: 13.5 * 0.942, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		win942, score942 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state942, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		assert.Less(t, score942, math.MaxFloat64, "94.2%% SOC on 100%% reserve must find a valid recovery plan")
+		if assert.NotEmpty(t, win942) {
+			assert.Equal(t, blockActionCharge, win942[0].actionType)
 		}
-		path982 := c.searchOptimalPlanBlocks(ctx, fullReserveTimeline, state982, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, nil)
-		if assert.NotEmpty(t, path982.actions) {
-			assert.Equal(t, types.BatteryModeChargeAny, path982.actions[0].batteryMode)
-			assert.GreaterOrEqual(t, path982.states[1].soc, 99.5)
+		path942 := c.searchOptimalPlanBlocks(ctx, fullReserveTimeline, state942, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, nil)
+		if assert.NotEmpty(t, path942.actions) {
+			assert.Equal(t, types.BatteryModeChargeAny, path942.actions[0].batteryMode)
+			assert.GreaterOrEqual(t, path942.states[1].soc, 99.5)
 		}
 
-		state992 := planState{soc: 99.2, energyKWH: 13.5 * 0.992, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
-		win992, score992 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state992, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
-		assert.Less(t, score992, math.MaxFloat64)
-		if assert.NotEmpty(t, win992) {
-			assert.Equal(t, blockActionLoad, win992[0].actionType, "99.2%% SOC within BMS tolerance of 100%% reserve must stay in Load")
+		state975 := planState{soc: 97.5, energyKWH: 13.5 * 0.975, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		win975, score975 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state975, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		assert.Less(t, score975, math.MaxFloat64)
+		if assert.NotEmpty(t, win975) {
+			assert.Equal(t, blockActionLoad, win975[0].actionType, "97.5%% SOC within initial drift tolerance of 100%% reserve must stay in Load")
 		}
 	})
 
@@ -3254,11 +3257,15 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		chargeAct := actionCandidate{batteryMode: types.BatteryModeChargeAny}
 		outageAct := actionCandidate{batteryMode: types.BatteryModeLoad, reason: types.ActionReasonGridUnavailable}
 
-		assert.True(t, it20.isReserveDeficitStep(deficitSt, deficitSt, loadAct))
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, withinTolSt, loadAct), "Recovering into tolerance by end of step clears deficit")
-		assert.False(t, it20.isReserveDeficitStep(withinTolSt, deficitSt, loadAct), "Starting within tolerance is not an entire-step deficit")
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, chargeAct), "Active grid charge is exempt")
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, outageAct), "Hard override reason is exempt")
+		assert.True(t, it20.isReserveDeficitStep(deficitSt, deficitSt, loadAct, 20.0, 20.0))
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, withinTolSt, loadAct, 20.0, 20.0), "Recovering into tolerance by end of step clears deficit")
+		assert.False(t, it20.isReserveDeficitStep(withinTolSt, deficitSt, loadAct, 20.0, 20.0), "Starting within tolerance is not an entire-step deficit")
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, chargeAct, 20.0, 20.0), "Active grid charge is exempt")
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, outageAct, 20.0, 20.0), "Hard override reason is exempt")
+		// Passive initial drift within initialReserveDriftTolerancePct (5.05%) at step 0 is tolerated;
+		// deeper drift (> 5.05%, e.g. 14.5% on a 20% reserve) must trigger reserve deficit recovery.
+		assert.False(t, it20.isReserveDeficitStep(planState{soc: 17.3}, planState{soc: 17.3}, loadAct, 17.3, 20.0), "Resting 2.7% drift at step 0 is tolerated")
+		assert.True(t, it20.isReserveDeficitStep(planState{soc: 14.5}, planState{soc: 14.5}, loadAct, 14.5, 20.0), "Substantial 5.5% drift at step 0 triggers deficit recovery")
 
 		blk := timelineBlock{startIdx: 0, endIdx: 1, minSOC: 20.0}
 		tl := []planInterval{it20, it20}
