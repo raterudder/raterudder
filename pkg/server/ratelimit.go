@@ -13,10 +13,16 @@ import (
 	"golang.org/x/time/rate"
 )
 
+const (
+	defaultBrowserReportRateLimit = rate.Limit(5.0 / 60.0)
+	defaultBrowserReportBurst     = 5
+)
+
 type clientRateLimiter struct {
-	general   *rate.Limiter
-	sensitive *rate.Limiter
-	lastSeen  atomic.Int64
+	general       *rate.Limiter
+	sensitive     *rate.Limiter
+	browserReport *rate.Limiter
+	lastSeen      atomic.Int64
 }
 
 // canonicalizeLimiterKey returns the /64 prefix for IPv6 addresses,
@@ -61,9 +67,16 @@ func (s *Server) getClientLimiter(rawKey string) *clientRateLimiter {
 	}
 
 	// Create a new limiter if not found
+	browserReportLimit := s.browserReportRateLimit
+	browserReportBurst := s.browserReportBurst
+	if browserReportLimit == 0 && browserReportBurst == 0 {
+		browserReportLimit = defaultBrowserReportRateLimit
+		browserReportBurst = defaultBrowserReportBurst
+	}
 	newLimiter := &clientRateLimiter{
-		general:   rate.NewLimiter(s.generalRateLimit, s.generalBurst),
-		sensitive: rate.NewLimiter(s.sensitiveRateLimit, s.sensitiveBurst),
+		general:       rate.NewLimiter(s.generalRateLimit, s.generalBurst),
+		sensitive:     rate.NewLimiter(s.sensitiveRateLimit, s.sensitiveBurst),
+		browserReport: rate.NewLimiter(browserReportLimit, browserReportBurst),
 	}
 	newLimiter.lastSeen.Store(time.Now().UnixNano())
 
@@ -288,6 +301,19 @@ func (s *Server) rateLimitMiddleware(next http.Handler) http.Handler {
 					log.Ctx(ctx).WarnContext(ctx, "sensitive rate limit exceeded", slog.String("ip", ip), slog.String("userID", rateLimitUserID), slog.String("path", r.URL.Path))
 				} else {
 					log.Ctx(ctx).WarnContext(ctx, "sensitive rate limit exceeded", slog.String("ip", ip), slog.String("path", r.URL.Path))
+				}
+				writeJSONError(w, "too many requests", http.StatusTooManyRequests)
+				return
+			}
+		}
+
+		// Apply dedicated browser report rate limit so automatic browser reports cannot exhaust sensitive account buckets
+		if r.URL.Path == "/api/report/browser" {
+			if !limiter.browserReport.Allow() {
+				if rateLimitUserID != "" {
+					log.Ctx(ctx).WarnContext(ctx, "browser report rate limit exceeded", slog.String("ip", ip), slog.String("userID", rateLimitUserID), slog.String("path", r.URL.Path))
+				} else {
+					log.Ctx(ctx).WarnContext(ctx, "browser report rate limit exceeded", slog.String("ip", ip), slog.String("path", r.URL.Path))
 				}
 				writeJSONError(w, "too many requests", http.StatusTooManyRequests)
 				return

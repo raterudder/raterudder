@@ -104,16 +104,18 @@ type Server struct {
 	webImageCacheDuration  time.Duration
 	showHidden             bool
 
-	clientLimiters     sync.Map
-	cimdCache          sync.Map
-	cimdFetchGroup     singleflight.Group
-	cimdHTTPClient     *http.Client
-	pushHTTPClient     *http.Client
-	generalRateLimit   rate.Limit
-	generalBurst       int
-	sensitiveRateLimit rate.Limit
-	sensitiveBurst     int
-	nowFunc            func() time.Time
+	clientLimiters         sync.Map
+	cimdCache              sync.Map
+	cimdFetchGroup         singleflight.Group
+	cimdHTTPClient         *http.Client
+	pushHTTPClient         *http.Client
+	generalRateLimit       rate.Limit
+	generalBurst           int
+	sensitiveRateLimit     rate.Limit
+	sensitiveBurst         int
+	browserReportRateLimit rate.Limit
+	browserReportBurst     int
+	nowFunc                func() time.Time
 
 	vapidKey            *ecdsa.PrivateKey
 	vapidPublicKey      string
@@ -184,6 +186,7 @@ func Configured(u *utility.Map, e *ess.Map, s storage.Database) *Server {
 	webImageCacheDuration := lflag.Duration("web-image-cache-duration", 0, "Duration to cache web image assets (e.g. 30d, 720h). 0 means no cache.")
 	generalRateLimitPerMin := lflag.Int("general-rate-limit", 30, "General rate limit per minute per IP")
 	sensitiveRateLimitPerMin := lflag.Int("sensitive-rate-limit", 5, "Sensitive rate limit per minute per IP")
+	browserReportRateLimitPerMin := lflag.Int("browser-report-rate-limit", 5, "Browser report rate limit per minute per IP")
 	vapidPrivateKey := lflag.String("vapid-private-key", "", "Base64 ECDSA P-256 private key for Web Push")
 	vapidSubject := lflag.String("vapid-subject", "", "VAPID subject (mailto: or https://)")
 
@@ -256,6 +259,8 @@ func Configured(u *utility.Map, e *ess.Map, s storage.Database) *Server {
 		srv.generalBurst = *generalRateLimitPerMin
 		srv.sensitiveRateLimit = rate.Every(time.Minute / time.Duration(*sensitiveRateLimitPerMin))
 		srv.sensitiveBurst = *sensitiveRateLimitPerMin
+		srv.browserReportRateLimit = rate.Every(time.Minute / time.Duration(*browserReportRateLimitPerMin))
+		srv.browserReportBurst = *browserReportRateLimitPerMin
 		srv.startCleanupStaleMapKeys()
 	})
 
@@ -656,6 +661,10 @@ func (s *Server) webHandler(dir fs.FS, h http.Handler) http.HandlerFunc {
 func (s *Server) crossOriginProtectionMiddleware(next http.Handler) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/report/browser" && isW3CBrowserReportMediaType(r.Header.Get("Content-Type")) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if err := cop.Check(r); err != nil {
 			ctx := r.Context()
 			log.Ctx(ctx).ErrorContext(

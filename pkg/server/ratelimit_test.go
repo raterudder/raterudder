@@ -552,6 +552,63 @@ func TestRateLimitMiddleware(t *testing.T) {
 		}
 	})
 
+	t.Run("Browser Report Endpoint Limit - Five Per Minute And Isolated From Sensitive", func(t *testing.T) {
+		s := &Server{
+			generalRateLimit:       rate.Every(time.Minute / 30),
+			generalBurst:           30,
+			sensitiveRateLimit:     rate.Every(time.Minute / 5),
+			sensitiveBurst:         5,
+			browserReportRateLimit: rate.Every(time.Minute / 5),
+			browserReportBurst:     5,
+		}
+		handler := s.rateLimitMiddleware(dummyHandler)
+
+		const reportIP = "198.51.100.77:12345"
+		for i := 0; i < 5; i++ {
+			req := httptest.NewRequest("POST", "/api/report/browser", nil)
+			req.RemoteAddr = reportIP
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusOK, w.Code, "browser report request %d should be allowed", i)
+		}
+
+		req6 := httptest.NewRequest("POST", "/api/report/browser", nil)
+		req6.RemoteAddr = reportIP
+		w6 := httptest.NewRecorder()
+		handler.ServeHTTP(w6, req6)
+		assert.Equal(t, http.StatusTooManyRequests, w6.Code, "6th browser report request should be rate limited")
+
+		// Exhausting /api/report/browser must NOT exhaust the sensitive bucket for the same IP.
+		for _, path := range []string{"/api/auth/login", "/api/auth/logout", "/api/join", "/api/oauth/approve"} {
+			req := httptest.NewRequest("POST", path, nil)
+			req.RemoteAddr = reportIP
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusOK, w.Code, "sensitive endpoint %s should not be blocked after browser report exhaustion", path)
+		}
+
+		// Exhausting the sensitive bucket must NOT block /api/report/browser for the same IP.
+		const loginIP = "198.51.100.78:12345"
+		for i := 0; i < 5; i++ {
+			req := httptest.NewRequest("POST", "/api/auth/login", nil)
+			req.RemoteAddr = loginIP
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusOK, w.Code, "login request %d should be allowed", i)
+		}
+		reqLoginBlocked := httptest.NewRequest("POST", "/api/auth/login", nil)
+		reqLoginBlocked.RemoteAddr = loginIP
+		wLoginBlocked := httptest.NewRecorder()
+		handler.ServeHTTP(wLoginBlocked, reqLoginBlocked)
+		assert.Equal(t, http.StatusTooManyRequests, wLoginBlocked.Code)
+
+		reqReportAfterLogin := httptest.NewRequest("POST", "/api/report/browser", nil)
+		reqReportAfterLogin.RemoteAddr = loginIP
+		wReportAfterLogin := httptest.NewRecorder()
+		handler.ServeHTTP(wReportAfterLogin, reqReportAfterLogin)
+		assert.Equal(t, http.StatusOK, wReportAfterLogin.Code, "browser report should remain allowed after sensitive bucket exhaustion")
+	})
+
 	t.Run("Rejects Multiple X-Forwarded-For Headers", func(t *testing.T) {
 		s := &Server{
 			generalRateLimit:   rate.Every(time.Minute / 30),

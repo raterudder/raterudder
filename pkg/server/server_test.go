@@ -1888,6 +1888,73 @@ func TestCrossOriginProtectionMiddleware(t *testing.T) {
 		assert.Empty(t, decodeLogLines(t, logBuf))
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("CrossSiteW3CReportsJSONOnReportBrowserDoesNotLogError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		payload := `[{"age": 1, "body": {"blockedURL": "https://raterudder.example.com/blocked", "documentURL": "https://raterudder.example.com/dashboard", "effectiveDirective": "frame-ancestors"}, "type": "csp-violation", "url": "https://raterudder.example.com/dashboard", "user_agent": "Mozilla/5.0"}]`
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		req := httptest.NewRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(payload))
+		req = req.WithContext(log.With(req.Context(), logger))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://thirdparty.example")
+		req.Header.Set("Content-Type", "application/reports+json; charset=utf-8")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		records := decodeLogLines(t, &logBuf)
+		if assert.Len(t, records, 1) {
+			assert.Equal(t, "WARN", records[0]["level"])
+			assert.Equal(t, "CSP Violation", records[0]["msg"])
+		}
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("CrossSiteCSPReportOnReportBrowserDoesNotLogError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		req, logBuf := newRecordedRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(`[]`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://thirdparty.example")
+		req.Header.Set("Content-Type", "application/csp-report")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Empty(t, decodeLogLines(t, logBuf))
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("CrossSiteJSONOnReportBrowserStillLogsCrossOriginError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		req, logBuf := newRecordedRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(`[]`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://attacker.example")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		records := decodeLogLines(t, logBuf)
+		if assert.Len(t, records, 1) {
+			assert.Equal(t, "ERROR", records[0]["level"])
+			assert.Equal(t, "cross-origin request would be blocked", records[0]["msg"])
+			assert.Equal(t, "/api/report/browser", records[0]["path"])
+		}
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestTraceResponseHeaderMiddleware(t *testing.T) {
