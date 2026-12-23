@@ -1051,21 +1051,22 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 
 			pDec, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04572+nonSummer2026Riders, pDec.GridUseDollarsPerKWH, 1e-6)
 
 			pSpring2027, err := u.priceForTime(time.Date(2027, time.March, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pSpring2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pSpring2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pSpring2027.GridUseDollarsPerKWH, 1e-6)
 
 			pSummer2027, err := u.priceForTime(time.Date(2027, time.July, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.08823+0.02765, pSummer2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.09055+0.02765, pSummer2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.08009+summer2027Riders, pSummer2027.GridUseDollarsPerKWH, 1e-6)
 
 			pFall2027, err := u.priceForTime(time.Date(2027, time.November, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pFall2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pFall2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pFall2027.GridUseDollarsPerKWH, 1e-6)
 		})
 
@@ -1133,7 +1134,7 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			assert.InDelta(t, expectedGridUse, pMay.GridUseDollarsPerKWH, 1e-6)
 		})
 
-		t.Run("Jun-Nov 2026 and 2027 carry-forward Rider RTP and Rider TS", func(t *testing.T) {
+		t.Run("Jun-Dec 2026 and 2027 carry-forward Rider RTP and Rider TS", func(t *testing.T) {
 			raw := 0.04000
 
 			pJun := applyRaw(time.Date(2026, time.June, 15, 12, 0, 0, 0, ctLocation), raw)
@@ -1157,16 +1158,20 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			assert.InDelta(t, raw+0.02765+0.00881, pNov.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04572+nonSummer2026Riders, pNov.GridUseDollarsPerKWH, 1e-6)
 
+			pDec := applyRaw(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation), raw)
+			assert.InDelta(t, raw+0.02765+0.01113, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04572+nonSummer2026Riders, pDec.GridUseDollarsPerKWH, 1e-6)
+
 			pSpring2027 := applyRaw(time.Date(2027, time.April, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.00881, pSpring2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.01113, pSpring2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pSpring2027.GridUseDollarsPerKWH, 1e-6)
 
 			pSummer2027 := applyRaw(time.Date(2027, time.July, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.03373, pSummer2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.03605, pSummer2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.08009+summer2027Riders, pSummer2027.GridUseDollarsPerKWH, 1e-6)
 
 			pFall2027 := applyRaw(time.Date(2027, time.November, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.00881, pFall2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.01113, pFall2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pFall2027.GridUseDollarsPerKWH, 1e-6)
 		})
 
@@ -1183,5 +1188,63 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			fullNEMSettings.UtilityRateOptions.NetMeteringCredits = true
 			assert.InDelta(t, pNov.ImportRateDollars(), pNov.ExportRateDollars(fullNEMSettings, []types.Price{pNov}), 1e-6)
 		})
+	})
+
+	t.Run("Nov 30 to Dec 1 2026 CT PEA boundary transition on BGS-1 and PSP", func(t *testing.T) {
+		novEnd := time.Date(2026, time.November, 30, 23, 0, 0, 0, ctLocation)
+		decStart := time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation)
+		expectedGridUse := 0.04572 + nonSummer2026Riders
+
+		bgsSettings := types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_bgs",
+		}
+		bgs := &genericTOU{}
+		require.NoError(t, bgs.ApplySettings(context.Background(), bgsSettings))
+
+		bgsNov, err := bgs.priceForTime(novEnd)
+		require.NoError(t, err)
+		bgsDec, err := bgs.priceForTime(decStart)
+		require.NoError(t, err)
+
+		assert.InDelta(t, 0.07938+0.02765, bgsNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.08170+0.02765, bgsDec.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.00232, bgsDec.DollarsPerKWH-bgsNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, bgsNov.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, bgsDec.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.07938+0.02765, bgsNov.ExportRateDollars(bgsSettings, []types.Price{bgsNov}), 1e-6)
+		assert.InDelta(t, 0.08170+0.02765, bgsDec.ExportRateDollars(bgsSettings, []types.Price{bgsDec}), 1e-6)
+
+		pspSettings := types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_psp",
+		}
+		pspFees, err := getAmerenAdditionalFees(types.UtilityRateOptions{})
+		require.NoError(t, err)
+
+		raw := 0.03500
+		pspNov, err := types.ApplyUtilityFeesPeriods(types.Price{
+			Provider:      "ameren_psp",
+			TSStart:       novEnd,
+			TSEnd:         novEnd.Add(time.Hour),
+			DollarsPerKWH: raw,
+		}, pspFees)
+		require.NoError(t, err)
+
+		pspDec, err := types.ApplyUtilityFeesPeriods(types.Price{
+			Provider:      "ameren_psp",
+			TSStart:       decStart,
+			TSEnd:         decStart.Add(time.Hour),
+			DollarsPerKWH: raw,
+		}, pspFees)
+		require.NoError(t, err)
+
+		assert.InDelta(t, raw+0.02765+0.00881, pspNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, raw+0.02765+0.01113, pspDec.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.00232, pspDec.DollarsPerKWH-pspNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, pspNov.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, pspDec.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, raw+0.02765+0.00881, pspNov.ExportRateDollars(pspSettings, []types.Price{pspNov}), 1e-6)
+		assert.InDelta(t, raw+0.02765+0.01113, pspDec.ExportRateDollars(pspSettings, []types.Price{pspDec}), 1e-6)
 	})
 }
