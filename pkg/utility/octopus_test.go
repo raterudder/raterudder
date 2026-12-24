@@ -877,6 +877,416 @@ func TestOctopusUtility(t *testing.T) {
 		}
 	})
 
+	t.Run("Octopus Go Fixed - 2026-12-12 Transition", func(t *testing.T) {
+		uLondon := &genericTOU{}
+		require.NoError(t, uLondon.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_go",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "london",
+			},
+		}))
+
+		// Pre-2026-12-12 London (_C): GO-FIX-12M-26-10-30 (£0.0940 off-peak, £0.383123 peak)
+		pPreOff, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 2, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0940, pPreOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPreOff.PeriodName)
+		}
+		pPrePeak, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 23, 45, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.383123, pPrePeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPrePeak.PeriodName)
+		}
+
+		// Post-2026-12-12 London (_C): GO-FIX-12M-26-12-12 (£0.0950 off-peak, £0.386531 peak)
+		pPostMidnightPeak, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.386531, pPostMidnightPeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPostMidnightPeak.PeriodName)
+		}
+		pPostOff, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 0, 30, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0950, pPostOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPostOff.PeriodName)
+		}
+		pPostPeak, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.386531, pPostPeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPostPeak.PeriodName)
+		}
+
+		// Northern Scotland (_P): pre £0.0940 / £0.379284 vs post £0.0950 / £0.382789
+		uNorthScot := &genericTOU{}
+		require.NoError(t, uNorthScot.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_go",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "northern_scotland",
+			},
+		}))
+		pNSPreOff, err := uNorthScot.priceForTime(time.Date(2026, time.December, 11, 2, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0940, pNSPreOff.DollarsPerKWH, 1e-6)
+		}
+		pNSPrePeak, err := uNorthScot.priceForTime(time.Date(2026, time.December, 11, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.379284, pNSPrePeak.DollarsPerKWH, 1e-6)
+		}
+		pNSPostOff, err := uNorthScot.priceForTime(time.Date(2026, time.December, 12, 2, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0950, pNSPostOff.DollarsPerKWH, 1e-6)
+		}
+		pNSPostPeak, err := uNorthScot.priceForTime(time.Date(2026, time.December, 12, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.382789, pNSPostPeak.DollarsPerKWH, 1e-6)
+		}
+
+		// 48-hour GetConfirmedPrices continuity across 2026-12-11 00:00 to 2026-12-13 00:00 GMT
+		// (2 days * 26 segments/day = 52 segments, covering 00:30-05:30 split)
+		winStart := time.Date(2026, time.December, 11, 0, 0, 0, 0, lonLocation)
+		winEnd := time.Date(2026, time.December, 13, 0, 0, 0, 0, lonLocation)
+		confirmed, err := uLondon.GetConfirmedPrices(context.Background(), winStart, winEnd)
+		require.NoError(t, err)
+		if assert.Len(t, confirmed, 52) {
+			assert.Equal(t, winStart, confirmed[0].TSStart)
+			assert.Equal(t, winEnd, confirmed[len(confirmed)-1].TSEnd)
+			for i := 1; i < len(confirmed); i++ {
+				assert.Equal(t, confirmed[i-1].TSEnd, confirmed[i].TSStart)
+			}
+
+			// 2026-12-11 23:00-24:00 (index 25): pre-transition Peak (£0.383123)
+			assert.Equal(t, time.Date(2026, time.December, 11, 23, 0, 0, 0, lonLocation), confirmed[25].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[25].TSEnd)
+			assert.InDelta(t, 0.383123, confirmed[25].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[25].PeriodName)
+
+			// 2026-12-12 00:00-00:30 (index 26): Dec 2026 Peak (£0.386531)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[26].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 30, 0, 0, lonLocation), confirmed[26].TSEnd)
+			assert.InDelta(t, 0.386531, confirmed[26].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[26].PeriodName)
+
+			// 2026-12-12 00:30-01:00 (index 27): Dec 2026 Off-Peak (£0.0950)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 30, 0, 0, lonLocation), confirmed[27].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 1, 0, 0, 0, lonLocation), confirmed[27].TSEnd)
+			assert.InDelta(t, 0.0950, confirmed[27].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[27].PeriodName)
+
+			// 2026-12-12 05:00-05:30 (index 32): Dec 2026 Off-Peak (£0.0950)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 0, 0, 0, lonLocation), confirmed[32].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 30, 0, 0, lonLocation), confirmed[32].TSEnd)
+			assert.InDelta(t, 0.0950, confirmed[32].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[32].PeriodName)
+
+			// 2026-12-12 05:30-06:00 (index 33): Dec 2026 Peak (£0.386531)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 30, 0, 0, lonLocation), confirmed[33].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 6, 0, 0, 0, lonLocation), confirmed[33].TSEnd)
+			assert.InDelta(t, 0.386531, confirmed[33].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[33].PeriodName)
+		}
+	})
+
+	t.Run("Intelligent Octopus Go Fixed - 2026-12-12 Transition", func(t *testing.T) {
+		uLondon := &genericTOU{}
+		require.NoError(t, uLondon.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_intelligent_go",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "london",
+			},
+		}))
+
+		// Pre-2026-12-12 London (_C): IOG-SMB-FIX-12M-26-11-11 (£0.0790 off-peak, £0.404354 peak)
+		pPrePeak, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 23, 15, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.404354, pPrePeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPrePeak.PeriodName)
+		}
+		pPreOff, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 23, 45, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0790, pPreOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPreOff.PeriodName)
+		}
+
+		// Post-2026-12-12 London (_C): IOG-SMB-FIX-12M-26-12-12 (£0.0820 off-peak, £0.419488 peak)
+		pPostOff, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0820, pPostOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPostOff.PeriodName)
+		}
+		pPostPeak, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 5, 45, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.419488, pPostPeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPostPeak.PeriodName)
+		}
+
+		// Merseyside & Wales (_D): pre £0.0790 / £0.427067 vs post £0.0820 / £0.441291
+		uMersey := &genericTOU{}
+		require.NoError(t, uMersey.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_intelligent_go",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "merseyside_wales",
+			},
+		}))
+		pMWPreOff, err := uMersey.priceForTime(time.Date(2026, time.December, 11, 2, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0790, pMWPreOff.DollarsPerKWH, 1e-6)
+		}
+		pMWPrePeak, err := uMersey.priceForTime(time.Date(2026, time.December, 11, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.427067, pMWPrePeak.DollarsPerKWH, 1e-6)
+		}
+		pMWPostOff, err := uMersey.priceForTime(time.Date(2026, time.December, 12, 2, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.0820, pMWPostOff.DollarsPerKWH, 1e-6)
+		}
+		pMWPostPeak, err := uMersey.priceForTime(time.Date(2026, time.December, 12, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.441291, pMWPostPeak.DollarsPerKWH, 1e-6)
+		}
+
+		// 48-hour GetConfirmedPrices continuity across midnight 2026-12-12T00:00:00
+		// (inside 23:30-05:30 overnight window; 2 days * 26 segments/day = 52 segments)
+		winStart := time.Date(2026, time.December, 11, 0, 0, 0, 0, lonLocation)
+		winEnd := time.Date(2026, time.December, 13, 0, 0, 0, 0, lonLocation)
+		confirmed, err := uLondon.GetConfirmedPrices(context.Background(), winStart, winEnd)
+		require.NoError(t, err)
+		if assert.Len(t, confirmed, 52) {
+			assert.Equal(t, winStart, confirmed[0].TSStart)
+			assert.Equal(t, winEnd, confirmed[len(confirmed)-1].TSEnd)
+			for i := 1; i < len(confirmed); i++ {
+				assert.Equal(t, confirmed[i-1].TSEnd, confirmed[i].TSStart)
+			}
+
+			// 2026-12-11 23:00-23:30 (index 24): pre-transition Peak (£0.404354)
+			assert.Equal(t, time.Date(2026, time.December, 11, 23, 0, 0, 0, lonLocation), confirmed[24].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 11, 23, 30, 0, 0, lonLocation), confirmed[24].TSEnd)
+			assert.InDelta(t, 0.404354, confirmed[24].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[24].PeriodName)
+
+			// 2026-12-11 23:30-24:00 (index 25): pre-transition Off-Peak (£0.0790)
+			assert.Equal(t, time.Date(2026, time.December, 11, 23, 30, 0, 0, lonLocation), confirmed[25].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[25].TSEnd)
+			assert.InDelta(t, 0.0790, confirmed[25].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[25].PeriodName)
+
+			// 2026-12-12 00:00-01:00 (index 26): Dec 2026 Off-Peak (£0.0820)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[26].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 1, 0, 0, 0, lonLocation), confirmed[26].TSEnd)
+			assert.InDelta(t, 0.0820, confirmed[26].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[26].PeriodName)
+
+			// 2026-12-12 05:00-05:30 (index 31): Dec 2026 Off-Peak (£0.0820)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 0, 0, 0, lonLocation), confirmed[31].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 30, 0, 0, lonLocation), confirmed[31].TSEnd)
+			assert.InDelta(t, 0.0820, confirmed[31].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[31].PeriodName)
+
+			// 2026-12-12 05:30-06:00 (index 32): Dec 2026 Peak (£0.419488)
+			assert.Equal(t, time.Date(2026, time.December, 12, 5, 30, 0, 0, lonLocation), confirmed[32].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 6, 0, 0, 0, lonLocation), confirmed[32].TSEnd)
+			assert.InDelta(t, 0.419488, confirmed[32].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[32].PeriodName)
+		}
+	})
+
+	t.Run("Cosy Octopus Fixed - 2026-12-12 Transition", func(t *testing.T) {
+		uLondon := &genericTOU{}
+		require.NoError(t, uLondon.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_cosy",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "london",
+			},
+		}))
+
+		// Pre-2026-12-12 London (_C): COSY-FIX-12M-26-10-30 (£0.1715 off-peak, £0.3495 standard, £0.5242 peak)
+		pPreOff, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 5, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.1715, pPreOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPreOff.PeriodName)
+		}
+		pPreStd, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 10, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.3495, pPreStd.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Standard", pPreStd.PeriodName)
+		}
+		pPrePeak, err := uLondon.priceForTime(time.Date(2026, time.December, 11, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.5242, pPrePeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPrePeak.PeriodName)
+		}
+
+		// Post-2026-12-12 London (_C): COSY-FIX-12M-26-12-12 (£0.175641 off-peak, £0.358108 standard, £0.537108 peak)
+		pPostStdMidnight, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.358108, pPostStdMidnight.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Standard", pPostStdMidnight.PeriodName)
+		}
+		pPostOff, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 5, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.175641, pPostOff.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", pPostOff.PeriodName)
+		}
+		pPostPeak, err := uLondon.priceForTime(time.Date(2026, time.December, 12, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.537108, pPostPeak.DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", pPostPeak.PeriodName)
+		}
+
+		// Southern Scotland (_N): pre £0.1571 / £0.3201 / £0.4802 vs post £0.159593 / £0.325388 / £0.488033
+		uSouthScot := &genericTOU{}
+		require.NoError(t, uSouthScot.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_cosy",
+			UtilityRateOptions: types.UtilityRateOptions{
+				RateClass: "fixed",
+				Location:  "southern_scotland",
+			},
+		}))
+		pSSPreOff, err := uSouthScot.priceForTime(time.Date(2026, time.December, 11, 5, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.1571, pSSPreOff.DollarsPerKWH, 1e-6)
+		}
+		pSSPreStd, err := uSouthScot.priceForTime(time.Date(2026, time.December, 11, 10, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.3201, pSSPreStd.DollarsPerKWH, 1e-6)
+		}
+		pSSPrePeak, err := uSouthScot.priceForTime(time.Date(2026, time.December, 11, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.4802, pSSPrePeak.DollarsPerKWH, 1e-6)
+		}
+		pSSPostOff, err := uSouthScot.priceForTime(time.Date(2026, time.December, 12, 5, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.159593, pSSPostOff.DollarsPerKWH, 1e-6)
+		}
+		pSSPostStd, err := uSouthScot.priceForTime(time.Date(2026, time.December, 12, 10, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.325388, pSSPostStd.DollarsPerKWH, 1e-6)
+		}
+		pSSPostPeak, err := uSouthScot.priceForTime(time.Date(2026, time.December, 12, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.488033, pSSPostPeak.DollarsPerKWH, 1e-6)
+		}
+
+		// 48-hour GetConfirmedPrices continuity across 2026-12-11 00:00 to 2026-12-13 00:00 GMT (48 hourly segments)
+		winStart := time.Date(2026, time.December, 11, 0, 0, 0, 0, lonLocation)
+		winEnd := time.Date(2026, time.December, 13, 0, 0, 0, 0, lonLocation)
+		confirmed, err := uLondon.GetConfirmedPrices(context.Background(), winStart, winEnd)
+		require.NoError(t, err)
+		if assert.Len(t, confirmed, 48) {
+			assert.Equal(t, winStart, confirmed[0].TSStart)
+			assert.Equal(t, winEnd, confirmed[len(confirmed)-1].TSEnd)
+			for i := 1; i < len(confirmed); i++ {
+				assert.Equal(t, confirmed[i-1].TSEnd, confirmed[i].TSStart)
+			}
+
+			// 2026-12-11 23:00-24:00 (index 23): pre-transition Off-Peak (£0.1715)
+			assert.Equal(t, time.Date(2026, time.December, 11, 23, 0, 0, 0, lonLocation), confirmed[23].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[23].TSEnd)
+			assert.InDelta(t, 0.1715, confirmed[23].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[23].PeriodName)
+
+			// 2026-12-12 00:00-01:00 (index 24): Dec 2026 Standard (£0.358108)
+			assert.Equal(t, time.Date(2026, time.December, 12, 0, 0, 0, 0, lonLocation), confirmed[24].TSStart)
+			assert.Equal(t, time.Date(2026, time.December, 12, 1, 0, 0, 0, lonLocation), confirmed[24].TSEnd)
+			assert.InDelta(t, 0.358108, confirmed[24].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Standard", confirmed[24].PeriodName)
+
+			// 2026-12-12 04:00-05:00 (index 28): Dec 2026 Off-Peak (£0.175641)
+			assert.Equal(t, time.Date(2026, time.December, 12, 4, 0, 0, 0, lonLocation), confirmed[28].TSStart)
+			assert.InDelta(t, 0.175641, confirmed[28].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Off-Peak", confirmed[28].PeriodName)
+
+			// 2026-12-12 16:00-17:00 (index 40): Dec 2026 Peak (£0.537108)
+			assert.Equal(t, time.Date(2026, time.December, 12, 16, 0, 0, 0, lonLocation), confirmed[40].TSStart)
+			assert.InDelta(t, 0.537108, confirmed[40].DollarsPerKWH, 1e-6)
+			assert.Equal(t, "Peak", confirmed[40].PeriodName)
+		}
+	})
+
+	t.Run("Prime Outgoing Export - 2026-12-19 Transition", func(t *testing.T) {
+		// Verify Prime Outgoing option label reflects 18p Peak / 9p Off-Peak
+		genOpt := octopusGenerationRateOption()
+		var primeLabel string
+		for _, ch := range genOpt.Choices {
+			if ch.Value == "outgoing_prime" {
+				primeLabel = ch.Name
+			}
+		}
+		assert.Equal(t, "Prime Outgoing Octopus (18p Peak / 9p Off-Peak)", primeLabel)
+
+		uPrime := &genericTOU{}
+		require.NoError(t, uPrime.ApplySettings(context.Background(), types.Settings{
+			UtilityProvider: "octopus",
+			UtilityRate:     "octopus_cosy",
+			UtilityRateOptions: types.UtilityRateOptions{
+				Location:       "london",
+				GenerationRate: "outgoing_prime",
+			},
+		}))
+
+		// Pre-2026-12-19 (2026-12-18): Peak export (16:00-19:00) £0.1600, Off-Peak £0.0900
+		pPrePeak, err := uPrime.priceForTime(time.Date(2026, time.December, 18, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.True(t, pPrePeak.SeparateGenerationCredit)
+			assert.InDelta(t, 0.1600, pPrePeak.GenerationCreditDollarsPerKWH, 1e-6)
+		}
+		pPreOff, err := uPrime.priceForTime(time.Date(2026, time.December, 18, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.True(t, pPreOff.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0900, pPreOff.GenerationCreditDollarsPerKWH, 1e-6)
+		}
+
+		// Post-2026-12-19 (2026-12-19): Peak export (16:00-19:00) £0.1800, Off-Peak unchanged £0.0900
+		pPostPeak, err := uPrime.priceForTime(time.Date(2026, time.December, 19, 17, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.True(t, pPostPeak.SeparateGenerationCredit)
+			assert.InDelta(t, 0.1800, pPostPeak.GenerationCreditDollarsPerKWH, 1e-6)
+		}
+		pPostOff, err := uPrime.priceForTime(time.Date(2026, time.December, 19, 12, 0, 0, 0, lonLocation))
+		if assert.NoError(t, err) {
+			assert.True(t, pPostOff.SeparateGenerationCredit)
+			assert.InDelta(t, 0.0900, pPostOff.GenerationCreditDollarsPerKWH, 1e-6)
+		}
+
+		// 48-hour GetConfirmedPrices continuity across 2026-12-18 00:00 to 2026-12-20 00:00 GMT (48 hourly segments)
+		winStart := time.Date(2026, time.December, 18, 0, 0, 0, 0, lonLocation)
+		winEnd := time.Date(2026, time.December, 20, 0, 0, 0, 0, lonLocation)
+		confirmed, err := uPrime.GetConfirmedPrices(context.Background(), winStart, winEnd)
+		require.NoError(t, err)
+		if assert.Len(t, confirmed, 48) {
+			assert.Equal(t, winStart, confirmed[0].TSStart)
+			assert.Equal(t, winEnd, confirmed[len(confirmed)-1].TSEnd)
+			for i := 1; i < len(confirmed); i++ {
+				assert.Equal(t, confirmed[i-1].TSEnd, confirmed[i].TSStart)
+			}
+
+			// 2026-12-18 16:00-19:00 (indices 16..18): pre-transition Peak Export £0.1600
+			for idx := 16; idx <= 18; idx++ {
+				assert.InDelta(t, 0.1600, confirmed[idx].GenerationCreditDollarsPerKWH, 1e-6)
+			}
+			// 2026-12-18 19:00-20:00 (index 19): Off-Peak Export £0.0900
+			assert.InDelta(t, 0.0900, confirmed[19].GenerationCreditDollarsPerKWH, 1e-6)
+
+			// 2026-12-19 15:00-16:00 (index 39): Off-Peak Export £0.0900
+			assert.InDelta(t, 0.0900, confirmed[39].GenerationCreditDollarsPerKWH, 1e-6)
+			// 2026-12-19 16:00-19:00 (indices 40..42): Dec 2026 Peak Export £0.1800
+			for idx := 40; idx <= 42; idx++ {
+				assert.InDelta(t, 0.1800, confirmed[idx].GenerationCreditDollarsPerKWH, 1e-6)
+			}
+			// 2026-12-19 19:00-20:00 (index 43): Off-Peak Export £0.0900
+			assert.InDelta(t, 0.0900, confirmed[43].GenerationCreditDollarsPerKWH, 1e-6)
+		}
+	})
+
 	t.Run("Agile Outgoing API, Memory Caching, and DB Persistence", func(t *testing.T) {
 		fixedNow := time.Date(2026, time.October, 12, 10, 15, 0, 0, lonLocation)
 		dayStart := time.Date(2026, time.October, 12, 0, 0, 0, 0, lonLocation)
@@ -1223,6 +1633,12 @@ func TestOctopusUtility(t *testing.T) {
 			require.NoError(t, err)
 			assert.InDelta(t, cfg.GoFixedPeakDollarsPerKWH, pGoFixedPeak.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.1200, pGoFixedPeak.GenerationCreditDollarsPerKWH, 1e-6)
+			pGoFixedDecPeak, err := uGoFixed.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, cfg.GoFixedDec2026PeakDollarsPerKWH, pGoFixedDecPeak.DollarsPerKWH, 1e-6)
+			pGoFixedDecOff, err := uGoFixed.priceForTime(time.Date(2026, time.December, 15, 2, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, octopusGoFixedDec2026OffPeakDollarsPerKWH, pGoFixedDecOff.DollarsPerKWH, 1e-6)
 
 			iogFlexFees, err := octopusIntelligentGoFees(types.UtilityRateOptions{RateClass: "flexible", Location: loc, GenerationRate: "outgoing_agile"})
 			require.NoError(t, err)
@@ -1241,7 +1657,18 @@ func TestOctopusUtility(t *testing.T) {
 			require.NoError(t, err)
 			assert.InDelta(t, octopusIOGFlexibleOffPeakDollarsPerKWH, pIOGPostOff.DollarsPerKWH, 1e-6)
 
-			for _, rc := range []string{"max", "fixed", "legacy_24_10_29"} {
+			iogFixedFees, err := octopusIntelligentGoFees(types.UtilityRateOptions{RateClass: "fixed", Location: loc, GenerationRate: "outgoing_agile"})
+			require.NoError(t, err)
+			assert.Len(t, iogFixedFees, 4)
+			uIOGFixed := &genericTOU{periods: iogFixedFees, name: "octopus_intelligent_go"}
+			pIOGFixedDecPeak, err := uIOGFixed.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, cfg.IOGFixedDec2026PeakDollarsPerKWH, pIOGFixedDecPeak.DollarsPerKWH, 1e-6)
+			pIOGFixedDecOff, err := uIOGFixed.priceForTime(time.Date(2026, time.December, 15, 2, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, octopusIOGFixedDec2026OffPeakDollarsPerKWH, pIOGFixedDecOff.DollarsPerKWH, 1e-6)
+
+			for _, rc := range []string{"max", "legacy_24_10_29"} {
 				iogFees, err := octopusIntelligentGoFees(types.UtilityRateOptions{RateClass: rc, Location: loc, GenerationRate: "outgoing_agile"})
 				require.NoError(t, err)
 				assert.Len(t, iogFees, 2)
@@ -1253,7 +1680,17 @@ func TestOctopusUtility(t *testing.T) {
 
 			cosyFixedFees, err := octopusCosyFees(types.UtilityRateOptions{RateClass: "fixed", Location: loc, GenerationRate: "outgoing_agile"})
 			require.NoError(t, err)
-			assert.NotEmpty(t, cosyFixedFees)
+			assert.Len(t, cosyFixedFees, 6)
+			uCosyFixed := &genericTOU{periods: cosyFixedFees, name: "octopus_cosy"}
+			pCosyFixedDecOff, err := uCosyFixed.priceForTime(time.Date(2026, time.December, 15, 5, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, cfg.CosyFixedDec2026OffPeakDollarsPerKWH, pCosyFixedDecOff.DollarsPerKWH, 1e-6)
+			pCosyFixedDecStd, err := uCosyFixed.priceForTime(time.Date(2026, time.December, 15, 10, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, cfg.CosyFixedDec2026StandardDollarsPerKWH, pCosyFixedDecStd.DollarsPerKWH, 1e-6)
+			pCosyFixedDecPeak, err := uCosyFixed.priceForTime(time.Date(2026, time.December, 15, 17, 0, 0, 0, lonLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, cfg.CosyFixedDec2026PeakDollarsPerKWH, pCosyFixedDecPeak.DollarsPerKWH, 1e-6)
 
 			reg, err := base.Region(loc)
 			require.NoError(t, err)
