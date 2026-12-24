@@ -829,46 +829,59 @@ func TestComEd(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, fees)
 
-		// Find transmission services charge (PSC) for BESH Jan-May 2026
+		// Find transmission services charge (PSC) for BESH Jan-Dec 2026 and 2027 PMC/HPEA/delivery riders
 		var pscJanMay, pscJune2026, pscSept2026 *types.UtilityFeesPeriod
-		var mpccJanMay, mpccJune2026 *types.UtilityFeesPeriod
-		var hpeaJan, hpeaJune, hpeaAug, hpeaSept, hpeaOct, hpeaNov, hpeaDec, hpeaJan2027Fallback *types.UtilityFeesPeriod
+		var mpccJanMay, mpccJune2026, pmc2027 *types.UtilityFeesPeriod
+		var hpeaJan, hpeaJune, hpeaAug, hpeaSept, hpeaOct, hpeaNov, hpeaDec, hpeaJan2027 *types.UtilityFeesPeriod
+		var cfra2027, rea2027, eepp2027 *types.UtilityFeesPeriod
 
 		for i := range fees {
 			f := &fees[i]
 			if strings.Contains(f.Description, "Transmission Services Charge (PSC)") {
-				if f.Start.Month() == time.January {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					pscJanMay = f
-				} else if f.Start.Month() == time.June {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.June {
 					pscJune2026 = f
-				} else if f.Start.Month() == time.September {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.September {
 					pscSept2026 = f
 				}
 			}
-			if strings.Contains(f.Description, "Miscellaneous Procurement Components Charge") {
-				if f.Start.Month() == time.January {
+			if strings.Contains(f.Description, "Miscellaneous Procurement Components Charge (MPCC)") {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					mpccJanMay = f
-				} else if f.Start.Month() == time.June {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.June {
 					mpccJune2026 = f
 				}
+			}
+			if strings.Contains(f.Description, "(PMC) (2027)") {
+				pmc2027 = f
+			}
+			if strings.Contains(f.Description, "Rider CFRA") && f.Start.Year() == 2027 {
+				cfra2027 = f
+			}
+			if strings.Contains(f.Description, "Rider REA") {
+				rea2027 = f
+			}
+			if strings.Contains(f.Description, "Rider EEPP") && f.Start.Year() == 2027 {
+				eepp2027 = f
 			}
 			if strings.Contains(f.Description, "Hourly Purchased Electricity Adjustment (HPEA)") {
 				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					hpeaJan = f
-				} else if f.Start.Month() == time.June {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.June {
 					hpeaJune = f
-				} else if f.Start.Month() == time.August {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.August {
 					hpeaAug = f
-				} else if f.Start.Month() == time.September {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.September {
 					hpeaSept = f
-				} else if f.Start.Month() == time.October {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.October {
 					hpeaOct = f
-				} else if f.Start.Month() == time.November {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.November {
 					hpeaNov = f
-				} else if f.Start.Month() == time.December {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.December {
 					hpeaDec = f
 				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
-					hpeaJan2027Fallback = f
+					hpeaJan2027 = f
 				}
 			}
 		}
@@ -883,6 +896,7 @@ func TestComEd(t *testing.T) {
 		}
 		if assert.NotNil(t, pscSept2026) {
 			assert.InDelta(t, 0.01073, pscSept2026.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pscSept2026.End)
 			assert.False(t, pscSept2026.GridAdditional)
 		}
 		if assert.NotNil(t, mpccJanMay) {
@@ -891,7 +905,32 @@ func TestComEd(t *testing.T) {
 		}
 		if assert.NotNil(t, mpccJune2026) {
 			assert.InDelta(t, 0.00134, mpccJune2026.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), mpccJune2026.End)
 			assert.False(t, mpccJune2026.GridAdditional)
+		}
+		if assert.NotNil(t, pmc2027) {
+			assert.InDelta(t, 0.00297, pmc2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pmc2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), pmc2027.End)
+			assert.False(t, pmc2027.GridAdditional)
+		}
+		if assert.NotNil(t, cfra2027) {
+			assert.InDelta(t, -0.01272, cfra2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), cfra2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), cfra2027.End)
+			assert.True(t, cfra2027.GridAdditional)
+		}
+		if assert.NotNil(t, rea2027) {
+			assert.InDelta(t, 0.00516, rea2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation), rea2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), rea2027.End)
+			assert.True(t, rea2027.GridAdditional)
+		}
+		if assert.NotNil(t, eepp2027) {
+			assert.InDelta(t, 0.00333, eepp2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), eepp2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), eepp2027.End)
+			assert.True(t, eepp2027.GridAdditional)
 		}
 		if assert.NotNil(t, hpeaJan) {
 			assert.InDelta(t, 0.00743, hpeaJan.DollarsPerKWH, 0.00001)
@@ -924,11 +963,11 @@ func TestComEd(t *testing.T) {
 			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), hpeaDec.End)
 			assert.False(t, hpeaDec.GridAdditional)
 		}
-		if assert.NotNil(t, hpeaJan2027Fallback) {
-			assert.InDelta(t, -0.02346, hpeaJan2027Fallback.DollarsPerKWH, 0.00001)
-			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), hpeaJan2027Fallback.Start)
-			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), hpeaJan2027Fallback.End)
-			assert.False(t, hpeaJan2027Fallback.GridAdditional)
+		if assert.NotNil(t, hpeaJan2027) {
+			assert.InDelta(t, 0.00131, hpeaJan2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), hpeaJan2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), hpeaJan2027.End)
+			assert.False(t, hpeaJan2027.GridAdditional)
 		}
 
 		// BES Fees
@@ -936,38 +975,40 @@ func TestComEd(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEmpty(t, besFees)
 
-		var pscBESJanMay, pscBESJune2026, pscBESSept2026 *types.UtilityFeesPeriod
-		var peaJan, peaJune, peaAug, peaSept, peaOct, peaNov, peaDec, peaJan2027Fallback *types.UtilityFeesPeriod
-		var pecSummerJuneAug, pecSummerSept, pecNonsummerJanMay, pecNonsummerOctMay *types.UtilityFeesPeriod
+		var pscBESJanMay, pscBESJune2026, pscBESSept2026, pscBES2027 *types.UtilityFeesPeriod
+		var peaJan, peaJune, peaAug, peaSept, peaOct, peaNov, peaDec, peaJan2027 *types.UtilityFeesPeriod
+		var pecSummerJuneAug, pecSummerSept, pecNonsummerJanMay, pecNonsummerOctDec, pec2027 *types.UtilityFeesPeriod
 
 		for i := range besFees {
 			f := &besFees[i]
 			if strings.Contains(f.Description, "Transmission Services Charge (PSC)") {
-				if f.Start.Month() == time.January {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					pscBESJanMay = f
-				} else if f.Start.Month() == time.June {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.June {
 					pscBESJune2026 = f
-				} else if f.Start.Month() == time.September {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.September {
 					pscBESSept2026 = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					pscBES2027 = f
 				}
 			}
 			if strings.Contains(f.Description, "Purchased Electricity Adjustment (PEA)") {
 				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					peaJan = f
-				} else if f.Start.Month() == time.June {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.June {
 					peaJune = f
-				} else if f.Start.Month() == time.August {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.August {
 					peaAug = f
-				} else if f.Start.Month() == time.September {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.September {
 					peaSept = f
-				} else if f.Start.Month() == time.October {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.October {
 					peaOct = f
-				} else if f.Start.Month() == time.November {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.November {
 					peaNov = f
-				} else if f.Start.Month() == time.December {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.December {
 					peaDec = f
 				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
-					peaJan2027Fallback = f
+					peaJan2027 = f
 				}
 			}
 			if strings.Contains(f.Description, "Electricity Supply Charge (PEC)") {
@@ -978,7 +1019,9 @@ func TestComEd(t *testing.T) {
 				} else if strings.Contains(f.Description, "Nonsummer Jan-May") {
 					pecNonsummerJanMay = f
 				} else if strings.Contains(f.Description, "Nonsummer Oct") {
-					pecNonsummerOctMay = f
+					pecNonsummerOctDec = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					pec2027 = f
 				}
 			}
 		}
@@ -991,6 +1034,13 @@ func TestComEd(t *testing.T) {
 		}
 		if assert.NotNil(t, pscBESSept2026) {
 			assert.InDelta(t, 0.01723, pscBESSept2026.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pscBESSept2026.End)
+		}
+		if assert.NotNil(t, pscBES2027) {
+			assert.InDelta(t, 0.01687, pscBES2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pscBES2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), pscBES2027.End)
+			assert.False(t, pscBES2027.GridAdditional)
 		}
 		if assert.NotNil(t, peaJan) {
 			assert.InDelta(t, 0.00357, peaJan.DollarsPerKWH, 0.00001)
@@ -1018,11 +1068,11 @@ func TestComEd(t *testing.T) {
 			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), peaDec.End)
 			assert.False(t, peaDec.GridAdditional)
 		}
-		if assert.NotNil(t, peaJan2027Fallback) {
-			assert.InDelta(t, -0.00542, peaJan2027Fallback.DollarsPerKWH, 0.00001)
-			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), peaJan2027Fallback.Start)
-			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), peaJan2027Fallback.End)
-			assert.False(t, peaJan2027Fallback.GridAdditional)
+		if assert.NotNil(t, peaJan2027) {
+			assert.InDelta(t, 0.01233, peaJan2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), peaJan2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), peaJan2027.End)
+			assert.False(t, peaJan2027.GridAdditional)
 		}
 		if assert.NotNil(t, pecSummerJuneAug) {
 			assert.InDelta(t, 0.08677, pecSummerJuneAug.DollarsPerKWH, 0.00001)
@@ -1033,8 +1083,15 @@ func TestComEd(t *testing.T) {
 		if assert.NotNil(t, pecNonsummerJanMay) {
 			assert.InDelta(t, 0.07841, pecNonsummerJanMay.DollarsPerKWH, 0.00001)
 		}
-		if assert.NotNil(t, pecNonsummerOctMay) {
-			assert.InDelta(t, 0.08241, pecNonsummerOctMay.DollarsPerKWH, 0.00001)
+		if assert.NotNil(t, pecNonsummerOctDec) {
+			assert.InDelta(t, 0.08241, pecNonsummerOctDec.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pecNonsummerOctDec.End)
+		}
+		if assert.NotNil(t, pec2027) {
+			assert.InDelta(t, 0.08471, pec2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pec2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), pec2027.End)
+			assert.False(t, pec2027.GridAdditional)
 		}
 
 		// BEST Fees
@@ -1045,24 +1102,29 @@ func TestComEd(t *testing.T) {
 		var mpecBESTSummerJuneAug, mdppecBESTSummerJuneAug, epecBESTSummerJuneAug, opecBESTSummerJuneAug *types.UtilityFeesPeriod
 		var mpecBESTSummerSept, mdppecBESTSummerSept, epecBESTSummerSept, opecBESTSummerSept *types.UtilityFeesPeriod
 		var mpecBESTNonsummer, mdppecBESTNonsummer, epecBESTNonsummer, opecBESTNonsummer *types.UtilityFeesPeriod
-		var pjmBEST, tpeaBESTJanSep, tpeaBESTOct, tpeaBESTNov, tpeaBESTDec, tpeaBESTJan2027Fallback *types.UtilityFeesPeriod
+		var mpecBEST2027, mdppecBEST2027, epecBEST2027, opecBEST2027 *types.UtilityFeesPeriod
+		var pjmBEST, pjmBEST2027, tpeaBESTJanSep, tpeaBESTOct, tpeaBESTNov, tpeaBESTDec, tpeaBESTJan2027 *types.UtilityFeesPeriod
 
 		for i := range bestFees {
 			f := &bestFees[i]
 			if strings.Contains(f.Description, "PJM Capacity & Transmission") {
-				pjmBEST = f
+				if f.Start.Year() == 2026 {
+					pjmBEST = f
+				} else if f.Start.Year() == 2027 {
+					pjmBEST2027 = f
+				}
 			}
 			if strings.Contains(f.Description, "Adjustment Factor (TPEA)") {
 				if f.Start.Year() == 2026 && f.Start.Month() == time.January {
 					tpeaBESTJanSep = f
-				} else if f.Start.Month() == time.October {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.October {
 					tpeaBESTOct = f
-				} else if f.Start.Month() == time.November {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.November {
 					tpeaBESTNov = f
-				} else if f.Start.Month() == time.December {
+				} else if f.Start.Year() == 2026 && f.Start.Month() == time.December {
 					tpeaBESTDec = f
 				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
-					tpeaBESTJan2027Fallback = f
+					tpeaBESTJan2027 = f
 				}
 			}
 			if strings.Contains(f.Description, "BEST Summer Morning") {
@@ -1093,22 +1155,45 @@ func TestComEd(t *testing.T) {
 					opecBESTSummerSept = f
 				}
 			}
-			if strings.Contains(f.Description, "BEST Nonsummer Morning") && f.Start.Month() == time.October {
-				mpecBESTNonsummer = f
+			if strings.Contains(f.Description, "BEST Nonsummer Morning") {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.October {
+					mpecBESTNonsummer = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					mpecBEST2027 = f
+				}
 			}
-			if strings.Contains(f.Description, "BEST Nonsummer Mid-Day") && f.Start.Month() == time.October {
-				mdppecBESTNonsummer = f
+			if strings.Contains(f.Description, "BEST Nonsummer Mid-Day") {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.October {
+					mdppecBESTNonsummer = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					mdppecBEST2027 = f
+				}
 			}
-			if strings.Contains(f.Description, "BEST Nonsummer Evening") && f.Start.Month() == time.October {
-				epecBESTNonsummer = f
+			if strings.Contains(f.Description, "BEST Nonsummer Evening") {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.October {
+					epecBESTNonsummer = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					epecBEST2027 = f
+				}
 			}
-			if strings.Contains(f.Description, "BEST Nonsummer Overnight") && f.Start.Month() == time.October {
-				opecBESTNonsummer = f
+			if strings.Contains(f.Description, "BEST Nonsummer Overnight") {
+				if f.Start.Year() == 2026 && f.Start.Month() == time.October {
+					opecBESTNonsummer = f
+				} else if f.Start.Year() == 2027 && f.Start.Month() == time.January {
+					opecBEST2027 = f
+				}
 			}
 		}
 
 		if assert.NotNil(t, pjmBEST) {
 			assert.InDelta(t, 0.01875, pjmBEST.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pjmBEST.End)
+		}
+		if assert.NotNil(t, pjmBEST2027) {
+			assert.InDelta(t, 0.02054, pjmBEST2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), pjmBEST2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), pjmBEST2027.End)
+			assert.False(t, pjmBEST2027.GridAdditional)
 		}
 		if assert.NotNil(t, tpeaBESTJanSep) {
 			assert.InDelta(t, 0.0, tpeaBESTJanSep.DollarsPerKWH, 0.00001)
@@ -1127,11 +1212,11 @@ func TestComEd(t *testing.T) {
 			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), tpeaBESTDec.End)
 			assert.False(t, tpeaBESTDec.GridAdditional)
 		}
-		if assert.NotNil(t, tpeaBESTJan2027Fallback) {
-			assert.InDelta(t, 0.01441, tpeaBESTJan2027Fallback.DollarsPerKWH, 0.00001)
-			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), tpeaBESTJan2027Fallback.Start)
-			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), tpeaBESTJan2027Fallback.End)
-			assert.False(t, tpeaBESTJan2027Fallback.GridAdditional)
+		if assert.NotNil(t, tpeaBESTJan2027) {
+			assert.InDelta(t, 0.00047, tpeaBESTJan2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), tpeaBESTJan2027.Start)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), tpeaBESTJan2027.End)
+			assert.False(t, tpeaBESTJan2027.GridAdditional)
 		}
 		if assert.NotNil(t, mpecBESTSummerJuneAug) {
 			assert.InDelta(t, 0.03778, mpecBESTSummerJuneAug.DollarsPerKWH, 0.00001)
@@ -1159,19 +1244,39 @@ func TestComEd(t *testing.T) {
 		}
 		if assert.NotNil(t, mpecBESTNonsummer) {
 			assert.InDelta(t, 0.04656, mpecBESTNonsummer.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), mpecBESTNonsummer.End)
 		}
 		if assert.NotNil(t, mdppecBESTNonsummer) {
 			assert.InDelta(t, 0.14700, mdppecBESTNonsummer.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), mdppecBESTNonsummer.End)
 		}
 		if assert.NotNil(t, epecBESTNonsummer) {
 			assert.InDelta(t, 0.06009, epecBESTNonsummer.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), epecBESTNonsummer.End)
 		}
 		if assert.NotNil(t, opecBESTNonsummer) {
 			assert.InDelta(t, 0.03394, opecBESTNonsummer.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation), opecBESTNonsummer.End)
+		}
+		if assert.NotNil(t, mpecBEST2027) {
+			assert.InDelta(t, 0.04963, mpecBEST2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), mpecBEST2027.End)
+		}
+		if assert.NotNil(t, mdppecBEST2027) {
+			assert.InDelta(t, 0.18210, mdppecBEST2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), mdppecBEST2027.End)
+		}
+		if assert.NotNil(t, epecBEST2027) {
+			assert.InDelta(t, 0.06120, epecBEST2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), epecBEST2027.End)
+		}
+		if assert.NotNil(t, opecBEST2027) {
+			assert.InDelta(t, 0.03804, opecBEST2027.DollarsPerKWH, 0.00001)
+			assert.Equal(t, time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation), opecBEST2027.End)
 		}
 
 		// Verify exact full BESH, BES, and BEST supply (DollarsPerKWH), delivery (GridUseDollarsPerKWH),
-		// import (ImportRateDollars), and export (ExportRateDollars) totals from Oct 2026 through 2027.
+		// import (ImportRateDollars), and export (ExportRateDollars) totals from Oct 2026 through Dec 2027.
 		// Pre-Dec 2026 single-family non-electric heat delivery multiplier:
 		// 1.0090 (IDUF) + 0.06551 (TPAF) + 0.007668 (RBAFD) = 1.082178, plus $0.00062/kWh (DGRAD).
 		wantBESPreDecDeliveryDollarsPerKWH := 0.05698*1.082178 + 0.00062
@@ -1185,13 +1290,13 @@ func TestComEd(t *testing.T) {
 		wantBESTDec2026MidDayDeliveryDollarsPerKWH := 0.10712*1.054877 + 0.00062 + wantDec2026RidersDollarsPerKWH
 		wantBESTDec2026NightDeliveryDollarsPerKWH := 0.02984*1.054877 + 0.00062 + wantDec2026RidersDollarsPerKWH
 
-		// 2027 MYRP single-family non-electric heat delivery multiplier:
-		// 1.0217 (IDUF) + 0.053600 (TPAF) - 0.014386 (RBAFD) = 1.060914, plus $0.00062/kWh (DGRAD)
-		// plus riders (-0.01139 CFRA + 0.00516 REA + 0.00369 EEPP = -0.00254).
-		want2027RidersDollarsPerKWH := -0.01139 + 0.00516 + 0.00369
-		wantBES2027DeliveryDollarsPerKWH := 0.05906*1.060914 + 0.00062 + want2027RidersDollarsPerKWH
-		wantBEST2027MidDayDeliveryDollarsPerKWH := 0.11183*1.060914 + 0.00062 + want2027RidersDollarsPerKWH
-		wantBEST2027NightDeliveryDollarsPerKWH := 0.02984*1.060914 + 0.00062 + want2027RidersDollarsPerKWH
+		// 2027 single-family non-electric heat delivery multiplier:
+		// 1.0200 (IDUF) + 0.053600 (TPAF) - 0.014386 (RBAFD) = 1.059214, plus $0.00093/kWh (DGRAD)
+		// plus mandatory volumetric delivery riders: -0.01272 (CFRA) + 0.00516 (REA) + 0.00333 (EEPP) = -0.00423.
+		wantDeliveryRiders2027 := -0.01272 + 0.00516 + 0.00333
+		wantBESDelivery2027DollarsPerKWH := 0.05906*1.059214 + 0.00093 + wantDeliveryRiders2027
+		wantBESTMidDayDelivery2027DollarsPerKWH := 0.11183*1.059214 + 0.00093 + wantDeliveryRiders2027
+		wantBESTNightDelivery2027DollarsPerKWH := 0.02984*1.059214 + 0.00093 + wantDeliveryRiders2027
 
 		t.Run("comed_besh Dec 2026 and Q1 2027 import and export prices", func(t *testing.T) {
 			beshSettings := types.Settings{
@@ -1242,7 +1347,9 @@ func TestComEd(t *testing.T) {
 			assert.InDelta(t, 0.02861, pDec.ExportRateDollars(beshSettings, nil), 1e-6)
 			assert.InDelta(t, 0.02861+wantBESDec2026DeliveryDollarsPerKWH, pDec.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
-			// Q1 2027 (carry-forward through 2028-01-01 CT): same -$0.02346/kWh HPEA factor with 2027 MYRP delivery
+			// Jan 2027 (eff. 2027-01-01 CT):
+			// BESH supply adder = 0.00297 (PMC) + 0.00131 (Jan 2027 HPEA) = +0.00428
+			// With $0.04000/kWh HEC -> supply = $0.04428/kWh
 			q1Start := time.Date(2027, time.February, 15, 14, 0, 0, 0, ctLocation)
 			pQ1, err := sf.applyFees(types.Price{
 				Provider:      "comed_besh",
@@ -1251,12 +1358,29 @@ func TestComEd(t *testing.T) {
 				DollarsPerKWH: 0.04000,
 			})
 			require.NoError(t, err)
-			assert.InDelta(t, 0.02861, pQ1.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBES2027DeliveryDollarsPerKWH, pQ1.GridUseDollarsPerKWH, 1e-6)
-			assert.InDelta(t, 0.02861+wantBES2027DeliveryDollarsPerKWH, pQ1.ImportRateDollars(), 1e-6)
-			assert.InDelta(t, 0.02861, pQ1.ExportRateDollars(beshSettings, nil), 1e-6)
+			assert.InDelta(t, 0.04428, pQ1.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, wantBESDelivery2027DollarsPerKWH, pQ1.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04428+wantBESDelivery2027DollarsPerKWH, pQ1.ImportRateDollars(), 1e-6)
+			assert.InDelta(t, 0.04428, pQ1.ExportRateDollars(beshSettings, nil), 1e-6)
+			assert.InDelta(t, 0.04428+wantBESDelivery2027DollarsPerKWH, pQ1.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
-			// Low-price hour edge case: $0.00500/kWh HEC + (-$0.01139/kWh adder) = -$0.00639/kWh
+			// H2 2027 carry-forward continuity (2027-07-15 and 2027-12-15)
+			for _, ts := range []time.Time{
+				time.Date(2027, time.July, 15, 14, 0, 0, 0, ctLocation),
+				time.Date(2027, time.December, 15, 14, 0, 0, 0, ctLocation),
+			} {
+				pH2, err := sf.applyFees(types.Price{
+					Provider:      "comed_besh",
+					TSStart:       ts,
+					TSEnd:         ts.Add(time.Hour),
+					DollarsPerKWH: 0.04000,
+				})
+				require.NoError(t, err)
+				assert.InDelta(t, 0.04428, pH2.DollarsPerKWH, 1e-6)
+				assert.InDelta(t, wantBESDelivery2027DollarsPerKWH, pH2.GridUseDollarsPerKWH, 1e-6)
+			}
+
+			// Low-price hour edge case (Dec 2026): $0.00500/kWh HEC + (-$0.01139/kWh adder) = -$0.00639/kWh
 			// Net supply and Rider POGNM export credit become negative while delivery remains non-creditable.
 			pLowHour, err := sf.applyFees(types.Price{
 				Provider:      "comed_besh",
@@ -1311,18 +1435,27 @@ func TestComEd(t *testing.T) {
 			assert.InDelta(t, 0.09422, pBESDec.ExportRateDollars(besSettings, nil), 1e-6)
 			assert.InDelta(t, 0.09422+wantBESDec2026DeliveryDollarsPerKWH, pBESDec.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
-			// Q1 2027 and May 2027 BES supply carry-forward = 0.09422 with 2027 MYRP delivery
+			// Jan 2027 BES supply = 0.01687 (PSC) + 0.08471 (PEC) + 0.01233 (Jan 2027 PEA) = 0.11391
+			// Total import = 0.11391 + 0.05925717884 = $0.173167/kWh
 			pBESJan2027, err := uBES.priceForTime(time.Date(2027, time.January, 15, 14, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.09422, pBESJan2027.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBES2027DeliveryDollarsPerKWH, pBESJan2027.GridUseDollarsPerKWH, 1e-6)
-			assert.InDelta(t, 0.09422+wantBES2027DeliveryDollarsPerKWH, pBESJan2027.ImportRateDollars(), 1e-6)
-			assert.InDelta(t, 0.09422, pBESJan2027.ExportRateDollars(besSettings, nil), 1e-6)
+			assert.InDelta(t, 0.11391, pBESJan2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, wantBESDelivery2027DollarsPerKWH, pBESJan2027.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.173167, pBESJan2027.ImportRateDollars(), 1e-6)
+			assert.InDelta(t, 0.11391, pBESJan2027.ExportRateDollars(besSettings, nil), 1e-6)
+			assert.InDelta(t, 0.173167, pBESJan2027.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
-			pBESMay2027, err := uBES.priceForTime(time.Date(2027, time.May, 15, 14, 0, 0, 0, ctLocation))
-			require.NoError(t, err)
-			assert.InDelta(t, 0.09422, pBESMay2027.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBES2027DeliveryDollarsPerKWH, pBESMay2027.GridUseDollarsPerKWH, 1e-6)
+			// H2 2027 carry-forward continuity (2027-07-15 and 2027-12-15)
+			for _, ts := range []time.Time{
+				time.Date(2027, time.July, 15, 14, 0, 0, 0, ctLocation),
+				time.Date(2027, time.December, 15, 14, 0, 0, 0, ctLocation),
+			} {
+				pBESH2, err := uBES.priceForTime(ts)
+				require.NoError(t, err)
+				assert.InDelta(t, 0.11391, pBESH2.DollarsPerKWH, 1e-6)
+				assert.InDelta(t, wantBESDelivery2027DollarsPerKWH, pBESH2.GridUseDollarsPerKWH, 1e-6)
+				assert.InDelta(t, 0.173167, pBESH2.ImportRateDollars(), 1e-6)
+			}
 		})
 
 		t.Run("comed_best Dec 2026 and Q1 2027 import and export prices", func(t *testing.T) {
@@ -1373,25 +1506,51 @@ func TestComEd(t *testing.T) {
 			assert.InDelta(t, 0.06710+wantBESTDec2026NightDeliveryDollarsPerKWH, pBESTDecNight.ImportRateDollars(), 1e-6)
 			assert.InDelta(t, 0.06710, pBESTDecNight.ExportRateDollars(bestSettings, nil), 1e-6)
 
-			// Q1 2027 and May 2027 BEST Mid-Day & Overnight carry-forward with 2027 MYRP delivery
+			// Jan 2027 BEST Mid-Day supply = 0.02054 (PJM/MPCC) + 0.00047 (Jan 2027 TPEA) + 0.18210 (MDPPEC) = 0.20311
+			// Total import = 0.20311 + 0.11515190162 = $0.318262/kWh
 			pBESTQ1MidDay, err := uBEST.priceForTime(time.Date(2027, time.February, 15, 14, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.18016, pBESTQ1MidDay.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBEST2027MidDayDeliveryDollarsPerKWH, pBESTQ1MidDay.GridUseDollarsPerKWH, 1e-6)
-			assert.InDelta(t, 0.18016+wantBEST2027MidDayDeliveryDollarsPerKWH, pBESTQ1MidDay.ImportRateDollars(), 1e-6)
-			assert.InDelta(t, 0.18016, pBESTQ1MidDay.ExportRateDollars(bestSettings, nil), 1e-6)
+			assert.InDelta(t, 0.20311, pBESTQ1MidDay.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, wantBESTMidDayDelivery2027DollarsPerKWH, pBESTQ1MidDay.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.318262, pBESTQ1MidDay.ImportRateDollars(), 1e-6)
+			assert.InDelta(t, 0.20311, pBESTQ1MidDay.ExportRateDollars(bestSettings, nil), 1e-6)
+			assert.InDelta(t, 0.318262, pBESTQ1MidDay.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
+			// Jan 2027 BEST Overnight supply = 0.02054 (PJM/MPCC) + 0.00047 (Jan 2027 TPEA) + 0.03804 (OPEC) = 0.05905
+			// Total import = 0.05905 + 0.02830694576 = $0.087357/kWh
 			pBESTQ1Night, err := uBEST.priceForTime(time.Date(2027, time.January, 15, 2, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.06710, pBESTQ1Night.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBEST2027NightDeliveryDollarsPerKWH, pBESTQ1Night.GridUseDollarsPerKWH, 1e-6)
-			assert.InDelta(t, 0.06710+wantBEST2027NightDeliveryDollarsPerKWH, pBESTQ1Night.ImportRateDollars(), 1e-6)
-			assert.InDelta(t, 0.06710, pBESTQ1Night.ExportRateDollars(bestSettings, nil), 1e-6)
+			assert.InDelta(t, 0.05905, pBESTQ1Night.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, wantBESTNightDelivery2027DollarsPerKWH, pBESTQ1Night.GridUseDollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.087357, pBESTQ1Night.ImportRateDollars(), 1e-6)
+			assert.InDelta(t, 0.05905, pBESTQ1Night.ExportRateDollars(bestSettings, nil), 1e-6)
+			assert.InDelta(t, 0.087357, pBESTQ1Night.ExportRateDollars(fullNEMSettings, nil), 1e-6)
 
-			pBESTMayMidDay, err := uBEST.priceForTime(time.Date(2027, time.May, 15, 14, 0, 0, 0, ctLocation))
+			// H2 2027 carry-forward continuity (2027-07-15 and 2027-12-15)
+			for _, ts := range []time.Time{
+				time.Date(2027, time.July, 15, 14, 0, 0, 0, ctLocation),
+				time.Date(2027, time.December, 15, 14, 0, 0, 0, ctLocation),
+			} {
+				pBESTH2MidDay, err := uBEST.priceForTime(ts)
+				require.NoError(t, err)
+				assert.InDelta(t, 0.20311, pBESTH2MidDay.DollarsPerKWH, 1e-6)
+				assert.InDelta(t, wantBESTMidDayDelivery2027DollarsPerKWH, pBESTH2MidDay.GridUseDollarsPerKWH, 1e-6)
+				assert.InDelta(t, 0.318262, pBESTH2MidDay.ImportRateDollars(), 1e-6)
+			}
+
+			// Verify 2027 TOU delivery for non-default residential rate classes (Info Sheet 67/67.1)
+			mfNoHeatBest := &genericTOU{}
+			require.NoError(t, mfNoHeatBest.ApplySettings(context.Background(), types.Settings{
+				UtilityProvider: "comed",
+				UtilityRate:     "comed_best",
+				UtilityRateOptions: types.UtilityRateOptions{
+					RateClass: ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat,
+				},
+			}))
+			pMFMidDay, err := mfNoHeatBest.priceForTime(time.Date(2027, time.January, 15, 14, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.18016, pBESTMayMidDay.DollarsPerKWH, 1e-6)
-			assert.InDelta(t, wantBEST2027MidDayDeliveryDollarsPerKWH, pBESTMayMidDay.GridUseDollarsPerKWH, 1e-6)
+			wantMF2027MidDayDelivery := 0.09063*(1.0200+0.053600-0.004787) + 0.00093 + wantDeliveryRiders2027
+			assert.InDelta(t, wantMF2027MidDayDelivery, pMFMidDay.GridUseDollarsPerKWH, 1e-6)
 		})
 	})
 
@@ -1462,7 +1621,7 @@ func TestComEd(t *testing.T) {
 			})
 			require.NoError(t, err)
 			assert.InDelta(t, fixed2026*decMult+0.00062, findDFC(t, fixedFees, "Distribution Facilities Charge - DFC & ADJ", decStart, jan2027Start), 1e-9)
-			assert.InDelta(t, fixed2027*mult2027+0.00062, findDFC(t, fixedFees, "Distribution Facilities Charge - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
+			assert.InDelta(t, fixed2027*mult2027+0.00093, findDFC(t, fixedFees, "Distribution Facilities Charge - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
 
 			dtodFees, err := getComEdDeliveryFees(types.UtilityRateOptions{
 				RateClass:            rateClass,
@@ -1475,36 +1634,36 @@ func TestComEd(t *testing.T) {
 			assert.InDelta(t, eve2026*decMult+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Evening) - DFC & ADJ", decStart, jan2027Start), 1e-9)
 			assert.InDelta(t, night2026*decMult+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Night) - DFC & ADJ", decStart, jan2027Start), 1e-9)
 			// 2027 MYRP DTOD
-			assert.InDelta(t, morn2027*mult2027+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Morning) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
-			assert.InDelta(t, mid2027*mult2027+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
-			assert.InDelta(t, eve2027*mult2027+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Evening) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
-			assert.InDelta(t, night2027*mult2027+0.00062, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Night) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
+			assert.InDelta(t, morn2027*mult2027+0.00093, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Morning) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
+			assert.InDelta(t, mid2027*mult2027+0.00093, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
+			assert.InDelta(t, eve2027*mult2027+0.00093, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Evening) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
+			assert.InDelta(t, night2027*mult2027+0.00093, findDFC(t, dtodFees, "TOU Distribution Facilities Charge (Night) - DFC & ADJ", jan2027Start, jan2028End), 1e-9)
 		}
 
 		// Single-family non-electric heat (negative 2027 RBAFD -0.014386)
 		verifyClass(t, ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat,
-			1.0217+0.029432+0.003745, 1.0217+0.053600-0.014386,
+			1.0217+0.029432+0.003745, 1.0200+0.053600-0.014386,
 			0.05698, 0.05906,
 			0.04009, 0.10712, 0.03747, 0.02984,
 			0.04250, 0.11183, 0.03747, 0.02984,
 		)
 		// Multi-family non-electric heat (negative 2027 RBAFD -0.004787)
 		verifyClass(t, ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat,
-			1.0217+0.029432+0.007750, 1.0217+0.053600-0.004787,
+			1.0217+0.029432+0.007750, 1.0200+0.053600-0.004787,
 			0.04354, 0.04510,
 			0.03073, 0.08689, 0.02856, 0.02251,
 			0.03258, 0.09063, 0.02856, 0.02251,
 		)
 		// Single-family electric heat
 		verifyClass(t, ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat,
-			1.0217+0.029432+0.061625, 1.0217+0.053600+0.019333,
+			1.0217+0.029432+0.061625, 1.0200+0.053600+0.019333,
 			0.02712, 0.02811,
 			0.01999, 0.05329, 0.01890, 0.01550,
 			0.02121, 0.05567, 0.01890, 0.01550,
 		)
 		// Multi-family electric heat
 		verifyClass(t, ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat,
-			1.0217+0.029432+0.052267, 1.0217+0.053600+0.009489,
+			1.0217+0.029432+0.052267, 1.0200+0.053600+0.009489,
 			0.02576, 0.02668,
 			0.01925, 0.04975, 0.01823, 0.01512,
 			0.02041, 0.05194, 0.01823, 0.01512,
@@ -1521,7 +1680,7 @@ func TestComEd(t *testing.T) {
 			fees, err := getComEdDeliveryFees(opts)
 			require.NoError(t, err)
 
-			var cfraDec, cfra2027, rea, eepp *types.UtilityFeesPeriod
+			var cfraDec, cfra2027, rea, eeppDec, eepp2027 *types.UtilityFeesPeriod
 			for i := range fees {
 				f := &fees[i]
 				switch {
@@ -1531,8 +1690,10 @@ func TestComEd(t *testing.T) {
 					cfra2027 = f
 				case strings.Contains(f.Description, "Rider REA"):
 					rea = f
-				case strings.Contains(f.Description, "Rider EEPP"):
-					eepp = f
+				case strings.Contains(f.Description, "Rider EEPP") && f.Start.Equal(decStart):
+					eeppDec = f
+				case strings.Contains(f.Description, "Rider EEPP") && f.Start.Equal(jan2027Start):
+					eepp2027 = f
 				}
 			}
 			if assert.NotNil(t, cfraDec) {
@@ -1543,7 +1704,7 @@ func TestComEd(t *testing.T) {
 			if assert.NotNil(t, cfra2027) {
 				assert.Equal(t, jan2028End, cfra2027.End)
 				assert.True(t, cfra2027.GridAdditional)
-				assert.InDelta(t, -0.01139, cfra2027.DollarsPerKWH, 1e-9)
+				assert.InDelta(t, -0.01272, cfra2027.DollarsPerKWH, 1e-9)
 			}
 			if assert.NotNil(t, rea) {
 				assert.Equal(t, decStart, rea.Start)
@@ -1551,11 +1712,15 @@ func TestComEd(t *testing.T) {
 				assert.True(t, rea.GridAdditional)
 				assert.InDelta(t, 0.00516, rea.DollarsPerKWH, 1e-9)
 			}
-			if assert.NotNil(t, eepp) {
-				assert.Equal(t, decStart, eepp.Start)
-				assert.Equal(t, jan2028End, eepp.End)
-				assert.True(t, eepp.GridAdditional)
-				assert.InDelta(t, 0.00369, eepp.DollarsPerKWH, 1e-9)
+			if assert.NotNil(t, eeppDec) {
+				assert.Equal(t, jan2027Start, eeppDec.End)
+				assert.True(t, eeppDec.GridAdditional)
+				assert.InDelta(t, 0.00369, eeppDec.DollarsPerKWH, 1e-9)
+			}
+			if assert.NotNil(t, eepp2027) {
+				assert.Equal(t, jan2028End, eepp2027.End)
+				assert.True(t, eepp2027.GridAdditional)
+				assert.InDelta(t, 0.00333, eepp2027.DollarsPerKWH, 1e-9)
 			}
 		}
 
@@ -1571,8 +1736,8 @@ func TestComEd(t *testing.T) {
 			VariableDeliveryRate: false,
 		}
 		lastHour2027 := time.Date(2027, time.December, 31, 23, 0, 0, 0, ctLocation)
-		want2027FixedDelivery := 0.05906*(1.0217+0.053600-0.014386) + 0.00062 - 0.01139 + 0.00516 + 0.00369
-		want2027NightDelivery := 0.02984*(1.0217+0.053600-0.014386) + 0.00062 - 0.01139 + 0.00516 + 0.00369
+		want2027FixedDelivery := 0.05906*(1.0200+0.053600-0.014386) + 0.00093 - 0.01272 + 0.00516 + 0.00333
+		want2027NightDelivery := 0.02984*(1.0200+0.053600-0.014386) + 0.00093 - 0.01272 + 0.00516 + 0.00333
 
 		// comed_besh at 2027-12-31 23:00 CT
 		sf := &SiteFees{}
@@ -1588,7 +1753,7 @@ func TestComEd(t *testing.T) {
 			DollarsPerKWH: 0.04000,
 		})
 		require.NoError(t, err)
-		assert.InDelta(t, 0.02861, pBESH.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.04428, pBESH.DollarsPerKWH, 1e-6)
 		assert.InDelta(t, want2027FixedDelivery, pBESH.GridUseDollarsPerKWH, 1e-6)
 
 		// comed_bes at 2027-12-31 23:00 CT
@@ -1600,7 +1765,7 @@ func TestComEd(t *testing.T) {
 		}))
 		pBES, err := uBES.priceForTime(lastHour2027)
 		require.NoError(t, err)
-		assert.InDelta(t, 0.09422, pBES.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.11391, pBES.DollarsPerKWH, 1e-6)
 		assert.InDelta(t, want2027FixedDelivery, pBES.GridUseDollarsPerKWH, 1e-6)
 
 		// comed_best at 2027-12-31 23:00 CT (Overnight)
@@ -1612,7 +1777,7 @@ func TestComEd(t *testing.T) {
 		}))
 		pBEST, err := uBEST.priceForTime(lastHour2027)
 		require.NoError(t, err)
-		assert.InDelta(t, 0.06710, pBEST.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.05905, pBEST.DollarsPerKWH, 1e-6)
 		assert.InDelta(t, want2027NightDelivery, pBEST.GridUseDollarsPerKWH, 1e-6)
 	})
 
