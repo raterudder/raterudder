@@ -2763,15 +2763,18 @@ func critiqueBlockPlan(
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 100})
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 75})
 			addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: 50})
-			// When starting at or above 40% SOC (e.g. minSOC=50%), the static 50% candidate is at or
-			// below startSOC, leaving a 25%+ gap up to 75%. Add a relative +15% coarse target so
-			// high-reserve sites with thin TOU spreads do not miss small deficit charges before Pass 2.
+			// Add relative coarse targets (+5% and +15%) above max(startSOC, minSOC) so Pass 1 can
+			// discover small deficit top-ups before Pass 2 refines the exact targetSOC. Without a
+			// small relative target, charging to a static 50%/75% floor before a sunny day overcharges
+			// excess energy that only earns low solar export rates, causing Pass 1 to reject ChargeAny.
 			chargeBaseSOC := max(blockStartState.soc, minSOC)
-			if chargeBaseSOC >= 40.0 {
-				relTarget := math.Round((chargeBaseSOC+15.0)/5.0) * 5.0
-				if relTarget > chargeBaseSOC+5.0 && relTarget < 100.0 {
-					addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: relTarget})
-				}
+			smallRelTarget := math.Ceil(chargeBaseSOC + 5.0)
+			if smallRelTarget > chargeBaseSOC+socTargetTolerancePct && smallRelTarget < 100.0 {
+				addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: smallRelTarget})
+			}
+			relTarget := math.Round((chargeBaseSOC+15.0)/5.0) * 5.0
+			if relTarget > chargeBaseSOC+5.0 && relTarget < 100.0 {
+				addCandidate(blockActionChoice{actionType: blockActionCharge, targetSOC: relTarget})
 			}
 			addCandidate(blockActionChoice{actionType: blockActionExport, targetSOC: minSOC, useSolarExportPrefix: false})
 			addCandidate(blockActionChoice{actionType: blockActionExport, targetSOC: minSOC, useSolarExportPrefix: true})
