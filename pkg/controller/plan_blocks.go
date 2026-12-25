@@ -760,62 +760,64 @@ func findSolarExportStartIdx(
 // searchOptimalPlanBlocks invocation so Pass 1 and Pass 2 avoid per-trial heap allocations
 // while concurrent Plan calls remain completely isolated.
 type planSearchScratch struct {
-	trialActions   []actionCandidate
-	trialStates    []planState
-	trialMetrics   []intervalMetrics
-	tiedPositions  []int
-	blockActs      []actionCandidate
-	nextBlockActs  []actionCandidate
-	peekActs       []actionCandidate
-	peekStates     []planState
-	stepStatesBuf  []planState
-	currentStates  []planState
-	bestStates     []planState
-	initActs       []actionCandidate
-	initStates     []planState
-	initMetrics    []intervalMetrics
-	coarseGridC    []float64
-	coarseGridE    []float64
-	blockEntry     []planState
-	blockDrained   []float64
-	blockHasSolar  []bool
-	candidateTypes []blockActionChoice
-	baseTrial      []blockActionChoice
-	bestChoices    []blockActionChoice
-	pairedTrials   [][2]blockActionChoice
-	variantChoices [][]blockActionChoice
-	choicePool     []blockActionChoice
-	choicePoolUsed int
+	trialActions        []actionCandidate
+	trialStates         []planState
+	trialMetrics        []intervalMetrics
+	tiedPositions       []int
+	blockActs           []actionCandidate
+	nextBlockActs       []actionCandidate
+	peekActs            []actionCandidate
+	peekStates          []planState
+	stepStatesBuf       []planState
+	currentStates       []planState
+	bestStates          []planState
+	initActs            []actionCandidate
+	initStates          []planState
+	initMetrics         []intervalMetrics
+	coarseGridC         []float64
+	coarseGridE         []float64
+	blockEntry          []planState
+	blockDrained        []float64
+	blockHasSolar       []bool
+	candidateTypes      []blockActionChoice
+	baseTrial           []blockActionChoice
+	bestChoices         []blockActionChoice
+	pairedTrials        [][2]blockActionChoice
+	variantChoices      [][]blockActionChoice
+	choicePool          []blockActionChoice
+	choicePoolUsed      int
+	upcomingHigherPeaks []int
 }
 
 func newPlanSearchScratch(numIntervals, numBlocks int) *planSearchScratch {
 	poolCap := 24 * max(1, numBlocks)
 	return &planSearchScratch{
-		trialActions:   make([]actionCandidate, 0, numIntervals),
-		trialStates:    make([]planState, 0, numIntervals+1),
-		trialMetrics:   make([]intervalMetrics, 0, numIntervals),
-		tiedPositions:  make([]int, 0, numIntervals),
-		blockActs:      make([]actionCandidate, 0, numIntervals),
-		nextBlockActs:  make([]actionCandidate, 0, numIntervals),
-		peekActs:       make([]actionCandidate, 0, numIntervals),
-		peekStates:     make([]planState, 0, numIntervals+1),
-		stepStatesBuf:  make([]planState, numIntervals+1),
-		currentStates:  make([]planState, 0, numIntervals+1),
-		bestStates:     make([]planState, 0, numIntervals+1),
-		initActs:       make([]actionCandidate, 0, numIntervals),
-		initStates:     make([]planState, 0, numIntervals+1),
-		initMetrics:    make([]intervalMetrics, 0, numIntervals),
-		coarseGridC:    make([]float64, 0, 16),
-		coarseGridE:    make([]float64, 0, 16),
-		blockEntry:     make([]planState, numBlocks),
-		blockDrained:   make([]float64, numBlocks),
-		blockHasSolar:  make([]bool, numBlocks),
-		candidateTypes: make([]blockActionChoice, 0, 48),
-		baseTrial:      make([]blockActionChoice, numBlocks),
-		bestChoices:    make([]blockActionChoice, numBlocks),
-		pairedTrials:   make([][2]blockActionChoice, 0, 128),
-		variantChoices: make([][]blockActionChoice, 0, 16),
-		choicePool:     make([]blockActionChoice, poolCap),
+		trialActions:        make([]actionCandidate, 0, numIntervals),
+		trialStates:         make([]planState, 0, numIntervals+1),
+		trialMetrics:        make([]intervalMetrics, 0, numIntervals),
+		tiedPositions:       make([]int, 0, numIntervals),
+		blockActs:           make([]actionCandidate, 0, numIntervals),
+		nextBlockActs:       make([]actionCandidate, 0, numIntervals),
+		peekActs:            make([]actionCandidate, 0, numIntervals),
+		peekStates:          make([]planState, 0, numIntervals+1),
+		stepStatesBuf:       make([]planState, numIntervals+1),
+		currentStates:       make([]planState, 0, numIntervals+1),
+		bestStates:          make([]planState, 0, numIntervals+1),
+		initActs:            make([]actionCandidate, 0, numIntervals),
+		initStates:          make([]planState, 0, numIntervals+1),
+		initMetrics:         make([]intervalMetrics, 0, numIntervals),
+		coarseGridC:         make([]float64, 0, 16),
+		coarseGridE:         make([]float64, 0, 16),
+		blockEntry:          make([]planState, numBlocks),
+		blockDrained:        make([]float64, numBlocks),
+		blockHasSolar:       make([]bool, numBlocks),
+		candidateTypes:      make([]blockActionChoice, 0, 48),
+		baseTrial:           make([]blockActionChoice, numBlocks),
+		bestChoices:         make([]blockActionChoice, numBlocks),
+		pairedTrials:        make([][2]blockActionChoice, 0, 128),
+		variantChoices:      make([][]blockActionChoice, 0, 16),
+		choicePool:          make([]blockActionChoice, poolCap),
+		upcomingHigherPeaks: make([]int, 0, numIntervals),
 	}
 }
 
@@ -2217,12 +2219,71 @@ func scoreCandidateTrajectory(
 	for i := 0; i < len(timeline); i++ {
 		states[i+1], metrics[i] = stepPhysics(states[i], actions[i], timeline[i], settings, roundTripEff)
 	}
-	score, totalPhysicalCost = scoreTrajectoryStates(actions, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+	score, totalPhysicalCost = scoreTrajectoryStates(actions, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, nil)
 	return score, totalPhysicalCost, states, metrics
+}
+
+// countUpcomingHigherPeaks returns the number of distinct materially higher-priced import peaks
+// (capped at maxUpcomingHigherPeaksCount) occurring after timeline[idx] before any materially
+// cheaper import rate or sustained net solar refill (>= 50% of battery capacity) resets the cycle.
+// Exiting a peak requires the rate to drop back to <= baseRate + priceEpsilonForEquality so noisy
+// hourly plateaus hovering near highThreshold are not double-counted.
+func countUpcomingHigherPeaks(idx int, timeline []planInterval, capacityKWH float64) int {
+	if idx < 0 || idx+1 >= len(timeline) {
+		return 0
+	}
+	baseRate := timeline[idx].importRate
+	highThreshold := baseRate + priceMaterialityThresholdDollars - priceEpsilonForEquality
+	lowThreshold := baseRate - priceMaterialityThresholdDollars + priceEpsilonForEquality
+	solarResetKWH := capacityKWH * 0.5
+	peaks := 0
+	inPeak := false
+	var netSolarBalanceKWH float64
+	for p := idx + 1; p < len(timeline); p++ {
+		rate := timeline[p].importRate
+		if rate <= lowThreshold {
+			break
+		}
+		if rate >= highThreshold {
+			if !inPeak {
+				peaks++
+				inPeak = true
+				if peaks >= maxUpcomingHigherPeaksCount {
+					break
+				}
+			}
+			continue
+		}
+		if inPeak {
+			if rate <= baseRate+priceEpsilonForEquality {
+				inPeak = false
+			} else {
+				continue
+			}
+		}
+		netSolarBalanceKWH = max(0.0, netSolarBalanceKWH+timeline[p].solarKWH-timeline[p].loadKWH)
+		if solarResetKWH > 0 && netSolarBalanceKWH >= solarResetKWH {
+			break
+		}
+	}
+	return peaks
+}
+
+func populateUpcomingHigherPeaksInto(dst []int, timeline []planInterval, capacityKWH float64) []int {
+	if cap(dst) < len(timeline) {
+		dst = make([]int, len(timeline))
+	} else {
+		dst = dst[:len(timeline)]
+	}
+	for i := range timeline {
+		dst[i] = countUpcomingHigherPeaks(i, timeline, capacityKWH)
+	}
+	return dst
 }
 
 // scoreTrajectoryStates evaluates the exact physical economics, wear, VPP deficit score, and
 // terminal battery valuation from precomputed actions, states, and metrics without running stepPhysics.
+// When upcomingHigherPeaks has length len(timeline), it is used for O(1) pre-peak tie-break lookups.
 func scoreTrajectoryStates(
 	actions []actionCandidate,
 	states []planState,
@@ -2234,7 +2295,9 @@ func scoreTrajectoryStates(
 	settings types.Settings,
 	wear wearRates,
 	roundTripEff float64,
+	upcomingHigherPeaks []int,
 ) (score float64, totalPhysicalCost float64) {
+	hasPrecomputedPeaks := len(upcomingHigherPeaks) == len(timeline)
 	var discountedPhysicalCost, wearSum, penaltySum, elapsedHours float64
 	for i := 0; i < len(timeline); i++ {
 		totalPhysicalCost += metrics[i].costDollars
@@ -2244,6 +2307,17 @@ func scoreTrajectoryStates(
 		discountedPhysicalCost += metrics[i].costDollars * horizonDiscountFactor(midHours)
 		wearSum += stepWearCostDollars(actions[i], metrics[i], roundTripEff, wear)
 		penaltySum += stepPenaltyCost(states[i+1], timeline[i])
+		if metrics[i].batSuppliedHomeKWH > 1e-9 {
+			var upcomingPeaks int
+			if hasPrecomputedPeaks {
+				upcomingPeaks = upcomingHigherPeaks[i]
+			} else {
+				upcomingPeaks = countUpcomingHigherPeaks(i, timeline, initial.capacityKWH)
+			}
+			if upcomingPeaks > 0 {
+				penaltySum += metrics[i].batSuppliedHomeKWH * float64(upcomingPeaks) * prePeakDischargeTieBreakDollarsPerKWH
+			}
+		}
 	}
 
 	// Mandatory VPP deadline deficit score
@@ -2376,6 +2450,7 @@ func critiqueBlockPlan(
 	if scratch == nil {
 		scratch = newPlanSearchScratch(len(timeline), len(blocks))
 	}
+	scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initialState.capacityKWH)
 	optParams := settings.GetOptimizationParams()
 	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
@@ -2567,7 +2642,7 @@ func critiqueBlockPlan(
 	baseActs, baseStates, baseMetrics := expandAndStepBlockPlanInto(scratch, currentChoices, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 	scratch.currentStates = append(scratch.currentStates[:0], baseStates...)
 	baseValid, baseValidReason := validateTrajectoryStates(baseActs, baseStates, baseMetrics, timeline, settings, wear, initialState, initialDeficitWait)
-	baseScore, _ := scoreTrajectoryStates(baseActs, baseStates, baseMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff)
+	baseScore, _ := scoreTrajectoryStates(baseActs, baseStates, baseMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 	if !baseValid {
 		scratch.resetVariants()
 		if tcRec, ok := ensureReserveRecoveryBlocks(currentChoices, baseActs, baseStates, -1, -1, false); ok {
@@ -2575,7 +2650,7 @@ func critiqueBlockPlan(
 			if recValid, recReason := validateTrajectoryStates(recActs, recStates, recMetrics, timeline, settings, wear, initialState, initialDeficitWait); recValid {
 				copy(currentChoices, tcRec)
 				scratch.currentStates = append(scratch.currentStates[:0], recStates...)
-				baseScore, _ = scoreTrajectoryStates(recActs, recStates, recMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff)
+				baseScore, _ = scoreTrajectoryStates(recActs, recStates, recMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 				baseValid = true
 				baseValidReason = recReason
 			} else {
@@ -2721,7 +2796,7 @@ func critiqueBlockPlan(
 					scratch.variantChoices = append(scratch.variantChoices, tcRec)
 				}
 				if valid, _ := validateTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, settings, wear, initialState, initialDeficitWait); valid {
-					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if score < bestIterScore-planScoreTieEpsilon {
 						bestIterScore = score
 						copy(bestIterChoices, trialChoices)
@@ -2734,7 +2809,7 @@ func critiqueBlockPlan(
 				trialChoices := scratch.variantChoices[i]
 				trialActs, trialStates, trialMetrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 				if valid, _ := validateTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, settings, wear, initialState, initialDeficitWait); valid {
-					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if score < bestIterScore-planScoreTieEpsilon {
 						bestIterScore = score
 						copy(bestIterChoices, trialChoices)
@@ -3323,7 +3398,7 @@ func critiqueBlockPlan(
 			recActs, recStates, recMetrics := expandAndStepBlockPlanInto(scratch, tcRec, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 			if valid, _ := validateTrajectoryStates(recActs, recStates, recMetrics, timeline, settings, wear, initialState, initialDeficitWait); valid {
 				copy(currentChoices, tcRec)
-				currentScore, _ = scoreTrajectoryStates(recActs, recStates, recMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff)
+				currentScore, _ = scoreTrajectoryStates(recActs, recStates, recMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 			}
 		}
 	}
@@ -3423,6 +3498,7 @@ func optimizeBlockTargets(
 	if scratch == nil {
 		scratch = newPlanSearchScratch(len(timeline), len(blocks))
 	}
+	scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initial.capacityKWH)
 	optParams := settings.GetOptimizationParams()
 	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
@@ -3505,7 +3581,7 @@ func optimizeBlockTargets(
 		// coarse-grid candidate.
 		if initActs, initStates, initMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); initActs != nil {
 			if valid, _ := validateTrajectoryStates(initActs, initStates, initMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
-				initScore, _ := scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+				initScore, _ := scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 				bestScore = initScore
 				bestBlockMinSOC = computeExportBlockMinSOC(initialE, initStates)
 			}
@@ -3527,7 +3603,7 @@ func optimizeBlockTargets(
 				if !valid {
 					continue
 				}
-				score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+				score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 				if better, blockMinSOC := isBetterJointPair(score, E, states); better {
 					bestScore = score
 					bestC = C
@@ -3552,7 +3628,7 @@ func optimizeBlockTargets(
 				if !valid {
 					continue
 				}
-				score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+				score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 				if better, blockMinSOC := isBetterJointPair(score, E, states); better {
 					bestScore = score
 					bestC = C
@@ -3592,7 +3668,7 @@ func optimizeBlockTargets(
 				bestC := initialC
 				if initActs, initStates, initMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); len(initActs) > 0 {
 					if valid, _ := validateTrajectoryStates(initActs, initStates, initMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
-						bestScore, _ = scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+						bestScore, _ = scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					}
 				}
 
@@ -3606,7 +3682,7 @@ func optimizeBlockTargets(
 					if !valid {
 						continue
 					}
-					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if score < bestScore-planScoreTieEpsilon || (math.Abs(score-bestScore) <= planScoreTieEpsilon && C < bestC) {
 						bestScore = score
 						bestC = C
@@ -3623,7 +3699,7 @@ func optimizeBlockTargets(
 					if !valid {
 						continue
 					}
-					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if score < bestScore-planScoreTieEpsilon || (math.Abs(score-bestScore) <= planScoreTieEpsilon && C < bestC) {
 						bestScore = score
 						bestC = C
@@ -3651,7 +3727,7 @@ func optimizeBlockTargets(
 				var initMetrics []intervalMetrics
 				if len(initActs) > 0 {
 					if valid, _ := validateTrajectoryStates(tInitActs, tInitStates, tInitMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
-						bestScore, _ = scoreTrajectoryStates(tInitActs, tInitStates, tInitMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+						bestScore, _ = scoreTrajectoryStates(tInitActs, tInitStates, tInitMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 						scratch.initStates = append(scratch.initStates[:0], tInitStates...)
 						initStates = scratch.initStates
 						scratch.initMetrics = append(scratch.initMetrics[:0], tInitMetrics...)
@@ -3862,7 +3938,7 @@ func optimizeBlockTargets(
 					if !valid {
 						continue
 					}
-					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if better, blockMinSOC := isBetterExportFloor(score, E, states, metrics); better {
 						bestScore = score
 						bestE = E
@@ -3880,7 +3956,7 @@ func optimizeBlockTargets(
 					if !valid {
 						continue
 					}
-					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if better, blockMinSOC := isBetterExportFloor(score, E, states, metrics); better {
 						bestScore = score
 						bestE = E
@@ -3910,7 +3986,7 @@ func optimizeBlockTargets(
 
 	// 3. Final trajectory execution, step-0 Load<->Standby hysteresis, and step-0 mode comparison debug log.
 	winActs, winStates, winMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
-	score, totalPhys := scoreTrajectoryStates(winActs, winStates, winMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+	score, totalPhys := scoreTrajectoryStates(winActs, winStates, winMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 
 	finalActs := make([]actionCandidate, len(winActs))
 	copy(finalActs, winActs)
@@ -3938,7 +4014,7 @@ func optimizeBlockTargets(
 				keepActs[0].batteryMode == types.BatteryModeLoad &&
 				keepActs[0].solarMode == finalActs[0].solarMode {
 				if valid, _ := validateTrajectoryStates(keepActs, keepStates, keepMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
-					keepScore, keepPhys := scoreTrajectoryStates(keepActs, keepStates, keepMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+					keepScore, keepPhys := scoreTrajectoryStates(keepActs, keepStates, keepMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					if keepScore-score < step0LoadToStandbyHysteresisDollars {
 						log.Ctx(ctx).DebugContext(ctx, "plan step 0 hysteresis retained load mode",
 							slog.Any("retainedMode", prevMode),
@@ -3997,7 +4073,7 @@ func optimizeBlockTargets(
 			}
 			scratch.trialStates = tStates
 			scratch.trialMetrics = tMetrics
-			sc, _ := scoreTrajectoryStates(tActs, tStates, tMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff)
+			sc, _ := scoreTrajectoryStates(tActs, tStates, tMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 			modeDeltas = append(modeDeltas, fmt.Sprintf("%s:$%.3f(+$%.3f)", m.name, sc, max(0.0, sc-score)))
 		}
 		log.Ctx(ctx).DebugContext(ctx, "plan step 0 modes compared",

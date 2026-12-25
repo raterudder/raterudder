@@ -56,6 +56,28 @@ const (
 	//     same import rate, charging in the later block keeps stored energy lower during earlier hours.
 	batteryHoldingCostPerHourPerKWH = 0.0001
 
+	// prePeakDischargeTieBreakDollarsPerKWH ($0.001/kWh per upcoming peak, or 0.1¢/kWh) is a
+	// minute tie-breaking penalty applied per kWh of battery home discharge (batSuppliedHomeKWH)
+	// during pre-peak intervals that precede one or more materially higher-priced import peaks
+	// (with no intervening cheaper rate or major solar refill).
+	//
+	// When a pre-peak off-peak interval and a post-peak off-peak interval share the same import
+	// rate R (e.g., $0.148/kWh at 03:00-06:00 and 09:00-11:00 straddling a $0.334/kWh 06:00-09:00
+	// On-Peak), discharging surplus battery before peak vs. holding in Standby through peak and
+	// discharging any leftover after peak has identical physical cost, wear, and terminal valuation.
+	// Without this tie-breaker, batteryHoldingCostPerHourPerKWH ($0.0001/kWh-hr) breaks that $0.00
+	// tie in favor of discharging before peak, stripping away free cushion against peak load/solar
+	// spikes.
+	//
+	// At $0.001/kWh per upcoming peak (= 10h * batteryHoldingCostPerHourPerKWH per peak), the +1
+	// peak differential cleanly prefers holding surplus energy across an imminent peak (within ~10h
+	// of post-peak discharge), while letting normal holding preference win for distant >10h
+	// pre-solar morning intervals and remaining orders of magnitude smaller than real tariff spreads
+	// (>= $0.03/kWh), battery wear ($0.01-$0.03/kWh), and the 5% terminal discount (~$0.01/kWh).
+	// Because it applies only to batSuppliedHomeKWH, it never induces unprofitable grid charging.
+	prePeakDischargeTieBreakDollarsPerKWH = 0.001
+	maxUpcomingHigherPeaksCount           = 4
+
 	// minSignificantSolarKW is the threshold (in kW) above which solar production is considered
 	// materially significant for battery charging or daytime export arbitrage. This filters out dawn/dusk sensor noise,
 	// pyranometer trickle, or heavily overcast conditions (< 500 W) that cannot meaningfully overcome inverter tare load
@@ -2073,7 +2095,7 @@ func stepWearCostDollars(
 // stepPenaltyCost calculates the minute time-preference holding tie-breaker ($) for a single interval
 // transition (nextState.energyKWH * durationHours * batteryHoldingCostPerHourPerKWH).
 //
-// Why this single tie-breaking penalty is still necessary alongside physical grid cost, wear, and terminal
+// Why this holding tie-breaking penalty is still necessary alongside physical grid cost, wear, and terminal
 // valuation: without a small per-kWh-hour holding cost ($0.0001/kWh-hour), two trajectories that displace
 // or charge the same kWh across different blocks of the exact same tariff rate (or that over-charge overnight
 // before free midday solar caps the battery at 100% SOC anyway) have identical physical cost, wear, and ending

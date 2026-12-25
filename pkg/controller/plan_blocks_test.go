@@ -2558,9 +2558,301 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		}
 		wantScore, wantPhys, states, metrics := scoreCandidateTrajectory(acts, timeline, initial, vpp, postHorizon, settings, 0.90)
 		wear := getWearRates(settings, settings.GetOptimizationParams())
-		gotScore, gotPhys := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vpp, postHorizon, settings, wear, 0.90)
+		gotScore, gotPhys := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vpp, postHorizon, settings, wear, 0.90, nil)
 		assert.Equal(t, wantScore, gotScore)
 		assert.Equal(t, wantPhys, gotPhys)
+	})
+
+	t.Run("PrePeakEqualRateTie_PrefersHoldingIntoPeakOverPrePeakDischarge", func(t *testing.T) {
+		t.Parallel()
+
+		// 3-tier TOU straddling a morning On-Peak:
+		// - 03:00-06:00 (3h): Off-Peak $0.1480 (minSOC 50%)
+		// - 06:00-09:00 (3h): On-Peak  $0.3339 (minSOC 30%)
+		// - 09:00-11:00 (2h): Off-Peak $0.1480 (minSOC 30%)
+		// - 11:00-13:00 (2h): Discount $0.1085 (minSOC 30%)
+		// Battery starts at 95% of 28 kWh (26.6 kWh, 18.2 kWh usable above 30% reserve).
+		// On-Peak consumes 13.5 kWh, leaving 4.7 kWh surplus that can either be discharged
+		// at 03:00-06:00 ($0.1480) or held into On-Peak and discharged at 09:00-11:00 ($0.1480).
+		// Both trajectories have identical physical cost, wear, and ending SOC; the tie-breaker
+		// must prefer holding through On-Peak to preserve free cushion against peak load spikes.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := 0; h < 10; h++ {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			var imp, load float64
+			minSOC := 30.0
+			switch {
+			case h < 3: // 03:00-06:00 Pre-peak Off-Peak
+				imp = 0.1480
+				minSOC = 50.0
+				load = 3.0
+			case h < 6: // 06:00-09:00 On-Peak
+				imp = 0.3339
+				load = 4.5
+			case h < 8: // 09:00-11:00 Post-peak Off-Peak
+				imp = 0.1480
+				load = 4.5
+			default: // 11:00-13:00 Discount
+				imp = 0.1085
+				load = 4.5
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.0394,
+				batteryExportRate: 0.0394,
+				loadKWH:           load,
+				minSOC:            minSOC,
+			})
+		}
+
+		initial := planState{
+			time:           t0,
+			soc:            95.0,
+			energyKWH:      28.0 * 0.95,
+			capacityKWH:    28.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       30.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.1085}
+
+		// Trajectory A: Discharge 3 kWh pre-peak at 03:00 ($0.1480), hold 04:00-06:00, discharge peak & post-peak.
+		prePeakDischargeActs := make([]actionCandidate, len(timeline))
+		for i := range prePeakDischargeActs {
+			prePeakDischargeActs[i] = actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}
+		}
+		prePeakDischargeActs[1].batteryMode = types.BatteryModeStandby
+		prePeakDischargeActs[2].batteryMode = types.BatteryModeStandby
+
+		// Trajectory B: Hold Standby 03:00-06:00, discharge peak & leftover post-peak at 09:00-11:00 ($0.1480).
+		holdUntilPeakActs := make([]actionCandidate, len(timeline))
+		for i := range holdUntilPeakActs {
+			holdUntilPeakActs[i] = actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}
+		}
+		holdUntilPeakActs[0].batteryMode = types.BatteryModeStandby
+		holdUntilPeakActs[1].batteryMode = types.BatteryModeStandby
+		holdUntilPeakActs[2].batteryMode = types.BatteryModeStandby
+
+		scorePre, physPre, _, _ := scoreCandidateTrajectory(prePeakDischargeActs, timeline, initial, nil, postHorizon, settings, 1.0)
+		scoreHold, physHold, _, _ := scoreCandidateTrajectory(holdUntilPeakActs, timeline, initial, nil, postHorizon, settings, 1.0)
+		assert.InDelta(t, physPre, physHold, 1e-6, "Pre-peak and post-peak equal-rate discharge must tie on physical cost")
+		assert.Less(t, scoreHold, scorePre, "Tie-breaker must prefer holding through On-Peak over discharging surplus pre-peak")
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		for h := 0; h < 3; h++ {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-peak Off-Peak hour %d must hold in Standby", h)
+		}
+		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "On-Peak must discharge in Load")
+		assert.Equal(t, types.BatteryModeLoad, path.actions[6].batteryMode, "Post-peak Off-Peak must discharge remaining surplus in Load")
+	})
+
+	t.Run("PrePeakNoEqualPostPeak_StillDischargesExcessPrePeak", func(t *testing.T) {
+		t.Parallel()
+
+		// When post-peak immediately drops to a cheaper Discount rate ($0.1085 vs $0.1480, -$0.0395/kWh),
+		// discharging surplus pre-peak saves real money ($0.0395/kWh >> $0.001/kWh tie-breaker) and must
+		// still be chosen over holding surplus into the cheaper Discount tier.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := 0; h < 8; h++ {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			var imp, load float64
+			minSOC := 30.0
+			switch {
+			case h < 3: // 03:00-06:00 Pre-peak Off-Peak
+				imp = 0.1480
+				minSOC = 50.0
+				load = 3.0
+			case h < 6: // 06:00-09:00 On-Peak
+				imp = 0.3339
+				load = 4.5
+			default: // 09:00-11:00 Immediately Discount (no equal-rate post-peak Off-Peak)
+				imp = 0.1085
+				load = 4.5
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.0394,
+				batteryExportRate: 0.0394,
+				loadKWH:           load,
+				minSOC:            minSOC,
+			})
+		}
+		initial := planState{
+			time:           t0,
+			soc:            95.0,
+			energyKWH:      28.0 * 0.95,
+			capacityKWH:    28.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       30.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.1085}
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		assert.Equal(t, types.BatteryModeLoad, path.actions[0].batteryMode,
+			"Excess battery above peak need must still discharge pre-peak when post-peak immediately drops to a cheaper rate")
+	})
+	t.Run("TwoTierDoublePeak34hHorizon_HoldsThroughMorningPeak", func(t *testing.T) {
+		t.Parallel()
+
+		// 34h 2-tier double-peak TOU (3 peaks in horizon: Day 1 AM 06:00-09:00, Day 1 PM 17:00-20:00,
+		// Day 2 AM 06:00-09:00 at $0.35; Off-Peak $0.15 all other hours, no cheaper Discount tier).
+		// Pre-Peak-1 (03:00-06:00) must still prefer holding through Peak 1 rather than discharging
+		// surplus pre-peak and cancelling out due to an overly low peak-count cap.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := 0; h < 34; h++ {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			hr := ts.Hour()
+			imp := 0.15
+			load := 2.0
+			if (hr >= 6 && hr < 9) || (hr >= 17 && hr < 20) {
+				imp = 0.35
+				load = 3.0
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.04,
+				batteryExportRate: 0.04,
+				loadKWH:           load,
+				minSOC:            20.0,
+			})
+		}
+		initial := planState{
+			time:           t0,
+			soc:            80.0,
+			energyKWH:      20.0 * 0.80, // 16 kWh total, 12 kWh usable above 20% reserve (Peak 1 needs 9 kWh, leaving 3 kWh surplus)
+			capacityKWH:    20.0,
+			maxChargeKW:    10.0,
+			maxDischargeKW: 10.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.15}
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		for h := 0; h < 3; h++ {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-Peak-1 Off-Peak hour %d must hold in Standby on 34h 3-peak horizon", h)
+		}
+		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "Day 1 AM On-Peak must discharge in Load")
+	})
+}
+
+func TestCountUpcomingHigherPeaks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("BoundaryInputs_ReturnZero", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{{importRate: 0.15}, {importRate: 0.35}}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(-1, tl, 20.0))
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 20.0))
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, nil, 20.0))
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl, 0.0), "capacityKWH=0 disables solar reset without panicking")
+	})
+
+	t.Run("FlatRate_ReturnsZero", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.15},
+			{importRate: 0.15},
+			{importRate: 0.15},
+		}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, tl, 20.0))
+	})
+
+	t.Run("ThreeTierTOU_DistinguishesPrePeakFromPostPeak", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.1480}, // 0: pre-peak Off-Peak
+			{importRate: 0.3339}, // 1: On-Peak
+			{importRate: 0.3339}, // 2: On-Peak
+			{importRate: 0.1480}, // 3: post-peak Off-Peak
+			{importRate: 0.1085}, // 4: Discount (cycle reset)
+			{importRate: 0.1480}, // 5: next Off-Peak
+			{importRate: 0.3339}, // 6: next On-Peak
+		}
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl, 28.0), "pre-peak Off-Peak sees 1 upcoming peak before Discount reset")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 28.0), "On-Peak has no higher upcoming peak")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(3, tl, 28.0), "post-peak Off-Peak resets at Discount before next peak")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(4, tl, 28.0), "Discount sees upcoming higher tier")
+	})
+
+	t.Run("TwoTierThreePeaks_DoesNotCancelBeforeCap", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.15}, // 0: before peak 1, 2, 3
+			{importRate: 0.35}, // 1: peak 1
+			{importRate: 0.15}, // 2: between peak 1 & peak 2
+			{importRate: 0.35}, // 3: peak 2
+			{importRate: 0.15}, // 4: between peak 2 & peak 3
+			{importRate: 0.35}, // 5: peak 3
+		}
+		assert.Equal(t, 3, countUpcomingHigherPeaks(0, tl, 20.0), "pre-Peak-1 sees all 3 peaks without premature cap")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 20.0), "peak 1 itself has no strictly higher peak")
+		assert.Equal(t, 2, countUpcomingHigherPeaks(2, tl, 20.0), "post-Peak-1 sees 2 remaining peaks (strictly less than pre-Peak-1)")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(4, tl, 20.0))
+	})
+
+	t.Run("HourlyPlateauOscillation_CountsAsSinglePeak", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.050}, // 0: base off-peak
+			{importRate: 0.080}, // 1: enters peak (+$0.030)
+			{importRate: 0.078}, // 2: minor jitter (+$0.028, still above baseRate)
+			{importRate: 0.081}, // 3: still same peak plateau
+			{importRate: 0.050}, // 4: returns to baseRate (exits peak)
+			{importRate: 0.085}, // 5: distinct second peak
+		}
+		assert.Equal(t, 2, countUpcomingHigherPeaks(0, tl, 20.0), "oscillating plateau [1..3] counts as 1 peak plus distinct peak at [5]")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl[:4], 20.0), "oscillating plateau alone counts as exactly 1 peak")
+	})
+
+	t.Run("MajorSolarRefill_ResetsUpcomingPeakCountAndDeductsInterveningLoad", func(t *testing.T) {
+		t.Parallel()
+		tlRefill := []planInterval{
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 0.0}, // 0: morning Off-Peak
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 8.0}, // 1: +7 kWh net solar (>= 50% of 13.5 kWh)
+			{importRate: 0.35, loadKWH: 2.0, solarKWH: 0.0}, // 2: evening On-Peak
+		}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, tlRefill, 13.5), "major solar refill (>=50% capacity) resets cycle before evening peak")
+
+		// Separated small solar bursts with intervening net load (+4, -6 -> 0, +3 -> 3 < 6.75) must not falsely reset.
+		tlInterrupted := []planInterval{
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 0.0}, // 0: morning Off-Peak
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 5.0}, // 1: +4 kWh net solar
+			{importRate: 0.15, loadKWH: 6.0, solarKWH: 0.0}, // 2: -6 kWh net load drains balance back to 0
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 4.0}, // 3: +3 kWh net solar (< 6.75 kWh)
+			{importRate: 0.35, loadKWH: 2.0, solarKWH: 0.0}, // 4: evening On-Peak
+		}
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tlInterrupted, 13.5), "intervening net load prevents false solar refill reset")
 	})
 }
 
