@@ -709,7 +709,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 					log.Ctx(ctx).InfoContext(ctx, "backfilling energy history for new credentials")
 					ctx, done := context.WithTimeout(context.WithoutCancel(ctx), s.getSettingsSyncTimeout())
 					defer done()
-					if err := s.updateEnergyHistory(ctx, siteID, essSystem); err != nil {
+					if err := s.updateEnergyHistory(ctx, siteID, essSystem, recentActionCache{}); err != nil {
 						log.Ctx(ctx).WarnContext(ctx, "failed to sync energy history after settings update", slog.Any("error", err))
 					}
 				})

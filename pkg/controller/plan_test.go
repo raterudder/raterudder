@@ -2876,6 +2876,56 @@ func TestStepPhysics(t *testing.T) {
 		idleH, remCold := estimateInitialThermalState(t0, types.SystemStatus{BatteryCapacityKWH: 30}, nil, coldIdleHist, histWeather, hm, 2.0, true)
 		assert.GreaterOrEqual(t, idleH, 5.5, "5 sub-zero idle hours at 1.25x weight should accumulate 6.25h cold soak")
 		assert.InDelta(t, 0.5, remCold, 1e-6, "cold-soaked battery at +2°C should arm cold-bin pre-heat stall")
+
+		// 6. Just-finished ChargeAny pre-heat (BatteryHeating cleared while BatteryKW < activeThermalKW) must return (0, 0).
+		justFinishedNow := t0.Add(3 * time.Minute) // 21:03
+		justFinishedLastAct := &types.Action{
+			Timestamp:    t0.Add(-19 * time.Minute), // 20:41
+			BatteryMode:  types.BatteryModeChargeAny,
+			SystemStatus: types.SystemStatus{BatteryHeating: true, BatteryKW: -0.87, BatteryCapacityKWH: 30},
+		}
+		idleDone, remDone := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, justFinishedLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.Zero(t, idleDone, "just-finished ChargeAny pre-heat must clear idleColdHours")
+		assert.Zero(t, remDone, "just-finished ChargeAny pre-heat must clear preHeatRemainingHours")
+
+		// 7. Passive Standby, Paused, or DryRun heating in lastAction must NOT clear cold soak when history shows long cold soak.
+		standbyLastAct := *justFinishedLastAct
+		standbyLastAct.BatteryMode = types.BatteryModeStandby
+		idleStandby, remStandby := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &standbyLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idleStandby, 5.5, "Standby heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remStandby, 1e-6)
+
+		pausedLastAct := *justFinishedLastAct
+		pausedLastAct.Paused = true
+		idlePaused, remPaused := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &pausedLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idlePaused, 5.5, "Paused ChargeAny heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remPaused, 1e-6)
+
+		dryRunLastAct := *justFinishedLastAct
+		dryRunLastAct.DryRun = true
+		idleDryRun, remDryRun := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &dryRunLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idleDryRun, 5.5, "DryRun ChargeAny heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remDryRun, 1e-6)
+
+		// 8. Active heating at :05 past the hour with just-completed hour unsynced bridges the 1h sync lag without double-counting.
+		unsyncedNow := t0.Add(5 * time.Minute) // 21:05 (hour 20:00-21:00 unsynced, hour 19:00-20:00 synced with 20m stall)
+		unsyncedLastAct := &types.Action{
+			Timestamp:    t0.Add(-15 * time.Minute), // 20:45
+			SystemStatus: types.SystemStatus{BatteryHeating: true},
+		}
+		unsyncedHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-2 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20},
+		}
+		_, remUnsynced := estimateInitialThermalState(unsyncedNow, types.SystemStatus{BatteryHeating: true}, unsyncedLastAct, unsyncedHist, nil, hm, -4.0, true)
+		assert.InDelta(t, 1.0/3.0, remUnsynced, 0.02, "unsynced just-completed hour should bridge 1h lag and credit 20m prior stall + 20m lastAction")
+
+		// 9. Synced non-heating hour at expectedEnd-1h must stop the walk (never bridge over a non-heating hour).
+		nonHeatingGapHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-2 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+			{TSHourStart: t0.Add(-1 * time.Hour), HadBatteryHeating: false, PreHeatStallMinutes: 0},
+		}
+		_, remNonHeat := estimateInitialThermalState(unsyncedNow, types.SystemStatus{BatteryHeating: true}, unsyncedLastAct, nonHeatingGapHist, nil, hm, -4.0, true)
+		assert.InDelta(t, 2.0/3.0, remNonHeat, 0.02, "synced non-heating hour must stop elapsed walk and only credit 20m from lastAction")
 	})
 
 	t.Run("PreHeat_InitialHeatingStandbyDoesNotZeroOrReEnter", func(t *testing.T) {

@@ -1893,7 +1893,16 @@ func estimateInitialThermalState(
 				continue
 			}
 			if expectedEnd.Sub(hEnd) > time.Minute {
-				break
+				// Tolerate a single unsynced just-completed hour at :01–:30 past the hour when
+				// lastAction was actively heating, without bridging interior gaps earlier in the night.
+				if latestCountedHourEnd.IsZero() &&
+					now.Sub(expectedEnd) <= 30*time.Minute &&
+					lastAction != nil && lastAction.SystemStatus.BatteryHeating &&
+					expectedEnd.Sub(hEnd) <= time.Hour+time.Minute {
+					expectedEnd = hEnd
+				} else {
+					break
+				}
 			}
 			if h.PreHeatStallMinutes > 0 {
 				elapsed += float64(h.PreHeatStallMinutes) / 60.0
@@ -1936,7 +1945,10 @@ func estimateInitialThermalState(
 	if math.Abs(status.BatteryKW) >= activeThermalKW {
 		return 0, 0
 	}
-	if lastAction != nil && now.Sub(lastAction.Timestamp) <= 30*time.Minute && math.Abs(lastAction.SystemStatus.BatteryKW) >= activeThermalKW {
+	if lastAction != nil && now.Sub(lastAction.Timestamp) <= 30*time.Minute &&
+		(math.Abs(lastAction.SystemStatus.BatteryKW) >= activeThermalKW ||
+			(lastAction.SystemStatus.BatteryHeating && lastAction.BatteryMode == types.BatteryModeChargeAny &&
+				!lastAction.Paused && !lastAction.DryRun)) {
 		return 0, 0
 	}
 

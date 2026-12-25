@@ -43,6 +43,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	mockS := &mockStorage{}
 	mockS.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{}, time.Time{}, nil).Maybe()
+	mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 	mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 	mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 		{
@@ -112,6 +113,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{}, time.Time{}, nil).Maybe()
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -416,6 +418,7 @@ func TestHandleUpdate(t *testing.T) {
 
 			ownerStorage := &mockStorage{}
 			ownerStorage.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{}, time.Time{}, nil).Maybe()
+			ownerStorage.On("GetActionHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			ownerStorage.On("GetLatestAction", mock.Anything, siteID).Return((*types.Action)(nil), nil).Maybe()
 			ownerStorage.On("GetHistorySummaries", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{
@@ -549,6 +552,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Paused Updates", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -629,6 +633,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Paused Updates Generates Plan", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		now := time.Now().Truncate(time.Hour)
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
@@ -722,6 +727,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - Emergency Mode", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -784,6 +790,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - Alarms Present", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -848,6 +855,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - Grid Unavailable", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -909,6 +917,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - VPP Event Active", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -985,6 +994,7 @@ func TestHandleUpdate(t *testing.T) {
 				"notifications": {{SitePercent: 100, Value: true}},
 			},
 		}, now, nil).Maybe()
+		mockS.On("GetActionHistory", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, siteID).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, siteID, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1092,6 +1102,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - VPP Event Active Generates Plan", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		now := time.Now().Truncate(time.Hour)
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
@@ -1179,6 +1190,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Action - Grid Unavailable Skips Plan", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		now := time.Now().Truncate(time.Hour)
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
@@ -1254,6 +1266,7 @@ func TestHandleUpdate(t *testing.T) {
 	t.Run("Handle Update - Backfill Logic", func(t *testing.T) {
 		t.Run("Version Mismatch - Backfill Triggered", func(t *testing.T) {
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 			mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{
@@ -1335,6 +1348,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		t.Run("Version Match - No Backfill", func(t *testing.T) {
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 			mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{
@@ -1409,6 +1423,7 @@ func TestHandleUpdate(t *testing.T) {
 		mockU.On("GetVPPInfo", mock.Anything).Return(types.UtilityVPPInfo{}, nil).Maybe()
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1508,6 +1523,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		var insertedAction *types.Action
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1598,6 +1614,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		var insertedAction *types.Action
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1675,6 +1692,7 @@ func TestHandleUpdate(t *testing.T) {
 
 	t.Run("Combined History Fetch Failure Returns Error", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(([]types.HistorySummary)(nil), fmt.Errorf("storage error")).Maybe()
 		mockS.On("GetSettings", mock.Anything, mock.Anything).Return(types.Settings{
@@ -1779,10 +1797,10 @@ func TestHandleUpdate(t *testing.T) {
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
-		mockS.On("GetLatestAction", mock.Anything, types.SiteIDNone).Return(&types.Action{
+		mockS.On("GetActionHistory", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.Action{{
 			Timestamp:   now.Add(-1 * time.Minute),
 			BatteryMode: types.BatteryModeLoad,
-		}, nil).Once()
+		}}, nil).Once()
 		mockS.On("GetHistorySummaries", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
 				Energy: []types.DailyEnergyStats{
@@ -1863,6 +1881,7 @@ func TestHandleUpdate(t *testing.T) {
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, types.SiteIDNone, truncateDay(now.UTC()), now.UTC().Add(time.Minute)).Return([]types.Action{}, nil).Once()
 		mockS.On("GetLatestAction", mock.Anything, types.SiteIDNone).Return((*types.Action)(nil), nil).Once()
 		mockS.On("GetHistorySummaries", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1932,6 +1951,7 @@ func TestHandleUpdate(t *testing.T) {
 			MinBatterySOC:   5.0,
 			UtilityProvider: "test",
 		}, types.CurrentSettingsVersion, time.Time{}, nil).Once()
+		mockNoOp.On("GetActionHistory", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 		mockNoOp.On("GetLatestAction", mock.Anything, types.SiteIDNone).Return((*types.Action)(nil), nil).Once()
 		mockNoOp.On("GetHistorySummaries", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -1991,6 +2011,7 @@ func TestHandleUpdate(t *testing.T) {
 		yesterday := time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 		mockS.On("GetLatestAction", mock.Anything, "site1").Return((*types.Action)(nil), nil).Once()
 		mockS.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -2059,6 +2080,7 @@ func TestHandleUpdate(t *testing.T) {
 			yesterday := truncateDay(now).AddDate(0, 0, -1)
 
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, "site-budget-tight", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 			mockS.On("GetLatestAction", mock.Anything, "site-budget-tight").Return((*types.Action)(nil), nil).Once()
 			mockS.On("GetHistorySummaries", mock.Anything, "site-budget-tight", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{Energy: []types.DailyEnergyStats{{TSDayStart: yesterday}}},
@@ -2206,6 +2228,7 @@ func TestHandleUpdate(t *testing.T) {
 			yesterday := truncateDay(now).AddDate(0, 0, -1)
 
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, "site-budget-skip", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 			mockS.On("GetLatestAction", mock.Anything, "site-budget-skip").Return((*types.Action)(nil), nil).Once()
 			mockS.On("GetHistorySummaries", mock.Anything, "site-budget-skip", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{Energy: []types.DailyEnergyStats{{TSDayStart: yesterday}}},
@@ -2423,6 +2446,7 @@ func TestHandleUpdate(t *testing.T) {
 
 		runSingleSyncFailureCheck := func(essName string, creds types.Credentials, failWeather bool, expectedWarnSubstring string) {
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, "site-log-check", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 			mockS.On("GetLatestAction", mock.Anything, "site-log-check").Return((*types.Action)(nil), nil).Once()
 			mockS.On("GetHistorySummaries", mock.Anything, "site-log-check", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{Energy: []types.DailyEnergyStats{{TSDayStart: yesterday}}},
@@ -2553,6 +2577,7 @@ func TestHandleUpdate(t *testing.T) {
 			nowInStatus := now.In(statusLoc)
 
 			mockS := &mockStorage{}
+			mockS.On("GetActionHistory", mock.Anything, "site-tz", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			mockS.On("GetLatestAction", mock.Anything, "site-tz").Return((*types.Action)(nil), nil).Maybe()
 			mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
 			mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site-tz").Return(time.Time{}, 0, nil).Maybe()
@@ -2661,6 +2686,7 @@ func TestHandleUpdateSites(t *testing.T) {
 
 	mockS := &mockStorage{}
 	mockS.On("GetFeatureConfig", mock.Anything, mock.Anything).Return(feats.Config{}, time.Time{}, nil).Maybe()
+	mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 	mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 	mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 		{
@@ -2754,6 +2780,7 @@ func TestHandleUpdateSites(t *testing.T) {
 	t.Run("No ESS Configured", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -2799,6 +2826,7 @@ func TestHandleUpdateSites(t *testing.T) {
 
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -2974,6 +3002,7 @@ func TestHandleUpdateSites(t *testing.T) {
 	t.Run("ESS Rate Limited", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3014,6 +3043,7 @@ func TestHandleUpdateSites(t *testing.T) {
 	t.Run("ESS Write Rate Limited", func(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3088,6 +3118,7 @@ func TestHandleUpdateSites(t *testing.T) {
 
 	t.Run("Cron Partitioning", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{}, nil).Maybe()
 
@@ -3242,6 +3273,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		mockS := &mockStorage{}
 		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, time.Time{}, nil).Once()
 		mockS.On("ListSitesSettings", mock.Anything, "production", mock.Anything).Return(settingsMap, versionsMap, updatedTimesMap, nil)
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil)
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3313,9 +3345,10 @@ func TestHandleUpdateSites(t *testing.T) {
 			"site-healthy": types.CurrentSettingsVersion,
 		}, map[string]time.Time{}, nil)
 
-		mockS.On("GetLatestAction", mock.Anything, "site-panic").Run(func(args mock.Arguments) {
+		mockS.On("GetActionHistory", mock.Anything, "site-panic", mock.Anything, mock.Anything).Run(func(args mock.Arguments) {
 			panic("unexpected nil pointer in site-panic")
-		}).Return((*types.Action)(nil), nil)
+		}).Return([]types.Action{}, nil)
+		mockS.On("GetActionHistory", mock.Anything, "site-healthy", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Once()
 		mockS.On("GetLatestAction", mock.Anything, "site-healthy").Return((*types.Action)(nil), nil).Once()
 		mockS.On("GetHistorySummaries", mock.Anything, "site-healthy", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3390,16 +3423,16 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, map[string]time.Time{}, nil)
 
 		// site-recent was updated 2 minutes ago (< 5 minutes) -> should be skipped immediately
-		mockS.On("GetLatestAction", mock.Anything, "site-recent").Return(&types.Action{
+		mockS.On("GetActionHistory", mock.Anything, "site-recent", mock.Anything, mock.Anything).Return([]types.Action{{
 			Timestamp:   now.Add(-2 * time.Minute),
 			BatteryMode: types.BatteryModeLoad,
-		}, nil).Once()
+		}}, nil).Once()
 
-		// site-older was updated 6 minutes ago (>= 5 minutes) -> should run and only call GetLatestAction once
-		mockS.On("GetLatestAction", mock.Anything, "site-older").Return(&types.Action{
+		// site-older was updated 6 minutes ago (>= 5 minutes) -> should run and only fetch recent actions once
+		mockS.On("GetActionHistory", mock.Anything, "site-older", mock.Anything, mock.Anything).Return([]types.Action{{
 			Timestamp:   now.Add(-6 * time.Minute),
 			BatteryMode: types.BatteryModeLoad,
-		}, nil).Once()
+		}}, nil).Once()
 
 		mockS.On("GetHistorySummaries", mock.Anything, "site-older", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3474,6 +3507,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, map[string]int{
 			"site1": types.CurrentSettingsVersion,
 		}, map[string]time.Time{}, nil)
+		mockS.On("GetActionHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, "site1").Return((*types.Action)(nil), nil)
 		expectUpdateSettings(mockS, mock.Anything, "site1", types.Settings{
 			ESS:             "franklin",
@@ -3614,6 +3648,7 @@ func TestHandleUpdateSites(t *testing.T) {
 				"notifications": {{SitePercent: 100, Value: true}},
 			},
 		}, now, nil).Maybe()
+		mockS.On("GetActionHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, "site1").Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -3818,6 +3853,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, map[string]time.Time{}, nil).Once()
 
 		for _, sid := range []string{"site1", "site2"} {
+			mockS.On("GetActionHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			mockS.On("GetLatestAction", mock.Anything, sid).Return((*types.Action)(nil), nil).Maybe()
 			mockS.On("GetHistorySummaries", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{
@@ -4050,6 +4086,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, map[string]time.Time{}, nil).Once()
 
 		for _, sid := range []string{"site1", "site2"} {
+			mockS.On("GetActionHistory", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 			mockS.On("GetLatestAction", mock.Anything, sid).Return((*types.Action)(nil), nil).Maybe()
 			mockS.On("GetHistorySummaries", mock.Anything, sid, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 				{
@@ -4237,6 +4274,7 @@ func TestUpdateSitePrices(t *testing.T) {
 		}, nil).Once()
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("UpsertPrices", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(nil)
@@ -4275,6 +4313,7 @@ func TestUpdateSitePrices(t *testing.T) {
 		}).Return([]types.Price{}, nil).Once()
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(lastTime, types.CurrentPriceHistoryVersion, nil)
 
@@ -4305,6 +4344,7 @@ func TestUpdateSitePrices(t *testing.T) {
 		}), mock.Anything).Return([]types.Price{}, nil)
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(lastTime, types.CurrentPriceHistoryVersion, nil)
 
@@ -4339,6 +4379,7 @@ func TestUpdateSitePrices(t *testing.T) {
 		}).Return([]types.Price{}, nil).Once()
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(lastTime, oldVersion, nil)
 
@@ -4377,6 +4418,7 @@ func TestUpdateSitePrices(t *testing.T) {
 		}).Return([]types.Price{}, nil).Once()
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(lastTime, types.CurrentPriceHistoryVersion, nil)
 
@@ -4400,6 +4442,7 @@ func TestUpdateSitePrices(t *testing.T) {
 func TestUpdateEnergyHistory(t *testing.T) {
 	t.Run("Backfill - No History", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("UpsertEnergyHistories", mock.Anything, "site1", mock.Anything, mock.Anything).Return(nil)
@@ -4420,7 +4463,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
-		err := srv.updateEnergyHistory(context.Background(), "site1", mockES)
+		err := srv.updateEnergyHistory(context.Background(), "site1", mockES, recentActionCache{})
 		require.NoError(t, err)
 
 		now := time.Now()
@@ -4439,6 +4482,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 
 	t.Run("Incremental Update - Recent History", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		lastTime := time.Now().Add(-2 * time.Hour).Truncate(time.Hour)
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(lastTime, types.CurrentEnergyStatsVersion, nil)
@@ -4459,7 +4503,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
-		err := srv.updateEnergyHistory(context.Background(), "site1", mockES)
+		err := srv.updateEnergyHistory(context.Background(), "site1", mockES, recentActionCache{})
 		require.NoError(t, err)
 
 		assert.True(t, startTime.Equal(lastTime))
@@ -4468,6 +4512,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 
 	t.Run("Incremental Update - Last Hour", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		lastTime := time.Now().Add(-1 * time.Hour).Truncate(time.Hour)
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(lastTime, types.CurrentEnergyStatsVersion, nil)
@@ -4485,7 +4530,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 			storage: mockS,
 		}
 
-		err := srv.updateEnergyHistory(context.Background(), "site1", mockES)
+		err := srv.updateEnergyHistory(context.Background(), "site1", mockES, recentActionCache{})
 		require.NoError(t, err)
 
 		assert.True(t, startTime.Equal(lastTime))
@@ -4494,6 +4539,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 
 	t.Run("Version Mismatch - Partial Backfill", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -4523,7 +4569,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
-		err := srv.updateEnergyHistory(context.Background(), "site1", mockES)
+		err := srv.updateEnergyHistory(context.Background(), "site1", mockES, recentActionCache{})
 		require.NoError(t, err)
 
 		now := time.Now()
@@ -4542,6 +4588,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 
 	t.Run("Future Time - No Update", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -4563,7 +4610,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetLatestPriceHistoryTime", mock.Anything, "site1").Return(time.Time{}, 0, nil)
 		mockS.On("GetEnergyHistory", mock.Anything, "site1", mock.Anything, mock.Anything).Return([]types.DailyEnergyStats{}, nil)
-		err := srv.updateEnergyHistory(context.Background(), "site1", mockES)
+		err := srv.updateEnergyHistory(context.Background(), "site1", mockES, recentActionCache{})
 		require.NoError(t, err)
 
 		mockES.AssertNotCalled(t, "GetEnergyHistory")
@@ -4571,6 +4618,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 
 	t.Run("Future Price Fallback", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockS.On("GetHistorySummaries", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.HistorySummary{
 			{
@@ -4680,6 +4728,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 		}
 
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, "site-resume", mock.Anything, mock.Anything).Return([]types.Action{}, nil)
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-resume").Return(time.Time{}, 0, nil).Once()
 		mockS.On("UpsertEnergyHistories", mock.Anything, "site-resume", mock.Anything, types.CurrentEnergyStatsVersion).Run(func(args mock.Arguments) {
 			batch := args.Get(2).([]types.DailyEnergyStats)
@@ -4705,7 +4754,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 			nowFunc: func() time.Time { return now },
 		}
 
-		err := srv.updateEnergyHistory(context.Background(), "site-resume", mockES1)
+		err := srv.updateEnergyHistory(context.Background(), "site-resume", mockES1, recentActionCache{})
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 		assert.Len(t, cycle1Windows, 2)
 		assert.Len(t, storedByDay, 5, "first completed 5-day window must be retained in storage")
@@ -4734,7 +4783,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 			cycle2Windows = append(cycle2Windows, [2]time.Time{args.Get(1).(time.Time), args.Get(2).(time.Time)})
 		}).Return(buildDailyRange(c2w3Start, c2w3End), nil).Once()
 
-		err = srv.updateEnergyHistory(context.Background(), "site-resume", mockES2)
+		err = srv.updateEnergyHistory(context.Background(), "site-resume", mockES2, recentActionCache{})
 		require.NoError(t, err)
 		if assert.Len(t, cycle2Windows, 3) {
 			assert.Equal(t, time.Date(2026, 7, 10, 23, 0, 0, 0, time.UTC), cycle2Windows[0][0])
@@ -4745,6 +4794,196 @@ func TestUpdateEnergyHistory(t *testing.T) {
 			assert.Equal(t, time.Date(2026, 7, 20, 10, 0, 0, 0, time.UTC), cycle2Windows[2][1])
 		}
 		assert.Len(t, storedByDay, 15, "all 15 calendar days (2026-07-06..2026-07-20) must be stored across the two cycles")
+	})
+
+	t.Run("EnrichesTodayWithCachedUTCActionsWithoutExtraRead", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		// 05:23 CST = 11:23 UTC; synced hours 03:00-05:00 CST = 09:00-11:00 UTC.
+		now := time.Date(2026, 12, 24, 5, 23, 0, 0, loc)
+		h3 := time.Date(2026, 12, 24, 3, 0, 0, 0, loc)
+		h4 := time.Date(2026, 12, 24, 4, 0, 0, 0, loc)
+
+		recentActions := []types.Action{
+			{
+				Timestamp:   h3.Add(-39 * time.Minute), // 02:21 CST (covers needStart = 02:30 CST)
+				BatteryMode: types.BatteryModeStandby,
+			},
+			{
+				Timestamp:   h4.Add(41 * time.Minute), // 04:41 CST
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 58,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         45.8,
+					BatteryCapacityKWH: 30,
+					BatteryKW:          -0.87,
+					BatteryHeating:     true,
+				},
+			},
+			{
+				Timestamp:   h4.Add(63 * time.Minute), // 05:03 CST (boundary poll -> midpoint 04:52 belongs to hour 04:00)
+				BatteryMode: types.BatteryModeStandby,
+				SystemStatus: types.SystemStatus{
+					BatterySOC:         45.9,
+					BatteryCapacityKWH: 30,
+					BatteryKW:          0.05,
+					BatteryHeating:     false,
+				},
+			},
+		}
+
+		daily := []types.DailyEnergyStats{{
+			TSDayStart:   truncateDay(now),
+			TimeLocation: loc.String(),
+			Hourly: []types.EnergyStats{
+				{TSHourStart: h3},
+				{TSHourStart: h4},
+			},
+		}}
+
+		mockS := &mockStorage{}
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-cold").Return(h3, types.CurrentEnergyStatsVersion, nil).Once()
+		var upserted []types.DailyEnergyStats
+		mockS.On("UpsertEnergyHistories", mock.Anything, "site-cold", mock.Anything, types.CurrentEnergyStatsVersion).Run(func(args mock.Arguments) {
+			upserted = args.Get(2).([]types.DailyEnergyStats)
+		}).Return(nil).Once()
+
+		mockES := &mockESS{}
+		mockES.On("GetEnergyHistory", mock.Anything, h3, now.Truncate(time.Hour)).Return(daily, nil).Once()
+
+		srv := &Server{
+			storage: mockS,
+			nowFunc: func() time.Time { return now },
+		}
+
+		err = srv.updateEnergyHistory(context.Background(), "site-cold", mockES, recentActionCache{
+			start:   now.UTC().Truncate(24 * time.Hour),
+			actions: recentActions,
+		})
+		require.NoError(t, err)
+		mockS.AssertNotCalled(t, "GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything)
+		if assert.Len(t, upserted, 1) && assert.Len(t, upserted[0].Hourly, 2) {
+			assert.False(t, upserted[0].Hourly[0].HadBatteryHeating)
+			assert.True(t, upserted[0].Hourly[1].HadBatteryHeating, "hour 04:00 must be enriched with HadBatteryHeating from cached UTC actions")
+			assert.Equal(t, 22, upserted[0].Hourly[1].PreHeatStallMinutes, "04:41->05:03 boundary interval must attribute 22m stall to hour 04:00")
+		}
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("EnrichesAcrossUTCMidnightAndTreatsActionHistoryErrorAsNonFatal", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		// 19:23 CST = 01:23 UTC next day; synced hours 17:00-19:00 CST = 23:00Z prev UTC -> 01:00Z curr UTC.
+		now := time.Date(2026, 12, 24, 19, 23, 0, 0, loc)
+		h17 := time.Date(2026, 12, 24, 17, 0, 0, 0, loc)
+		h18 := time.Date(2026, 12, 24, 18, 0, 0, 0, loc)
+		earliestRecent := h18.Add(20 * time.Minute) // 18:20 CST = 00:20Z curr UTC
+
+		recentActions := []types.Action{
+			{
+				Timestamp:    earliestRecent,
+				BatteryMode:  types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{BatteryHeating: true},
+			},
+		}
+		earlierActions := []types.Action{
+			{
+				Timestamp:    h17.Add(20 * time.Minute), // 17:20 CST = 23:20Z prev UTC
+				BatteryMode:  types.BatteryModeLoad,
+				SystemStatus: types.SystemStatus{BatteryHeating: true},
+			},
+		}
+
+		// 1. Cross-UTC-midnight fetches only [needStart, cachedStart) and merges with recentActions.
+		cachedStart := earliestRecent.UTC().Truncate(24 * time.Hour)
+		mockS := &mockStorage{}
+		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, "site-utc").Return(h17, types.CurrentEnergyStatsVersion, nil).Once()
+		mockS.On("GetActionHistory", mock.Anything, "site-utc", h17, cachedStart).Return(earlierActions, nil).Once()
+		var upserted []types.DailyEnergyStats
+		mockS.On("UpsertEnergyHistories", mock.Anything, "site-utc", mock.Anything, types.CurrentEnergyStatsVersion).Run(func(args mock.Arguments) {
+			upserted = args.Get(2).([]types.DailyEnergyStats)
+		}).Return(nil).Once()
+
+		mockES := &mockESS{}
+		mockES.On("GetEnergyHistory", mock.Anything, h17, now.Truncate(time.Hour)).Return([]types.DailyEnergyStats{{
+			TSDayStart:   truncateDay(now),
+			TimeLocation: loc.String(),
+			Hourly:       []types.EnergyStats{{TSHourStart: h17}, {TSHourStart: h18}},
+		}}, nil).Once()
+
+		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
+		require.NoError(t, srv.updateEnergyHistory(context.Background(), "site-utc", mockES, recentActionCache{
+			start:   cachedStart,
+			actions: recentActions,
+		}))
+		if assert.Len(t, upserted, 1) && assert.Len(t, upserted[0].Hourly, 2) {
+			assert.True(t, upserted[0].Hourly[0].HadBatteryHeating, "earlier UTC bucket hour must be enriched")
+			assert.True(t, upserted[0].Hourly[1].HadBatteryHeating, "current UTC bucket hour must be enriched")
+		}
+		mockS.AssertExpectations(t)
+
+		// 2. GetActionHistory error is non-fatal and still upserts energy history.
+		mockSErr := &mockStorage{}
+		mockSErr.On("GetLatestEnergyHistoryTime", mock.Anything, "site-err").Return(h17, types.CurrentEnergyStatsVersion, nil).Once()
+		mockSErr.On("GetActionHistory", mock.Anything, "site-err", h17, h18.Add(90*time.Minute)).Return([]types.Action(nil), fmt.Errorf("firestore timeout")).Once()
+		mockSErr.On("UpsertEnergyHistories", mock.Anything, "site-err", mock.Anything, types.CurrentEnergyStatsVersion).Return(nil).Once()
+
+		mockESErr := &mockESS{}
+		mockESErr.On("GetEnergyHistory", mock.Anything, h17, now.Truncate(time.Hour)).Return([]types.DailyEnergyStats{{
+			TSDayStart:   truncateDay(now),
+			TimeLocation: loc.String(),
+			Hourly:       []types.EnergyStats{{TSHourStart: h17}, {TSHourStart: h18}},
+		}}, nil).Once()
+
+		srvErr := &Server{storage: mockSErr, nowFunc: func() time.Time { return now }}
+		require.NoError(t, srvErr.updateEnergyHistory(context.Background(), "site-err", mockESErr, recentActionCache{}))
+		mockSErr.AssertExpectations(t)
+	})
+
+	t.Run("GetLatestActionAndRecent_First30MinFetchesYesterdayAndLocalizesAll", func(t *testing.T) {
+		loc, err := time.LoadLocation("America/Chicago")
+		require.NoError(t, err)
+		// 00:10 UTC (< 30m into UTC day) -> fetches from yesterday UTC midnight in a single query.
+		nowUTC := time.Date(2026, 12, 25, 0, 10, 0, 0, time.UTC)
+		expectedStart := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+		expectedEnd := nowUTC.Add(time.Minute)
+
+		a1 := types.Action{
+			Timestamp:    time.Date(2026, 12, 24, 23, 21, 0, 0, time.UTC),
+			SystemStatus: types.SystemStatus{TimeLocation: loc.String(), Timestamp: time.Date(2026, 12, 24, 23, 21, 0, 0, time.UTC)},
+		}
+		a2 := types.Action{
+			Timestamp:    time.Date(2026, 12, 24, 23, 41, 0, 0, time.UTC),
+			SystemStatus: types.SystemStatus{TimeLocation: loc.String(), Timestamp: time.Date(2026, 12, 24, 23, 41, 0, 0, time.UTC)},
+		}
+
+		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, "site-midnight", expectedStart, expectedEnd).Return([]types.Action{a2, a1}, nil).Once()
+
+		srv := &Server{storage: mockS, nowFunc: func() time.Time { return nowUTC }}
+		latest, recent := srv.getLatestActionAndRecent(context.Background(), "site-midnight")
+		mockS.AssertNotCalled(t, "GetLatestAction", mock.Anything, mock.Anything)
+		assert.True(t, recent.start.Equal(expectedStart), "cache start must record queried fetchStart")
+		if assert.NotNil(t, latest) && assert.Len(t, recent.actions, 2) {
+			assert.True(t, latest.Timestamp.Equal(a2.Timestamp))
+			assert.Equal(t, loc.String(), latest.Timestamp.Location().String())
+			assert.True(t, recent.actions[0].Timestamp.Equal(a1.Timestamp))
+			assert.Equal(t, loc.String(), recent.actions[0].Timestamp.Location().String())
+			assert.Equal(t, loc.String(), recent.actions[1].Timestamp.Location().String())
+		}
+		mockS.AssertExpectations(t)
+
+		// Empty window still records fetchStart in recentActionCache so enrichSyncedEnergyHistory
+		// knows [expectedStart, now) was already queried with zero actions.
+		mockSEmpty := &mockStorage{}
+		mockSEmpty.On("GetActionHistory", mock.Anything, "site-empty", expectedStart, expectedEnd).Return([]types.Action{}, nil).Once()
+		mockSEmpty.On("GetLatestAction", mock.Anything, "site-empty").Return((*types.Action)(nil), nil).Once()
+		srvEmpty := &Server{storage: mockSEmpty, nowFunc: func() time.Time { return nowUTC }}
+		latestEmpty, recentEmpty := srvEmpty.getLatestActionAndRecent(context.Background(), "site-empty")
+		assert.Nil(t, latestEmpty)
+		assert.True(t, recentEmpty.start.Equal(expectedStart))
+		assert.Empty(t, recentEmpty.actions)
+		mockSEmpty.AssertExpectations(t)
 	})
 }
 
@@ -4770,6 +5009,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Update Missing History", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4804,6 +5044,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Backfill on Version Mismatch", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4842,6 +5083,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("No Update If Already Recent", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4864,6 +5106,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Resume From Last Weather Time", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4900,6 +5143,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Should Not Fetch Anything When Up To Date", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4921,6 +5165,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Scheduled Slots Refresh - normal hour (Today & Tomorrow)", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4955,6 +5200,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Scheduled Slots Refresh - 10:00pm Local (Today & Tomorrow)", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -4993,6 +5239,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Scheduled Slots Refresh - 11:00pm CST (6/4) updates 6/4 and 6/5", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -5033,6 +5280,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Scheduled Slots Refresh - 00:00 Slot Backfills Yesterday", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -5069,6 +5317,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 
 	t.Run("Scheduled Slots Refresh - Missed 00:00 Slot Recovers At 02:00", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockW := &mockWeather{}
 
@@ -5262,6 +5511,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 func TestSetESSModes(t *testing.T) {
 	t.Run("Success clears ConsecutiveSetFailures", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockES := &mockESS{}
 
@@ -5296,6 +5546,7 @@ func TestSetESSModes(t *testing.T) {
 
 	t.Run("No-op SetModes (changed=false) does not clear ConsecutiveSetFailures", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockES := &mockESS{}
 
@@ -5325,6 +5576,7 @@ func TestSetESSModes(t *testing.T) {
 
 	t.Run("Unauthorized error increments ConsecutiveSetFailures 0 to 1 then jumps to 40", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockES := &mockESS{}
 
@@ -5383,6 +5635,7 @@ func TestSetESSModes(t *testing.T) {
 
 	t.Run("Other error does not increment ConsecutiveSetFailures", func(t *testing.T) {
 		mockS := &mockStorage{}
+		mockS.On("GetActionHistory", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("GetLatestAction", mock.Anything, mock.Anything).Return((*types.Action)(nil), nil).Maybe()
 		mockES := &mockESS{}
 

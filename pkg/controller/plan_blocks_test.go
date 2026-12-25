@@ -870,6 +870,98 @@ func TestExpandBlockAction(t *testing.T) {
 		}
 	})
 
+	t.Run("BlockCharge_PurePreHeatDoesNotCollapseToStandby", func(t *testing.T) {
+		t.Parallel()
+		// 57-minute cheap block (3 intervals) < 60-minute preHeatRemainingHours -> SOC does not rise in the block,
+		// but preHeatRemainingHours drops from 1.0h to ~0.05h. expandBlockAction must keep ChargeAny with a real targetSOC.
+		shortTL := make([]planInterval, 3)
+		for i := 0; i < 3; i++ {
+			ti := now.Add(time.Duration(i*19) * time.Minute)
+			shortTL[i] = planInterval{
+				startTime:         ti,
+				endTime:           ti.Add(19 * time.Minute),
+				durationHours:     19.0 / 60.0,
+				importRate:        0.1035,
+				exportRate:        0.0671,
+				batteryExportRate: 0.0671,
+				loadKWH:           0.4,
+				minSOC:            20.0,
+				tempC:             -2.0,
+				hasTemp:           true,
+			}
+		}
+		shortBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 57.0 / 60.0, minSOC: 20.0, minImportRate: 0.1035, avgImportRate: 0.1035, maxImportRate: 0.1035}
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldState := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  now,
+		}
+		acts := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, acts, 3) {
+			for i := 0; i < 3; i++ {
+				assert.Equal(t, types.BatteryModeChargeAny, acts[i].batteryMode, "pure pre-heat interval %d must stay ChargeAny", i)
+				assert.InDelta(t, 60.0, acts[i].targetSOC, 1e-6, "pure pre-heat must dispatch choice.targetSOC, not startSOC")
+			}
+		}
+
+		// When GridChargeBatteries is false, pure pre-heat must still collapse to Standby.
+		noGrid := settings
+		noGrid.GridChargeBatteries = false
+		noGridActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, noGrid, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, noGridActs, 3) {
+			for i := 0; i < 3; i++ {
+				assert.Equal(t, types.BatteryModeStandby, noGridActs[i].batteryMode)
+			}
+		}
+
+		// When inReserveDeficit is true on a pure pre-heat block, all intervals stay ChargeAny from startIdx.
+		deficitState := coldState
+		deficitState.soc = 15.0
+		deficitState.energyKWH = 30.0 * 0.15
+		deficitActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, deficitState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, deficitActs, 3) {
+			for i := 0; i < 3; i++ {
+				assert.Equal(t, types.BatteryModeChargeAny, deficitActs[i].batteryMode)
+			}
+		}
+
+		// Near-pure pre-heat (testState.soc barely above startSOC+0.5%) must not break early or cap
+		// ChargeToSOC at ~46.6%; it must use all L intervals and keep choice.targetSOC (60%).
+		nearPureState := coldState
+		nearPureState.preHeatRemainingHours = 54.0 / 60.0 // 54m stall in 57m block -> ~3m charging (~+2.5% or +0.6% at lower maxChargeKW)
+		nearPureState.maxChargeKW = 4.0
+		nearPureActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, nearPureState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, nearPureActs, 3) {
+			for i := 0; i < 3; i++ {
+				assert.Equal(t, types.BatteryModeChargeAny, nearPureActs[i].batteryMode, "near-pure pre-heat interval %d must stay ChargeAny", i)
+				assert.InDelta(t, 60.0, nearPureActs[i].targetSOC, 1e-6, "near-pure pre-heat must preserve choice.targetSOC for hardware dispatch")
+			}
+		}
+
+		// When Standby alone clears preHeatRemainingHours (ambient thaw above TriggerTempC) and no
+		// SOC can be added, K=0 emits all Standby rather than a pointless K=1 ChargeAny.
+		thawTL := make([]planInterval, 3)
+		copy(thawTL, shortTL)
+		for i := range thawTL {
+			thawTL[i].tempC = 10.0
+		}
+		zeroChargeState := coldState
+		zeroChargeState.maxChargeKW = 0.0
+		thawActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, zeroChargeState, thawTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, thawActs, 3) {
+			for i := 0; i < 3; i++ {
+				assert.Equal(t, types.BatteryModeStandby, thawActs[i].batteryMode, "Standby-only thaw must not emit pointless ChargeAny")
+			}
+		}
+	})
+
 	t.Run("BlockCharge_ReserveDeficitReachesMinSOCBeforeBreakingOnSolarPeakAndPreservesDeferral", func(t *testing.T) {
 		t.Parallel()
 		// 1. Late-block solar reaches 100% SOC (peakReached == 100%), while starting at 15% SOC below a 50% minSOC.
@@ -2949,6 +3041,29 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 		assert.InDelta(t, 40.0, stateB.soc, 1e-6, "Second Charge block should see gain limited by MaxGridImportKW (+20% to 40%)")
 	})
 
+	t.Run("ChargeAtA_ChargeAtB_SubtractsPreHeatRemainingHours", func(t *testing.T) {
+		t.Parallel()
+		// 1h Block 0 with 1.0h preHeatRemainingHours yields 0 active charge hours -> stateB.soc stays at 46% (not 100%).
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 0, durationHours: 1.0, minSOC: 20.0},
+			{startIdx: 1, endIdx: 1, durationHours: 2.0, minSOC: 20.0},
+		}
+		currentChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionStandby},
+		}
+		coldStart := initialState
+		coldStart.soc = 46.0
+		coldStart.preHeatRemainingHours = 1.0
+		currentStates := []planState{coldStart, coldStart, coldStart}
+		pt := [2]blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 75.0},
+		}
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, coldStart, roundTripEff, nil)
+		assert.InDelta(t, 46.0, stateB.soc, 1e-6, "pure pre-heat Block 0 must not overestimate SOC gain into Block 1")
+	})
+
 	t.Run("StandbyAtA_PreservesStateASOCIntoBlockB", func(t *testing.T) {
 		t.Parallel()
 		blocks := []timelineBlock{
@@ -3963,6 +4078,114 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			}
 		}
 		assert.Less(t, maxSOC, 80.0, "Planner should optimize charge target to cover load without overcharging to 100%")
+	})
+
+	t.Run("PurePreHeatBlockFollowsContiguousChargeTargetOnTie", func(t *testing.T) {
+		t.Parallel()
+		// Block 0 (05:00-06:00, 1h, $0.1035) is a pure pre-heat block (preHeatRemainingHours = 1.0h).
+		// Block 1 (06:00-08:00, 2h, $0.1269) charges to cover Block 2 peak (13:00-19:00, $0.2981).
+		// Pass 2 must NOT shrink Block 0's targetSOC down to startSOC+2% (48%) on an exact score tie;
+		// it must keep Block 0's targetSOC aligned with Block 1's optimized target (~60-70%).
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldInit := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(120 * time.Minute), durationHours: 1.0, importRate: 0.1269, exportRate: 0.0797, batteryExportRate: 0.0797, loadKWH: 1.0, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(120 * time.Minute), endTime: t0.Add(360 * time.Minute), durationHours: 4.0, importRate: 0.2981, exportRate: 0.1802, batteryExportRate: 0.1802, loadKWH: 12.0, minSOC: 20.0, tempC: 0.0, hasTemp: true},
+		}
+		blks := []timelineBlock{
+			{startIdx: 0, endIdx: 2, minImportRate: 0.1035, avgImportRate: 0.1035, maxImportRate: 0.1035, minSOC: 20.0, durationHours: 1.0, isLowestPrice: true},
+			{startIdx: 3, endIdx: 3, minImportRate: 0.1269, avgImportRate: 0.1269, maxImportRate: 0.1269, minSOC: 20.0, durationHours: 1.0},
+			{startIdx: 4, endIdx: 4, minImportRate: 0.2981, avgImportRate: 0.2981, maxImportRate: 0.2981, minSOC: 20.0, durationHours: 4.0, isHighestPrice: true},
+		}
+		noExpSettings := settings
+		noExpSettings.GridExportBatteries = false
+		ch := []blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionLoad},
+		}
+		path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[0].batteryMode)
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[3].batteryMode)
+		assert.GreaterOrEqual(t, path.actions[0].targetSOC, path.actions[3].targetSOC-socTargetTolerancePct,
+			"pure pre-heat Block 0 targetSOC (%.1f%%) must stay aligned with Block 1 targetSOC (%.1f%%)", path.actions[0].targetSOC, path.actions[3].targetSOC)
+		assert.Greater(t, path.actions[0].targetSOC, 55.0, "pure pre-heat Block 0 must not shrink to startSOC+2%% on an exact tie")
+
+		// Near-pure pre-heat Block 0 (preHeatRemainingHours = 54m in 60m block -> ~+0.8% SOC gain)
+		// must also align up to Block 1's targetSOC instead of hitting a 0.5% cliff.
+		nearPureInit := coldInit
+		nearPureInit.preHeatRemainingHours = 54.0 / 60.0
+		nearPureInit.maxChargeKW = 3.0
+		pathNear := optimizeBlockTargets(ctx, ch, blks, tl, nearPureInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, pathNear)
+		require.Len(t, pathNear.actions, len(tl))
+		assert.Equal(t, types.BatteryModeChargeAny, pathNear.actions[0].batteryMode)
+		assert.Equal(t, types.BatteryModeChargeAny, pathNear.actions[3].batteryMode)
+		assert.GreaterOrEqual(t, pathNear.actions[0].targetSOC, pathNear.actions[3].targetSOC-socTargetTolerancePct,
+			"near-pure pre-heat Block 0 targetSOC (%.1f%%) must align with Block 1 targetSOC (%.1f%%)", pathNear.actions[0].targetSOC, pathNear.actions[3].targetSOC)
+	})
+
+	t.Run("CollapsedPreHeatBlockNotResurrectedByAlignment", func(t *testing.T) {
+		t.Parallel()
+		// Block 0 (05:00-06:00, $0.25 expensive, ambient thaw tempC=10°C >= TriggerTempC=5.5°C)
+		// is passed in as blockActionCharge, which Pass 2 collapses to Standby (targetSOC <= startSOC).
+		// Even though Standby reduces preHeatRemainingHours (via ambient thaw) while SOC stays flat,
+		// post-loop alignment MUST NOT resurrect Block 0 as ChargeAny with Block 1's targetSOC.
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldInit := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(30 * time.Minute), durationHours: 0.5, importRate: 0.25, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.5, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(30 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 0.5, importRate: 0.25, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.5, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(180 * time.Minute), durationHours: 2.0, importRate: 0.08, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 1.0, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(180 * time.Minute), endTime: t0.Add(420 * time.Minute), durationHours: 4.0, importRate: 0.35, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 12.0, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+		}
+		blks := []timelineBlock{
+			{startIdx: 0, endIdx: 1, minImportRate: 0.25, avgImportRate: 0.25, maxImportRate: 0.25, minSOC: 20.0, durationHours: 1.0},
+			{startIdx: 2, endIdx: 2, minImportRate: 0.08, avgImportRate: 0.08, maxImportRate: 0.08, minSOC: 20.0, durationHours: 2.0, isLowestPrice: true},
+			{startIdx: 3, endIdx: 3, minImportRate: 0.35, avgImportRate: 0.35, maxImportRate: 0.35, minSOC: 20.0, durationHours: 4.0, isHighestPrice: true},
+		}
+		noExpSettings := settings
+		noExpSettings.GridExportBatteries = false
+		ch := []blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionLoad},
+		}
+		path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode, "collapsed expensive Block 0 must stay Standby, not be resurrected by alignment")
+		assert.Equal(t, types.BatteryModeStandby, path.actions[1].batteryMode, "collapsed expensive Block 0 must stay Standby")
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[2].batteryMode, "cheap Block 1 must still charge")
 	})
 
 	t.Run("PreservesPostPeakReserveAfterMiddayCloudDipAndPartialAfternoonSolar", func(t *testing.T) {

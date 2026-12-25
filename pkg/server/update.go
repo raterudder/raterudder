@@ -358,7 +358,7 @@ func (s *Server) performSiteUpdate(
 	}()
 
 	latestCtx, latestSpan := serverTracer.Start(ctx, "getLatestAction")
-	latestAction := s.getLatestAction(latestCtx, siteID)
+	latestAction, recentActions := s.getLatestActionAndRecent(latestCtx, siteID)
 	latestSpan.End()
 	if skipIfRecent && latestAction != nil && !latestAction.Timestamp.IsZero() && s.now().Sub(latestAction.Timestamp) < 5*time.Minute {
 		log.Ctx(ctx).DebugContext(ctx, "site update skipped: recently updated", slog.Time("lastActionTime", latestAction.Timestamp))
@@ -412,7 +412,7 @@ func (s *Server) performSiteUpdate(
 		var syncWG sync.WaitGroup
 		syncWG.Go(func() {
 			eCtx, eSpan := serverTracer.Start(syncSpanCtx, "updateEnergyHistory")
-			if err := s.updateEnergyHistory(eCtx, siteID, essSystem); err != nil {
+			if err := s.updateEnergyHistory(eCtx, siteID, essSystem, recentActions); err != nil {
 				eSpan.RecordError(err)
 				log.Ctx(ctx).WarnContext(ctx, "failed to sync energy history", slog.Any("error", err))
 			}
@@ -1195,20 +1195,65 @@ func findClosestPrice(prices []types.Price, targetDollars, targetGenCredit float
 	return best
 }
 
+func localizeAction(action *types.Action) {
+	if action != nil && action.SystemStatus.TimeLocation != "" {
+		if loc, err := common.LoadLocation(action.SystemStatus.TimeLocation); err == nil {
+			action.Timestamp = action.Timestamp.In(loc)
+			action.SystemTimestamp = action.SystemTimestamp.In(loc)
+			action.SystemStatus.Timestamp = action.SystemStatus.Timestamp.In(loc)
+		}
+	}
+}
+
 func (s *Server) getLatestAction(ctx context.Context, siteID string) *types.Action {
 	latestAction, err := s.storage.GetLatestAction(ctx, siteID)
 	if err != nil {
 		log.Ctx(ctx).WarnContext(ctx, "failed to get latest action from storage, using nil", slog.Any("error", err))
 		return nil
 	}
-	if latestAction != nil && latestAction.SystemStatus.TimeLocation != "" {
-		if loc, err := common.LoadLocation(latestAction.SystemStatus.TimeLocation); err == nil {
-			latestAction.Timestamp = latestAction.Timestamp.In(loc)
-			latestAction.SystemTimestamp = latestAction.SystemTimestamp.In(loc)
-			latestAction.SystemStatus.Timestamp = latestAction.SystemStatus.Timestamp.In(loc)
-		}
-	}
+	localizeAction(latestAction)
 	return latestAction
+}
+
+// recentActionCache holds actions already fetched during performSiteUpdate along with the
+// inclusive UTC start of the queried window so enrichSyncedEnergyHistory can reuse them
+// without inferring the query window from action timestamps.
+type recentActionCache struct {
+	start   time.Time
+	actions []types.Action
+}
+
+// getLatestActionAndRecent fetches today's UTC daily_actions buckets (12-hour Firestore docs
+// YYYY-MM-DD-00 and YYYY-MM-DD-12) once so updateSite can both extract latestAction and reuse
+// those actions when updateEnergyHistory enriches today's energy stats. During the first 30
+// minutes of a UTC day (when today's first UTC bucket is expected to be empty on the initial
+// 20-minute poll), it starts at yesterday's UTC midnight so a single GetActionHistory query
+// avoids an extra GetLatestAction round-trip. Falls back to GetLatestAction only when no
+// actions exist in that window or on error.
+func (s *Server) getLatestActionAndRecent(ctx context.Context, siteID string) (*types.Action, recentActionCache) {
+	nowUTC := s.now().UTC()
+	utcDayStart := nowUTC.Truncate(24 * time.Hour)
+	fetchStart := utcDayStart
+	if nowUTC.Sub(utcDayStart) < 30*time.Minute {
+		fetchStart = utcDayStart.Add(-24 * time.Hour)
+	}
+	actions, err := s.storage.GetActionHistory(ctx, siteID, fetchStart, nowUTC.Add(time.Minute))
+	if err != nil {
+		log.Ctx(ctx).WarnContext(ctx, "failed to get recent action history from storage, falling back to latest action", slog.Any("error", err))
+		return s.getLatestAction(ctx, siteID), recentActionCache{}
+	}
+	if len(actions) == 0 {
+		log.Ctx(ctx).DebugContext(ctx, "no actions found", slog.Time("fetchStart", fetchStart))
+		return s.getLatestAction(ctx, siteID), recentActionCache{start: fetchStart}
+	}
+	slices.SortFunc(actions, func(a, b types.Action) int {
+		return a.Timestamp.Compare(b.Timestamp)
+	})
+	for i := range actions {
+		localizeAction(&actions[i])
+	}
+	latest := actions[len(actions)-1]
+	return &latest, recentActionCache{start: fetchStart, actions: actions}
 }
 
 func (s *Server) mergeUtilityVPPEvents(ctx context.Context, status types.SystemStatus, vppInfo types.UtilityVPPInfo) types.SystemStatus {
@@ -1544,7 +1589,12 @@ func (s *Server) updateWeatherHistory(ctx context.Context, siteID string, loc ty
 	return nil
 }
 
-func (s *Server) updateEnergyHistory(ctx context.Context, siteID string, essSystem ess.System) error {
+func (s *Server) updateEnergyHistory(
+	ctx context.Context,
+	siteID string,
+	essSystem ess.System,
+	recentActions recentActionCache,
+) error {
 	lastEnergyTime, lastVersion, err := s.storage.GetLatestEnergyHistoryTime(ctx, siteID)
 	if err != nil {
 		return fmt.Errorf("failed to get latest energy history time: %w", err)
@@ -1591,6 +1641,7 @@ func (s *Server) updateEnergyHistory(ctx context.Context, siteID string, essSyst
 		}
 
 		if len(newHistory) > 0 {
+			s.enrichSyncedEnergyHistory(ctx, siteID, newHistory, recentActions)
 			if err := s.storage.UpsertEnergyHistories(ctx, siteID, newHistory, types.CurrentEnergyStatsVersion); err != nil {
 				return fmt.Errorf("failed to upsert energy histories: %w", err)
 			}
@@ -1599,6 +1650,81 @@ func (s *Server) updateEnergyHistory(ctx context.Context, siteID string, essSyst
 		windowStart = nextWindowStart
 	}
 	return nil
+}
+
+// enrichSyncedEnergyHistory populates action-derived telemetry (HadBatteryHeating, PreHeatStallMinutes,
+// HadBatteryUnderTemp, ObservedGridChargeKW, etc.) on newly synced daily energy stats before persistence.
+// It reuses recentActions when its queried window already covers the needed range, falling back
+// to GetActionHistory only for any uncovered earlier portion.
+func (s *Server) enrichSyncedEnergyHistory(
+	ctx context.Context,
+	siteID string,
+	newHistory []types.DailyEnergyStats,
+	recentActions recentActionCache,
+) {
+	var minEnergyTime, maxEnergyTime time.Time
+	for _, day := range newHistory {
+		for _, h := range day.Hourly {
+			if h.TSHourStart.IsZero() {
+				continue
+			}
+			if minEnergyTime.IsZero() || h.TSHourStart.Before(minEnergyTime) {
+				minEnergyTime = h.TSHourStart
+			}
+			hEnd := h.TSHourStart.Add(time.Hour)
+			if maxEnergyTime.IsZero() || hEnd.After(maxEnergyTime) {
+				maxEnergyTime = hEnd
+			}
+		}
+	}
+	if minEnergyTime.IsZero() || !minEnergyTime.Before(maxEnergyTime) {
+		return
+	}
+
+	// Pad the upper bound by 30m because GetActionHistory is half-open [start, end) and
+	// enrichDailyEnergyStatsWithActions attributes each [prevTS, currTS] interval by midpoint
+	// (so an HH:41 -> (HH+1):03 poll belongs to hour HH). Do not pad needStart before minEnergyTime
+	// (matching syncHistorySummaryWindow) so UTC/00:00-aligned days don't miss the current-day cache.
+	needStart := minEnergyTime
+	needEnd := maxEnergyTime.Add(30 * time.Minute)
+	cachedStart := recentActions.start
+
+	var actionsToUse []types.Action
+	if !cachedStart.IsZero() && !needStart.Before(cachedStart) {
+		actionsToUse = recentActions.actions
+	} else if !cachedStart.IsZero() && cachedStart.Before(needEnd) {
+		log.Ctx(ctx).DebugContext(ctx, "fetching earlier action history for energy sync enrichment",
+			slog.Time("needStart", needStart),
+			slog.Time("cachedStart", cachedStart),
+		)
+		earlierActions, err := s.storage.GetActionHistory(ctx, siteID, needStart, cachedStart)
+		if err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to get earlier action history for energy sync enrichment",
+				slog.Any("error", err),
+			)
+			actionsToUse = recentActions.actions
+		} else {
+			actionsToUse = make([]types.Action, 0, len(earlierActions)+len(recentActions.actions))
+			actionsToUse = append(actionsToUse, earlierActions...)
+			actionsToUse = append(actionsToUse, recentActions.actions...)
+		}
+	} else {
+		log.Ctx(ctx).DebugContext(ctx, "fetching earlier action history for energy sync enrichment",
+			slog.Time("needStart", needStart),
+		)
+		fetchedActions, err := s.storage.GetActionHistory(ctx, siteID, needStart, needEnd)
+		if err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to get action history for energy sync enrichment",
+				slog.Any("error", err),
+			)
+			return
+		}
+		actionsToUse = fetchedActions
+	}
+
+	if len(actionsToUse) > 0 {
+		enrichDailyEnergyStatsWithActions(newHistory, actionsToUse)
+	}
 }
 
 func (s *Server) canSetModes(settings settingsWithVersion) error {

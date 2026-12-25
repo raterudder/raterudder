@@ -1026,10 +1026,15 @@ func expandBlockAction(
 		// If the battery enters the block already at or above effectiveTarget (e.g. after prior solar gain
 		// or when Pass 2 tests a lower targetSOC candidate) or if charging is disabled so no SOC can be
 		// added, no ChargeAny intervals are needed; hold the block in Standby. During an active reserve
-		// deficit with grid charging enabled, keep ChargeAny active even if grid import caps prevent
-		// testState.soc from rising.
+		// deficit with grid charging enabled, or when pre-heating makes meaningful thermal progress toward
+		// charging in a subsequent block, keep ChargeAny active even if testState.soc did not rise yet.
+		madePreHeatProgress := settings.GridChargeBatteries && !chargingDisabled &&
+			startState.preHeatRemainingHours > 1e-6 &&
+			testState.preHeatRemainingHours < startState.preHeatRemainingHours-1e-6 &&
+			choice.targetSOC > startState.soc+socTargetTolerancePct
 		if chargingDisabled || (inReserveDeficit && !settings.GridChargeBatteries) ||
 			(effectiveTarget <= startState.soc+socTargetTolerancePct &&
+				!madePreHeatProgress &&
 				(!inReserveDeficit || !settings.GridChargeBatteries || choice.targetSOC <= startState.soc+socTargetTolerancePct)) {
 			for i := 0; i < L; i++ {
 				actions[i] = actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
@@ -1042,7 +1047,13 @@ func expandBlockAction(
 		// the battery during stepPhysics).
 		chosenK := L
 		chosenStart := block.startIdx
+		isPurePreHeat := effectiveTarget <= startState.soc+socTargetTolerancePct && madePreHeatProgress
 		chosenTarget := max(effectiveTarget, min(choice.targetSOC, block.minSOC))
+		if isPurePreHeat {
+			// Dispatch a real ChargeToSOC above current SOC so ESS hardware triggers heating/charging
+			// and does not prematurely cap SOC if pre-heating finishes faster than modeled.
+			chosenTarget = max(choice.targetSOC, block.minSOC)
+		}
 
 		isContinuingCharge := block.startIdx == 0 && lastAction != nil && lastAction.BatteryMode == types.BatteryModeChargeAny
 		hasVPPAhead := false
@@ -1053,139 +1064,188 @@ func expandBlockAction(
 			}
 		}
 
-		// Inspect block temperatures to detect cold-exposed blocks where delaying charging to the
-		// tail of an equal-rate window risks cold-soaking into a BMS pre-heat stall.
-		var blockMinTempC, startTempC, endTempC float64
-		hasBlockTemp, hasStartTemp, hasEndTemp := false, false, false
-		for k := block.startIdx; k <= block.endIdx; k++ {
-			if timeline[k].hasTemp {
-				t := timeline[k].tempC
-				if !hasBlockTemp || t < blockMinTempC {
-					blockMinTempC = t
-					hasBlockTemp = true
-				}
-				if !hasStartTemp {
-					startTempC = t
-					hasStartTemp = true
-				}
-				endTempC = t
-				hasEndTemp = true
-			}
-		}
-		isColdBlock := startState.preHeatRemainingHours > 0 ||
-			(startState.heaterModel.Detected && hasBlockTemp && blockMinTempC < startState.heaterModel.TriggerTempC)
-
-		for K := 1; K <= L; K++ {
-			// Note: buildTimelineBlocks never merges intervals that differ by more than maxPriceBandMergeDollars
-			// so any materially more expensive hour is already in a separate block. Within a merged
-			// dynamic-tariff block (spread <= $0.06/kWh), sliding this K-interval window locks onto the cheapest
-			// sub-window (e.g. the cheapest hour plus the cheaper of its two neighbors if K > 3) while keeping
-			// charging contiguous.
-			tiedPositions := findBestBatteryRateWindowsInto(*tiedBuf, timeline, block.startIdx, block.endIdx, K, true)
-			*tiedBuf = tiedPositions
-			// Tie-breaking among equal-rate windows:
-			// - If the battery enters the block in an active reserve deficit (startState.soc < block.minSOC),
-			//   charging must begin immediately at block.startIdx (or at step 1 only when block.startIdx == 0
-			//   and step 0 fits within the 20-minute initial reserve deferral buffer).
-			// - If an active grid charge session is already underway at step 0, or when a VPP event is ahead,
-			//   break ties to the earliest tied position (tiedPositions[0]).
-			// - On cold-exposed blocks (where ambient temp < heaterModel.TriggerTempC or pre-heating is active):
-			//   * If already actively heating at step 0, or if the block is cooling/flat (e.g. overnight),
-			//     front-load to tiedPositions[0] to finish active heating or avoid cold-soaking into a
-			//     60-80m BMS pre-heat stall.
-			//   * If the block is warming significantly (daytime cold block), pick the warmest tied window
-			//     that leaves a completion safety margin before block.endIdx.
-			// - Otherwise (warm weather or indoor battery), prefer the latest tied window (just-in-time charging
-			//   minimizes high-SOC holding time) that finishes 1-2 intervals (20-40m) before block.endIdx.
-			bestStart := tiedPositions[len(tiedPositions)-1]
-			if inReserveDeficit {
-				bestStart = block.startIdx
-				// check to see if it's beneficial to wait 1 period, assuming we haven't
-				// already waited
-				// tiedPositions is ordered by timeline so is the 1st index is the cheapest
-				// and cheaper than 0th index than it should be the first element in the slice
-				if !isContinuingCharge && block.startIdx == 0 && tiedPositions[0] == 1 {
-					initialWait := computeInitialDeficitWait(startState, timeline, lastAction)
-					waiting := timeline[0].endTime.Sub(timeline[0].startTime) + initialWait
-					if initialWait < chargeCompletionBufferDuration && waiting <= chargeCompletionBufferDuration+time.Minute {
-						bestStart = 1
+		// Pure pre-heat block: the entire block is consumed by pre-heating (SOC does not rise above
+		// startState.soc + tolerance), so the normal SOC-target window search in the else branch would
+		// stop prematurely at K=1. Instead, find the smallest window K (starting at 0 so Standby-only
+		// thaw/solar progress does not emit a pointless ChargeAny interval) that achieves the full
+		// thermal progress (testState.preHeatRemainingHours):
+		// - During an active reserve deficit, keep all L intervals starting at block.startIdx so
+		//   validateTrajectoryStates does not reject leading/trailing deficit Standby intervals.
+		// - When continuing an active charge/heating session, front-load at block.startIdx to avoid
+		//   interrupting the heater and letting the battery cool.
+		// - Otherwise, tail-align at block.endIdx-K+1 so pre-heating flows contiguously into Block b+1
+		//   without a cooling gap (intentionally skipping the else branch's warming-block temperature
+		//   tie-breaker, which adds a 40m buffer before block.endIdx).
+		if isPurePreHeat {
+			if !inReserveDeficit {
+				frontLoadPreHeat := isContinuingCharge || (block.startIdx == 0 && currentStatus.BatteryHeating)
+				for K := 0; K <= L; K++ {
+					bestStart := block.endIdx - K + 1
+					if frontLoadPreHeat {
+						bestStart = block.startIdx
 					}
-				}
-			} else if isContinuingCharge || choice.targetSOC <= block.minSOC || hasVPPAhead {
-				bestStart = tiedPositions[0]
-			} else if isColdBlock {
-				isWarmingBlock := hasStartTemp && hasEndTemp && endTempC > startTempC+2.0
-				if (block.startIdx == 0 && currentStatus.BatteryHeating) ||
-					!isWarmingBlock {
-					bestStart = tiedPositions[0]
-				} else {
-					// Since the K-window simulation already accounts for PreHeatStallHours via stepPhysics,
-					// reserve a modest completion uncertainty margin (~40m) rather than double-counting stallH.
-					stepDurH := timeline[block.endIdx].durationHours
-					if stepDurH <= 0 {
-						stepDurH = 1.0 / 3.0
+					st := startState
+					for k := block.startIdx; k <= block.endIdx; k++ {
+						cand := actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
+						if k >= bestStart && k < bestStart+K {
+							cand = actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: defaultSolarMode, targetSOC: chosenTarget}
+						}
+						st, _ = stepPhysics(st, cand, timeline[k], settings, effRT)
 					}
-					marginSteps := max(1, int(math.Round((40.0/60.0)/stepDurH)))
-					coldBufferSteps := min(marginSteps, L-K)
-					bestStart = tiedPositions[0]
-					bestAvgTemp := -math.MaxFloat64
-					for _, pos := range tiedPositions {
-						if pos+K-1 > block.endIdx-coldBufferSteps {
-							continue
-						}
-						var sumT float64
-						var cntT int
-						for s := pos; s < pos+K; s++ {
-							if timeline[s].hasTemp {
-								sumT += timeline[s].tempC
-								cntT++
-							}
-						}
-						if cntT > 0 {
-							avgT := sumT / float64(cntT)
-							if avgT > bestAvgTemp+0.1 {
-								bestAvgTemp = avgT
-								bestStart = pos
-							}
-						}
-					}
-				}
-			} else {
-				bufferSteps := min(2, L-K)
-				for i := len(tiedPositions) - 1; i >= 0; i-- {
-					if tiedPositions[i]+K-1 <= block.endIdx-bufferSteps {
-						bestStart = tiedPositions[i]
+					if st.preHeatRemainingHours <= testState.preHeatRemainingHours+1e-6 {
+						chosenK = K
+						chosenStart = bestStart
 						break
 					}
 				}
 			}
+		} else {
 
-			// Simulate K intervals at bestStart (with Standby before and after) to verify whether effectiveTarget
-			// is reached across the block (accounting for both pre-window and post-window solar gain).
-			st := startState
-			peakReached := st.soc
-			windowEndSOC := effectiveTarget
-			windowReachedReserve := !inReserveDeficit
+			// Inspect block temperatures to detect cold-exposed blocks where delaying charging to the
+			// tail of an equal-rate window risks cold-soaking into a BMS pre-heat stall.
+			var blockMinTempC, startTempC, endTempC float64
+			hasBlockTemp, hasStartTemp, hasEndTemp := false, false, false
 			for k := block.startIdx; k <= block.endIdx; k++ {
-				cand := actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
-				if k >= bestStart && k < bestStart+K {
-					cand = actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: defaultSolarMode, targetSOC: max(effectiveTarget, min(choice.targetSOC, block.minSOC))}
-				}
-				st, _ = stepPhysics(st, cand, timeline[k], settings, effRT)
-				if k == bestStart+K-1 {
-					windowEndSOC = min(effectiveTarget, st.soc)
-					windowReachedReserve = st.soc >= block.minSOC-reserveDeficitChargeTolerancePct
-				}
-				if st.soc > peakReached {
-					peakReached = st.soc
+				if timeline[k].hasTemp {
+					t := timeline[k].tempC
+					if !hasBlockTemp || t < blockMinTempC {
+						blockMinTempC = t
+						hasBlockTemp = true
+					}
+					if !hasStartTemp {
+						startTempC = t
+						hasStartTemp = true
+					}
+					endTempC = t
+					hasEndTemp = true
 				}
 			}
-			// if we already hit 100 then there's no need to keep finding a longer window
-			if windowReachedReserve && (windowEndSOC >= effectiveTarget-socTargetTolerancePct || peakReached >= 100.0-socTargetTolerancePct) {
-				chosenK = K
-				chosenStart = bestStart
-				chosenTarget = max(windowEndSOC, min(choice.targetSOC, block.minSOC))
-				break
+			isColdBlock := startState.preHeatRemainingHours > 0 ||
+				(startState.heaterModel.Detected && hasBlockTemp && blockMinTempC < startState.heaterModel.TriggerTempC)
+
+			for K := 1; K <= L; K++ {
+				// Note: buildTimelineBlocks never merges intervals that differ by more than maxPriceBandMergeDollars
+				// so any materially more expensive hour is already in a separate block. Within a merged
+				// dynamic-tariff block (spread <= $0.06/kWh), sliding this K-interval window locks onto the cheapest
+				// sub-window (e.g. the cheapest hour plus the cheaper of its two neighbors if K > 3) while keeping
+				// charging contiguous.
+				tiedPositions := findBestBatteryRateWindowsInto(*tiedBuf, timeline, block.startIdx, block.endIdx, K, true)
+				*tiedBuf = tiedPositions
+				// Tie-breaking among equal-rate windows:
+				// - If the battery enters the block in an active reserve deficit (startState.soc < block.minSOC),
+				//   charging must begin immediately at block.startIdx (or at step 1 only when block.startIdx == 0
+				//   and step 0 fits within the 20-minute initial reserve deferral buffer).
+				// - If an active grid charge session is already underway at step 0, or when a VPP event is ahead,
+				//   break ties to the earliest tied position (tiedPositions[0]).
+				// - On cold-exposed blocks (where ambient temp < heaterModel.TriggerTempC or pre-heating is active):
+				//   * If already actively heating at step 0, or if the block is cooling/flat (e.g. overnight),
+				//     front-load to tiedPositions[0] to finish active heating or avoid cold-soaking into a
+				//     60-80m BMS pre-heat stall.
+				//   * If the block is warming significantly (daytime cold block), pick the warmest tied window
+				//     that leaves a completion safety margin before block.endIdx.
+				// - Otherwise (warm weather or indoor battery), prefer the latest tied window (just-in-time charging
+				//   minimizes high-SOC holding time) that finishes 1-2 intervals (20-40m) before block.endIdx.
+				bestStart := tiedPositions[len(tiedPositions)-1]
+				if inReserveDeficit {
+					bestStart = block.startIdx
+					// check to see if it's beneficial to wait 1 period, assuming we haven't
+					// already waited
+					// tiedPositions is ordered by timeline so is the 1st index is the cheapest
+					// and cheaper than 0th index than it should be the first element in the slice
+					if !isContinuingCharge && block.startIdx == 0 && tiedPositions[0] == 1 {
+						initialWait := computeInitialDeficitWait(startState, timeline, lastAction)
+						waiting := timeline[0].endTime.Sub(timeline[0].startTime) + initialWait
+						if initialWait < chargeCompletionBufferDuration && waiting <= chargeCompletionBufferDuration+time.Minute {
+							bestStart = 1
+						}
+					}
+				} else if isContinuingCharge || choice.targetSOC <= block.minSOC || hasVPPAhead {
+					bestStart = tiedPositions[0]
+				} else if isColdBlock {
+					isWarmingBlock := hasStartTemp && hasEndTemp && endTempC > startTempC+2.0
+					if (block.startIdx == 0 && currentStatus.BatteryHeating) ||
+						!isWarmingBlock {
+						bestStart = tiedPositions[0]
+					} else {
+						// Since the K-window simulation already accounts for PreHeatStallHours via stepPhysics,
+						// reserve a modest completion uncertainty margin (~40m) rather than double-counting stallH.
+						stepDurH := timeline[block.endIdx].durationHours
+						if stepDurH <= 0 {
+							stepDurH = 1.0 / 3.0
+						}
+						marginSteps := max(1, int(math.Round((40.0/60.0)/stepDurH)))
+						coldBufferSteps := min(marginSteps, L-K)
+						bestStart = tiedPositions[0]
+						bestAvgTemp := -math.MaxFloat64
+						for _, pos := range tiedPositions {
+							if pos+K-1 > block.endIdx-coldBufferSteps {
+								continue
+							}
+							var sumT float64
+							var cntT int
+							for s := pos; s < pos+K; s++ {
+								if timeline[s].hasTemp {
+									sumT += timeline[s].tempC
+									cntT++
+								}
+							}
+							if cntT > 0 {
+								avgT := sumT / float64(cntT)
+								if avgT > bestAvgTemp+0.1 {
+									bestAvgTemp = avgT
+									bestStart = pos
+								}
+							}
+						}
+					}
+				} else {
+					bufferSteps := min(2, L-K)
+					for i := len(tiedPositions) - 1; i >= 0; i-- {
+						if tiedPositions[i]+K-1 <= block.endIdx-bufferSteps {
+							bestStart = tiedPositions[i]
+							break
+						}
+					}
+				}
+
+				// Simulate K intervals at bestStart (with Standby before and after) to verify whether effectiveTarget
+				// is reached across the block (accounting for both pre-window and post-window solar gain).
+				st := startState
+				peakReached := st.soc
+				windowEndSOC := effectiveTarget
+				windowEndPreHeat := st.preHeatRemainingHours
+				windowReachedReserve := !inReserveDeficit
+				for k := block.startIdx; k <= block.endIdx; k++ {
+					cand := actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
+					if k >= bestStart && k < bestStart+K {
+						cand = actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: defaultSolarMode, targetSOC: max(effectiveTarget, min(choice.targetSOC, block.minSOC))}
+					}
+					st, _ = stepPhysics(st, cand, timeline[k], settings, effRT)
+					if k == bestStart+K-1 {
+						windowEndSOC = min(effectiveTarget, st.soc)
+						windowEndPreHeat = st.preHeatRemainingHours
+						windowReachedReserve = st.soc >= block.minSOC-reserveDeficitChargeTolerancePct
+					}
+					if st.soc > peakReached {
+						peakReached = st.soc
+					}
+				}
+				// When pre-heating made progress, do not exit early before pre-heating reaches the full-block
+				// thermal progress (avoids stopping prematurely when testState.soc barely exceeds startSOC+0.5%).
+				preHeatComplete := !madePreHeatProgress || windowEndPreHeat <= testState.preHeatRemainingHours+1e-6
+				// if we already hit 100 then there's no need to keep finding a longer window
+				if windowReachedReserve && preHeatComplete && (windowEndSOC >= effectiveTarget-socTargetTolerancePct || peakReached >= 100.0-socTargetTolerancePct) {
+					chosenK = K
+					chosenStart = bestStart
+					chosenTarget = max(windowEndSOC, min(choice.targetSOC, block.minSOC))
+					break
+				}
+			}
+			// When pre-heating consumed almost the entire block so even all L intervals could not reach
+			// choice.targetSOC (including inReserveDeficit fall-through), keep choice.targetSOC for
+			// hardware dispatch so charging is not capped early if pre-heating finishes faster than modeled.
+			if madePreHeatProgress && chosenK == L && testState.soc < choice.targetSOC-socTargetTolerancePct {
+				chosenTarget = max(choice.targetSOC, block.minSOC)
 			}
 		}
 
@@ -2375,20 +2435,31 @@ func estimatePairedBlockStartState(
 			nameplateMaxChargeKW := resolveBatteryPowerKW(initialState.maxChargeKW, initialState.capacityKWH)
 			maxGridImportKW := resolveGridLimitKW(initialState.maxGridImportKW)
 			var maxChargeKWH float64
+			remPreHeat := max(0.0, stateA.preHeatRemainingHours)
 			if initialState.chargeRateModel.Learned && len(timeline) > blocks[a].endIdx {
 				for k := blocks[a].startIdx; k <= blocks[a].endIdx; k++ {
+					dH := timeline[k].durationHours
+					if remPreHeat > 0 {
+						used := min(dH, remPreHeat)
+						remPreHeat -= used
+						dH -= used
+					}
+					if dH <= 0 {
+						continue
+					}
 					effKW := initialState.chargeRateModel.EffectiveMaxChargeKW(nameplateMaxChargeKW, timeline[k].tempMin6hC, timeline[k].hasTempMin6h)
 					if maxGridImportKW > 0 && maxGridImportKW < effKW {
 						effKW = maxGridImportKW
 					}
-					maxChargeKWH += effKW * timeline[k].durationHours
+					maxChargeKWH += effKW * dH
 				}
 			} else {
 				maxChargeKW := nameplateMaxChargeKW
 				if maxGridImportKW > 0 && maxGridImportKW < maxChargeKW {
 					maxChargeKW = maxGridImportKW
 				}
-				maxChargeKWH = maxChargeKW * blocks[a].durationHours
+				activeHours := max(0.0, blocks[a].durationHours-remPreHeat)
+				maxChargeKWH = maxChargeKW * activeHours
 			}
 			maxGainSOC := (maxChargeKWH * chargeEff / initialState.capacityKWH) * 100.0
 			simSOCB := min(pt[0].targetSOC, stateA.soc+maxGainSOC)
@@ -3514,11 +3585,15 @@ func optimizeBlockTargets(
 	// Prefer blockActionExport when both are present, falling back to blockActionDirectSolarExport so
 	// coupled Charge + DirectSolarExport plans also get joint 2D (C, E) refinement.
 	chargeBlockIdx := -1
+	chargeCount := 0
 	exportBlockIdx := -1
 	directSolarExportBlockIdx := -1
 	for b := 0; b < len(blocks); b++ {
-		if choices[b].actionType == blockActionCharge && chargeBlockIdx == -1 {
-			chargeBlockIdx = b
+		if choices[b].actionType == blockActionCharge {
+			chargeCount++
+			if chargeBlockIdx == -1 {
+				chargeBlockIdx = b
+			}
 		}
 		if choices[b].actionType == blockActionExport && exportBlockIdx == -1 {
 			exportBlockIdx = b
@@ -3529,6 +3604,21 @@ func optimizeBlockTargets(
 	}
 	if exportBlockIdx == -1 {
 		exportBlockIdx = directSolarExportBlockIdx
+	}
+	// If multiple Charge blocks exist and the first is a pure pre-heat block (no SOC gain above tolerance),
+	// prefer the first Charge block that actually adds SOC for the 2D joint (C, E) search.
+	if chargeCount > 1 && exportBlockIdx != -1 {
+		if _, initStates, _ := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); len(initStates) > 0 {
+			for b := 0; b < len(blocks); b++ {
+				if choices[b].actionType != blockActionCharge || len(initStates) <= blocks[b].endIdx+1 {
+					continue
+				}
+				if initStates[blocks[b].endIdx+1].soc > initStates[blocks[b].startIdx].soc+socTargetTolerancePct {
+					chargeBlockIdx = b
+					break
+				}
+			}
+		}
 	}
 
 	// 2. Joint 2D search when the plan contains both a Charge block and an Export block.
@@ -3672,6 +3762,37 @@ func optimizeBlockTargets(
 					}
 				}
 
+				isBetterChargeTarget := func(score, C float64, acts []actionCandidate, states []planState) bool {
+					if score < bestScore-planScoreTieEpsilon {
+						return true
+					}
+					if math.Abs(score-bestScore) > planScoreTieEpsilon || C >= bestC {
+						return false
+					}
+					// On exact score ties, do not shrink an active pure pre-heat block's targetSOC
+					// down to startSOC+1% (which would cap hardware charging if pre-heating finishes
+					// early and prevent PreHeatStallMinutes tracking). Keep at least startSOC+10%.
+					if len(states) > blocks[b].endIdx+1 && len(acts) > blocks[b].endIdx {
+						startSt := states[blocks[b].startIdx]
+						endSt := states[blocks[b].endIdx+1]
+						hasActiveCharge := false
+						for k := blocks[b].startIdx; k <= blocks[b].endIdx; k++ {
+							if acts[k].batteryMode == types.BatteryModeChargeAny {
+								hasActiveCharge = true
+								break
+							}
+						}
+						isPurePreHeatCand := hasActiveCharge &&
+							startSt.preHeatRemainingHours > 1e-6 &&
+							endSt.preHeatRemainingHours < startSt.preHeatRemainingHours-1e-6 &&
+							endSt.soc <= startSt.soc+socTargetTolerancePct
+						if isPurePreHeatCand && C < min(100.0, startSt.soc+10.0) {
+							return false
+						}
+					}
+					return true
+				}
+
 				gridC := coarseSOCGridInto(scratch.coarseGridC, minC, maxC)
 				scratch.coarseGridC = gridC
 				for _, C := range gridC {
@@ -3683,7 +3804,7 @@ func optimizeBlockTargets(
 						continue
 					}
 					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
-					if score < bestScore-planScoreTieEpsilon || (math.Abs(score-bestScore) <= planScoreTieEpsilon && C < bestC) {
+					if isBetterChargeTarget(score, C, acts, states) {
 						bestScore = score
 						bestC = C
 					}
@@ -3700,7 +3821,7 @@ func optimizeBlockTargets(
 						continue
 					}
 					score, _ := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
-					if score < bestScore-planScoreTieEpsilon || (math.Abs(score-bestScore) <= planScoreTieEpsilon && C < bestC) {
+					if isBetterChargeTarget(score, C, acts, states) {
 						bestScore = score
 						bestC = C
 					}
@@ -3984,7 +4105,8 @@ func optimizeBlockTargets(
 		}
 	}
 
-	// 3. Final trajectory execution, step-0 Load<->Standby hysteresis, and step-0 mode comparison debug log.
+	// 3. Final trajectory execution, pre-heat-limited target alignment, step-0 Load<->Standby hysteresis,
+	// and step-0 mode comparison debug log.
 	winActs, winStates, winMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 	score, totalPhys := scoreTrajectoryStates(winActs, winStates, winMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 
@@ -3994,6 +4116,53 @@ func optimizeBlockTargets(
 	copy(finalStates, winStates)
 	finalMetrics := make([]intervalMetrics, len(winMetrics))
 	copy(finalMetrics, winMetrics)
+
+	// Align any active pre-heat-limited Charge block's targetSOC up to an immediately following
+	// Charge block's optimized targetSOC so hardware does not cap SOC early if pre-heating finishes
+	// faster than modeled. Each candidate alignment is expanded, validated, and only adopted when
+	// it preserves the block's modeled end SOC (proving the block was pre-heat/rate-limited) and
+	// does not worsen the trajectory score.
+	for b := len(blocks) - 2; b >= 0; b-- {
+		if choices[b].actionType != blockActionCharge || choices[b+1].actionType != blockActionCharge ||
+			choices[b].targetSOC >= choices[b+1].targetSOC ||
+			len(finalStates) <= blocks[b].endIdx+1 || len(finalActs) <= blocks[b].endIdx {
+			continue
+		}
+		startSt := finalStates[blocks[b].startIdx]
+		endSt := finalStates[blocks[b].endIdx+1]
+		if choices[b].targetSOC <= startSt.soc+socTargetTolerancePct ||
+			startSt.preHeatRemainingHours <= 1e-6 ||
+			endSt.preHeatRemainingHours >= startSt.preHeatRemainingHours-1e-6 {
+			continue
+		}
+		hasActiveCharge := false
+		for k := blocks[b].startIdx; k <= blocks[b].endIdx; k++ {
+			if finalActs[k].batteryMode == types.BatteryModeChargeAny {
+				hasActiveCharge = true
+				break
+			}
+		}
+		if !hasActiveCharge {
+			continue
+		}
+		copy(trialChoices, choices)
+		trialChoices[b].targetSOC = choices[b+1].targetSOC
+		aActs, aStates, aMetrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
+		if len(aStates) <= blocks[b].endIdx+1 || aStates[blocks[b].endIdx+1].soc > endSt.soc+socTargetTolerancePct {
+			continue
+		}
+		if valid, _ := validateTrajectoryStates(aActs, aStates, aMetrics, timeline, settings, wear, initial, initialDeficitWait); !valid {
+			continue
+		}
+		aScore, aPhys := scoreTrajectoryStates(aActs, aStates, aMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
+		if aScore <= score+planScoreTieEpsilon {
+			choices[b].targetSOC = trialChoices[b].targetSOC
+			copy(finalActs, aActs)
+			copy(finalStates, aStates)
+			copy(finalMetrics, aMetrics)
+			score, totalPhys = aScore, aPhys
+		}
+	}
 
 	// Step-0 Load -> Standby hysteresis: when the previous poll (lastAction) was Load and the
 	// optimizer wants to flip a Standby block (choices[0].actionType == blockActionStandby) to
