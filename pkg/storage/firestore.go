@@ -24,6 +24,7 @@ import (
 	"github.com/raterudder/raterudder/pkg/types"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/api/iterator"
 	"google.golang.org/api/option"
 	"google.golang.org/grpc"
@@ -63,12 +64,32 @@ func withActionHistoryTimeout(ctx context.Context) (context.Context, context.Can
 	return context.WithTimeout(ctx, defaultActionHistoryTimeout)
 }
 
+// docIterator abstracts *firestore.DocumentIterator for unit testing.
+type docIterator interface {
+	Next() (*firestore.DocumentSnapshot, error)
+	Stop()
+}
+
+type streamQueryOptions struct {
+	// ResumeWithCursor resumes ordered range scans from the last processed document
+	// using StartAfter(lastDoc). When false, retries restart from the beginning and
+	// invoke Reset before each attempt.
+	ResumeWithCursor bool
+	// Reset clears caller accumulators before each attempt in clean-restart mode.
+	Reset func()
+}
+
 // FirestoreProvider implements the Provider interface using Google Cloud Firestore.
 // It persists settings, prices, and actions to Firestore collections.
 type FirestoreProvider struct {
 	client    *firestore.Client
 	projectID string
 	database  string
+
+	// Optional testing seams; zero values use production defaults.
+	queryDocumentsFn func(ctx context.Context, q firestore.Query, startAfter *firestore.DocumentSnapshot) docIterator
+	attemptTimeout   time.Duration
+	initialBackoff   time.Duration
 }
 
 // configuredFirestore sets up the Firestore provider.
@@ -231,6 +252,185 @@ func (f *FirestoreProvider) getDocWithRetry(ctx context.Context, docRef *firesto
 		return nil, err
 	}
 	return nil, fmt.Errorf("failed to get doc %s after retries", docRef.Path)
+}
+
+func (f *FirestoreProvider) streamAttemptTimeout() time.Duration {
+	if f.attemptTimeout > 0 {
+		return f.attemptTimeout
+	}
+	return defaultAttemptTimeout
+}
+
+func (f *FirestoreProvider) streamInitialBackoff() time.Duration {
+	if f.initialBackoff > 0 {
+		return f.initialBackoff
+	}
+	return 50 * time.Millisecond
+}
+
+// queryFirstDocWithRetry executes a Limit(1) Firestore query with per-attempt timeouts
+// and bounded exponential-backoff retries on transient gRPC errors or attempt timeouts.
+// Returns (nil, nil) when no document matches (iterator.Done).
+func (f *FirestoreProvider) queryFirstDocWithRetry(
+	ctx context.Context,
+	op string,
+	q firestore.Query,
+) (*firestore.DocumentSnapshot, error) {
+	const maxAttempts = 3
+	backoff := f.streamInitialBackoff()
+	retries := 0
+	defer func() {
+		if span := trace.SpanFromContext(ctx); span.IsRecording() {
+			span.SetAttributes(attribute.Int("retryCount", retries))
+		}
+	}()
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, f.streamAttemptTimeout())
+		var iter docIterator
+		if f.queryDocumentsFn != nil {
+			iter = f.queryDocumentsFn(attemptCtx, q, nil)
+		} else {
+			iter = q.Documents(attemptCtx)
+		}
+		doc, iterErr := iter.Next()
+		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, iterErr)
+		iter.Stop()
+		attemptCancel()
+
+		if errors.Is(iterErr, iterator.Done) {
+			return nil, nil
+		}
+		if iterErr == nil {
+			return doc, nil
+		}
+
+		retryable := (isRetryableFirestoreErr(iterErr) || attemptTimedOut) && ctx.Err() == nil
+		if retryable && attempt < maxAttempts-1 {
+			log.Ctx(ctx).WarnContext(ctx, "firestore query failed with retryable error, retrying",
+				slog.String("operation", op),
+				slog.Int("attempt", attempt+1),
+				slog.Any("error", iterErr),
+			)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+				backoff *= 2
+				retries++
+				continue
+			}
+		}
+		return nil, iterErr
+	}
+
+	return nil, fmt.Errorf("failed to execute %s after retries", op)
+}
+
+// queryDocsWithRetry executes a multi-document Firestore streaming query with per-attempt
+// timeouts and bounded retries. In cursor-resumable mode (opts.ResumeWithCursor), retries
+// resume from the last processed document with StartAfter(lastDoc). In clean-restart mode,
+// opts.Reset is invoked before each attempt so caller accumulators avoid duplicate rows.
+func (f *FirestoreProvider) queryDocsWithRetry(
+	ctx context.Context,
+	op string,
+	q firestore.Query,
+	opts streamQueryOptions,
+	handleDoc func(doc *firestore.DocumentSnapshot) error,
+) error {
+	backoff := f.streamInitialBackoff()
+	consecutiveFailures := 0
+	retries := 0
+	var lastDoc *firestore.DocumentSnapshot
+	defer func() {
+		if span := trace.SpanFromContext(ctx); span.IsRecording() {
+			span.SetAttributes(attribute.Int("retryCount", retries))
+		}
+	}()
+
+	for totalAttempt := 0; totalAttempt < maxStreamTotalAttempts; totalAttempt++ {
+		if !opts.ResumeWithCursor && opts.Reset != nil {
+			opts.Reset()
+		}
+
+		attemptCtx, attemptCancel := context.WithTimeout(ctx, f.streamAttemptTimeout())
+		attemptQ := q
+		var cursor *firestore.DocumentSnapshot
+		if opts.ResumeWithCursor && lastDoc != nil {
+			cursor = lastDoc
+			attemptQ = attemptQ.StartAfter(lastDoc)
+		}
+
+		var iter docIterator
+		if f.queryDocumentsFn != nil {
+			iter = f.queryDocumentsFn(attemptCtx, attemptQ, cursor)
+		} else {
+			iter = attemptQ.Documents(attemptCtx)
+		}
+
+		progressed := false
+		var iterErr error
+
+		for {
+			doc, err := iter.Next()
+			if errors.Is(err, iterator.Done) {
+				break
+			}
+			if err != nil {
+				iterErr = err
+				break
+			}
+			if err := handleDoc(doc); err != nil {
+				iter.Stop()
+				attemptCancel()
+				return err
+			}
+			if opts.ResumeWithCursor {
+				lastDoc = doc
+			}
+			progressed = true
+		}
+
+		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, iterErr)
+		iter.Stop()
+		attemptCancel()
+
+		if iterErr == nil {
+			return nil
+		}
+
+		if opts.ResumeWithCursor && progressed {
+			consecutiveFailures = 0
+		} else {
+			consecutiveFailures++
+		}
+
+		retryable := (isRetryableFirestoreErr(iterErr) || attemptTimedOut) && ctx.Err() == nil
+		if retryable && consecutiveFailures < maxStreamConsecutiveFailures && totalAttempt < maxStreamTotalAttempts-1 {
+			logAttrs := []any{
+				slog.String("operation", op),
+				slog.Int("attempt", totalAttempt+1),
+				slog.Bool("resumeWithCursor", opts.ResumeWithCursor),
+				slog.Any("error", iterErr),
+			}
+			if opts.ResumeWithCursor && lastDoc != nil && lastDoc.Ref != nil {
+				logAttrs = append(logAttrs, slog.String("lastDocID", lastDoc.Ref.ID))
+			}
+			log.Ctx(ctx).WarnContext(ctx, "firestore stream query failed with retryable error, retrying", logAttrs...)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(backoff):
+				backoff *= 2
+				retries++
+				continue
+			}
+		}
+
+		return iterErr
+	}
+
+	return fmt.Errorf("failed to execute %s after retries", op)
 }
 
 func mapToFirestoreUpdates(data map[string]any) []firestore.Update {
@@ -651,112 +851,53 @@ func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string,
 	}
 
 	_, queryStart := actionBucket(start)
-	var lastDoc *firestore.DocumentSnapshot
+	q := coll.
+		Where("earliestDate", ">=", queryStart).
+		Where("earliestDate", "<", end.UTC()).
+		OrderBy("earliestDate", firestore.Asc)
 
-	backoff := 50 * time.Millisecond
-	consecutiveFailures := 0
-
-	for totalAttempt := 0; totalAttempt < maxStreamTotalAttempts; totalAttempt++ {
-		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
-		q := coll.
-			Where("earliestDate", ">=", queryStart).
-			Where("earliestDate", "<", end.UTC()).
-			OrderBy("earliestDate", firestore.Asc)
-		if lastDoc != nil {
-			q = q.StartAfter(lastDoc)
+	var docErr error
+	err = f.queryDocsWithRetry(ctx, "GetActionHistory", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
+		val, err := doc.DataAt("json")
+		if err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "action doc missing json", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
+			docErr = fmt.Errorf("action document %s missing 'json' field: %w", doc.Ref.ID, err)
+			return docErr
 		}
 
-		iter := q.Documents(attemptCtx)
-		progressed := false
-		var iterErr error
-
-		for {
-			doc, err := iter.Next()
-			if errors.Is(err, iterator.Done) {
-				break
-			}
-			if err != nil {
-				iterErr = err
-				break
-			}
-
-			val, err := doc.DataAt("json")
-			if err != nil {
-				iter.Stop()
-				attemptCancel()
-				log.Ctx(ctx).WarnContext(ctx, "action doc missing json", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-				return nil, fmt.Errorf("action document %s missing 'json' field: %w", doc.Ref.ID, err)
-			}
-
-			jsonStr, ok := val.(string)
-			if !ok {
-				iter.Stop()
-				attemptCancel()
-				log.Ctx(ctx).WarnContext(ctx, "action doc json not string", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID))
-				return nil, fmt.Errorf("action document %s 'json' field is not string", doc.Ref.ID)
-			}
-
-			docCount++
-			jsonBytes += len(jsonStr)
-			unmarshalStart := time.Now()
-			var rollup types.SiteActionBucket
-			if err := json.Unmarshal([]byte(jsonStr), &rollup); err != nil {
-				iter.Stop()
-				attemptCancel()
-				log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal action rollup", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-				return nil, fmt.Errorf("failed to unmarshal action rollup (id=%s): %w", doc.Ref.ID, err)
-			}
-			for _, a := range rollup.Actions {
-				if !a.Timestamp.Before(start) && a.Timestamp.Before(end) {
-					a.ExpandFromStorage()
-					actions = append(actions, a)
-				}
-			}
-			unmarshalDuration += time.Since(unmarshalStart)
-
-			lastDoc = doc
-			progressed = true
+		jsonStr, ok := val.(string)
+		if !ok {
+			log.Ctx(ctx).WarnContext(ctx, "action doc json not string", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID))
+			docErr = fmt.Errorf("action document %s 'json' field is not string", doc.Ref.ID)
+			return docErr
 		}
 
-		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, iterErr)
-		iter.Stop()
-		attemptCancel()
-
-		if iterErr == nil {
-			return actions, nil
+		docCount++
+		jsonBytes += len(jsonStr)
+		unmarshalStart := time.Now()
+		var rollup types.SiteActionBucket
+		if err := json.Unmarshal([]byte(jsonStr), &rollup); err != nil {
+			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal action rollup", slog.String("actionID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
+			docErr = fmt.Errorf("failed to unmarshal action rollup (id=%s): %w", doc.Ref.ID, err)
+			return docErr
 		}
-
-		if progressed {
-			consecutiveFailures = 0
-		} else {
-			consecutiveFailures++
-		}
-
-		retryable := (isRetryableFirestoreErr(iterErr) || attemptTimedOut) && ctx.Err() == nil
-		if retryable && consecutiveFailures < maxStreamConsecutiveFailures && totalAttempt < maxStreamTotalAttempts-1 {
-			var lastBucketID string
-			if lastDoc != nil && lastDoc.Ref != nil {
-				lastBucketID = lastDoc.Ref.ID
-			}
-			log.Ctx(ctx).WarnContext(ctx, "firestore action history stream failed with retryable error, resuming",
-				slog.String("siteID", siteID),
-				slog.String("lastBucket", lastBucketID),
-				slog.Int("attempt", totalAttempt+1),
-				slog.Any("error", iterErr),
-			)
-			select {
-			case <-ctx.Done():
-				return nil, fmt.Errorf("error iterating actions: %w", ctx.Err())
-			case <-time.After(backoff):
-				backoff *= 2
-				continue
+		for _, a := range rollup.Actions {
+			if !a.Timestamp.Before(start) && a.Timestamp.Before(end) {
+				a.ExpandFromStorage()
+				actions = append(actions, a)
 			}
 		}
-
-		return nil, fmt.Errorf("error iterating actions: %w", iterErr)
+		unmarshalDuration += time.Since(unmarshalStart)
+		return nil
+	})
+	if err != nil {
+		if docErr != nil {
+			return nil, docErr
+		}
+		return nil, fmt.Errorf("error iterating actions: %w", err)
 	}
 
-	return nil, fmt.Errorf("failed to read action history after retries")
+	return actions, nil
 }
 
 // GetLatestAction retrieves the most recent action record. Will return nil if no actions found.
@@ -769,43 +910,15 @@ func (f *FirestoreProvider) GetLatestAction(ctx context.Context, siteID string) 
 		return nil, err
 	}
 
-	const maxAttempts = 3
-	backoff := 50 * time.Millisecond
-
-	var doc *firestore.DocumentSnapshot
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
-		iter := coll.
-			OrderBy("latestDate", firestore.Desc).
-			Limit(1).
-			Documents(attemptCtx)
-		var iterErr error
-		doc, iterErr = iter.Next()
-		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, iterErr)
-		iter.Stop()
-		attemptCancel()
-
-		if errors.Is(iterErr, iterator.Done) {
-			return nil, nil // No actions found
-		}
-		if iterErr == nil {
-			break
-		}
-		if (isRetryableFirestoreErr(iterErr) || attemptTimedOut) && ctx.Err() == nil && attempt < maxAttempts-1 {
-			log.Ctx(ctx).WarnContext(ctx, "firestore latest action read failed with retryable error, retrying",
-				slog.String("siteID", siteID),
-				slog.Int("attempt", attempt+1),
-				slog.Any("error", iterErr),
-			)
-			select {
-			case <-ctx.Done():
-				return nil, fmt.Errorf("error getting latest action: %w", ctx.Err())
-			case <-time.After(backoff):
-				backoff *= 2
-				continue
-			}
-		}
-		return nil, fmt.Errorf("error getting latest action: %w", iterErr)
+	q := coll.
+		OrderBy("latestDate", firestore.Desc).
+		Limit(1)
+	doc, err := f.queryFirstDocWithRetry(ctx, "GetLatestAction", q)
+	if err != nil {
+		return nil, fmt.Errorf("error getting latest action: %w", err)
+	}
+	if doc == nil {
+		return nil, nil // No actions found
 	}
 
 	val, err := doc.DataAt("json")
@@ -1118,32 +1231,22 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 	// midnight in their respective timezones. A query start time later in the day (up to
 	// 24h+ into a 25-hour DST day) could fall after the stored record's tsDayStart in UTC.
 	queryStart := start.Add(-25 * time.Hour)
-	iter := coll.
+	q := coll.
 		Where("tsDayStart", ">=", queryStart).
 		Where("tsDayStart", "<", end).
-		OrderBy("tsDayStart", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("tsDayStart", firestore.Asc)
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating weather: %w", err)
-		}
-
+	err = f.queryDocsWithRetry(ctx, "GetWeather", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "weather doc missing json", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			continue
+			return nil
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "weather doc json not string", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID))
-			continue
+			return nil
 		}
 
 		docCount++
@@ -1153,7 +1256,7 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 		if err := json.Unmarshal([]byte(jsonStr), &w); err != nil {
 			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal weather", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		unmarshalDuration += time.Since(unmarshalStart)
 
@@ -1171,10 +1274,14 @@ func (f *FirestoreProvider) GetWeather(ctx context.Context, siteID string, start
 			}
 		}
 		if !dayEnd.After(start) || !w.TSDayStart.Before(end) {
-			continue
+			return nil
 		}
 
 		weather = append(weather, w)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating weather: %w", err)
 	}
 	return weather, nil
 }
@@ -1212,32 +1319,25 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 	// midnight in their respective timezones. A query start time later in the day (up to
 	// 24h+ into a 25-hour DST day) could fall after the stored record's tsDayStart in UTC.
 	queryStart := start.Add(-25 * time.Hour)
-	iter := coll.
+	q := coll.
 		Where("tsDayStart", ">=", queryStart).
 		Where("tsDayStart", "<", end).
-		OrderBy("tsDayStart", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("tsDayStart", firestore.Asc)
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating daily energy history: %w", err)
-		}
-
+	var docErr error
+	err = f.queryDocsWithRetry(ctx, "GetEnergyHistory", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "energy stats doc missing json", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			return nil, fmt.Errorf("energy stats doc %s missing 'json' field: %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("energy stats doc %s missing 'json' field: %w", doc.Ref.ID, err)
+			return docErr
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "energy stats doc json not string", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID))
-			return nil, fmt.Errorf("energy stats doc %s 'json' field is not string", doc.Ref.ID)
+			docErr = fmt.Errorf("energy stats doc %s 'json' field is not string", doc.Ref.ID)
+			return docErr
 		}
 
 		docCount++
@@ -1247,7 +1347,8 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 		if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
 			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal daily energy stats", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			return nil, fmt.Errorf("failed to unmarshal daily energy stats (id=%s): %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("failed to unmarshal daily energy stats (id=%s): %w", doc.Ref.ID, err)
+			return docErr
 		}
 		unmarshalDuration += time.Since(unmarshalStart)
 
@@ -1265,10 +1366,17 @@ func (f *FirestoreProvider) GetEnergyHistory(ctx context.Context, siteID string,
 			}
 		}
 		if !dayEnd.After(start) || !s.TSDayStart.Before(end) {
-			continue
+			return nil
 		}
 
 		allStats = append(allStats, s)
+		return nil
+	})
+	if err != nil {
+		if docErr != nil {
+			return nil, docErr
+		}
+		return nil, fmt.Errorf("error iterating daily energy history: %w", err)
 	}
 
 	return allStats, nil
@@ -1284,18 +1392,15 @@ func (f *FirestoreProvider) GetLatestEnergyHistoryTime(ctx context.Context, site
 	if err != nil {
 		return time.Time{}, 0, err
 	}
-	iter := coll.
+	q := coll.
 		OrderBy("tsDayStart", firestore.Desc).
-		Limit(1).
-		Documents(ctx)
-	defer iter.Stop()
-
-	doc, err := iter.Next()
-	if errors.Is(err, iterator.Done) {
-		return time.Time{}, 0, nil
-	}
+		Limit(1)
+	doc, err := f.queryFirstDocWithRetry(ctx, "GetLatestEnergyHistoryTime", q)
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("failed to get latest energy history doc: %w", err)
+	}
+	if doc == nil {
+		return time.Time{}, 0, nil
 	}
 
 	// Read version if available (default 0)
@@ -1385,38 +1490,33 @@ func (f *FirestoreProvider) ListSites(ctx context.Context) ([]types.Site, error)
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
-	iter := f.client.Collection("sites").Documents(ctx)
-	defer iter.Stop()
-
 	var sites []types.Site
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating sites: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ListSites", f.client.Collection("sites").Query, streamQueryOptions{
+		Reset: func() { sites = nil },
+	}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "site doc missing json", slog.String("siteID", doc.Ref.ID))
 			// Skip malformed documents
-			continue
+			return nil
 		}
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "site doc json not string", slog.String("siteID", doc.Ref.ID))
-			continue
+			return nil
 		}
 
 		var site types.Site
 		if err := json.Unmarshal([]byte(jsonStr), &site); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal site", slog.String("siteID", doc.Ref.ID), slog.Any("err", err))
 			// Skip malformed JSON
-			continue
+			return nil
 		}
 		sites = append(sites, site)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating sites: %w", err)
 	}
 	return sites, nil
 }
@@ -1437,40 +1537,35 @@ func (f *FirestoreProvider) ListSitesSettings(ctx context.Context, release strin
 		}
 		q = q.Where("updateGroup", "in", updateGroup)
 	}
-	iter := q.Documents(ctx)
-	defer iter.Stop()
-
 	settingsMap := make(map[string]types.Settings)
 	versionsMap := make(map[string]int)
 	updatedTimesMap := make(map[string]time.Time)
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("error iterating config documents: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ListSitesSettings", q, streamQueryOptions{
+		Reset: func() {
+			clear(settingsMap)
+			clear(versionsMap)
+			clear(updatedTimesMap)
+		},
+	}, func(doc *firestore.DocumentSnapshot) error {
 		// Only look at the settings document
 		if doc.Ref.ID != "settings" {
-			continue
+			return nil
 		}
 
 		parentSite := doc.Ref.Parent.Parent
 		if parentSite == nil {
 			log.Ctx(ctx).WarnContext(ctx, "settings doc missing parent site", slog.String("doc", doc.Ref.Path))
-			continue
+			return nil
 		}
 		if parentSite.Parent == nil || parentSite.Parent.ID != "sites" {
 			log.Ctx(ctx).WarnContext(ctx, "settings doc missing parent sites collection", slog.String("doc", doc.Ref.Path))
-			continue
+			return nil
 		}
 		siteID := parentSite.ID
 		if siteID == "" {
 			log.Ctx(ctx).WarnContext(ctx, "settings doc missing parent site id", slog.String("doc", doc.Ref.Path))
-			continue
+			return nil
 		}
 
 		var version int
@@ -1483,24 +1578,28 @@ func (f *FirestoreProvider) ListSitesSettings(ctx context.Context, release strin
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "settings doc missing json", slog.String("siteID", siteID))
-			continue
+			return nil
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "settings doc json not string", slog.String("siteID", siteID))
-			continue
+			return nil
 		}
 
 		var s types.Settings
 		if err := json.Unmarshal([]byte(jsonStr), &s); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal settings json", slog.String("siteID", siteID), slog.Any("err", err))
-			continue
+			return nil
 		}
 
 		settingsMap[siteID] = s
 		versionsMap[siteID] = version
 		updatedTimesMap[siteID] = doc.UpdateTime
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("error iterating config documents: %w", err)
 	}
 
 	return settingsMap, versionsMap, updatedTimesMap, nil
@@ -1701,32 +1800,25 @@ func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, 
 	endUTC := end.UTC()
 	queryStart := time.Date(startUTC.Year(), startUTC.Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	iter := coll.
+	q := coll.
 		Where("earliestDate", ">=", queryStart).
 		Where("earliestDate", "<", endUTC).
-		OrderBy("earliestDate", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("earliestDate", firestore.Asc)
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating prices: %w", err)
-		}
-
+	var docErr error
+	err = f.queryDocsWithRetry(ctx, "GetPriceHistory", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "price doc missing json", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			return nil, fmt.Errorf("price document %s missing 'json' field: %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("price document %s missing 'json' field: %w", doc.Ref.ID, err)
+			return docErr
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "price doc json not string", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID))
-			return nil, fmt.Errorf("price document %s 'json' field is not string", doc.Ref.ID)
+			docErr = fmt.Errorf("price document %s 'json' field is not string", doc.Ref.ID)
+			return docErr
 		}
 
 		docCount++
@@ -1736,7 +1828,8 @@ func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, 
 		if err := json.Unmarshal([]byte(jsonStr), &monthly); err != nil {
 			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal price", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			return nil, fmt.Errorf("failed to unmarshal price (id=%s): %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("failed to unmarshal price (id=%s): %w", doc.Ref.ID, err)
+			return docErr
 		}
 		unmarshalDuration += time.Since(unmarshalStart)
 
@@ -1745,6 +1838,13 @@ func (f *FirestoreProvider) GetPriceHistory(ctx context.Context, siteID string, 
 				prices = append(prices, p)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		if docErr != nil {
+			return nil, docErr
+		}
+		return nil, fmt.Errorf("error iterating prices: %w", err)
 	}
 	return prices, nil
 }
@@ -1759,18 +1859,15 @@ func (f *FirestoreProvider) GetLatestPriceHistoryTime(ctx context.Context, siteI
 		return time.Time{}, 0, err
 	}
 
-	iter := coll.
+	q := coll.
 		OrderBy("latestDate", firestore.Desc).
-		Limit(1).
-		Documents(ctx)
-	defer iter.Stop()
-
-	doc, err := iter.Next()
-	if errors.Is(err, iterator.Done) {
-		return time.Time{}, 0, nil
-	}
+		Limit(1)
+	doc, err := f.queryFirstDocWithRetry(ctx, "GetLatestPriceHistoryTime", q)
 	if err != nil {
 		return time.Time{}, 0, fmt.Errorf("failed to get latest price doc: %w", err)
+	}
+	if doc == nil {
+		return time.Time{}, 0, nil
 	}
 
 	var latestDate time.Time
@@ -1812,18 +1909,15 @@ func (f *FirestoreProvider) GetLatestWeatherTime(ctx context.Context, siteID str
 		return time.Time{}, time.Time{}, 0, err
 	}
 
-	iter := coll.
+	q := coll.
 		OrderBy("tsDayStart", firestore.Desc).
-		Limit(1).
-		Documents(ctx)
-	defer iter.Stop()
-
-	doc, err := iter.Next()
-	if errors.Is(err, iterator.Done) {
-		return time.Time{}, time.Time{}, 0, nil
-	}
+		Limit(1)
+	doc, err := f.queryFirstDocWithRetry(ctx, "GetLatestWeatherTime", q)
 	if err != nil {
 		return time.Time{}, time.Time{}, 0, fmt.Errorf("failed to get latest weather doc: %w", err)
+	}
+	if doc == nil {
+		return time.Time{}, time.Time{}, 0, nil
 	}
 
 	ts, err := time.Parse("2006-01-02", doc.Ref.ID)
@@ -2016,36 +2110,31 @@ func (f *FirestoreProvider) ListUsers(ctx context.Context) ([]types.User, error)
 	ctx, cancel := withDefaultTimeout(ctx)
 	defer cancel()
 
-	iter := f.client.Collection("users").Documents(ctx)
-	defer iter.Stop()
-
 	var users []types.User
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating users: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ListUsers", f.client.Collection("users").Query, streamQueryOptions{
+		Reset: func() { users = nil },
+	}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "user doc missing json", slog.String("userID", doc.Ref.ID))
-			continue
+			return nil
 		}
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "user doc json not string", slog.String("userID", doc.Ref.ID))
-			continue
+			return nil
 		}
 
 		var user types.User
 		if err := json.Unmarshal([]byte(jsonStr), &user); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal user", slog.String("userID", doc.Ref.ID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		users = append(users, user)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating users: %w", err)
 	}
 	return users, nil
 }
@@ -2273,37 +2362,32 @@ func (f *FirestoreProvider) ListFeedback(ctx context.Context, limit int, lastFee
 		q = q.StartAfter(lastFeedbackID)
 	}
 
-	iter := q.Documents(ctx)
-	defer iter.Stop()
-
 	var feedbacks []types.Feedback
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating feedback: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ListFeedback", q, streamQueryOptions{
+		Reset: func() { feedbacks = nil },
+	}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "feedback doc missing json", slog.String("docID", doc.Ref.ID), slog.Any("err", err))
-			continue
+			return nil
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "feedback doc json not string", slog.String("docID", doc.Ref.ID))
-			continue
+			return nil
 		}
 
 		var fb types.Feedback
 		if err := json.Unmarshal([]byte(jsonStr), &fb); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal feedback", slog.String("docID", doc.Ref.ID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		feedbacks = append(feedbacks, fb)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating feedback: %w", err)
 	}
 
 	return feedbacks, nil
@@ -2467,32 +2551,22 @@ func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID stri
 	endUTC := end.UTC()
 	queryStart := time.Date(startUTC.Year(), startUTC.Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	iter := coll.
+	q := coll.
 		Where("earliestDate", ">=", queryStart).
 		Where("earliestDate", "<", endUTC).
-		OrderBy("earliestDate", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("earliestDate", firestore.Asc)
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating utility prices: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "GetUtilityPrices", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "utility price doc missing json", slog.String("docID", doc.Ref.ID), slog.String("utilityID", utilityID), slog.Any("err", err))
-			continue
+			return nil
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "utility price doc json not string", slog.String("docID", doc.Ref.ID), slog.String("utilityID", utilityID))
-			continue
+			return nil
 		}
 
 		docCount++
@@ -2502,7 +2576,7 @@ func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID stri
 		if err := json.Unmarshal([]byte(jsonStr), &monthly); err != nil {
 			unmarshalDuration += time.Since(unmarshalStart)
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal utility prices", slog.String("docID", doc.Ref.ID), slog.String("utilityID", utilityID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		unmarshalDuration += time.Since(unmarshalStart)
 
@@ -2511,6 +2585,10 @@ func (f *FirestoreProvider) GetUtilityPrices(ctx context.Context, utilityID stri
 				prices = append(prices, p)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating utility prices: %w", err)
 	}
 	return prices, nil
 }
@@ -2551,37 +2629,34 @@ func (f *FirestoreProvider) ListInterest(ctx context.Context, limit int) ([]type
 	}
 	coll := f.client.Collection("interest")
 
-	iter := coll.OrderBy("timestamp", firestore.Desc).Limit(limit).Documents(ctx)
-	defer iter.Stop()
+	q := coll.OrderBy("timestamp", firestore.Desc).Limit(limit)
 
 	var submissions []types.InterestSubmission
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating interest submissions: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ListInterest", q, streamQueryOptions{
+		Reset: func() { submissions = nil },
+	}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "interest doc missing json", slog.String("docID", doc.Ref.ID), slog.Any("err", err))
-			continue
+			return nil
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "interest doc json not string", slog.String("docID", doc.Ref.ID))
-			continue
+			return nil
 		}
 
 		var sub types.InterestSubmission
 		if err := json.Unmarshal([]byte(jsonStr), &sub); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal interest submission", slog.String("docID", doc.Ref.ID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		submissions = append(submissions, sub)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating interest submissions: %w", err)
 	}
 
 	return submissions, nil
@@ -2657,31 +2732,24 @@ func (f *FirestoreProvider) GetHistorySummaries(ctx context.Context, siteID stri
 		queryStart = monthStart.AddDate(0, -1, 0)
 	}
 
-	iter := coll.
+	q := coll.
 		Where("earliestDate", ">=", queryStart).
 		Where("earliestDate", "<", end).
-		OrderBy("earliestDate", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("earliestDate", firestore.Asc)
 
 	var summaries []types.HistorySummary
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating history summaries: %w", err)
-		}
-
+	var docErr error
+	err = f.queryDocsWithRetry(ctx, "GetHistorySummaries", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
-			return nil, fmt.Errorf("history summary doc %s missing 'json' field: %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("history summary doc %s missing 'json' field: %w", doc.Ref.ID, err)
+			return docErr
 		}
 
 		jsonStr, ok := val.(string)
 		if !ok {
-			return nil, fmt.Errorf("history summary doc %s 'json' field is not a string", doc.Ref.ID)
+			docErr = fmt.Errorf("history summary doc %s 'json' field is not a string", doc.Ref.ID)
+			return docErr
 		}
 
 		docCount++
@@ -2690,10 +2758,18 @@ func (f *FirestoreProvider) GetHistorySummaries(ctx context.Context, siteID stri
 		var summary types.HistorySummary
 		if err := json.Unmarshal([]byte(jsonStr), &summary); err != nil {
 			unmarshalDuration += time.Since(unmarshalStart)
-			return nil, fmt.Errorf("failed to unmarshal history summary for month %s: %w", doc.Ref.ID, err)
+			docErr = fmt.Errorf("failed to unmarshal history summary for month %s: %w", doc.Ref.ID, err)
+			return docErr
 		}
 		unmarshalDuration += time.Since(unmarshalStart)
 		summaries = append(summaries, summary)
+		return nil
+	})
+	if err != nil {
+		if docErr != nil {
+			return nil, docErr
+		}
+		return nil, fmt.Errorf("error iterating history summaries: %w", err)
 	}
 
 	slices.SortFunc(summaries, func(a, b types.HistorySummary) int {
@@ -3174,34 +3250,29 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 	// Do not use Limit(1): multiple user documents can share a subscriptionIDs entry,
 	// for example when two accounts subscribe from the same browser profile or from
 	// legacy client-supplied subscription IDs.
-	iter := f.client.Collection("users").
-		Where("subscriptionIDs", "array-contains", prevID).
-		Documents(ctx)
-	defer iter.Stop()
+	q := f.client.Collection("users").
+		Where("subscriptionIDs", "array-contains", prevID)
 
 	var candidateRefs []*firestore.DocumentRef
 	sawAuthMismatch := false
 
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("failed to query subscription by ID: %w", err)
-		}
-
+	err := f.queryDocsWithRetry(ctx, "ReplaceUserPushSubscription", q, streamQueryOptions{
+		Reset: func() {
+			candidateRefs = nil
+			sawAuthMismatch = false
+		},
+	}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
-			continue
+			return nil
 		}
 		jsonStr, ok := val.(string)
 		if !ok {
-			continue
+			return nil
 		}
 		var user types.User
 		if err := json.Unmarshal([]byte(jsonStr), &user); err != nil {
-			continue
+			return nil
 		}
 
 		matchedDoc := false
@@ -3217,8 +3288,11 @@ func (f *FirestoreProvider) ReplaceUserPushSubscription(
 		if matchedDoc {
 			candidateRefs = append(candidateRefs, doc.Ref)
 		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to query subscription by ID: %w", err)
 	}
-	iter.Stop()
 
 	updatedCount := 0
 
@@ -3637,42 +3711,37 @@ func (f *FirestoreProvider) GetNotificationLogs(ctx context.Context, siteID stri
 	// of startUTC's month at 00:00:00 UTC without ever needing to look back to the previous month.
 	queryStart := time.Date(startUTC.Year(), startUTC.Month(), 1, 0, 0, 0, 0, time.UTC)
 
-	iter := coll.
+	q := coll.
 		Where("earliestDate", ">=", queryStart).
 		Where("earliestDate", "<", endUTC).
-		OrderBy("earliestDate", firestore.Asc).
-		Documents(ctx)
-	defer iter.Stop()
+		OrderBy("earliestDate", firestore.Asc)
 
 	var allLogs []types.NotificationLog
-	for {
-		doc, err := iter.Next()
-		if errors.Is(err, iterator.Done) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("error iterating notification logs: %w", err)
-		}
+	err = f.queryDocsWithRetry(ctx, "GetNotificationLogs", q, streamQueryOptions{ResumeWithCursor: true}, func(doc *firestore.DocumentSnapshot) error {
 		val, err := doc.DataAt("json")
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "notification logs doc missing json", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		jsonStr, ok := val.(string)
 		if !ok {
 			log.Ctx(ctx).WarnContext(ctx, "notification logs doc json not string", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID))
-			continue
+			return nil
 		}
 		var monthlyLogs types.MonthlyNotificationLogs
 		if err := json.Unmarshal([]byte(jsonStr), &monthlyLogs); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "failed to unmarshal notification logs", slog.String("docID", doc.Ref.ID), slog.String("siteID", siteID), slog.Any("err", err))
-			continue
+			return nil
 		}
 		for _, l := range monthlyLogs.Logs {
 			if !l.TSCreated.Before(startUTC) && l.TSCreated.Before(endUTC) {
 				allLogs = append(allLogs, l)
 			}
 		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("error iterating notification logs: %w", err)
 	}
 
 	slices.SortFunc(allLogs, func(a, b types.NotificationLog) int {
