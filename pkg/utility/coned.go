@@ -4,19 +4,24 @@ package utility
 // - Provider(s): coned (Consolidated Edison (Con Edison))
 // - Official Sources:
 //   - https://www.coned.com/en/rates-tariffs/rates/electric-rates-schedule/electric-psc-10 (P.S.C. No. 10 - Electricity: Leaves 244-253.6 Rider R Net Metering, Leaf 330.1 MSC-Capacity, Leaf 335 MFC, and Leaves 388, 389.1-389.3 SC 1 Rates I, III, and IV)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/historical/psc-10/tariff/sc-202701.pdf (Jan 2027 P.S.C. No. 10 Tariff Book confirming Case 25-E-0072 Rate Year 2 Delivery Rates eff. 2027-01-01)
 //   - https://documents.dps.ny.gov/public/MatterManagement/CaseMaster.aspx?MatterCaseNo=25-E-0072 (NYPSC Case 25-E-0072 Order Approving Three-Year Electric Rate Plan for 2026-2028)
 //   - https://documents.dps.ny.gov/public/Common/ViewDoc.aspx?DocRefId={B0A8B29B-0000-C458-A21C-75C88C4AD427} (NYPSC Case 25-E-0072 Exhibit 1257: SC 1 Rate Year 1 eff. 2026-02-01 & Rate Year 2 eff. 2027-01-01 Delivery Rates)
-//   - https://www.coned.com/en/accounts-billing/your-bill/rate-calculators/market-supply-charge (Con Edison Market Supply Charge Calculator & LDS_APPND.CSV Zonal Supply Rates for Zones H, I, and J)
+//   - https://www.coned.com/en/accounts-billing/your-bill/rate-calculators/market-supply-charge (Con Edison Market Supply Charge Calculator & LDS_APPND.CSV Zonal Supply Rates for Zones H, I, and J: Trip 17 pre-Dec 2026, Trip 01 Dec 1-14, 2026, Trip 15 20261119-20261221 eff. 2026-12-15)
 //   - https://www.coned.com/en/accounts-billing/your-bill/time-of-use (Con Edison Time-of-Use Rate Guide for SC 1 Rate III)
 //   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/supply/msc-cap/msccap-202607.pdf (MSC-Capacity Statement No. 135: SC 1 Rate III Jun-Sep Mon-Fri 14:00-18:00 Super-Peak Capacity)
-//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/delivery/monthly-adjustment-clause/mac-202612.pdf (MAC Statement No. 179 eff. Dec 2026: $0.008820/kWh; pre-Dec 2026 uses MAC Stmt 178 $0.011340/kWh & General Rule 26 Surcharge Statements: SBC Stmt 18, RDM Stmt 38, DLM Stmt 11, EVS Stmt 7, AMP Stmt 3, VDER-CR Stmt 12)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/supply/adjustment-factors-msc/mscadj-2023-present.pdf (Adjustment Factors - MSC eff. 2026-11-12 and 2026-12-15)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/delivery/adjustment-factor-mac/macadj-2023-present.pdf (Adjustment Factor - MAC eff. 2026-11-12 and 2026-12-15: $0.004815/kWh)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/delivery/monthly-adjustment-clause/mac-202612.pdf (MAC Statement No. 179 eff. Dec 2026: $0.008820/kWh; pre-Dec 2026 uses MAC Stmt 178 $0.011340/kWh & General Rule 26 Surcharge Statements: SBC Stmt 18, RDM Stmt 38, DLM Stmt 11, EVS Stmt 7, AMP Stmt 3, VDER-CR Stmt 12 & Stmt 13 eff. 2026-12-15)
 //   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/supply/merchant-function-charge/mfc-202612.pdf (MFC Statement No. 183 eff. Dec 2026: $0.004426/kWh; pre-Dec 2026 uses MFC Stmt 182 $0.005155/kWh & CESS Stmt 12)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/delivery/system-benefits-charge/sbc-202701.pdf (SBC Statement No. 19 eff. 2027-01-01: $0.007100/kWh Rates I & III, $0.003300/kWh Rate IV)
+//   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/delivery/clean-energy-standard-delivery/cesd-202701.pdf (CESD Statement No. 8 eff. 2027-01-01: $0.001184/kWh)
 //   - https://www.coned.com/-/media/files/coned/documents/rates/electric/psc-10/other/customer-benefit-contribution/cbc-202603.pdf (CBC Statement No. 8: Fixed $/kW DC/month solar CBC & $0.00/kW residential energy storage CBC)
-// - Effective Window: 2026-01-01 through 2027-12-31 (Jan 2026 baseline delivery through 2026-01-31; Case 25-E-0072 Rate Year 1 eff. 2026-02-01; Nov 2026 Trip 17 zonal MSC & MAC Stmt 178 / MFC Stmt 182 riders through 2026-11-30; Dec 2026 Trip 01 zonal MSC & MAC Stmt 179 / MFC Stmt 183 riders eff. 2026-12-01 carried through 2027-12-31 with Rate Year 2 delivery eff. 2027-01-01)
-// - Revision Cadence: Monthly (MSC, MAC, and MFC Statements) & Annual (Jan 1 Case 25-E-0072 Multi-Year Delivery Steps; Jun-Sep Summer MSC-Capacity)
+// - Effective Window: 2026-01-01 through 2027-12-31 (Jan 2026 baseline delivery through 2026-01-31; Case 25-E-0072 Rate Year 1 eff. 2026-02-01; Nov 2026 Trip 17 zonal MSC & MAC Stmt 178 / MFC Stmt 182 riders through 2026-11-30; Dec 2026 Trip 01 zonal MSC & MAC Stmt 179 / MFC Stmt 183 riders 2026-12-01 through 2026-12-14; Mid-Dec 2026 Trip 15 zonal MSC, Dec 15 MSC/MAC adjustment factors, & VDER-CR Stmt 13 eff. 2026-12-15 through 2026-12-31; Rate Year 2 delivery, SBC Stmt 19, & CESD Stmt 8 eff. 2027-01-01 through 2027-12-31 carrying Trip 15 MSC and Dec 15 MSC/MAC adjustment factors)
+// - Revision Cadence: Monthly (MSC, MAC, and MFC Statements) & Annual (Jan 1 Case 25-E-0072 Multi-Year Delivery Steps, SBC, CESD; Jun-Sep Summer MSC-Capacity)
 // - Next Audit Due: 2027-01-05 (Check January 2027 MSC, MAC, MFC, and RDM statements under P.S.C. No. 10)
-// - Last Verified: 2026-12-07
-// - Modeling Notes: Models P.S.C. No. 10 SC 1 Rate I (Tier 1 <= 250 kWh/month), Rate III (Voluntary Time-of-Use with Jun-Sep Mon-Fri 14:00-18:00 Super-Peak MSC-Capacity), and Rate IV (Optional Demand-Based 001IPP TOU supply + volumetric surcharges, omitting $/kW Billable Demand and $/kW SBC charges) across NYISO Zones J (nyc), I (westchester), and H (upper_westchester). SC 1 Rate II (Leaf 389, Voluntary Time-of-Day) was ignored because it has been closed to new applicants for more than 10 years (since March 1, 2014). Excludes fixed monthly Customer Charges ($20.00/$21.00/$29.00/$31.00/month), fixed monthly solar CBC ($1.41/kW DC/month per CBC Statement No. 8), and de minimis <1% riders (CESD $0.000201/kWh & SDR -$0.000112/kWh). Applies 1:1 retail net metering under Rider R (SeparateGenerationCredit: false, GridAdditional: false).
+// - Last Verified: 2026-12-25
+// - Modeling Notes: Models P.S.C. No. 10 SC 1 Rate I (Tier 1 <= 250 kWh/month), Rate III (Voluntary Time-of-Use with Jun-Sep Mon-Fri 14:00-18:00 Super-Peak MSC-Capacity), and Rate IV (Optional Demand-Based 001IPP TOU supply + volumetric surcharges, omitting $/kW Billable Demand and $/kW SBC charges) across NYISO Zones J (nyc), I (westchester), and H (upper_westchester). SC 1 Rate II (Leaf 389, Voluntary Time-of-Day) was ignored because it has been closed to new applicants for more than 10 years (since March 1, 2014). Excludes fixed monthly Customer Charges ($20.00/$21.00/$29.00/$31.00/month), fixed monthly solar CBC ($1.41/kW DC/month per CBC Statement No. 8), and de minimis <1% riders (2026 CESD $0.000201/kWh & SDR -$0.000112/kWh; CESD is modeled starting January 1, 2027 at $0.001184/kWh per Statement No. 8 while SDR -$0.000112/kWh remains omitted). Applies 1:1 retail net metering under Rider R (SeparateGenerationCredit: false, GridAdditional: false).
 
 import (
 	"fmt"
@@ -52,15 +57,21 @@ const (
 	// General Rule 25 Supply Riders:
 	// - Merchant Function Charge:
 	//   - Pre-Dec 2026 (MFC Statement No. 182): $0.005155/kWh -> Rule 25 totals $0.006451/kWh (NYC) and $0.024918/kWh (Westchester)
-	//   - Dec 2026+ (MFC Statement No. 183): $0.004426/kWh -> Rule 25 totals $0.005722/kWh (NYC) and $0.024189/kWh (Westchester)
+	//   - Dec 1-14, 2026 (MFC Statement No. 183): $0.004426/kWh -> Rule 25 totals $0.005722/kWh (NYC) and $0.024189/kWh (Westchester)
+	//   - Dec 15, 2026+ (MFC Statement No. 183 + Dec 15 Adj Factors-MSC): Rule 25 totals -$0.006009/kWh (NYC) and $0.033676/kWh (Westchester)
 	// - Clean Energy Standard Supply Surcharge (CESS Statement No. 12: $0.005041/kWh)
-	// - Adjustment Factors - MSC (eff. 11/12/2026: -$0.016841 MSC I + $0.013096 MSC II = -$0.003745/kWh NYC;
-	//   +$0.001626 MSC I + $0.013096 MSC II = +$0.014722/kWh Westchester)
-	conedMFC2026DollarsPerKWH                  = 0.005155
-	conedDec2026MFCDollarsPerKWH               = 0.004426
-	conedCESSDollarsPerKWH                     = 0.005041
-	conedMSCAdjustmentNYCDollarsPerKWH         = -0.003745
-	conedMSCAdjustmentWestchesterDollarsPerKWH = 0.014722
+	// - Adjustment Factors - MSC:
+	//   - Eff. 11/12/2026: -$0.016841 MSC I + $0.013096 MSC II = -$0.003745/kWh NYC;
+	//     +$0.001626 MSC I + $0.013096 MSC II = +$0.014722/kWh Westchester
+	//   - Eff. 12/15/2026: -$0.029191 MSC I + $0.013715 MSC II = -$0.015476/kWh NYC;
+	//     +$0.010494 MSC I + $0.013715 MSC II = +$0.024209/kWh Westchester
+	conedMFC2026DollarsPerKWH                            = 0.005155
+	conedDec2026MFCDollarsPerKWH                         = 0.004426
+	conedCESSDollarsPerKWH                               = 0.005041
+	conedMSCAdjustmentNYCDollarsPerKWH                   = -0.003745
+	conedMSCAdjustmentWestchesterDollarsPerKWH           = 0.014722
+	conedMidDec2026MSCAdjustmentNYCDollarsPerKWH         = -0.015476
+	conedMidDec2026MSCAdjustmentWestchesterDollarsPerKWH = 0.024209
 
 	// General Rule 26 Delivery Riders:
 	// - Pre-Dec 2026 SC 1 Rates I and III: MAC ($0.011340, Stmt 178) + Adj Factor-MAC ($0.006317, eff. 11/12/2026) +
@@ -69,9 +80,15 @@ const (
 	//   = $0.024207/kWh (NYC) and $0.024307/kWh (Westchester).
 	// - Pre-Dec 2026 SC 1 Rate IV: volumetric General Rule 26 surcharges = $0.01841/kWh (NYC) and $0.01851/kWh (Westchester)
 	//   (Company EE/BE SBC $0.85/kW and Billable Demand $/kW charges are demand-billed and excluded).
-	// - Dec 2026+ (MAC Statement No. 179: $0.008820/kWh, -$0.002520/kWh vs Statement No. 178):
+	// - Dec 1-14, 2026 (MAC Statement No. 179: $0.008820/kWh, -$0.002520/kWh vs Statement No. 178):
 	//   Rates I and III = $0.021687/kWh (NYC) and $0.021787/kWh (Westchester);
 	//   Rate IV = $0.015890/kWh (NYC) and $0.015990/kWh (Westchester).
+	// - Dec 15-31, 2026 (Adj Factor-MAC $0.004815/kWh, -$0.001502/kWh vs 11/12/2026; VDER-CR Statement No. 13 $0.001500/kWh NYC & Westchester):
+	//   Rates I and III = $0.020185/kWh (NYC and Westchester);
+	//   Rate IV = $0.014388/kWh (NYC and Westchester).
+	// - Jan 1, 2027+ (SBC Statement No. 19: $0.007100/kWh Rates I & III, $0.003300/kWh Rate IV; CESD Statement No. 8: $0.001184/kWh):
+	//   Rates I and III = $0.020669/kWh (NYC and Westchester);
+	//   Rate IV = $0.016869/kWh (NYC and Westchester).
 	conedRule26Rates1And3NYCDollarsPerKWH                = 0.024207
 	conedRule26Rates1And3WestchesterDollarsPerKWH        = 0.024307
 	conedRule26Rate4NYCDollarsPerKWH                     = 0.01841
@@ -80,6 +97,10 @@ const (
 	conedDec2026Rule26Rates1And3WestchesterDollarsPerKWH = 0.021787
 	conedDec2026Rule26Rate4NYCDollarsPerKWH              = 0.015890
 	conedDec2026Rule26Rate4WestchesterDollarsPerKWH      = 0.015990
+	conedMidDec2026Rule26Rates1And3DollarsPerKWH         = 0.020185
+	conedMidDec2026Rule26Rate4DollarsPerKWH              = 0.014388
+	conedJan2027Rule26Rates1And3DollarsPerKWH            = 0.020669
+	conedJan2027Rule26Rate4DollarsPerKWH                 = 0.016869
 )
 
 type conedDeliveryRates struct {
@@ -186,8 +207,42 @@ var conedDec2026ZoneSupplyByLocation = map[string]conedZoneSupplyRates{
 	},
 }
 
+// Zonal Market Supply Charges from Con Edison's official MSC calculator (LDS_APPND.CSV, Trip 15 20261119-20261221)
+// across NYISO Load Zones J (NYC), I (Westchester), and H (Upper Westchester / Millwood), effective Dec 15, 2026.
+var conedMidDec2026ZoneSupplyByLocation = map[string]conedZoneSupplyRates{
+	"nyc": {
+		isWestchester:                        false,
+		rate1AllHoursMSCDollarsPerKWH:        0.117262,
+		rate3OnPeakMSCDollarsPerKWH:          0.083888,
+		rate3OffPeakMSCDollarsPerKWH:         0.078410,
+		rate3SummerSuperPeakCapDollarsPerKWH: conedRate3SummerSuperPeakCapNYCDollarsPerKWH,
+		rate4OnPeakMSCDollarsPerKWH:          0.231074,
+		rate4OffPeakMSCDollarsPerKWH:         0.080299,
+	},
+	"westchester": {
+		isWestchester:                        true,
+		rate1AllHoursMSCDollarsPerKWH:        0.098430,
+		rate3OnPeakMSCDollarsPerKWH:          0.082691,
+		rate3OffPeakMSCDollarsPerKWH:         0.076126,
+		rate3SummerSuperPeakCapDollarsPerKWH: conedRate3SummerSuperPeakCapWestchesterDollarsPerKWH,
+		rate4OnPeakMSCDollarsPerKWH:          0.159893,
+		rate4OffPeakMSCDollarsPerKWH:         0.078566,
+	},
+	"upper_westchester": {
+		isWestchester:                        true,
+		rate1AllHoursMSCDollarsPerKWH:        0.097833,
+		rate3OnPeakMSCDollarsPerKWH:          0.081820,
+		rate3OffPeakMSCDollarsPerKWH:         0.076445,
+		rate3SummerSuperPeakCapDollarsPerKWH: conedRate3SummerSuperPeakCapWestchesterDollarsPerKWH,
+		rate4OnPeakMSCDollarsPerKWH:          0.158585,
+		rate4OffPeakMSCDollarsPerKWH:         0.078212,
+	},
+}
+
 type conedSupplyAndRiderSchedule struct {
 	mfcDollarsPerKWH                         float64
+	mscAdjustmentNYCDollarsPerKWH            float64
+	mscAdjustmentWestchesterDollarsPerKWH    float64
 	rule26Rates1And3NYCDollarsPerKWH         float64
 	rule26Rates1And3WestchesterDollarsPerKWH float64
 	rule26Rate4NYCDollarsPerKWH              float64
@@ -198,6 +253,8 @@ type conedSupplyAndRiderSchedule struct {
 var (
 	conedPreDec2026SupplyAndRiders = conedSupplyAndRiderSchedule{
 		mfcDollarsPerKWH:                         conedMFC2026DollarsPerKWH,
+		mscAdjustmentNYCDollarsPerKWH:            conedMSCAdjustmentNYCDollarsPerKWH,
+		mscAdjustmentWestchesterDollarsPerKWH:    conedMSCAdjustmentWestchesterDollarsPerKWH,
 		rule26Rates1And3NYCDollarsPerKWH:         conedRule26Rates1And3NYCDollarsPerKWH,
 		rule26Rates1And3WestchesterDollarsPerKWH: conedRule26Rates1And3WestchesterDollarsPerKWH,
 		rule26Rate4NYCDollarsPerKWH:              conedRule26Rate4NYCDollarsPerKWH,
@@ -207,11 +264,35 @@ var (
 
 	conedDec2026SupplyAndRiders = conedSupplyAndRiderSchedule{
 		mfcDollarsPerKWH:                         conedDec2026MFCDollarsPerKWH,
+		mscAdjustmentNYCDollarsPerKWH:            conedMSCAdjustmentNYCDollarsPerKWH,
+		mscAdjustmentWestchesterDollarsPerKWH:    conedMSCAdjustmentWestchesterDollarsPerKWH,
 		rule26Rates1And3NYCDollarsPerKWH:         conedDec2026Rule26Rates1And3NYCDollarsPerKWH,
 		rule26Rates1And3WestchesterDollarsPerKWH: conedDec2026Rule26Rates1And3WestchesterDollarsPerKWH,
 		rule26Rate4NYCDollarsPerKWH:              conedDec2026Rule26Rate4NYCDollarsPerKWH,
 		rule26Rate4WestchesterDollarsPerKWH:      conedDec2026Rule26Rate4WestchesterDollarsPerKWH,
 		zoneSupplyByLocation:                     conedDec2026ZoneSupplyByLocation,
+	}
+
+	conedMidDec2026SupplyAndRiders = conedSupplyAndRiderSchedule{
+		mfcDollarsPerKWH:                         conedDec2026MFCDollarsPerKWH,
+		mscAdjustmentNYCDollarsPerKWH:            conedMidDec2026MSCAdjustmentNYCDollarsPerKWH,
+		mscAdjustmentWestchesterDollarsPerKWH:    conedMidDec2026MSCAdjustmentWestchesterDollarsPerKWH,
+		rule26Rates1And3NYCDollarsPerKWH:         conedMidDec2026Rule26Rates1And3DollarsPerKWH,
+		rule26Rates1And3WestchesterDollarsPerKWH: conedMidDec2026Rule26Rates1And3DollarsPerKWH,
+		rule26Rate4NYCDollarsPerKWH:              conedMidDec2026Rule26Rate4DollarsPerKWH,
+		rule26Rate4WestchesterDollarsPerKWH:      conedMidDec2026Rule26Rate4DollarsPerKWH,
+		zoneSupplyByLocation:                     conedMidDec2026ZoneSupplyByLocation,
+	}
+
+	conedJan2027SupplyAndRiders = conedSupplyAndRiderSchedule{
+		mfcDollarsPerKWH:                         conedDec2026MFCDollarsPerKWH,
+		mscAdjustmentNYCDollarsPerKWH:            conedMidDec2026MSCAdjustmentNYCDollarsPerKWH,
+		mscAdjustmentWestchesterDollarsPerKWH:    conedMidDec2026MSCAdjustmentWestchesterDollarsPerKWH,
+		rule26Rates1And3NYCDollarsPerKWH:         conedJan2027Rule26Rates1And3DollarsPerKWH,
+		rule26Rates1And3WestchesterDollarsPerKWH: conedJan2027Rule26Rates1And3DollarsPerKWH,
+		rule26Rate4NYCDollarsPerKWH:              conedJan2027Rule26Rate4DollarsPerKWH,
+		rule26Rate4WestchesterDollarsPerKWH:      conedJan2027Rule26Rate4DollarsPerKWH,
+		zoneSupplyByLocation:                     conedMidDec2026ZoneSupplyByLocation,
 	}
 )
 
@@ -250,9 +331,9 @@ func clipConEdPeriods(periods []types.UtilityFeesPeriod, windowStart, windowEnd 
 }
 
 func conedRule25AdderDollarsPerKWH(schedule conedSupplyAndRiderSchedule, isWestchester bool) float64 {
-	mscAdjDollarsPerKWH := conedMSCAdjustmentNYCDollarsPerKWH
+	mscAdjDollarsPerKWH := schedule.mscAdjustmentNYCDollarsPerKWH
 	if isWestchester {
-		mscAdjDollarsPerKWH = conedMSCAdjustmentWestchesterDollarsPerKWH
+		mscAdjDollarsPerKWH = schedule.mscAdjustmentWestchesterDollarsPerKWH
 	}
 	return schedule.mfcDollarsPerKWH + conedCESSDollarsPerKWH + mscAdjDollarsPerKWH
 }
@@ -428,14 +509,17 @@ func conedPeriods(plan string, opts types.UtilityRateOptions, years []int) ([]ty
 		case year == 2026:
 			feb1 := time.Date(2026, time.February, 1, 0, 0, 0, 0, etLocation)
 			dec1 := time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation)
+			dec15 := time.Date(2026, time.December, 15, 0, 0, 0, 0, etLocation)
 			janPeriods := buildConEdYearPeriods(plan, locKey, 2026, conedJan2026Delivery, conedPreDec2026SupplyAndRiders)
 			ry1PreDecPeriods := buildConEdYearPeriods(plan, locKey, 2026, conedRY1Delivery, conedPreDec2026SupplyAndRiders)
 			ry1DecPeriods := buildConEdYearPeriods(plan, locKey, 2026, conedRY1Delivery, conedDec2026SupplyAndRiders)
+			ry1MidDecPeriods := buildConEdYearPeriods(plan, locKey, 2026, conedRY1Delivery, conedMidDec2026SupplyAndRiders)
 			periods = append(periods, clipConEdPeriods(janPeriods, yearStart, feb1)...)
 			periods = append(periods, clipConEdPeriods(ry1PreDecPeriods, feb1, dec1)...)
-			periods = append(periods, clipConEdPeriods(ry1DecPeriods, dec1, yearEnd)...)
+			periods = append(periods, clipConEdPeriods(ry1DecPeriods, dec1, dec15)...)
+			periods = append(periods, clipConEdPeriods(ry1MidDecPeriods, dec15, yearEnd)...)
 		default:
-			periods = append(periods, buildConEdYearPeriods(plan, locKey, year, conedRY2Delivery, conedDec2026SupplyAndRiders)...)
+			periods = append(periods, buildConEdYearPeriods(plan, locKey, year, conedRY2Delivery, conedJan2027SupplyAndRiders)...)
 		}
 	}
 
