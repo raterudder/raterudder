@@ -562,10 +562,34 @@ func TestEversourceUtilityInfo(t *testing.T) {
 			assert.InDelta(t, 0.35903, pAug.DollarsPerKWH, 1e-6)
 		}
 
-		// June 2027 (2027+ projection)
-		p2027, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		// January 2027 ($0.17418 Jan-May delivery + $0.17323 Aug 2026 fixed supply)
+		pJan2027, err := u.priceForTime(time.Date(2027, time.January, 31, 23, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.35903, p2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.34741, pJan2027.DollarsPerKWH, 1e-6)
+		}
+
+		// February - May 2027 ($0.17418 Jan-May delivery + $0.15576 Feb-Jul 2027 fixed supply)
+		pFeb2027, err := u.priceForTime(time.Date(2027, time.February, 1, 0, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.32994, pFeb2027.DollarsPerKWH, 1e-6)
+		}
+		pMay2027, err := u.priceForTime(time.Date(2027, time.May, 31, 23, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.32994, pMay2027.DollarsPerKWH, 1e-6)
+		}
+
+		// June - December 2027 ($0.18054 Jun-Dec delivery + $0.15576 Feb-Jul 2027 fixed supply)
+		pJun2027, err := u.priceForTime(time.Date(2027, time.June, 1, 0, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.33630, pJun2027.DollarsPerKWH, 1e-6)
+		}
+		pAug2027, err := u.priceForTime(time.Date(2027, time.August, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.33630, pAug2027.DollarsPerKWH, 1e-6)
+		}
+		pDec2027, err := u.priceForTime(time.Date(2027, time.December, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.33630, pDec2027.DollarsPerKWH, 1e-6)
 		}
 	})
 
@@ -620,25 +644,27 @@ func TestEversourceUtilityInfo(t *testing.T) {
 			assert.InDelta(t, 0.32835, pAug.DollarsPerKWH, 1e-6)
 		}
 
-		// January 2027 ($0.18580 delivery + $0.25510 monthly supply)
-		pJan2027, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.44090, pJan2027.DollarsPerKWH, 1e-6)
+		// 2027 monthly supply: Jan-May ($0.17418 delivery), Jun-Jul ($0.18054 delivery),
+		// Aug-Dec fallback ($0.18054 delivery + $0.15576 Feb-Jul 2027 fixed supply).
+		assertEMA2027Month := func(month time.Month, expectedDollarsPerKWH float64) {
+			pm, err := u.priceForTime(time.Date(2027, month, 15, 12, 0, 0, 0, etLocation))
+			if assert.NoError(t, err) {
+				assert.InDelta(t, expectedDollarsPerKWH, pm.DollarsPerKWH, 1e-6, "2027 month %v", month)
+			}
 		}
-
-		// February - December 2027 falls back to fixed supply ($0.18580 + $0.17323 = $0.35903)
-		pFeb2027, err := u.priceForTime(time.Date(2027, time.February, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.35903, pFeb2027.DollarsPerKWH, 1e-6)
-		}
-		pJun2027, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.35903, pJun2027.DollarsPerKWH, 1e-6)
-		}
+		assertEMA2027Month(time.January, 0.42928)  // 0.17418 + 0.25510
+		assertEMA2027Month(time.February, 0.41219) // 0.17418 + 0.23801
+		assertEMA2027Month(time.March, 0.31623)    // 0.17418 + 0.14205
+		assertEMA2027Month(time.April, 0.29378)    // 0.17418 + 0.11960
+		assertEMA2027Month(time.May, 0.28978)      // 0.17418 + 0.11560
+		assertEMA2027Month(time.June, 0.31446)     // 0.18054 + 0.13392
+		assertEMA2027Month(time.July, 0.34178)     // 0.18054 + 0.16124
+		assertEMA2027Month(time.August, 0.33630)   // 0.18054 + 0.15576 fallback
+		assertEMA2027Month(time.December, 0.33630) // 0.18054 + 0.15576 fallback
 	})
 
 	t.Run("MA Residential Standard Rate R-1 - Cape Cod Zone", func(t *testing.T) {
-		// Fixed supply ($0.20081 delivery + EMA Basic Service supply)
+		// Fixed supply (2026: $0.20081 delivery; 2027: $0.19580 Jan-May, $0.20216 Jun-Dec)
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "eversource",
 			UtilityRate:     "eversource_ma_residential",
@@ -657,9 +683,21 @@ func TestEversourceUtilityInfo(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.37404, pAug2026.DollarsPerKWH, 1e-6) // 0.20081 + 0.17323
 		}
-		pJun2027, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		pJan2027Fixed, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.37404, pJun2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.36903, pJan2027Fixed.DollarsPerKWH, 1e-6) // 0.19580 + 0.17323
+		}
+		pFeb2027Fixed, err := u.priceForTime(time.Date(2027, time.February, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.35156, pFeb2027Fixed.DollarsPerKWH, 1e-6) // 0.19580 + 0.15576
+		}
+		pJun2027Fixed, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.35792, pJun2027Fixed.DollarsPerKWH, 1e-6) // 0.20216 + 0.15576
+		}
+		pAug2027Fixed, err := u.priceForTime(time.Date(2027, time.August, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.35792, pAug2027Fixed.DollarsPerKWH, 1e-6) // 0.20216 + 0.15576
 		}
 
 		// Monthly supply on Cape Cod
@@ -673,18 +711,25 @@ func TestEversourceUtilityInfo(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		pJan2027, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.45591, pJan2027.DollarsPerKWH, 1e-6) // 0.20081 + 0.25510
+		assertCape2027Month := func(month time.Month, expectedDollarsPerKWH float64) {
+			pm, err := u.priceForTime(time.Date(2027, month, 15, 12, 0, 0, 0, etLocation))
+			if assert.NoError(t, err) {
+				assert.InDelta(t, expectedDollarsPerKWH, pm.DollarsPerKWH, 1e-6, "cape 2027 month %v", month)
+			}
 		}
-		pFeb2027, err := u.priceForTime(time.Date(2027, time.February, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.37404, pFeb2027.DollarsPerKWH, 1e-6) // 0.20081 + 0.17323 fallback
-		}
+		assertCape2027Month(time.January, 0.45090)  // 0.19580 + 0.25510
+		assertCape2027Month(time.February, 0.43381) // 0.19580 + 0.23801
+		assertCape2027Month(time.March, 0.33785)    // 0.19580 + 0.14205
+		assertCape2027Month(time.April, 0.31540)    // 0.19580 + 0.11960
+		assertCape2027Month(time.May, 0.31140)      // 0.19580 + 0.11560
+		assertCape2027Month(time.June, 0.33608)     // 0.20216 + 0.13392
+		assertCape2027Month(time.July, 0.36340)     // 0.20216 + 0.16124
+		assertCape2027Month(time.August, 0.35792)   // 0.20216 + 0.15576 fallback
+		assertCape2027Month(time.December, 0.35792) // 0.20216 + 0.15576 fallback
 	})
 
 	t.Run("MA Residential Standard Rate R-1 - Western MA Zone", func(t *testing.T) {
-		// Fixed supply ($0.18580 delivery + WMA Basic Service fixed supply)
+		// Fixed supply (2026: $0.18580 delivery; 2027: $0.17418 Jan-May, $0.18054 Jun-Dec)
 		err := u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "eversource",
 			UtilityRate:     "eversource_ma_residential",
@@ -703,12 +748,24 @@ func TestEversourceUtilityInfo(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.34514, pAug2026.DollarsPerKWH, 1e-6) // 0.18580 + 0.15934
 		}
-		pJun2027, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		pJan2027Fixed, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.34514, pJun2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.33352, pJan2027Fixed.DollarsPerKWH, 1e-6) // 0.17418 + 0.15934
+		}
+		pFeb2027Fixed, err := u.priceForTime(time.Date(2027, time.February, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.32272, pFeb2027Fixed.DollarsPerKWH, 1e-6) // 0.17418 + 0.14854
+		}
+		pJun2027Fixed, err := u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.32908, pJun2027Fixed.DollarsPerKWH, 1e-6) // 0.18054 + 0.14854
+		}
+		pAug2027Fixed, err := u.priceForTime(time.Date(2027, time.August, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.32908, pAug2027Fixed.DollarsPerKWH, 1e-6) // 0.18054 + 0.14854
 		}
 
-		// Monthly supply ($0.18580 delivery + WMA Basic Service monthly supply)
+		// Monthly supply (2026: $0.18580 delivery; 2027: $0.17418 Jan-May, $0.18054 Jun-Dec)
 		err = u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "eversource",
 			UtilityRate:     "eversource_ma_residential",
@@ -738,18 +795,21 @@ func TestEversourceUtilityInfo(t *testing.T) {
 		assertWMAMonth(time.November, 0.31926)  // 0.18580 + 0.13346
 		assertWMAMonth(time.December, 0.37999)  // 0.18580 + 0.19419
 
-		pJan2027, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.42322, pJan2027.DollarsPerKWH, 1e-6) // 0.18580 + 0.23742
+		assertWMA2027Month := func(month time.Month, expectedDollarsPerKWH float64) {
+			pm, err := u.priceForTime(time.Date(2027, month, 15, 12, 0, 0, 0, etLocation))
+			if assert.NoError(t, err) {
+				assert.InDelta(t, expectedDollarsPerKWH, pm.DollarsPerKWH, 1e-6, "wma 2027 month %v", month)
+			}
 		}
-		pFeb2027, err := u.priceForTime(time.Date(2027, time.February, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.34514, pFeb2027.DollarsPerKWH, 1e-6) // 0.18580 + 0.15934 fallback
-		}
-		pOct2027, err := u.priceForTime(time.Date(2027, time.October, 15, 12, 0, 0, 0, etLocation))
-		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.34514, pOct2027.DollarsPerKWH, 1e-6)
-		}
+		assertWMA2027Month(time.January, 0.41160)  // 0.17418 + 0.23742
+		assertWMA2027Month(time.February, 0.40954) // 0.17418 + 0.23536
+		assertWMA2027Month(time.March, 0.30720)    // 0.17418 + 0.13302
+		assertWMA2027Month(time.April, 0.28605)    // 0.17418 + 0.11187
+		assertWMA2027Month(time.May, 0.28266)      // 0.17418 + 0.10848
+		assertWMA2027Month(time.June, 0.30594)     // 0.18054 + 0.12540
+		assertWMA2027Month(time.July, 0.33120)     // 0.18054 + 0.15066
+		assertWMA2027Month(time.August, 0.32908)   // 0.18054 + 0.14854 fallback
+		assertWMA2027Month(time.October, 0.32908)  // 0.18054 + 0.14854 fallback
 	})
 
 	t.Run("NH and MA Options Metadata", func(t *testing.T) {

@@ -13,12 +13,18 @@ package utility
 //   - https://www.eversource.com/docs/default-source/rates-tariffs/electric-delivery-service-tariff-nh.pdf?sfvrsn=b0faa55d_44 (NHPUC No. 11: 4th Rev. Pages 41 & 47B Rates R & R-OTOD 2, 1st Rev. Page 87 Default Energy Service, Original Pages 24A-24B Alternative Net Metering)
 //   - https://www.eversource.com/residential/about/doing-business-with-us/interconnections/new-hampshire/new-hampshire-net-metering (NH Net Metering Credit Structure)
 //   - https://www.eversource.com/docs/default-source/rates-tariffs/ma-electric/1-tariff-ma.pdf?sfvrsn=2c5b9f03_22 (MA Summary of Electric Service Delivery Rates M.D.P.U. No. 1-26-F, eff. 2026-09-01)
-//   - https://www.eversource.com/residential/account-billing/manage-bill/about-your-bill/rates-tariffs/electric-supply-rates (MA Basic Service Fixed & Monthly Variable Supply Rates through 2027-01-31)
-// - Effective Window: 2026-01-01 through 2027-12-31 (CT eff. 2027-01-01, NH eff. 2026-10-01, MA Basic Service eff. 2026-08-01 through 2027-01-31 carried into 2027 until superseded)
+//   - https://www.eversource.com/residential/account-billing/manage-bill/about-your-bill/rates-tariffs/electric-supply-rates (MA Basic Service Fixed & Monthly Variable Supply Rates)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-BSF-C4 (MA DPU Feb-Jul 2027 EMA/Cape Basic Service Fixed & Monthly Supply Rates)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-BSF-B4 (MA DPU Feb-Jul 2027 WMA Basic Service Fixed & Monthly Supply Rates)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-143 (MA DPU Rate R-1 RDAF -$0.00634/kWh eff. 2027-01-01)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-137 (MA DPU Rate R-1 SMART Factor $0.00000/kWh Jan-May 2027, $0.00636/kWh eff. 2027-06-01)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-146 (MA DPU Cape Light Compact EERF +$0.00716/kWh eff. 2027-01-01)
+//   - https://eeaonline.eea.state.ma.us/DPU/Fileroom/dockets/bynumber/26-141 (Pending MA DPU annual delivery reconciliation M.D.P.U. No. 1-27-A)
+// - Effective Window: 2026-01-01 through 2027-12-31 (CT eff. 2027-01-01; NH eff. 2026-10-01; MA delivery steps eff. 2027-01-01 & 2027-06-01, MA Basic Service monthly supply through 2027-07-31 and Feb-Jul 2027 fixed supply carried into Aug-Dec 2027 and later years until superseded)
 // - Revision Cadence: Semi-Annual (CT Jan 1 & Jul 1; NH & MA Feb 1 & Aug 1; NH Riders Oct 1) & Monthly (MA Variable Supply & Daily CT VPP)
-// - Next Audit Due: 2027-01-15 (Check MA and NH Feb 1, 2027 supply filings and 2027 CT RRES updates)
-// - Last Verified: 2026-12-07
-// - Modeling Notes: Preserves Jan-Jun 2026 & Jul-Dec 2026 CT, Jan-Sep 2026 NH, and 2026 EMA historical periods; folds the de minimis (<1%) Dec 1, 2026 CT delivery delta into the Jan 1, 2027 reset; excludes fixed monthly customer charges; omits immaterial +$0.00055/kWh (+0.15%) Sep 1, 2026 EMA/WMA delivery delta vs. $0.18580/kWh; models CT RRES application-year export adjustments (2022-2026 & legacy net) and NH post-Sep 2017 Alternative Net Metering (SCRC/SBC on gross imports via GridAdditional, export = Default Energy Service + Transmission + 25% Distribution) vs. pre-Sep 2017 1:1 net metering.
+// - Next Audit Due: 2027-01-15 (Check pending MA annual delivery reconciliation DPU 26-141 M.D.P.U. No. 1-27-A, NH Feb 1, 2027 Energy Service rates, and 2027 CT RRES updates)
+// - Last Verified: 2026-12-25
+// - Modeling Notes: Preserves Jan-Jun 2026 & Jul-Dec 2026 CT, Jan-Sep 2026 NH, and 2026 MA historical periods; folds the de minimis (<1%) Dec 1, 2026 CT delivery delta into the Jan 1, 2027 reset; excludes fixed monthly customer charges; omits immaterial +$0.00055/kWh (+0.15%) Sep 1, 2026 EMA/WMA delivery delta vs. $0.18580/kWh; models approved 2027 MA delivery steps (DPU 26-143 RDAF, 26-137 SMART, 26-146 Cape EERF) and Feb-Jul 2027 MA Basic Service fixed/monthly supply (DPU 26-BSF-C4/B4) with Aug-Dec 2027 and year > 2027 falling back to Jun-Dec 2027 delivery plus Feb-Jul 2027 fixed supply; pending MA DPU Docket 26-141 (M.D.P.U. No. 1-27-A) annual delivery reconciliation will be incorporated on the 2027-01-15 audit; models CT RRES application-year export adjustments (2022-2026 & legacy net) and NH post-Sep 2017 Alternative Net Metering (SCRC/SBC on gross imports via GridAdditional, export = Default Energy Service + Transmission + 25% Distribution) vs. pre-Sep 2017 1:1 net metering.
 
 import (
 	"math"
@@ -494,29 +500,62 @@ var (
 		time.November:  0.13346,
 		time.December:  0.19419,
 	}
+
+	// EMA / Cape Cod 2027 monthly Basic Service supply rates ($/kWh), Jan–Jul 2027 (MA DPU Docket 26-BSF-C4).
+	eversourceEMA2027MonthlySupplyDollarsPerKWH = [13]float64{
+		time.January:  0.25510,
+		time.February: 0.23801,
+		time.March:    0.14205,
+		time.April:    0.11960,
+		time.May:      0.11560,
+		time.June:     0.13392,
+		time.July:     0.16124,
+	}
+
+	// WMA 2027 monthly Basic Service supply rates ($/kWh), Jan–Jul 2027 (MA DPU Docket 26-BSF-B4).
+	eversourceWMA2027MonthlySupplyDollarsPerKWH = [13]float64{
+		time.January:  0.23742,
+		time.February: 0.23536,
+		time.March:    0.13302,
+		time.April:    0.11187,
+		time.May:      0.10848,
+		time.June:     0.12540,
+		time.July:     0.15066,
+	}
 )
 
 // eversourceMAPeriods builds Massachusetts Rate R-1 residential tariff periods for a single calendar year.
 func eversourceMAPeriods(opts types.UtilityRateOptions, year int) []types.UtilityFeesPeriod {
-	// Delivery rates per M.D.P.U. No. 1-26-F:
+	// 2026 delivery rates per M.D.P.U. No. 1-26-F:
 	// - EMA & WMA retain $0.18580/kWh (omitting the +$0.00055/kWh / +0.15% Sep 1, 2026 adjustment).
 	// - Cape Cod & Martha's Vineyard ("cape") delivery is $0.20081/kWh.
+	//
+	// 2027 delivery rates per MA DPU Dockets 26-143 (RDAF -$0.00634/kWh), 26-137 (SMART $0.00000 Jan-May, $0.00636 Jun+),
+	// and 26-146 (Cape EERF +$0.00716/kWh):
+	// - EMA & WMA: $0.17418/kWh Jan-May 2027, $0.18054/kWh Jun-Dec 2027 and later years.
+	// - Cape Cod & Martha's Vineyard ("cape"): $0.19580/kWh Jan-May 2027, $0.20216/kWh Jun-Dec 2027 and later years.
 	loc := strings.ToLower(strings.TrimSpace(opts.Location))
-	deliveryDollarsPerKWH := 0.18580
+	delivery2026DollarsPerKWH := 0.18580
+	delivery2027JanMayDollarsPerKWH := 0.17418
+	delivery2027JunDecDollarsPerKWH := 0.18054
 	if loc == "cape" {
-		deliveryDollarsPerKWH = 0.20081
+		delivery2026DollarsPerKWH = 0.20081
+		delivery2027JanMayDollarsPerKWH = 0.19580
+		delivery2027JunDecDollarsPerKWH = 0.20216
 	}
 	isWMA := loc == "wma"
 
 	febJul2026FixedSupplyDollarsPerKWH := 0.15629
-	aug2026PlusFixedSupplyDollarsPerKWH := 0.17323
-	jan2027MonthlySupplyDollarsPerKWH := 0.25510
+	aug2026FixedSupplyDollarsPerKWH := 0.17323
+	febJul2027FixedSupplyDollarsPerKWH := 0.15576
 	monthlySupply2026 := eversourceEMA2026MonthlySupplyDollarsPerKWH
+	monthlySupply2027 := eversourceEMA2027MonthlySupplyDollarsPerKWH
 	if isWMA {
 		febJul2026FixedSupplyDollarsPerKWH = 0.13683
-		aug2026PlusFixedSupplyDollarsPerKWH = 0.15934
-		jan2027MonthlySupplyDollarsPerKWH = 0.23742
+		aug2026FixedSupplyDollarsPerKWH = 0.15934
+		febJul2027FixedSupplyDollarsPerKWH = 0.14854
 		monthlySupply2026 = eversourceWMA2026MonthlySupplyDollarsPerKWH
+		monthlySupply2027 = eversourceWMA2027MonthlySupplyDollarsPerKWH
 	}
 
 	const maDesc = "Eversource MA Rate R-1 Flat"
@@ -532,25 +571,92 @@ func eversourceMAPeriods(opts types.UtilityRateOptions, year int) []types.Utilit
 					Year:               year,
 					MonthStart:         m,
 					MonthEnd:           m,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + monthlySupply2026[m]),
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2026DollarsPerKWH + monthlySupply2026[m]),
 					OtherDescription:   maDesc,
 				})
 			}
 		case 2027:
-			// Published monthly Basic Service rates end January 31, 2027; Feb–Dec 2027 fall back to fixed supply.
+			// Approved monthly Basic Service rates run through July 31, 2027 (DPU 26-BSF-C4/B4);
+			// Aug–Dec 2027 fall back to Feb–Jul 2027 fixed supply paired with Jun–Dec 2027 delivery.
+			simplified = make([]touSimplifiedPeriod, 0, 8)
+			for m := time.January; m <= time.July; m++ {
+				deliveryDollarsPerKWH := delivery2027JanMayDollarsPerKWH
+				if m >= time.June {
+					deliveryDollarsPerKWH = delivery2027JunDecDollarsPerKWH
+				}
+				simplified = append(simplified, touSimplifiedPeriod{
+					Year:               year,
+					MonthStart:         m,
+					MonthEnd:           m,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + monthlySupply2027[m]),
+					OtherDescription:   maDesc,
+				})
+			}
+			simplified = append(simplified, touSimplifiedPeriod{
+				Year:               year,
+				MonthStart:         time.August,
+				MonthEnd:           time.December,
+				OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JunDecDollarsPerKWH + febJul2027FixedSupplyDollarsPerKWH),
+				OtherDescription:   maDesc,
+			})
+		default:
+			simplified = []touSimplifiedPeriod{
+				{
+					Year:               year,
+					MonthStart:         time.January,
+					MonthEnd:           time.December,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JunDecDollarsPerKWH + febJul2027FixedSupplyDollarsPerKWH),
+					OtherDescription:   maDesc,
+				},
+			}
+		}
+	} else {
+		switch year {
+		case 2026:
 			simplified = []touSimplifiedPeriod{
 				{
 					Year:               year,
 					MonthStart:         time.January,
 					MonthEnd:           time.January,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + jan2027MonthlySupplyDollarsPerKWH),
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2026DollarsPerKWH + monthlySupply2026[time.January]),
 					OtherDescription:   maDesc,
 				},
 				{
 					Year:               year,
 					MonthStart:         time.February,
+					MonthEnd:           time.July,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2026DollarsPerKWH + febJul2026FixedSupplyDollarsPerKWH),
+					OtherDescription:   maDesc,
+				},
+				{
+					Year:               year,
+					MonthStart:         time.August,
 					MonthEnd:           time.December,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + aug2026PlusFixedSupplyDollarsPerKWH),
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2026DollarsPerKWH + aug2026FixedSupplyDollarsPerKWH),
+					OtherDescription:   maDesc,
+				},
+			}
+		case 2027:
+			simplified = []touSimplifiedPeriod{
+				{
+					Year:               year,
+					MonthStart:         time.January,
+					MonthEnd:           time.January,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JanMayDollarsPerKWH + aug2026FixedSupplyDollarsPerKWH),
+					OtherDescription:   maDesc,
+				},
+				{
+					Year:               year,
+					MonthStart:         time.February,
+					MonthEnd:           time.May,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JanMayDollarsPerKWH + febJul2027FixedSupplyDollarsPerKWH),
+					OtherDescription:   maDesc,
+				},
+				{
+					Year:               year,
+					MonthStart:         time.June,
+					MonthEnd:           time.December,
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JunDecDollarsPerKWH + febJul2027FixedSupplyDollarsPerKWH),
 					OtherDescription:   maDesc,
 				},
 			}
@@ -560,43 +666,7 @@ func eversourceMAPeriods(opts types.UtilityRateOptions, year int) []types.Utilit
 					Year:               year,
 					MonthStart:         time.January,
 					MonthEnd:           time.December,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + aug2026PlusFixedSupplyDollarsPerKWH),
-					OtherDescription:   maDesc,
-				},
-			}
-		}
-	} else {
-		if year == 2026 {
-			simplified = []touSimplifiedPeriod{
-				{
-					Year:               year,
-					MonthStart:         time.January,
-					MonthEnd:           time.January,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + monthlySupply2026[time.January]),
-					OtherDescription:   maDesc,
-				},
-				{
-					Year:               year,
-					MonthStart:         time.February,
-					MonthEnd:           time.July,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + febJul2026FixedSupplyDollarsPerKWH),
-					OtherDescription:   maDesc,
-				},
-				{
-					Year:               year,
-					MonthStart:         time.August,
-					MonthEnd:           time.December,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + aug2026PlusFixedSupplyDollarsPerKWH),
-					OtherDescription:   maDesc,
-				},
-			}
-		} else {
-			simplified = []touSimplifiedPeriod{
-				{
-					Year:               year,
-					MonthStart:         time.January,
-					MonthEnd:           time.December,
-					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(deliveryDollarsPerKWH + aug2026PlusFixedSupplyDollarsPerKWH),
+					OtherDollarsPerKWH: roundEversourceDollarsPerKWH(delivery2027JunDecDollarsPerKWH + febJul2027FixedSupplyDollarsPerKWH),
 					OtherDescription:   maDesc,
 				},
 			}
