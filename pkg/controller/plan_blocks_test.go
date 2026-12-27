@@ -2513,6 +2513,146 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 		assert.False(t, badValid)
 		assert.Equal(t, "length mismatch", badReason)
 	})
+
+	t.Run("PriorGridCharge_AllowsDecoupledSolarGrace_RejectsUnderChargeAndInterruptedCharge", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 26, 4, 20, 0, 0, time.UTC)
+		gridSettings := types.Settings{
+			GridChargeBatteries: true,
+			MinBatterySOC:       5.0,
+		}
+		wear := wearRates{}
+
+		// 1. Overnight grid charge (50% -> 85%) followed by heavy morning discharge (85% -> 20% -> 5%)
+		//    and a downstream 5% -> 20% reserve step-up that solar recovers in 2 intervals (40m).
+		//    Must be ALLOWED just like a non-charging plan.
+		state50 := planState{soc: 50.0, energyKWH: 7.5, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlOvernightThenSolarStepUp := []planInterval{
+			{startTime: t0, endTime: t0.Add(40 * time.Minute), durationHours: 2.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 2.0, minSOC: 40.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(160 * time.Minute), durationHours: 2.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 15.0, minSOC: 20.0},
+			{startTime: t0.Add(160 * time.Minute), endTime: t0.Add(220 * time.Minute), durationHours: 1.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 4.0, minSOC: 5.0},
+			{startTime: t0.Add(220 * time.Minute), endTime: t0.Add(240 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 2.5, minSOC: 20.0},
+			{startTime: t0.Add(240 * time.Minute), endTime: t0.Add(260 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 2.5, minSOC: 20.0},
+		}
+		actsChargeThenSolar := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDecoupled, reasonDecoupled := validateCandidateTrajectory(actsChargeThenSolar, tlOvernightThenSolarStepUp, gridSettings, wear, 0.90, state50, 0)
+		assert.True(t, validDecoupled, "Decoupled overnight ChargeAny must allow solar-recovery grace window on downstream reserve step-up: "+reasonDecoupled)
+
+		// 2. Milder morning: overnight ChargeAny reaches ~85%, then morning load drains to ~10%
+		//    WITHOUT ever hitting a reserve floor (stays above 20% in interval 1 and above 5% in
+		//    interval 2). Because the overnight charge is still coupled to the 20% step-up, it must
+		//    NOT exploit the solar grace window (so the planner properly targets the 20% floor).
+		tlMildMorning := []planInterval{
+			tlOvernightThenSolarStepUp[0],
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(160 * time.Minute), durationHours: 2.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 8.5, minSOC: 20.0},
+			{startTime: t0.Add(160 * time.Minute), endTime: t0.Add(220 * time.Minute), durationHours: 1.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 2.0, minSOC: 5.0},
+			tlOvernightThenSolarStepUp[3],
+			tlOvernightThenSolarStepUp[4],
+		}
+		validMild, reasonMild := validateCandidateTrajectory(actsChargeThenSolar, tlMildMorning, gridSettings, wear, 0.90, state50, 0)
+		assert.False(t, validMild, "Coupled overnight ChargeAny that never hit a reserve floor must not exploit the downstream solar grace window")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonMild)
+
+		// 3. Under-charging right before a step-up (ChargeAny to 15% in a 5% window immediately before a 20%
+		//    step-up that recovers via solar in 40m) must STILL be rejected as UnrecoveredReserveDeficit.
+		state5 := planState{soc: 5.0, energyKWH: 0.75, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlUnderCharge := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 5.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, solarKWH: 1.6, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, solarKWH: 2.0, minSOC: 20.0},
+		}
+		actsUnderCharge := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 15.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validUnder, reasonUnder := validateCandidateTrajectory(actsUnderCharge, tlUnderCharge, gridSettings, wear, 0.90, state5, 0)
+		assert.False(t, validUnder, "Intentionally under-charging to 15%% right before a 20%% step-up must not exploit the solar grace window")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonUnder)
+
+		// 4. Interrupting an active deficit charge (ChargeAny 20% -> 50% inside an 80% window, pausing for
+		//    20m Load, then resuming ChargeAny 50% -> 80%) must STILL be rejected as UnrecoveredReserveDeficit.
+		state20 := planState{soc: 20.0, energyKWH: 3.0, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlInterrupt := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+		}
+		actsInterrupt := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 80.0},
+		}
+		validInterrupt, reasonInterrupt := validateCandidateTrajectory(actsInterrupt, tlInterrupt, gridSettings, wear, 0.90, state20, 0)
+		assert.False(t, validInterrupt, "Pausing an active reserve-deficit ChargeAny before reaching minSOC must be rejected even if ChargeAny resumes 20m later")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonInterrupt)
+
+		// 5. Overnight ChargeAny followed by morning drain and a 5% -> 20% step-up with NO solar recovery
+		//    must STILL be rejected as UnrecoveredReserveDeficit.
+		tlCloudyStepUp := []planInterval{
+			tlOvernightThenSolarStepUp[0],
+			tlOvernightThenSolarStepUp[1],
+			tlOvernightThenSolarStepUp[2],
+			{startTime: t0.Add(220 * time.Minute), endTime: t0.Add(240 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(240 * time.Minute), endTime: t0.Add(260 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 0.5, minSOC: 20.0},
+		}
+		validCloudy, reasonCloudy := validateCandidateTrajectory(actsChargeThenSolar, tlCloudyStepUp, gridSettings, wear, 0.90, state50, 0)
+		assert.False(t, validCloudy, "Downstream reserve step-up without solar recovery must still be rejected")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonCloudy)
+
+		// 6. Non-discharging Load at/below minSOC after ChargeAny must NOT falsely decouple priorCharge
+		//    (both when ChargeAny stops at minSOC and when it stops within initialReserveDriftTolerancePct).
+		state16 := planState{soc: 16.0, energyKWH: 2.4, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlNoOpLoad := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.0, minSOC: 30.0},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(80 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.2, minSOC: 30.0},
+		}
+		actsDriftNoOp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 18.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDriftNoOp, reasonDriftNoOp := validateCandidateTrajectory(actsDriftNoOp, tlNoOpLoad, gridSettings, wear, 0.90, state16, 0)
+		assert.False(t, validDriftNoOp, "Non-discharging Load below minSOC (within drift tolerance) must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonDriftNoOp)
+
+		actsExactFloorNoOp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 20.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validExactNoOp, reasonExactNoOp := validateCandidateTrajectory(actsExactFloorNoOp, tlNoOpLoad, gridSettings, wear, 0.90, state5, 0)
+		assert.False(t, validExactNoOp, "Non-discharging Load already at minSOC (20%% -> 20%%) must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonExactNoOp)
+
+		// 7. DirectSolarExport (BatteryModeLoad + SolarModeExport) draining battery to minSOC under
+		//    loadKWH > solarKWH > 0 must NOT decouple priorCharge to unlock a downstream solar grace window.
+		tlDirectSolarExportDrain := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.12, loadKWH: 2.5, solarKWH: 2.0, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.0, minSOC: 35.0},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(80 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.5, minSOC: 35.0},
+		}
+		actsDirectSolarDrain := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 30.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeExport},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDSE, reasonDSE := validateCandidateTrajectory(actsDirectSolarDrain, tlDirectSolarExportDrain, gridSettings, wear, 0.90, state16, 0)
+		assert.False(t, validDSE, "DirectSolarExport draining to minSOC must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonDSE)
+	})
 }
 
 func TestScoreCandidateTrajectory(t *testing.T) {
@@ -3973,6 +4113,64 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		for i := 1; i <= 6; i++ {
 			assert.Less(t, refined.metrics[i].gridImportKWH, 0.05, "morning $0.4657 interval %d should not import significantly after top-up (endSOC=%.1f%%)", i, refined.states[i+1].soc)
 		}
+	})
+
+	t.Run("OvernightCharge_AllowsDownstreamSolarStepUpRecoveryAfterMorningDrain", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 26, 4, 20, 0, 0, time.UTC)
+		var tl []planInterval
+		add := func(startMin, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
+			for i := 0; i < count; i++ {
+				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
+				tl = append(tl, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     1.0 / 3.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            minSOC,
+				})
+			}
+		}
+		// 04:20-05:00 Super Off-Peak ($0.055, min 50%)
+		add(0, 2, 0.0550, 0.0238, 2.0, 0.0, 50.0)
+		// 05:00-07:00 Heavy cold-morning Off-Peak ($0.1048, min 20%) — drains battery to 20% even from 85%+
+		add(40, 6, 0.1048, 0.0238, 4.0, 0.0, 20.0)
+		// 07:00-11:00 Off-Peak ($0.1048, min 5%) — drains 20% -> 5%, then slight solar lift to ~6%
+		add(160, 11, 0.1048, 0.0238, 2.0, 0.0, 5.0)
+		add(380, 1, 0.1048, 0.0238, 1.65, 1.80, 5.0)
+		// 11:00-13:00 Off-Peak ($0.1048, min 20%) — solar recovers 6% -> 14% -> 22% in 40m and fills battery
+		add(400, 6, 0.1048, 0.0238, 1.1, 2.5, 20.0)
+
+		st := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			GridExportSolar:                         true,
+			ManageTOUSchedules:                      true,
+			MinBatterySOC:                           5.0,
+			MinArbitrageDifferenceDollarsPerKWH:     0.02,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.02,
+			OptimizationProfile:                     "balanced",
+		}
+		initSt := planState{
+			time:           t0,
+			soc:            53.3,
+			energyKWH:      0.533 * 15.0,
+			capacityKWH:    15.0,
+			maxChargeKW:    8.0,
+			maxDischargeKW: 10.0,
+		}
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{BatteryCapacityKWH: 15.0}, nil)
+		require.Len(t, blocks, 4)
+
+		choices, _ := critiqueBlockPlan(ctx, blocks, tl, initSt, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, st, types.SystemStatus{BatteryCapacityKWH: 15.0}, nil, 0, nil, nil)
+		require.Len(t, choices, 4)
+		assert.Equal(t, blockActionCharge, choices[0].actionType, "Overnight Super Off-Peak must continue charging above 50%% reserve when morning drain decouples the 11:00 AM solar-recovered step-up")
+		assert.Equal(t, blockActionLoad, choices[2].actionType, "07:00-11:00 block must stay in Load (discharging 20%% -> 5%%) rather than being forced to Standby")
+		assert.Equal(t, blockActionLoad, choices[3].actionType, "11:00-13:00 block must recover via solar in Load without forcing a grid charge")
 	})
 }
 

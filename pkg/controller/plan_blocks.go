@@ -2088,26 +2088,30 @@ func validateTrajectoryStates(
 	// (timeline[i].minSOC - reserveDeficitChargeTolerancePct), the plan must actively charge (BatteryModeChargeAny)
 	// in that interval unless:
 	//   (a) Step i is controlled by a hard override (GridUnavailable, EVChargingStandby, VPPActive, VPPPrep), or
-	//   (b) No grid charge has occurred yet (firstChargeIdx == -1 || i < firstChargeIdx) and either charging
-	//       begins within chargeCompletionBufferDuration of deficitStartIdx (respecting initialDeficitWait when
-	//       the deficit started at step 0) or solar recovers timeline[i].minSOC within 2*chargeCompletionBufferDuration
-	//       (1 additional 20-minute interval). Requiring i < firstChargeIdx ensures an earlier planned ChargeAny
-	//       cannot intentionally under-charge and exploit a future reserve-step-up grace window.
-	// This rejects plans that stop charging before reaching minSOC, while allowing plans that stay in
-	// continuous BatteryModeChargeAny when minSOC is physically unreachable within the window.
+	//   (b) No unresolved earlier grid charge is blocking the grace window (i.e., we did not interrupt an
+	//       active deficit charge or under-charge below timeline[i].minSOC without subsequently discharging
+	//       to a reserve floor), and either charging begins within chargeCompletionBufferDuration of
+	//       deficitStartIdx (respecting initialDeficitWait when the deficit started at step 0) or solar
+	//       recovers timeline[i].minSOC within 2*chargeCompletionBufferDuration (1 additional 20-minute interval).
+	// This rejects plans that stop charging before reaching minSOC or under-charge right into a reserve step-up,
+	// while allowing plans that stay in continuous BatteryModeChargeAny when minSOC is physically unreachable
+	// and allowing an unrelated earlier grid charge (e.g., overnight pre-charge followed by morning discharge)
+	// to use the same solar-recovery grace window on a downstream reserve step-up as a non-charging plan.
 	if len(timeline) > 0 && settings.GridChargeBatteries && !initialState.chargingDisabled {
 		deficitStartIdx := -1
+		var priorCharge priorChargeState
 		initialSOC := initialState.soc
 		initialMinSOC := timeline[0].minSOC
 		for i := 0; i < len(timeline); i++ {
 			if !timeline[i].isReserveDeficitStep(states[i], states[i+1], actions[i], initialSOC, initialMinSOC) {
 				deficitStartIdx = -1
+				priorCharge.update(actions[i], states[i], states[i+1], timeline[i], initialSOC, initialMinSOC)
 				continue
 			}
 			if deficitStartIdx == -1 {
 				deficitStartIdx = i
 			}
-			if firstChargeIdx == -1 || i < firstChargeIdx {
+			if !priorCharge.blocksDeficitGrace() {
 				waitOffset := time.Duration(0)
 				if deficitStartIdx == 0 {
 					waitOffset = initialDeficitWait
@@ -2115,6 +2119,7 @@ func validateTrajectoryStates(
 				if deficitStartIdx != 0 || waitOffset < chargeCompletionBufferDuration {
 					deficitStartTime := timeline[deficitStartIdx].startTime
 					if isDeficitRecoveredInBuffer(i, 0, actions, states, timeline, deficitStartTime, waitOffset, initialSOC, initialMinSOC) {
+						priorCharge.update(actions[i], states[i], states[i+1], timeline[i], initialSOC, initialMinSOC)
 						continue
 					}
 				}
@@ -2217,6 +2222,48 @@ func isDeficitRecoveredInBuffer(
 	return false
 }
 
+// priorChargeState tracks whether a prior grid charge is still coupled to
+// downstream reserve-deficit intervals. While active, the reserve-deficit
+// grace window is blocked so the planner cannot stop a deficit charge early,
+// under-charge right into a higher minSOC step-up, or discharge past a
+// pre-peak Standby floor to exploit a downstream solar grace window.
+//
+// Once a non-export Load interval under net load actually exhausts the battery
+// down to its active minSOC reserve floor (endState.soc <= minSOC + 0.1), the
+// earlier grid charge has been fully consumed and physically decoupled from
+// any later reserve step-up.
+type priorChargeState struct {
+	active         bool
+	endedInDeficit bool
+}
+
+func (p *priorChargeState) update(act actionCandidate, startState, endState planState, it planInterval, initialSOC, initialMinSOC float64) {
+	floorSOC := reserveDeficitFloorSOC(it.minSOC, initialSOC, initialMinSOC)
+	if act.batteryMode == types.BatteryModeChargeAny {
+		p.active = true
+		p.endedInDeficit = endState.soc < floorSOC
+		return
+	}
+	if !p.active {
+		return
+	}
+	if endState.soc >= floorSOC {
+		p.endedInDeficit = false
+	}
+	if !p.endedInDeficit &&
+		act.batteryMode == types.BatteryModeLoad &&
+		act.solarMode != types.SolarModeExport &&
+		it.loadKWH > it.solarKWH+1e-6 &&
+		endState.soc < startState.soc-1e-6 &&
+		endState.soc <= it.minSOC+0.1 {
+		*p = priorChargeState{}
+	}
+}
+
+func (p priorChargeState) blocksDeficitGrace() bool {
+	return p.active
+}
+
 // hasUnrecoveredBlockDeficit reports whether a simulated block (spanning blockLen steps starting at
 // block.startIdx, optionally followed by buffer-window lookahead steps in checkActs/checkStates)
 // contains any reserve deficit step that stays unrecovered past chargeCompletionBufferDuration.
@@ -2226,13 +2273,13 @@ func hasUnrecoveredBlockDeficit(
 	checkActs []actionCandidate,
 	checkStates []planState,
 	timeline []planInterval,
-	hasPriorCharge bool,
+	priorCharge priorChargeState,
 	priorDeficitStartIdx int,
 	initialDeficitWait time.Duration,
 	initialSOC float64,
 	initialMinSOC float64,
 ) bool {
-	seenCharge := hasPriorCharge
+	pc := priorCharge
 	deficitStartIdx := priorDeficitStartIdx
 	for idx := 0; idx < blockLen; idx++ {
 		tIdx := block.startIdx + idx
@@ -2247,15 +2294,13 @@ func hasUnrecoveredBlockDeficit(
 			if deficitStartIdx == 0 {
 				waitOffset = initialDeficitWait
 			}
-			if seenCharge ||
+			if pc.blocksDeficitGrace() ||
 				(deficitStartIdx == 0 && waitOffset >= chargeCompletionBufferDuration) ||
 				!isDeficitRecoveredInBuffer(idx, block.startIdx, checkActs, checkStates, timeline, timeline[deficitStartIdx].startTime, waitOffset, initialSOC, initialMinSOC) {
 				return true
 			}
 		}
-		if act.batteryMode == types.BatteryModeChargeAny {
-			seenCharge = true
-		}
+		pc.update(act, checkStates[idx], checkStates[idx+1], timeline[tIdx], initialSOC, initialMinSOC)
 	}
 	return false
 }
@@ -2586,12 +2631,14 @@ func critiqueBlockPlan(
 			}
 		}
 
-		simulateBlock := func(block timelineBlock, choice blockActionChoice, startState planState, priorDeficitStartIdx int) ([]actionCandidate, []planState, planState, int) {
+		simulateBlock := func(block timelineBlock, choice blockActionChoice, startState planState, priorDeficitStartIdx int, startPriorCharge priorChargeState) ([]actionCandidate, []planState, planState, int, priorChargeState) {
 			expanded := expandBlockAction(scratch.blockActs, &scratch.tiedPositions, block, choice, startState, timeline, vppEvents, settings, currentStatus, lastAction, history)
 			scratch.blockActs = expanded
 			stepStates := scratch.stepStatesBuf[:len(expanded)+1]
 			stepStates[0] = startState
 			blockDeficitStartIdx := priorDeficitStartIdx
+			pc := startPriorCharge
+			deficitPriorCharge := startPriorCharge
 			for idx, act := range expanded {
 				tIdx := block.startIdx + idx
 				stepStates[idx+1], _ = stepPhysics(stepStates[idx], act, timeline[tIdx], settings, roundTripEff)
@@ -2599,16 +2646,18 @@ func critiqueBlockPlan(
 					blockDeficitStartIdx = -1
 				} else if blockDeficitStartIdx == -1 {
 					blockDeficitStartIdx = tIdx
+					deficitPriorCharge = pc
 				}
+				pc.update(act, stepStates[idx], stepStates[idx+1], timeline[tIdx], initialState.soc, timeline[0].minSOC)
 			}
-			return expanded, stepStates, stepStates[len(expanded)], blockDeficitStartIdx
+			return expanded, stepStates, stepStates[len(expanded)], blockDeficitStartIdx, deficitPriorCharge
 		}
 
 		poolStart := scratch.choicePoolUsed
 		tcRec := scratch.cloneChoices(tc)
 		changed := false
 		blockStartState := initialState
-		hasPriorCharge := false
+		var priorCharge priorChargeState
 		deficitStartIdx := -1
 		decoupleIdx := 0
 		for k := 0; k < len(blocks); k++ {
@@ -2619,11 +2668,13 @@ func critiqueBlockPlan(
 				tcRec[k] = blockActionChoice{actionType: blockActionLoad}
 				wasRecoveryCharge = true
 			}
-			expanded, stepStates, endState, blockDeficitStartIdx := simulateBlock(blocks[k], tcRec[k], blockStartState, deficitStartIdx)
+			expanded, stepStates, endState, blockDeficitStartIdx, deficitPriorCharge := simulateBlock(blocks[k], tcRec[k], blockStartState, deficitStartIdx, priorCharge)
 			if k != skipIdxA && k != skipIdxB && tcRec[k].canUpgradeToReserveRecovery() {
 				checkActs := expanded
 				checkStates := stepStates
-				if !hasPriorCharge && blockDeficitStartIdx != -1 && blocks[k].endIdx+1 < len(timeline) {
+				if blockDeficitStartIdx != -1 &&
+					!deficitPriorCharge.blocksDeficitGrace() &&
+					blocks[k].endIdx+1 < len(timeline) {
 					peekWait := time.Duration(0)
 					if blockDeficitStartIdx == 0 {
 						peekWait = initialDeficitWait
@@ -2669,14 +2720,14 @@ func critiqueBlockPlan(
 						avoidableByEarlierHold = true
 					}
 				}
-				if !avoidableByEarlierHold && hasUnrecoveredBlockDeficit(blocks[k], len(expanded), checkActs, checkStates, timeline, hasPriorCharge, deficitStartIdx, initialDeficitWait, initialState.soc, timeline[0].minSOC) {
+				if !avoidableByEarlierHold && hasUnrecoveredBlockDeficit(blocks[k], len(expanded), checkActs, checkStates, timeline, priorCharge, deficitStartIdx, initialDeficitWait, initialState.soc, timeline[0].minSOC) {
 					cand := blockActionChoice{actionType: blockActionCharge, targetSOC: blocks[k].minSOC}
 					if isBlockActionAllowed(k, blocks[k], cand, blocks, blockStartState, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
 						tcRec[k] = cand
 						if !wasRecoveryCharge {
 							changed = true
 						}
-						expanded, _, endState, blockDeficitStartIdx = simulateBlock(blocks[k], tcRec[k], blockStartState, deficitStartIdx)
+						expanded, stepStates, endState, blockDeficitStartIdx, _ = simulateBlock(blocks[k], tcRec[k], blockStartState, deficitStartIdx, priorCharge)
 					} else if wasRecoveryCharge {
 						changed = true
 					}
@@ -2691,11 +2742,9 @@ func critiqueBlockPlan(
 			if tcRec[k].actionType == blockActionExport || endState.soc >= almostFullSOC {
 				decoupleIdx = k + 1
 			}
-			for _, act := range expanded {
-				if act.batteryMode == types.BatteryModeChargeAny {
-					hasPriorCharge = true
-					break
-				}
+			for idx, act := range expanded {
+				tIdx := blocks[k].startIdx + idx
+				priorCharge.update(act, stepStates[idx], stepStates[idx+1], timeline[tIdx], initialState.soc, timeline[0].minSOC)
 			}
 			deficitStartIdx = blockDeficitStartIdx
 			blockStartState = endState
