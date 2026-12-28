@@ -602,7 +602,7 @@ func (c *Controller) Plan(
 	winningPath := c.searchOptimalPlanBlocks(ctx, timeline, initialState, vppEvents, postHorizon, settings, currentStatus, lastAction, completedHistory)
 
 	// 6. Finalize output: extract immediate Decision for hardware dispatch and full Plan for UI
-	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, currentPrice, now, settings, history, model)
+	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, lastAction, currentPrice, now, settings, history, model)
 	decision.SimulationParams = simParams
 	decision.Action.SimulationParams = simParams
 
@@ -2620,6 +2620,7 @@ func finalizeDecisionAndPlan(
 	winningPath *planPath,
 	timeline []planInterval,
 	initialStatus types.SystemStatus,
+	lastAction *types.Action,
 	currentPrice types.Price,
 	now time.Time,
 	settings types.Settings,
@@ -2669,10 +2670,6 @@ func finalizeDecisionAndPlan(
 		immediateAction.description = "Battery is at reserve. Recent usage was well above normal. Home powered from solar/grid."
 		resolvedActions[0].description = immediateAction.description
 	}
-	if immediateAction.batteryMode == types.BatteryModeChargeAny && (initialStatus.BatteryHeating || initialStatus.BatteryUnderTemp) {
-		immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
-		resolvedActions[0].description = immediateAction.description
-	}
 
 	// Resolve the integer ChargeToSOC target dispatched to the ESS hardware:
 	// 1. Standby mode always reports 0 (target SOC is N/A while holding in standby).
@@ -2691,6 +2688,45 @@ func finalizeDecisionAndPlan(
 		targetSOC = min(100, int(math.Ceil(immediateAction.targetSOC-1e-9)))
 	} else {
 		targetSOC = int(math.Round(immediateInterval.minSOC))
+	}
+
+	if immediateAction.batteryMode == types.BatteryModeChargeAny {
+		if initialStatus.BatteryHeating {
+			immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
+			resolvedActions[0].description = immediateAction.description
+		} else if initialStatus.BatteryUnderTemp {
+			isSustainedLockout := false
+			if lastAction != nil &&
+				!lastAction.DryRun &&
+				!initialStatus.BatteryChargingDisabled &&
+				(initialStatus.MaxGridImportKW <= 0 || (initialStatus.MaxGridImportKW-initialStatus.HomeKW+initialStatus.SolarKW) >= 0.5) &&
+				lastAction.BatteryMode == types.BatteryModeChargeAny &&
+				lastAction.SystemStatus.BatteryUnderTemp &&
+				!lastAction.SystemStatus.BatteryHeating {
+				elapsedOK := now.IsZero() || lastAction.Timestamp.IsZero() || now.Sub(lastAction.Timestamp) >= 10*time.Minute
+				hasHeadroom := lastAction.SystemStatus.BatterySOC < 95.0 &&
+					(lastAction.ChargeToSOC == 0 || lastAction.SystemStatus.BatterySOC < float64(lastAction.ChargeToSOC)-2.0)
+				maxStallChargeKW := max(1.2, 0.05*initialStatus.BatteryCapacityKWH)
+				if elapsedOK && hasHeadroom &&
+					initialStatus.BatterySOC <= lastAction.SystemStatus.BatterySOC+1.0 &&
+					(-initialStatus.BatteryKW) < maxStallChargeKW {
+					isSustainedLockout = true
+				}
+			}
+			if isSustainedLockout {
+				immediateAction.description = "Battery too cold to charge; waiting for battery to warm up. " + immediateAction.description
+				resolvedActions[0].description = immediateAction.description
+				log.Ctx(ctx).WarnContext(ctx, "cold battery charge lockout: under-temperature without active heating",
+					slog.Float64("batterySOC", initialStatus.BatterySOC),
+					slog.Float64("batteryKW", initialStatus.BatteryKW),
+					slog.Int("targetSOC", targetSOC),
+					slog.Time("lastActionTime", lastAction.Timestamp),
+				)
+			} else {
+				immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
+				resolvedActions[0].description = immediateAction.description
+			}
+		}
 	}
 
 	// Deficit and capacity hit times detection from winning path trajectory

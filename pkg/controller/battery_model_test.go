@@ -641,6 +641,64 @@ func TestLearnBatteryHeaterModel(t *testing.T) {
 		hmLegacy := LearnBatteryHeaterModel(ctx, legacyHist, bm30, weather, settings)
 		assert.Equal(t, 1, hmLegacy.StallEpisodes, "only the genuine stalled-then-grid-charged legacy episode should count")
 	})
+
+	t.Run("FiltersNonHeatingLockoutAndPreservesBoundarySpill", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -5.0),
+			makeWeatherDay(day1, -4.0),
+		}
+
+		// Multi-hour non-heating lockout (PreHeatStallMinutes=60, HadBatteryHeating=false) running
+		// directly into a morning heating hour (HadBatteryHeating=true, PreHeatStallMinutes=40):
+		// only the heated 40m hour may count, NOT the 180m of preceding non-heating lockout.
+		lockoutIntoMorning := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(6 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(7 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: true, PreHeatStallMinutes: 40},
+		}
+		hmFiltered := LearnBatteryHeaterModel(ctx, lockoutIntoMorning, bm30, weather, settings)
+		assert.Equal(t, 1, hmFiltered.StallEpisodes)
+		assert.Less(t, hmFiltered.PreHeatStallSubZeroHours, 1.0, "non-heating lockout hours must not be summed into the morning heater hour")
+
+		// Non-heating lockout rows alone must NOT suppress legacy HadBatteryHeating fallback.
+		lockoutWithLegacy := []types.EnergyStats{
+			{TSHourStart: day0.Add(1 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(2 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 1.0},
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0},
+		}
+		hmLegacyFallback := LearnBatteryHeaterModel(ctx, lockoutWithLegacy, bm30, weather, settings)
+		assert.Equal(t, 1, hmLegacyFallback.StallEpisodes, "discarded non-heating lockout rows must not suppress legacy fallback")
+
+		// Single-poll boundary spill (20m in h21 with HadBatteryHeating=false) immediately followed
+		// by h22 with HadBatteryHeating=true and PreHeatStallMinutes=0 (active charging resumed) must be preserved.
+		boundarySpill := []types.EnergyStats{
+			{TSHourStart: day0.Add(21 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(22 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 0, BatteryChargedKWH: 5.0},
+		}
+		hmBoundary := LearnBatteryHeaterModel(ctx, boundarySpill, bm30, weather, settings)
+		assert.Equal(t, 1, hmBoundary.StallEpisodes, "single-poll boundary spill into a heated hour must be preserved")
+
+		// Non-heating 20m lockout before a passive morning heater hour (0 stall, 0 grid charge) must NOT count.
+		passiveMorning := []types.EnergyStats{
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(6 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 0, BatteryChargedKWH: 0.0},
+		}
+		hmPassive := LearnBatteryHeaterModel(ctx, passiveMorning, bm30, weather, settings)
+		assert.Equal(t, 0, hmPassive.StallEpisodes, "lockout before passive morning heating with no charge/stall must not count")
+
+		// Unheated boundary spill between two heated episodes must not chain them into a single episode.
+		twoEpisodes := []types.EnergyStats{
+			{TSHourStart: day0.Add(1 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+			{TSHourStart: day0.Add(2 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(3 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+		}
+		hmTwo := LearnBatteryHeaterModel(ctx, twoEpisodes, bm30, weather, settings)
+		assert.Equal(t, 2, hmTwo.StallEpisodes, "unheated boundary spill must start the second episode, not bridge into the first")
+	})
 }
 
 func TestHeaterPowerKW(t *testing.T) {

@@ -497,12 +497,36 @@ func LearnBatteryHeaterModel(
 		return sorted[i].TSHourStart.Before(sorted[j].TSHourStart)
 	})
 
+	// isValidDirectStallHour filters out historical non-heating BMS cold lockouts (PreHeatStallMinutes > 0
+	// with HadBatteryHeating == false) while preserving genuine single-poll hour-boundary spills (<= 25m)
+	// immediately preceding a HadBatteryHeating == true hour (e.g., 21:48 [C] -> 22:08 [HC]).
+	isValidDirectStallHour := func(idx int) bool {
+		h := sorted[idx]
+		if h.PreHeatStallMinutes <= 0 || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive {
+			return false
+		}
+		if h.HadBatteryHeating {
+			return true
+		}
+		if h.PreHeatStallMinutes <= 25 && idx+1 < len(sorted) {
+			nextH := sorted[idx+1]
+			dt := nextH.TSHourStart.Sub(h.TSHourStart)
+			if dt > 0 && dt <= 90*time.Minute &&
+				!nextH.HadGridUnavailable && !nextH.HadEmergencyMode && !nextH.HadVPPActive &&
+				nextH.HadBatteryHeating &&
+				(nextH.PreHeatStallMinutes > 0 || max(0.0, nextH.BatteryChargedKWH-nextH.SolarToBatteryKWH) > 0.2) {
+				return true
+			}
+		}
+		return false
+	}
+
 	var heatingTemps, underTempTemps, flaggedExtras []float64
 	var heatingFlaggedHours int
 	hasModernStallTelemetry := false
 	for i := 0; i < len(sorted); i++ {
 		h := sorted[i]
-		if h.PreHeatStallMinutes > 0 {
+		if isValidDirectStallHour(i) {
 			hasModernStallTelemetry = true
 		}
 		if (!h.HadBatteryHeating && !h.HadBatteryUnderTemp) || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive {
@@ -542,8 +566,8 @@ func LearnBatteryHeaterModel(
 	}
 
 	// Extract cold-start pre-heat stall episode durations binned by ambient temperature (<0°C vs >=0°C).
-	// Prefer direct PreHeatStallMinutes when modern telemetry is present; only fall back to contiguous
-	// HadBatteryHeating runs when no hour in history has PreHeatStallMinutes > 0.
+	// Prefer direct PreHeatStallMinutes when modern heated telemetry is present; only fall back to contiguous
+	// HadBatteryHeating runs when no hour in history has valid heated PreHeatStallMinutes.
 	var subZeroStallEpisodes, coldStallEpisodes []float64
 	recordEpisode := func(stallH float64, minTempC float64, hasTemp bool) {
 		if hasTemp && minTempC < 0 {
@@ -554,7 +578,7 @@ func LearnBatteryHeaterModel(
 	}
 	for i := 0; i < len(sorted); {
 		h := sorted[i]
-		isDirect := h.PreHeatStallMinutes > 0
+		isDirect := isValidDirectStallHour(i)
 		isLegacyHeat := !hasModernStallTelemetry && h.HadBatteryHeating
 		if (!isDirect && !isLegacyHeat) || h.HadGridUnavailable || h.HadEmergencyMode || h.HadVPPActive ||
 			(isLegacyHeat && h.BatteryChargedKWH >= 0.15*capKWH) {
@@ -581,7 +605,9 @@ func LearnBatteryHeaterModel(
 				break
 			}
 			if isDirect {
-				if nextH.PreHeatStallMinutes <= 0 {
+				// Only heated hours can continue an active direct episode; an unheated boundary
+				// spill may start an episode (at i) but must not bridge two separate episodes.
+				if !nextH.HadBatteryHeating || nextH.PreHeatStallMinutes <= 0 {
 					break
 				}
 				directMins += nextH.PreHeatStallMinutes

@@ -2134,6 +2134,46 @@ func validateTrajectoryStates(
 		}
 	}
 
+	// 4. Abandoned pure pre-heat ChargeAny rejection:
+	// Reject any contiguous ChargeAny run that ends before the end of the horizon with zero net SOC
+	// gain while pre-heat stall was active, unless it is protected by a hard override (VPPPrep or
+	// AlwaysChargeBelowThreshold) or a reserve deficit anywhere in the run. This prevents short
+	// isolated pre-heat blocks (e.g., 05:48-06:00 before a multi-hour Standby/Load gap) from gaming
+	// MorningBurstUsedHours without ever delivering battery charge.
+	for i := 0; i < len(timeline); {
+		if actions[i].batteryMode != types.BatteryModeChargeAny {
+			i++
+			continue
+		}
+		runStart := i
+		for i < len(timeline) && actions[i].batteryMode == types.BatteryModeChargeAny {
+			i++
+		}
+		runEnd := i - 1
+		if runEnd >= len(timeline)-1 {
+			continue
+		}
+		if states[runStart].preHeatRemainingHours <= 1e-6 {
+			continue
+		}
+		if states[runEnd+1].soc > states[runStart].soc+socTargetTolerancePct {
+			continue
+		}
+		exempt := false
+		for k := runStart; k <= runEnd; k++ {
+			floorSOC := reserveDeficitFloorSOC(timeline[k].minSOC, initialState.soc, timeline[0].minSOC)
+			if actions[k].reason == types.ActionReasonVPPPrep ||
+				actions[k].reason == types.ActionReasonAlwaysChargeBelowThreshold ||
+				states[k].soc < floorSOC || states[k+1].soc < floorSOC {
+				exempt = true
+				break
+			}
+		}
+		if !exempt {
+			return false, "AbandonedPurePreHeat"
+		}
+	}
+
 	return true, ""
 }
 

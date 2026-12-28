@@ -2653,6 +2653,94 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 		assert.False(t, validDSE, "DirectSolarExport draining to minSOC must not decouple priorCharge")
 		assert.Equal(t, "UnrecoveredReserveDeficit", reasonDSE)
 	})
+
+	t.Run("AbandonedPurePreHeatRejectedWithExemptions", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 25, 5, 48, 0, 0, time.UTC)
+		gridSettings := types.Settings{GridChargeBatteries: true, MinBatterySOC: 20.0}
+		wear := wearRates{}
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.0, PeakPowerKW: 0.30, PreHeatStallHours: 1.0}
+		coldState := planState{
+			soc:                   27.5,
+			energyKWH:             15.0 * 0.275,
+			capacityKWH:           15.0,
+			maxChargeKW:           8.0,
+			maxDischargeKW:        10.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(12 * time.Minute), durationHours: 0.2, importRate: 0.0431, exportRate: 0.0067, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(12 * time.Minute), endTime: t0.Add(32 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.0735, exportRate: 0.0263, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(32 * time.Minute), endTime: t0.Add(52 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.0735, exportRate: 0.0263, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+
+		// 1. Isolated 12m ChargeAny (0% SOC gain) followed by Standby -> rejected.
+		actsAbandoned := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 38.0},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		valid, reason := validateCandidateTrajectory(actsAbandoned, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.False(t, valid, "abandoned pure pre-heat ChargeAny followed by Standby must be rejected")
+		assert.Equal(t, "AbandonedPurePreHeat", reason)
+
+		// 2. Contiguous ChargeAny run that completes pre-heat and adds SOC -> valid.
+		tlContig := []planInterval{
+			{startTime: t0, endTime: t0.Add(30 * time.Minute), durationHours: 0.5, importRate: 0.04, exportRate: 0.005, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(30 * time.Minute), endTime: t0.Add(90 * time.Minute), durationHours: 1.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.4, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(90 * time.Minute), endTime: t0.Add(120 * time.Minute), durationHours: 0.5, importRate: 0.12, exportRate: 0.01, loadKWH: 0.3, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+		actsContig := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 60.0},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 60.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validContig, reasonContig := validateCandidateTrajectory(actsContig, tlContig, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validContig, "contiguous pre-heat into charging must remain valid, got %s", reasonContig)
+
+		// 3. Hard overrides (AlwaysChargeBelowThreshold, VPPPrep) must be exempt.
+		actsNegPrice := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0, reason: types.ActionReasonAlwaysChargeBelowThreshold},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validNeg, reasonNeg := validateCandidateTrajectory(actsNegPrice, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validNeg, "AlwaysChargeBelowThreshold must be exempt, got %s", reasonNeg)
+
+		actsVPP := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0, reason: types.ActionReasonVPPPrep},
+			{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny, reason: types.ActionReasonVPPActive},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validVPP, reasonVPP := validateCandidateTrajectory(actsVPP, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validVPP, "VPPPrep must be exempt, got %s", reasonVPP)
+
+		// 4. Mid-run reserve step-up deficit must be exempt (runStart is above minSOC, runStart+1 steps up).
+		tlStepUp := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.1, minSOC: 50.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.08, exportRate: 0.01, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+		actsStepUp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validStepUp, reasonStepUp := validateCandidateTrajectory(actsStepUp, tlStepUp, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validStepUp, "mid-run reserve step-up deficit must be exempt, got %s", reasonStepUp)
+
+		// 5. Passive overnight drift at step 0 (18% SOC on 20% minSOC, within initialReserveDriftTolerancePct)
+		//    is NOT an actionable reserve deficit, so an abandoned pure pre-heat run must still be rejected.
+		driftState := coldState
+		driftState.soc = 18.0
+		driftState.energyKWH = 15.0 * 0.18
+		validDrift, reasonDrift := validateCandidateTrajectory(actsAbandoned, tl, gridSettings, wear, 0.90, driftState, 0)
+		assert.False(t, validDrift, "passive step-0 drift below minSOC must not exempt an abandoned pure pre-heat")
+		assert.Equal(t, "AbandonedPurePreHeat", reasonDrift)
+	})
 }
 
 func TestScoreCandidateTrajectory(t *testing.T) {

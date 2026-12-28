@@ -8015,4 +8015,62 @@ func TestEnrichDailyEnergyStatsWithActions(t *testing.T) {
 		assert.Zero(t, daily[0].Hourly[0].ObservedGridChargeKW, "under-temp / heating stall intervals must not pollute ObservedGridChargeKW")
 		assert.Zero(t, daily[0].Hourly[1].PreHeatStallMinutes, "active charging and grid-import-capped intervals must not be counted as pre-heat stalls")
 	})
+
+	t.Run("NonHeatingUnderTempLockoutDoesNotInflatePreHeatStall", func(t *testing.T) {
+		h0 := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+		daily := []types.DailyEnergyStats{{
+			TSDayStart: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC),
+			Hourly: []types.EnergyStats{
+				{TSHourStart: h0},
+			},
+		}}
+		actions := []types.Action{
+			{
+				Timestamp:   h0.Add(8 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 62,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 15,
+					BatterySOC:         28.7,
+					BatteryKW:          -0.018,
+					BatteryUnderTemp:   true,
+					BatteryHeating:     false,
+					MaxBatteryChargeKW: 8,
+				},
+			},
+			{
+				Timestamp:   h0.Add(28 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 62,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 15,
+					BatterySOC:         28.7,
+					BatteryKW:          -0.018,
+					BatteryUnderTemp:   true,
+					BatteryHeating:     false,
+					MaxBatteryChargeKW: 8,
+				},
+			},
+			{
+				Timestamp:   h0.Add(48 * time.Minute),
+				BatteryMode: types.BatteryModeChargeAny,
+				ChargeToSOC: 62,
+				SystemStatus: types.SystemStatus{
+					BatteryCapacityKWH: 15,
+					BatterySOC:         28.5,
+					BatteryKW:          -0.018,
+					BatteryUnderTemp:   true,
+					BatteryHeating:     false,
+					MaxBatteryChargeKW: 8,
+				},
+			},
+		}
+
+		enrichDailyEnergyStatsWithActions(daily, actions)
+
+		assert.True(t, daily[0].Hourly[0].HadBatteryUnderTemp)
+		assert.False(t, daily[0].Hourly[0].HadBatteryHeating)
+		assert.Zero(t, daily[0].Hourly[0].PreHeatStallMinutes, "non-heating under-temp lockout must not inflate PreHeatStallMinutes")
+		assert.Zero(t, daily[0].Hourly[0].ObservedGridChargeKW, "non-heating under-temp lockout must not pollute ObservedGridChargeKW")
+	})
 }

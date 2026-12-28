@@ -2664,14 +2664,19 @@ func enrichDailyEnergyStatsWithActions(dailyStats []types.DailyEnergyStats, acti
 			continue
 		}
 		// Record cold pre-heat stall intervals where ChargeAny was active while the battery was
-		// heating or under-temperature, SOC did not meaningfully rise (allowing <=1% OCV/integer
-		// rebound), and net battery charge power stayed below active DC charging thresholds.
+		// actively heating, SOC did not meaningfully rise (allowing <=1% OCV/integer rebound), and
+		// net battery charge power stayed below active DC charging thresholds. Non-heating BMS cold
+		// lockouts (BatteryUnderTemp && !BatteryHeating at both endpoints) and grid-charge-disabled
+		// stalls are still skipped before ObservedGridChargeKW so they do not pollute cold charge-rate
+		// learning, without inflating PreHeatStallMinutes.
 		if prevSt.BatteryHeating || st.BatteryHeating || prevSt.BatteryUnderTemp || st.BatteryUnderTemp {
-			hasHeadroom := prevSt.BatterySOC < 95.0 && (prev.ChargeToSOC == 0 || prevSt.BatterySOC < float64(prev.ChargeToSOC)-2.0)
-			maxStallChargeKW := max(1.2, 0.05*st.BatteryCapacityKWH)
-			if hasHeadroom && st.BatterySOC <= prevSt.BatterySOC+1.0 && (-st.BatteryKW) < maxStallChargeKW {
-				hourKey := prevTS.Add(dt / 2).Truncate(time.Hour).Unix()
-				preHeatStallMinsByHour[hourKey] = min(60, preHeatStallMinsByHour[hourKey]+int(math.Round(dt.Minutes())))
+			if prevSt.BatteryHeating || st.BatteryHeating {
+				hasHeadroom := prevSt.BatterySOC < 95.0 && (prev.ChargeToSOC == 0 || prevSt.BatterySOC < float64(prev.ChargeToSOC)-2.0)
+				maxStallChargeKW := max(1.2, 0.05*st.BatteryCapacityKWH)
+				if hasHeadroom && st.BatterySOC <= prevSt.BatterySOC+1.0 && (-st.BatteryKW) < maxStallChargeKW {
+					hourKey := prevTS.Add(dt / 2).Truncate(time.Hour).Unix()
+					preHeatStallMinsByHour[hourKey] = min(60, preHeatStallMinsByHour[hourKey]+int(math.Round(dt.Minutes())))
+				}
 			}
 			continue
 		}

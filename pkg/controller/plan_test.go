@@ -3578,7 +3578,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("ConstructsImmediateDecision", func(t *testing.T) {
 		t.Parallel()
 
-		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.SolarModeAny, decision.Action.SolarMode)
@@ -3594,7 +3594,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("PopulatesPlanPeriodSchedule", func(t *testing.T) {
 		t.Parallel()
 
-		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		require.NotNil(t, plan)
 		require.Len(t, plan.Periods, 2)
 
@@ -3637,7 +3637,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], fractionalStatus, currentPrice, now, types.Settings{}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], fractionalStatus, nil, currentPrice, now, types.Settings{}, nil, nil)
 		assert.Equal(t, 0, decision.Action.ChargeToSOC, "Standby mode must not set ChargeToSOC; target SOC is implied")
 	})
 
@@ -3657,7 +3657,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			metrics: winningPath.metrics[:1],
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], status, currentPrice, now, types.Settings{MinBatterySOC: 20}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], status, nil, currentPrice, now, types.Settings{MinBatterySOC: 20}, nil, nil)
 		assert.Equal(t, 5, decision.Action.ChargeToSOC, "Active VPP event with targetSOC=5 must preserve contracted reserve rather than overwriting with minSOC")
 	})
 
@@ -3693,7 +3693,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			totalCost: 0.42,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, 65, decision.Action.ChargeToSOC, "Fractional targetSOC (64.2%) must be rounded up via math.Ceil to 65%")
@@ -3735,7 +3735,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, currentPrice, now, types.Settings{}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, nil, currentPrice, now, types.Settings{}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDischargeAtPeak, decision.Action.Reason, "Step 0 at peak rate ($0.45) must be labeled DischargeAtPeak")
 		assert.Contains(t, decision.Action.Description, "peak rate")
@@ -3779,7 +3779,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.BatteryModeStandby, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonWaitingToCharge, decision.Action.Reason, "Standby before scheduled cheaper charge must be labeled WaitingToCharge")
 		assert.Contains(t, decision.Action.Description, "Waiting to charge at")
@@ -3835,7 +3835,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 				{gridImportKWH: 6.0},
 			},
 		}
-		decIntervening, _ := finalizeDecisionAndPlan(ctx, solarExportThenChargePath, solarExportThenChargeTimeline, status, currentPrice, now, types.Settings{
+		decIntervening, _ := finalizeDecisionAndPlan(ctx, solarExportThenChargePath, solarExportThenChargeTimeline, status, nil, currentPrice, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -3879,7 +3879,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonSufficientBatteryTillCharge, decision.Action.Reason, "Discharging when battery easily reaches scheduled charge must be labeled SufficientBatteryTillCharge")
 		assert.Contains(t, decision.Action.Description, "Sufficient battery to reach scheduled charge")
@@ -3929,7 +3929,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 				{gridImportKWH: 7.5},
 			},
 		}
-		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.ActionReasonSufficientBattery, decStepUp.Action.Reason, "Must not assign SufficientBatteryTillCharge when battery drops below an intermediate interval's higher minSOC")
 	})
 
@@ -3973,7 +3973,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, exportPath, exportTimeline, status, currentPrice, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, exportPath, exportTimeline, status, nil, currentPrice, now, types.Settings{
 			GridExportBatteries: true,
 			ManageTOUSchedules:  true,
 		}, nil, nil)
@@ -4021,7 +4021,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, types.Price{DollarsPerKWH: 0.55}, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, nil, types.Price{DollarsPerKWH: 0.55}, now, types.Settings{
 			GridChargeBatteries: true,
 		}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
@@ -4072,7 +4072,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, arbPath, arbTimeline, status, types.Price{DollarsPerKWH: 0.10}, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, arbPath, arbTimeline, status, nil, types.Price{DollarsPerKWH: 0.10}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -4141,7 +4141,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			BatterySOC:         20.0,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, reserveStatus, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, history, model)
+		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, reserveStatus, nil, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, history, model)
 
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonBatteryAtReserve, decision.Action.Reason)
@@ -4210,7 +4210,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, chronoPath, chronoTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
+		decision, _ := finalizeDecisionAndPlan(ctx, chronoPath, chronoTimeline, status, nil, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -4260,13 +4260,95 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, reserveChargePath, reserveChargeTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
+		decision, _ := finalizeDecisionAndPlan(ctx, reserveChargePath, reserveChargeTimeline, status, nil, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDeficitChargeNow, decision.Action.Reason)
 		assert.Equal(t, "Charging battery to target reserve.", decision.Action.Description)
+	})
+
+	t.Run("ColdBatteryLockoutDescriptionAndGuards", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{startTime: now, endTime: now.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, minSOC: 20.0},
+			{startTime: now.Add(4 * time.Hour), endTime: now.Add(5 * time.Hour), durationHours: 1.0, importRate: 0.14, loadKWH: 2.0, minSOC: 20.0},
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeChargeAny, reason: types.ActionReasonDeficitChargeNow, targetSOC: 62},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny, reason: types.ActionReasonSufficientBattery},
+			},
+			states: []planState{
+				{time: now, soc: 28.7, energyKWH: 15.0 * 0.287},
+				{time: now.Add(20 * time.Minute), soc: 28.7, energyKWH: 15.0 * 0.287},
+				{time: now.Add(5 * time.Hour), soc: 20.0, energyKWH: 15.0 * 0.20},
+			},
+			metrics: []intervalMetrics{{gridImportKWH: 0.2}, {batSuppliedHomeKWH: 1.5}},
+		}
+		coldStatus := types.SystemStatus{
+			BatterySOC:         28.7,
+			BatteryCapacityKWH: 15.0,
+			BatteryKW:          -0.018,
+			BatteryUnderTemp:   true,
+			BatteryHeating:     false,
+		}
+		coldSettings := types.Settings{GridChargeBatteries: true, MinBatterySOC: 20.0}
+
+		// 1. First poll (no prior ChargeAny) -> still says "Pre-heating cold battery before charging."
+		decFirst, _ := finalizeDecisionAndPlan(ctx, path, tl, coldStatus, nil, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decFirst.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 2. Sustained non-heating lockout (20m after prior under-temp ChargeAny with headroom and 0% gain) -> lockout description.
+		prevLockout := &types.Action{
+			Timestamp:   now.Add(-20 * time.Minute),
+			BatteryMode: types.BatteryModeChargeAny,
+			ChargeToSOC: 62,
+			SystemStatus: types.SystemStatus{
+				BatterySOC:         28.7,
+				BatteryCapacityKWH: 15.0,
+				BatteryUnderTemp:   true,
+				BatteryHeating:     false,
+			},
+		}
+		decLockout, _ := finalizeDecisionAndPlan(ctx, path, tl, coldStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decLockout.Action.Description, "Battery too cold to charge; waiting for battery to warm up.")
+
+		// 3. Rapid retry (< 10m) must not misclassify as lockout.
+		prevRecent := *prevLockout
+		prevRecent.Timestamp = now.Add(-5 * time.Minute)
+		decRecent, _ := finalizeDecisionAndPlan(ctx, path, tl, coldStatus, &prevRecent, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decRecent.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 4. Headroom guard: previous poll already at its ChargeToSOC ceiling (28.7% vs 30%) must not misclassify as lockout.
+		prevAtCeiling := *prevLockout
+		prevAtCeiling.ChargeToSOC = 30
+		decCeiling, _ := finalizeDecisionAndPlan(ctx, path, tl, coldStatus, &prevAtCeiling, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decCeiling.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 5. Active heating (BatteryHeating=true) always reports pre-heating.
+		heatingStatus := coldStatus
+		heatingStatus.BatteryHeating = true
+		decHeating, _ := finalizeDecisionAndPlan(ctx, path, tl, heatingStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decHeating.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 6. Dry-run previous action, disabled charging, or saturated grid-import cap must not report lockout.
+		prevDryRun := *prevLockout
+		prevDryRun.DryRun = true
+		decDryRun, _ := finalizeDecisionAndPlan(ctx, path, tl, coldStatus, &prevDryRun, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decDryRun.Action.Description, "Pre-heating cold battery before charging.")
+
+		disabledStatus := coldStatus
+		disabledStatus.BatteryChargingDisabled = true
+		decDisabled, _ := finalizeDecisionAndPlan(ctx, path, tl, disabledStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decDisabled.Action.Description, "Pre-heating cold battery before charging.")
+
+		cappedStatus := coldStatus
+		cappedStatus.MaxGridImportKW = 5.0
+		cappedStatus.HomeKW = 4.8
+		decCapped, _ := finalizeDecisionAndPlan(ctx, path, tl, cappedStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decCapped.Action.Description, "Pre-heating cold battery before charging.")
 	})
 }
 
