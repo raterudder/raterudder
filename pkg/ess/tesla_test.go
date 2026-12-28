@@ -832,6 +832,124 @@ func TestTesla(t *testing.T) {
 		assert.True(t, status.EmergencyMode, "EmergencyMode should be true when Max Backup grid charging is active")
 	})
 
+	t.Run("GetStatus Max Backup Ignores Unmetered Solar Charging Without Grid Import", func(t *testing.T) {
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"default_real_mode":      "self_consumption",
+						"battery_count":          1,
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				// Unmetered/third-party solar: solar_power reports 0 while battery charges at 3.5 kW
+				// and the site is exporting 500 W to the grid (grid_power < 0).
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"solar_power":        0.0,
+						"battery_power":      -3500.0,
+						"grid_power":         -500.0,
+						"load_power":         1000.0,
+						"percentage_charged": 60.0,
+						"grid_status":        "Active",
+						"island_status":      "on_grid",
+						"storm_mode_active":  false,
+					},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+
+		status, err := sys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.False(t, status.EmergencyMode, "unmetered solar charging with grid_power <= 0 must not trigger Max Backup EmergencyMode")
+	})
+
+	t.Run("GetStatus Max Backup BatteryCount Fallback When Omitted", func(t *testing.T) {
+		var mu sync.Mutex
+		batteryPowerW := -3340.0
+		gridPowerW := 3840.0
+
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			bp := batteryPowerW
+			gp := gridPowerW
+			mu.Unlock()
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				// 2x Powerwall system (27 kWh nameplate) where battery_count is omitted (0).
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"default_real_mode":      "self_consumption",
+						"nameplate_energy":       27000.0,
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"solar_power":        0.0,
+						"battery_power":      bp,
+						"grid_power":         gp,
+						"load_power":         500.0,
+						"percentage_charged": 19.5,
+						"grid_status":        "Active",
+						"island_status":      "on_grid",
+						"storm_mode_active":  false,
+					},
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:           "tesla",
+			MinBatterySOC: 20.0,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+
+		// 3.34 kW / 2 batteries = 1.67 kW/battery (<= 2.0 kW): normal self_consumption top-up, not Max Backup
+		status1, err := sys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.False(t, status1.EmergencyMode, "normal 1.67 kW/battery charging across 2 batteries must not trigger Max Backup when battery_count is omitted")
+
+		// 5.20 kW / 2 batteries = 2.60 kW/battery (> 2.0 kW): Max Backup / calibration
+		mu.Lock()
+		batteryPowerW = -5200.0
+		gridPowerW = 5700.0
+		mu.Unlock()
+		teslaSys.siteInfoExpiry = time.Time{}
+		teslaSys.liveStatusExpiry = time.Time{}
+
+		status2, err := sys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.True(t, status2.EmergencyMode, "2.60 kW/battery charging across 2 batteries should trigger Max Backup even when battery_count is omitted")
+	})
+
 	t.Run("GetStatus Gateways Fallback", func(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -4090,6 +4208,376 @@ func TestTesla(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, changed, "should return false and suppress backup POST when Max Backup (>2kW/battery) is active")
 		assert.Equal(t, 0, backupPosts, "should not send POST /backup when Max Backup is active")
+	})
+
+	t.Run("SetModes ChargeAny Skips Mode And Reserve Updates When Max Backup Active", func(t *testing.T) {
+		var mu sync.Mutex
+		currentMode := "self_consumption"
+		currentReserve := 20.0
+		operationPosts := 0
+		backupPosts := 0
+		gridPosts := 0
+
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": currentReserve,
+						"default_real_mode":      currentMode,
+						"nameplate_energy":       27000.0,
+						"battery_count":          2,
+						"components": map[string]any{
+							"customer_preferred_export_rule":                 "battery_ok",
+							"disallow_charge_from_grid_with_solar_installed": false,
+						},
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				// 2 batteries charging from grid at 5.73 kW (2.865 kW/battery > 2.0 kW/battery threshold)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"percentage_charged": 19.6,
+						"battery_power":      -5730.0,
+						"solar_power":        0.0,
+						"grid_power":         9410.0,
+						"load_power":         3680.0,
+						"grid_status":        "Active",
+						"island_status":      "on_grid",
+						"storm_mode_active":  false,
+					},
+				})
+			case "/api/1/energy_sites/1234/operation":
+				operationPosts++
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if mode, ok := body["default_real_mode"].(string); ok {
+					currentMode = mode
+				}
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			case "/api/1/energy_sites/1234/backup":
+				backupPosts++
+				var body map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&body)
+				if res, ok := body["backup_reserve_percent"].(float64); ok {
+					currentReserve = res
+				}
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			case "/api/1/energy_sites/1234/grid_import_export":
+				gridPosts++
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:                 "tesla",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: true,
+			GridExportBatteries: true,
+			GridExportSolar:     true,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+
+		// First poll: GetStatus detects EmergencyMode, then update.go calls SetModes(BatteryModeChargeAny)
+		status1, err := teslaSys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.True(t, status1.EmergencyMode, "first poll should detect EmergencyMode during high-rate grid charge")
+
+		changed, err := teslaSys.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeNoChange, types.ModesOptions{MinimumSOC: 20})
+		require.NoError(t, err)
+		assert.False(t, changed, "SetModes(BatteryModeChargeAny) must not mutate mode/reserve when Max Backup/calibration is active")
+		mu.Lock()
+		gotOpPosts := operationPosts
+		gotBackupPosts := backupPosts
+		gotGridPosts := gridPosts
+		mu.Unlock()
+		assert.Equal(t, 0, gotOpPosts, "should not switch operation mode to backup")
+		assert.Equal(t, 0, gotBackupPosts, "should not overwrite backup_reserve_percent to 100")
+		assert.Equal(t, 0, gotGridPosts, "should not update grid_import_export")
+
+		// Next poll (bypassing cache): GetStatus must still see self_consumption and EmergencyMode=true (no oscillation)
+		teslaSys.siteInfoExpiry = time.Time{}
+		teslaSys.liveStatusExpiry = time.Time{}
+		status2, err := teslaSys.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.True(t, status2.EmergencyMode, "subsequent poll must remain in EmergencyMode without oscillating back to Load")
+	})
+
+	t.Run("SetModes Standby And Export Skip All Updates When Max Backup Active", func(t *testing.T) {
+		operationPosts := 0
+		backupPosts := 0
+		gridPosts := 0
+		tariffPosts := 0
+
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/1/energy_sites/1234/site_info":
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"backup_reserve_percent": 20.0,
+						"default_real_mode":      "self_consumption",
+						"nameplate_energy":       27000.0,
+						"battery_count":          2,
+						"components": map[string]any{
+							"customer_preferred_export_rule":                 "pv_only",
+							"disallow_charge_from_grid_with_solar_installed": false,
+						},
+						"tariff_content_v2": map[string]any{
+							"utility": "Utility",
+							"name":    "TOU",
+						},
+					},
+				})
+			case "/api/1/energy_sites/1234/live_status":
+				// 2 batteries charging from grid at 5.2 kW (2.6 kW/battery > 2.0 kW/battery threshold)
+				json.NewEncoder(w).Encode(map[string]any{
+					"response": map[string]any{
+						"percentage_charged": 85.0,
+						"battery_power":      -5200.0,
+						"solar_power":        0.0,
+						"grid_power":         6000.0,
+						"load_power":         800.0,
+						"grid_status":        "Active",
+						"island_status":      "on_grid",
+						"storm_mode_active":  false,
+					},
+				})
+			case "/api/1/energy_sites/1234/operation":
+				operationPosts++
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			case "/api/1/energy_sites/1234/backup":
+				backupPosts++
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			case "/api/1/energy_sites/1234/grid_import_export":
+				gridPosts++
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			case "/api/1/energy_sites/1234/time_of_use_settings":
+				tariffPosts++
+				json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer ts.Close()
+
+		m := teslaMap(ts)
+		sys, err := m.Site(ctx, "test-site", types.Settings{
+			ESS:                 "tesla",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: false,
+			GridExportBatteries: true,
+			GridExportSolar:     true,
+			ManageTOUSchedules:  true,
+		})
+		require.NoError(t, err)
+
+		teslaSys := sys.(*Tesla)
+		teslaSys.token = "mock-access"
+		teslaSys.energySiteID = 1234
+		teslaSys.baseURL = ts.URL
+
+		sched := &types.TOUSchedule{
+			Periods: []types.TOUPeriod{
+				{StartHour: 0, StartMinute: 0, EndHour: 14, EndMinute: 0, BatteryMode: types.BatteryModeLoad, SolarMode: types.SolarModeAny},
+				{StartHour: 14, StartMinute: 0, EndHour: 16, EndMinute: 0, BatteryMode: types.BatteryModeExport, SolarMode: types.SolarModeExport, Peak: true},
+				{StartHour: 16, StartMinute: 0, EndHour: 24, EndMinute: 0, BatteryMode: types.BatteryModeLoad, SolarMode: types.SolarModeAny},
+			},
+		}
+
+		changedStandby, err := teslaSys.SetModes(ctx, types.BatteryModeStandby, types.SolarModeAny, types.ModesOptions{MinimumSOC: 20, Schedule: sched})
+		require.NoError(t, err)
+		assert.False(t, changedStandby)
+
+		changedExport, err := teslaSys.SetModes(ctx, types.BatteryModeExport, types.SolarModeExport, types.ModesOptions{MinimumSOC: 20, Schedule: sched})
+		require.NoError(t, err)
+		assert.False(t, changedExport)
+
+		assert.Equal(t, 0, operationPosts)
+		assert.Equal(t, 0, backupPosts)
+		assert.Equal(t, 0, gridPosts)
+		assert.Equal(t, 0, tariffPosts)
+	})
+
+	t.Run("SetModes Delayed Verification Skips Retry When Max Backup Or Storm Mode Activates", func(t *testing.T) {
+		t.Run("Max Backup activates during delay", func(t *testing.T) {
+			var mu sync.Mutex
+			backupPosts := 0
+			liveStatusCalls := 0
+			currentReserve := 50.0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"backup_reserve_percent": currentReserve,
+							"default_real_mode":      "self_consumption",
+							"nameplate_energy":       27000.0,
+							"battery_count":          2,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					liveStatusCalls++
+					if liveStatusCalls == 1 {
+						// Initial poll: at 50% reserve (idle)
+						json.NewEncoder(w).Encode(map[string]any{
+							"response": map[string]any{
+								"percentage_charged": 50.0,
+								"solar_power":        0.0,
+								"battery_power":      0.0,
+								"grid_power":         1500.0,
+								"load_power":         1500.0,
+								"storm_mode_active":  false,
+							},
+						})
+					} else {
+						// Verification poll: high-rate grid charging (calibration / Max Backup) started
+						json.NewEncoder(w).Encode(map[string]any{
+							"response": map[string]any{
+								"percentage_charged": 51.0,
+								"solar_power":        0.0,
+								"battery_power":      -5200.0,
+								"grid_power":         6700.0,
+								"load_power":         1500.0,
+								"storm_mode_active":  false,
+							},
+						})
+					}
+				case "/api/1/energy_sites/1234/backup":
+					backupPosts++
+					currentReserve = 20.0
+					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{
+				ESS:           "tesla",
+				MinBatterySOC: 20.0,
+			})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.verifyDelay = 1 * time.Millisecond
+
+			var wg sync.WaitGroup
+			testCtx := common.CtxWithWaitGroup(ctx, &wg)
+
+			changed, err := teslaSys.SetModes(testCtx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{MinimumSOC: 20})
+			require.NoError(t, err)
+			assert.True(t, changed)
+
+			wg.Wait()
+			mu.Lock()
+			gotBackupPosts := backupPosts
+			gotLiveStatusCalls := liveStatusCalls
+			mu.Unlock()
+			assert.Equal(t, 2, gotLiveStatusCalls, "verification goroutine should have polled live_status")
+			assert.Equal(t, 1, gotBackupPosts, "verification should skip retry when Max Backup/calibration activates during delay")
+		})
+
+		t.Run("Storm Mode activates during delay", func(t *testing.T) {
+			var mu sync.Mutex
+			backupPosts := 0
+			liveStatusCalls := 0
+			currentReserve := 50.0
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"backup_reserve_percent": currentReserve,
+							"default_real_mode":      "self_consumption",
+							"nameplate_energy":       13500.0,
+							"battery_count":          1,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					liveStatusCalls++
+					if liveStatusCalls == 1 {
+						json.NewEncoder(w).Encode(map[string]any{
+							"response": map[string]any{
+								"percentage_charged": 50.0,
+								"solar_power":        0.0,
+								"battery_power":      0.0,
+								"grid_power":         1500.0,
+								"load_power":         1500.0,
+								"storm_mode_active":  false,
+							},
+						})
+					} else {
+						// Use low-rate grid charging (1.5 kW <= 2.0 kW/battery) so isMaxBackupCharging is false
+						// while isTeslaReserveBehaviorValid(BatteryModeLoad, 20.0, liveStatus) is still false,
+						// ensuring this subtest specifically verifies the liveStatus.StormModeActive guard.
+						json.NewEncoder(w).Encode(map[string]any{
+							"response": map[string]any{
+								"percentage_charged": 51.0,
+								"solar_power":        0.0,
+								"battery_power":      -1500.0,
+								"grid_power":         3000.0,
+								"load_power":         1500.0,
+								"storm_mode_active":  true,
+							},
+						})
+					}
+				case "/api/1/energy_sites/1234/backup":
+					backupPosts++
+					currentReserve = 20.0
+					json.NewEncoder(w).Encode(map[string]any{"response": map[string]any{"code": 200}})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{
+				ESS:           "tesla",
+				MinBatterySOC: 20.0,
+			})
+			require.NoError(t, err)
+
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-access"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.verifyDelay = 1 * time.Millisecond
+
+			var wg sync.WaitGroup
+			testCtx := common.CtxWithWaitGroup(ctx, &wg)
+
+			changed, err := teslaSys.SetModes(testCtx, types.BatteryModeLoad, types.SolarModeNoChange, types.ModesOptions{MinimumSOC: 20})
+			require.NoError(t, err)
+			assert.True(t, changed)
+
+			wg.Wait()
+			mu.Lock()
+			gotBackupPosts := backupPosts
+			gotLiveStatusCalls := liveStatusCalls
+			mu.Unlock()
+			assert.Equal(t, 2, gotLiveStatusCalls, "verification goroutine should have polled live_status")
+			assert.Equal(t, 1, gotBackupPosts, "verification should skip retry when Storm Mode activates during delay")
+		})
 	})
 
 	t.Run("SetModes Triggers Reserve Override For Unexpected Low-Rate Grid Charging (<=2kW per battery)", func(t *testing.T) {
