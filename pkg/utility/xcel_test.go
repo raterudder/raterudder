@@ -232,9 +232,17 @@ func TestXcelPricing(t *testing.T) {
 		assert.InDelta(t, 0.07937+0.02092+0.004962, pStdDec.DollarsPerKWH, 1e-6)
 	})
 
-	t.Run("South Dakota Standard and TOD pre-July, post-July EL25-024, Oct/Nov fuel, and 2027", func(t *testing.T) {
+	t.Run("South Dakota Standard and TOD pre-July, post-July EL25-024, Oct-Dec fuel, and 2027 EL26-025/EL26-022 riders", func(t *testing.T) {
+		ctx := context.Background()
+		const (
+			sdOct2026Adder = 0.01449 - 0.005125 // +$0.009365/kWh
+			sdNov2026Adder = 0.02026 - 0.005125 // +$0.015135/kWh
+			sdDec2026Adder = 0.02220 - 0.005125 // +$0.017075/kWh
+			sd2027Adder    = 0.02220 - 0.004384 // +$0.017816/kWh
+		)
+
 		u := &genericTOU{}
-		err := u.ApplySettings(context.Background(), types.Settings{
+		err := u.ApplySettings(ctx, types.Settings{
 			UtilityProvider: "xcel",
 			UtilityRate:     "xcel_sd_standard",
 		})
@@ -255,19 +263,53 @@ func TestXcelPricing(t *testing.T) {
 		// October 2026: $0.12096 + $0.01449 fuel - $0.005125 net riders
 		pOctWinter, err := u.priceForTime(time.Date(2026, time.October, 15, 12, 0, 0, 0, ctLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.12096+0.01449-0.005125, pOctWinter.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.12096+sdOct2026Adder, pOctWinter.DollarsPerKWH, 1e-6)
 
-		// November/December 2026 and 2027: $0.12096 + $0.02026 fuel - $0.005125 net riders
-		pPostJulWinter, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation))
+		// November 2026: $0.12096 + $0.02026 fuel - $0.005125 net riders
+		pNovWinter, err := u.priceForTime(time.Date(2026, time.November, 15, 12, 0, 0, 0, ctLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.12096+0.02026-0.005125, pPostJulWinter.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.12096+sdNov2026Adder, pNovWinter.DollarsPerKWH, 1e-6)
 
+		// December 2026: $0.12096 + $0.02220 fuel - $0.005125 net riders
+		pDecWinter, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.12096+sdDec2026Adder, pDecWinter.DollarsPerKWH, 1e-6)
+
+		// 2027: carried $0.02220 fuel - $0.004384 net riders (+$0.017816/kWh)
 		p2027Winter, err := u.priceForTime(time.Date(2027, time.January, 15, 12, 0, 0, 0, ctLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.12096+0.02026-0.005125, p2027Winter.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.138776, p2027Winter.DollarsPerKWH, 1e-6)
+
+		p2027Summer, err := u.priceForTime(time.Date(2027, time.July, 15, 12, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.154366, p2027Summer.DollarsPerKWH, 1e-6)
+
+		// Continuous hourly rollover across 2026-11-30 -> 2026-12-01 (fuel transition)
+		novDecPrices, err := u.GetConfirmedPrices(
+			ctx,
+			time.Date(2026, time.November, 30, 0, 0, 0, 0, ctLocation),
+			time.Date(2026, time.December, 2, 0, 0, 0, 0, ctLocation),
+		)
+		require.NoError(t, err)
+		if assert.Len(t, novDecPrices, 48) {
+			assert.InDelta(t, 0.12096+sdNov2026Adder, novDecPrices[23].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.12096+sdDec2026Adder, novDecPrices[24].DollarsPerKWH, 1e-6)
+		}
+
+		// Continuous hourly rollover across 2026-12-31 -> 2027-01-01 (2027 rider transition)
+		decJanPrices, err := u.GetConfirmedPrices(
+			ctx,
+			time.Date(2026, time.December, 31, 0, 0, 0, 0, ctLocation),
+			time.Date(2027, time.January, 2, 0, 0, 0, 0, ctLocation),
+		)
+		require.NoError(t, err)
+		if assert.Len(t, decJanPrices, 48) {
+			assert.InDelta(t, 0.12096+sdDec2026Adder, decJanPrices[23].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.138776, decJanPrices[24].DollarsPerKWH, 1e-6)
+		}
 
 		uTOU := &genericTOU{}
-		err = uTOU.ApplySettings(context.Background(), types.Settings{
+		err = uTOU.ApplySettings(ctx, types.Settings{
 			UtilityProvider: "xcel",
 			UtilityRate:     "xcel_sd_tou",
 		})
@@ -285,20 +327,64 @@ func TestXcelPricing(t *testing.T) {
 		require.NoError(t, err)
 		assert.InDelta(t, 0.06210, pTOUPostJulOff.DollarsPerKWH, 1e-6)
 
-		pTOUWinterPeak, err := uTOU.priceForTime(time.Date(2026, time.December, 15, 10, 0, 0, 0, ctLocation))
+		pTOUNovPeak, err := uTOU.priceForTime(time.Date(2026, time.November, 16, 10, 0, 0, 0, ctLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.20738+0.02026-0.005125, pTOUWinterPeak.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.20738+sdNov2026Adder, pTOUNovPeak.DollarsPerKWH, 1e-6)
+
+		pTOUDecPeak, err := uTOU.priceForTime(time.Date(2026, time.December, 15, 10, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.20738+sdDec2026Adder, pTOUDecPeak.DollarsPerKWH, 1e-6)
+
+		pTOU2027WinterPeak, err := uTOU.priceForTime(time.Date(2027, time.January, 15, 10, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.225196, pTOU2027WinterPeak.DollarsPerKWH, 1e-6)
+
+		pTOU2027SummerPeak, err := uTOU.priceForTime(time.Date(2027, time.July, 15, 10, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.265056, pTOU2027SummerPeak.DollarsPerKWH, 1e-6)
+
+		pTOU2027WinterOff, err := uTOU.priceForTime(time.Date(2027, time.January, 15, 22, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.079916, pTOU2027WinterOff.DollarsPerKWH, 1e-6)
+
+		pTOU2027SummerOff, err := uTOU.priceForTime(time.Date(2027, time.July, 15, 22, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.079916, pTOU2027SummerOff.DollarsPerKWH, 1e-6)
+
+		// Continuous hourly rollover for TOU across 2026-12-31 -> 2027-01-01
+		touDecJanPrices, err := uTOU.GetConfirmedPrices(
+			ctx,
+			time.Date(2026, time.December, 31, 0, 0, 0, 0, ctLocation),
+			time.Date(2027, time.January, 2, 0, 0, 0, 0, ctLocation),
+		)
+		require.NoError(t, err)
+		if assert.Len(t, touDecJanPrices, 48) {
+			assert.InDelta(t, 0.06210+sdDec2026Adder, touDecJanPrices[23].DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.079916, touDecJanPrices[24].DollarsPerKWH, 1e-6)
+		}
 
 		uTOUHeat := &genericTOU{}
-		err = uTOUHeat.ApplySettings(context.Background(), types.Settings{
+		err = uTOUHeat.ApplySettings(ctx, types.Settings{
 			UtilityProvider: "xcel",
 			UtilityRate:     "xcel_sd_tou_heating",
 		})
 		require.NoError(t, err)
 
-		pHeatWinterPeak, err := uTOUHeat.priceForTime(time.Date(2026, time.December, 15, 10, 0, 0, 0, ctLocation))
+		pHeatDecPeak, err := uTOUHeat.priceForTime(time.Date(2026, time.December, 15, 10, 0, 0, 0, ctLocation))
 		require.NoError(t, err)
-		assert.InDelta(t, 0.19427+0.02026-0.005125, pHeatWinterPeak.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.19427+sdDec2026Adder, pHeatDecPeak.DollarsPerKWH, 1e-6)
+
+		pHeat2027WinterPeak, err := uTOUHeat.priceForTime(time.Date(2027, time.January, 15, 10, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.212086, pHeat2027WinterPeak.DollarsPerKWH, 1e-6)
+
+		pHeat2027SummerPeak, err := uTOUHeat.priceForTime(time.Date(2027, time.July, 15, 10, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.265056, pHeat2027SummerPeak.DollarsPerKWH, 1e-6)
+
+		pHeat2027Off, err := uTOUHeat.priceForTime(time.Date(2027, time.January, 15, 22, 0, 0, 0, ctLocation))
+		require.NoError(t, err)
+		assert.InDelta(t, 0.06210+sd2027Adder, pHeat2027Off.DollarsPerKWH, 1e-6)
 	})
 
 	t.Run("Michigan TOU and Standard supply, Oct 1 EWR, Nov 1 PSCR, and 2027 U-22084 PSCR", func(t *testing.T) {
