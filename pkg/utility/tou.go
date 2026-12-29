@@ -1415,6 +1415,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		conedUtilityInfo(),
 		psegUtilityInfo(),
 		jcplUtilityInfo(),
+		tecoUtilityInfo(),
 	},
 		append(hawaiiUtilityInfo(), dukeUtilityInfo()...)...,
 	)
