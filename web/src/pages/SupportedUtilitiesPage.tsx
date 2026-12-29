@@ -41,6 +41,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         category: 'texas',
         blurb: 'Models Austin Energy Standard Residential tiered rates, the Residential Time-of-Use pilot (Off-Peak 10 PM-7 AM and weekends, Mid-Peak, On-Peak 3-6 PM), and Value of Solar dual-metered credits for Inside and Outside City Limits.'
     },
+    pec: {
+        region: 'Texas (Central Texas)',
+        category: 'texas',
+        blurb: 'Models Pedernales Electric Cooperative (PEC) Interconnect Time-of-Use (DG), Interconnect Flat, Residential Time-of-Use, and Flat schedules across Summer, Shoulder, and Winter windows, including the March 1, 2027 TOU redesign and DG Distribution Charge update.'
+    },
     pg_e: {
         region: 'California',
         category: 'california',
@@ -285,6 +290,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         region: 'Australia (QLD • NSW • VIC • SA)',
         category: 'international',
         blurb: 'Supports AGL Night Saver EV (8c/kWh 12-6 AM), Three for Free (3 hours free midday + 15c/kWh evening FiT), and Battery Rewards (evening peak export credits) across all 10 NEM distributors.'
+    },
+    flowpower: {
+        region: 'Australia (VIC)',
+        category: 'international',
+        blurb: 'Supports Flow Power Victoria plans across CitiPower, United Energy, Powercor, AusNet, and Jemena — including Happy Hour Plus (35c/kWh evening export 5:30-9:30 PM), 4Free (free 11 AM-3 PM import + 17c/kWh evening export), and Flow Home.'
     }
 };
 
