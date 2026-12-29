@@ -41,13 +41,23 @@ func TestPSEGLIUtility(t *testing.T) {
 			assert.Zero(t, p.GridUseDollarsPerKWH)
 		}
 
-		// 2027 carry-forward: $0.237228
+		// 2027 adopted delivery ($0.1095) + carry-forward Statement 120-PSC ($0.124814) + Statement 12-DER ($0.006014) = $0.240328
 		p, err = u.priceForTime(time.Date(2027, time.February, 9, 16, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.237228, p.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.240328, p.DollarsPerKWH, 1e-6)
 			assert.False(t, p.SeparateGenerationCredit)
 			assert.False(t, p.SeparateBatteryGenerationCredit)
 			assert.Zero(t, p.GridUseDollarsPerKWH)
+		}
+
+		// 2026-12-31 23:00 ET -> 2027-01-01 00:00 ET delivery rollover boundary
+		p, err = u.priceForTime(time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.237228, p.DollarsPerKWH, 1e-6)
+		}
+		p, err = u.priceForTime(time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.240328, p.DollarsPerKWH, 1e-6)
 		}
 	})
 
@@ -81,10 +91,10 @@ func TestPSEGLIUtility(t *testing.T) {
 			assert.Zero(t, p.GridUseDollarsPerKWH)
 		}
 
-		// 2027 carry-forward: $0.237228
+		// 2027 adopted delivery ($0.1095) + carry-forward Statement 120-PSC ($0.124814) + Statement 12-DER ($0.006014) = $0.240328
 		p, err = u.priceForTime(time.Date(2027, time.July, 15, 16, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.237228, p.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.240328, p.DollarsPerKWH, 1e-6)
 			assert.False(t, p.SeparateGenerationCredit)
 			assert.False(t, p.SeparateBatteryGenerationCredit)
 			assert.Zero(t, p.GridUseDollarsPerKWH)
@@ -138,6 +148,21 @@ func TestPSEGLIUtility(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.206629, p.DollarsPerKWH, 1e-6)
 		}
+
+		// 2027 Summer: Tue, Jun 15, 2027 (carry-forward base PSC $0.124814)
+		summerTue2027 := time.Date(2027, time.June, 15, 0, 0, 0, 0, etLocation)
+
+		// Peak (3 PM - 7 PM weekdays): 4:00 PM -> $0.2282 + $0.243450 + $0.006014 = $0.477664
+		p, err = u.priceForTime(summerTue2027.Add(16 * time.Hour))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.477664, p.DollarsPerKWH, 1e-6)
+		}
+
+		// Off-Peak: 10:00 AM -> $0.1125 + $0.103596 + $0.006014 = $0.222110
+		p, err = u.priceForTime(summerTue2027.Add(10 * time.Hour))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.222110, p.DollarsPerKWH, 1e-6)
+		}
 	})
 
 	t.Run("Rate 195 TOU Prices", func(t *testing.T) {
@@ -168,6 +193,27 @@ func TestPSEGLIUtility(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.296581, p.DollarsPerKWH, 1e-6)
 		}
+
+		// 2027 Summer: Tue, Jun 15, 2027 (carry-forward base PSC $0.124814)
+		summerTue2027 := time.Date(2027, time.June, 15, 0, 0, 0, 0, etLocation)
+
+		// Super Off-Peak (10 PM - 6 AM daily): 12:00 AM -> $0.0465 + $0.074888 + $0.006014 = $0.127402
+		p, err = u.priceForTime(summerTue2027)
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.127402, p.DollarsPerKWH, 1e-6)
+		}
+
+		// On-Peak (3 PM - 7 PM weekdays): 4:00 PM -> $0.3066 + $0.217414 + $0.006014 = $0.530028
+		p, err = u.priceForTime(summerTue2027.Add(16 * time.Hour))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.530028, p.DollarsPerKWH, 1e-6)
+		}
+
+		// Off-Peak (all other times): 10:00 AM -> $0.1429 + $0.124814 + $0.006014 = $0.273728
+		p, err = u.priceForTime(summerTue2027.Add(10 * time.Hour))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.273728, p.DollarsPerKWH, 1e-6)
+		}
 	})
 
 	t.Run("Rate 190 (Short Peak)", func(t *testing.T) {
@@ -194,6 +240,30 @@ func TestPSEGLIUtility(t *testing.T) {
 		p, err = u.priceForTime(time.Date(2026, time.January, 15, 17, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.499253, p.DollarsPerKWH, 1e-6)
+		}
+
+		// 2027 Summer Peak: Tue, Jun 15, 2027 at 5:00 PM -> $0.2776 + $0.260674 + $0.006014 = $0.544288
+		p, err = u.priceForTime(time.Date(2027, time.June, 15, 17, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.544288, p.DollarsPerKWH, 1e-6)
+		}
+
+		// 2027 Shoulder Peak: Thu, Apr 15, 2027 at 5:00 PM -> $0.1748 + $0.260674 + $0.006014 = $0.441488
+		p, err = u.priceForTime(time.Date(2027, time.April, 15, 17, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.441488, p.DollarsPerKWH, 1e-6)
+		}
+
+		// 2027 Off-Peak: Tue, Jun 15, 2027 at 10:00 AM -> $0.1191 + $0.124814 + $0.006014 = $0.249928
+		p, err = u.priceForTime(time.Date(2027, time.June, 15, 10, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.249928, p.DollarsPerKWH, 1e-6)
+		}
+
+		// 2027 Super Off-Peak: Tue, Jun 15, 2027 at 12:00 AM -> $0.0714 + $0.074888 + $0.006014 = $0.152302
+		p, err = u.priceForTime(time.Date(2027, time.June, 15, 0, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.152302, p.DollarsPerKWH, 1e-6)
 		}
 	})
 
@@ -222,6 +292,18 @@ func TestPSEGLIUtility(t *testing.T) {
 		if assert.NoError(t, err) {
 			assert.InDelta(t, 0.270507, p.DollarsPerKWH, 1e-6)
 		}
+
+		// 2027 Summer Day (12 PM): $0.1480 + $0.141564 + $0.006014 = $0.295578
+		p, err = u.priceForTime(time.Date(2027, time.June, 15, 12, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.295578, p.DollarsPerKWH, 1e-6)
+		}
+
+		// 2027 Summer Night (12 AM): $0.0714 + $0.074888 + $0.006014 = $0.152302
+		p, err = u.priceForTime(time.Date(2027, time.June, 15, 0, 0, 0, 0, etLocation))
+		if assert.NoError(t, err) {
+			assert.InDelta(t, 0.152302, p.DollarsPerKWH, 1e-6)
+		}
 	})
 
 	t.Run("Federal Holidays Exclusions", func(t *testing.T) {
@@ -246,16 +328,16 @@ func TestPSEGLIUtility(t *testing.T) {
 	})
 
 	t.Run("2027 Schedule Continuity Across All Rates", func(t *testing.T) {
-		// 2027 carries Statement 120-PSC ($0.124814/kWh base) + Statement 12-DER ($0.006014/kWh)
+		// 2027 applies LIPA adopted 2027 delivery rates + Statement 120-PSC ($0.124814/kWh base) + Statement 12-DER ($0.006014/kWh)
 		expectedWinterPeak2027 := map[string]float64{
-			"psegli_180": 0.237228,
-			"psegli_580": 0.237228,
-			"psegli_190": 0.488888,
-			"psegli_191": 0.412411,
-			"psegli_192": 0.435143,
-			"psegli_193": 0.264878,
-			"psegli_194": 0.460867,
-			"psegli_195": 0.495748,
+			"psegli_180": 0.240328,
+			"psegli_580": 0.240328,
+			"psegli_190": 0.495388,
+			"psegli_191": 0.417811,
+			"psegli_192": 0.440943,
+			"psegli_193": 0.268278,
+			"psegli_194": 0.466367,
+			"psegli_195": 0.502848,
 		}
 		// Tue, Feb 9, 2027 at 4:00 PM ET (in-peak for 190/191/192/194/195, daytime for 193, flat for 180/580)
 		febTue2027 := time.Date(2027, time.February, 9, 16, 0, 0, 0, etLocation)
@@ -274,7 +356,7 @@ func TestPSEGLIUtility(t *testing.T) {
 			}
 		}
 
-		// New Year's Day 2027 (Fri, Jan 1, 2027 at 4:00 PM ET) -> holiday Off-Peak ($0.202510) on Rate 194
+		// New Year's Day 2027 (Fri, Jan 1, 2027 at 4:00 PM ET) -> holiday Off-Peak ($0.205210) on Rate 194
 		u := &genericTOU{}
 		require.NoError(t, u.ApplySettings(context.Background(), types.Settings{
 			UtilityProvider: "psegli",
@@ -282,7 +364,7 @@ func TestPSEGLIUtility(t *testing.T) {
 		}))
 		p, err := u.priceForTime(time.Date(2027, time.January, 1, 16, 0, 0, 0, etLocation))
 		if assert.NoError(t, err) {
-			assert.InDelta(t, 0.202510, p.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.205210, p.DollarsPerKWH, 1e-6)
 		}
 	})
 }
