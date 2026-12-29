@@ -28,7 +28,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// - 21:00 to 24:00 (3 hours):  Off-Peak ($0.15 import, $0.08 export)
 		// Built out of 24 individual 1-hour periods.
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			start := baseTime.Add(time.Duration(h) * time.Hour)
 			end := start.Add(time.Hour)
 			imp := 0.15
@@ -113,7 +113,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// must be preserved in the TOU schedule as peak export dispatches.
 		startTime := baseTime.Add(14 * time.Hour) // 14:00 Monday
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			clockHour := currStart.Hour()
@@ -187,7 +187,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// The entire contiguous block must be consolidated with BatteryModeExport and Peak: true.
 		startTime := baseTime.Add(17 * time.Hour) // 17:00
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			bMode := types.BatteryModeLoad
@@ -245,7 +245,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// - 22:00 - 24:00: BatteryModeExport (evening half of midnight cross)
 		startTime := baseTime.Add(22 * time.Hour) // 22:00 Monday
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			bMode := types.BatteryModeLoad
@@ -301,7 +301,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// schedule must use the Standby+SolarExport override for 13:00 to 15:00.
 		startTime := baseTime.Add(13 * time.Hour) // 13:00
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			bMode := types.BatteryModeLoad
@@ -416,7 +416,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// Fallback must ensure 00:00 to 06:00 and 12:00 to 24:00 are cleanly covered.
 		startTime := baseTime.Add(6 * time.Hour)
 		var periods []types.PlanPeriod
-		for h := 0; h < 6; h++ {
+		for h := range 6 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			periods = append(periods, types.PlanPeriod{
@@ -451,7 +451,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// Scenario: ComEd RTP / Ameren Smart Pricing where every hour has a different rate.
 		// All 24 hourly periods should be preserved with their distinct rates.
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := baseTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			// Rates varying by $0.02 each hour (above coalescing threshold of $0.005)
@@ -476,7 +476,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// Since all hourly rates differ by >= $0.02, none should be coalesced
 		require.Len(t, sched.Periods, 24)
 
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			p := sched.Periods[h]
 			assert.Equal(t, h, p.StartHour)
 			assert.Equal(t, h+1, p.EndHour)
@@ -673,7 +673,7 @@ func TestBuildTOUSchedule(t *testing.T) {
 		// dispatch in the TOU schedule; non-export periods must stay on Load/SolarModeAny.
 		startTime := baseTime.Add(8 * time.Hour) // 08:00 Monday
 		var periods []types.PlanPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			currStart := startTime.Add(time.Duration(h) * time.Hour)
 			currEnd := currStart.Add(time.Hour)
 			clockHour := currStart.Hour()

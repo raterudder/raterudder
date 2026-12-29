@@ -62,7 +62,7 @@ func TestBuildPricesAt(t *testing.T) {
 		var stored []types.Price
 		dayAhead := make(map[int64]float64)
 		dayStart := time.Date(2026, 7, 15, 0, 0, 0, 0, chi)
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ts := dayStart.Add(time.Duration(i) * time.Hour)
 			stored = append(stored, types.Price{
 				TSStart:              ts.UTC(),
@@ -107,7 +107,7 @@ func TestBuildPricesAt(t *testing.T) {
 		// Build historical prices strictly up to pollTime with SeparateGenerationCredit
 		var stored []types.Price
 		prevDay := time.Date(2026, 7, 14, 0, 0, 0, 0, adl)
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ts := prevDay.Add(time.Duration(i) * time.Hour)
 			if ts.After(pollTime) {
 				break

@@ -76,7 +76,7 @@ func ParseFeatureOverrides(spec string) (map[string]bool, error) {
 		return nil, nil
 	}
 	out := make(map[string]bool)
-	for _, entry := range strings.Split(spec, ",") {
+	for entry := range strings.SplitSeq(spec, ",") {
 		entry = strings.TrimSpace(entry)
 		if entry == "" {
 			continue

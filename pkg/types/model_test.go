@@ -429,12 +429,12 @@ func TestActionStorageCompaction(t *testing.T) {
 		const periodsPerPlan = 73    // 24 hours of 20-minute intervals + partial step 0
 
 		actions := make([]Action, 0, actionsPer12Hours)
-		for aIdx := 0; aIdx < actionsPer12Hours; aIdx++ {
+		for aIdx := range actionsPer12Hours {
 			actTimeUTC := nowUTC.Add(time.Duration(aIdx) * 20 * time.Minute)
 			actTimeLocal := actTimeUTC.In(loc)
 
 			periods := make([]PlanPeriod, periodsPerPlan)
-			for pIdx := 0; pIdx < periodsPerPlan; pIdx++ {
+			for pIdx := range periodsPerPlan {
 				pStart := actTimeLocal.Add(time.Duration(pIdx) * 20 * time.Minute)
 				pEnd := pStart.Add(20 * time.Minute)
 				periods[pIdx] = PlanPeriod{

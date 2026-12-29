@@ -243,11 +243,11 @@ type TimePeriod struct {
 
 	// Start is the optional inclusive start time of the applicable period. If it is zero,
 	// then it applies from the beginning of time.
-	Start time.Time `json:"start,omitempty"`
+	Start time.Time `json:"start,omitzero"`
 
 	// End is the optional exclusive end time of the applicable period. If it is zero,
 	// then it applies until the end of time.
-	End time.Time `json:"end,omitempty"`
+	End time.Time `json:"end,omitzero"`
 
 	// Hours is the optional list of hours that the period applies to. If it is empty,
 	// then it applies to all hours. This is checked after the Start and End times

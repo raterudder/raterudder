@@ -263,11 +263,9 @@ func sawneePeriods(plan string, opts types.UtilityRateOptions, years []int) []ty
 			switch {
 			case year < 2026:
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-						End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-						LocationPtr: etLocation,
-					},
+					Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+					End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+					LocationPtr:              etLocation,
 					DollarsPerKWH:            sawneeNEM17ExportDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              "Sawnee NEM-17 Solar Export Credit",
@@ -275,21 +273,17 @@ func sawneePeriods(plan string, opts types.UtilityRateOptions, years []int) []ty
 			case year == 2026:
 				periods = append(periods,
 					types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, etLocation),
-							End:         time.Date(2026, time.May, 1, 0, 0, 0, 0, etLocation),
-							LocationPtr: etLocation,
-						},
+						Start:                    time.Date(2026, time.January, 1, 0, 0, 0, 0, etLocation),
+						End:                      time.Date(2026, time.May, 1, 0, 0, 0, 0, etLocation),
+						LocationPtr:              etLocation,
 						DollarsPerKWH:            sawneeNEM17ExportDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              "Sawnee NEM-17 Solar Export Credit",
 					},
 					types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:       time.Date(2026, time.May, 1, 0, 0, 0, 0, etLocation),
-							End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation),
-							LocationPtr: etLocation,
-						},
+						Start:                    time.Date(2026, time.May, 1, 0, 0, 0, 0, etLocation),
+						End:                      time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation),
+						LocationPtr:              etLocation,
 						DollarsPerKWH:            sawneeNEM18ExportDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              "Sawnee NEM-18 Solar Export Credit",
@@ -297,11 +291,9 @@ func sawneePeriods(plan string, opts types.UtilityRateOptions, years []int) []ty
 				)
 			default:
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-						End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-						LocationPtr: etLocation,
-					},
+					Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+					End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+					LocationPtr:              etLocation,
 					DollarsPerKWH:            sawneeNEM18ExportDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              "Sawnee NEM-18 Solar Export Credit",

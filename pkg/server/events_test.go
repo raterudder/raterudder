@@ -20,7 +20,7 @@ func captureJSONLogs(ctx context.Context) (context.Context, *bytes.Buffer) {
 
 func findLoggedEvent(t *testing.T, raw string, eventName string) (map[string]any, bool) {
 	t.Helper()
-	for _, line := range strings.Split(strings.TrimSpace(raw), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(raw), "\n") {
 		if line == "" {
 			continue
 		}

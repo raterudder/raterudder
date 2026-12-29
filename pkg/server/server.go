@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -699,12 +700,7 @@ func truncateDay(t time.Time) time.Time {
 
 // isMultiSiteAdmin returns true if the user's email is in the adminEmails list.
 func (s *Server) isMultiSiteAdmin(user types.User) bool {
-	for _, adminEmail := range s.adminEmails {
-		if user.Email == adminEmail {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.adminEmails, user.Email)
 }
 
 func (s *Server) now() time.Time {

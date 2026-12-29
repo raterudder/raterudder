@@ -360,7 +360,7 @@ func (s *OpenMeteo) Forecast(
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		var errData map[string]interface{}
+		var errData map[string]any
 		if err := json.NewDecoder(resp.Body).Decode(&errData); err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "open-meteo: failed to parse weather error response", slog.Any("error", err), slog.Int("status", resp.StatusCode))
 			return nil, fmt.Errorf("weather api returned status %d", resp.StatusCode)

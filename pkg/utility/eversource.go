@@ -277,7 +277,7 @@ func eversourceNHGridAdditionalPeriods(year int, oct2026PlusAdditionalDollarsPer
 	if year < 2026 {
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: etLocation},
+				Start: yearStart, End: yearEnd, LocationPtr: etLocation,
 				DollarsPerKWH:  0.0,
 				GridAdditional: true,
 				Description:    desc,
@@ -288,13 +288,13 @@ func eversourceNHGridAdditionalPeriods(year int, oct2026PlusAdditionalDollarsPer
 		oct1 := time.Date(2026, time.October, 1, 0, 0, 0, 0, etLocation)
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod:     types.TimePeriod{Start: yearStart, End: oct1, LocationPtr: etLocation},
+				Start: yearStart, End: oct1, LocationPtr: etLocation,
 				DollarsPerKWH:  0.0,
 				GridAdditional: true,
 				Description:    desc,
 			},
 			{
-				TimePeriod:     types.TimePeriod{Start: oct1, End: yearEnd, LocationPtr: etLocation},
+				Start: oct1, End: yearEnd, LocationPtr: etLocation,
 				DollarsPerKWH:  oct2026PlusAdditionalDollarsPerKWH,
 				GridAdditional: true,
 				Description:    desc,
@@ -303,7 +303,7 @@ func eversourceNHGridAdditionalPeriods(year int, oct2026PlusAdditionalDollarsPer
 	}
 	return []types.UtilityFeesPeriod{
 		{
-			TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: etLocation},
+			Start: yearStart, End: yearEnd, LocationPtr: etLocation,
 			DollarsPerKWH:  oct2026PlusAdditionalDollarsPerKWH,
 			GridAdditional: true,
 			Description:    desc,

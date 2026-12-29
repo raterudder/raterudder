@@ -240,13 +240,11 @@ var globirdRates = map[string]map[string]globirdRateConfig{
 func appendGlobirdFour4FreeWindow(periods []types.UtilityFeesPeriod, cfg globirdRateConfig, start, end time.Time, freeHourStart, freeHourEnd int) []types.UtilityFeesPeriod {
 	// Peak (4 PM to 11 PM) everyday
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Name:        "On-Peak",
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-			Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 23}},
-		},
+		Name:          "On-Peak",
+		Start:         start,
+		End:           end,
+		LocationPtr:   cfg.Timezone,
+		Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 23}},
 		DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 		Description:   "GloBird FOUR4FREE Everyday Peak Rate",
 	})
@@ -254,38 +252,32 @@ func appendGlobirdFour4FreeWindow(periods []types.UtilityFeesPeriod, cfg globird
 	// Super Off-Peak (free electricity window: 10:00-14:00 pre-Nov 2026 up to 50 kWh/day;
 	// 11:00-15:00 eff. 2026-11-01 Tier 1 first 30 kWh/day) everyday.
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Name:        "Super Off-Peak",
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-			Hours:       []types.UtilityHourPeriod{{HourStart: freeHourStart, HourEnd: freeHourEnd}},
-		},
+		Name:          "Super Off-Peak",
+		Start:         start,
+		End:           end,
+		LocationPtr:   cfg.Timezone,
+		Hours:         []types.UtilityHourPeriod{{HourStart: freeHourStart, HourEnd: freeHourEnd}},
 		DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 		Description:   "GloBird FOUR4FREE Everyday Free Off-Peak Rate",
 	})
 
 	// Shoulder (all other times) everyday
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Name:        "Shoulder",
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-			Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: freeHourStart}, {HourStart: freeHourEnd, HourEnd: 16}, {HourStart: 23, HourEnd: 24}},
-		},
+		Name:          "Shoulder",
+		Start:         start,
+		End:           end,
+		LocationPtr:   cfg.Timezone,
+		Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: freeHourStart}, {HourStart: freeHourEnd, HourEnd: 16}, {HourStart: 23, HourEnd: 24}},
 		DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 		Description:   "GloBird FOUR4FREE Everyday Shoulder Rate",
 	})
 
 	// Export Peak (4 PM to 11 PM) everyday
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-			Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 23}},
-		},
+		Start:                    start,
+		End:                      end,
+		LocationPtr:              cfg.Timezone,
+		Hours:                    []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 23}},
 		DollarsPerKWH:            cfg.ExportPeakDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              "GloBird FOUR4FREE Everyday Solar Export Peak Tariff",
@@ -293,12 +285,10 @@ func appendGlobirdFour4FreeWindow(periods []types.UtilityFeesPeriod, cfg globird
 
 	// Export Off-Peak (all other times) everyday
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-			Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 23, HourEnd: 24}},
-		},
+		Start:                    start,
+		End:                      end,
+		LocationPtr:              cfg.Timezone,
+		Hours:                    []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 23, HourEnd: 24}},
 		DollarsPerKWH:            cfg.ExportOffPeakDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              "GloBird FOUR4FREE Everyday Solar Export Off-Peak Tariff",
@@ -337,135 +327,115 @@ func appendGlobirdSolarPlusWindow(periods []types.UtilityFeesPeriod, loc string,
 	case "ausgrid":
 		// GloBird SOLARPLUS on Ausgrid uses a tiered import rate; model Tier 1 (first 15 kWh/day) as flat.
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       start,
-				End:         end,
-				LocationPtr: cfg.Timezone,
-			},
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
 			DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Flat Rate",
 		})
 	case "endeavour":
 		// Weekday Peak (1 PM to 8 PM)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "On-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekdays,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 13, HourEnd: 20}},
-			},
+			Name:          "On-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekdays,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 13, HourEnd: 20}},
 			DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekday Peak Rate",
 		})
 
 		// Weekday Off-Peak (other times)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekdays,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 13}, {HourStart: 20, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekdays,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 13}, {HourStart: 20, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekday Off-Peak Rate",
 		})
 
 		// Weekend Off-Peak (All Day)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekends,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekends,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekend Off-Peak Rate",
 		})
 	case "essential":
 		// Weekday Peak (5 PM to 8 PM)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "On-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekdays,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 17, HourEnd: 20}},
-			},
+			Name:          "On-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekdays,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 17, HourEnd: 20}},
 			DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekday Peak Rate",
 		})
 
 		// Weekday Shoulder (7 AM to 5 PM & 8 PM to 10 PM)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Shoulder",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekdays,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 17}, {HourStart: 20, HourEnd: 22}},
-			},
+			Name:          "Shoulder",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekdays,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 17}, {HourStart: 20, HourEnd: 22}},
 			DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekday Shoulder Rate",
 		})
 
 		// Weekday Off-Peak (10 PM to 7 AM)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekdays,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}, {HourStart: 22, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekdays,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}, {HourStart: 22, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekday Off-Peak Rate",
 		})
 
 		// Weekend Off-Peak (All Day)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         start,
-				End:           end,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: weekends,
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: weekends,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Weekend Off-Peak Rate",
 		})
 	case "energex":
 		// Peak Everyday (4 PM to 9 PM)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "On-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: cfg.Timezone,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-			},
+			Name:          "On-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
 			DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Everyday Peak Rate",
 		})
 
 		// Off-Peak Everyday (all other times)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: cfg.Timezone,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 21, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   cfg.Timezone,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}, {HourStart: 21, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   "GloBird SOLARPLUS Everyday Off-Peak Rate",
 		})
@@ -473,11 +443,9 @@ func appendGlobirdSolarPlusWindow(periods []types.UtilityFeesPeriod, loc string,
 
 	// Solar flat export credit (uncapped Tier 2 >8 kWh/day feed-in rate)
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: cfg.Timezone,
-		},
+		Start:                    start,
+		End:                      end,
+		LocationPtr:              cfg.Timezone,
 		DollarsPerKWH:            cfg.ExportFlatDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              "GloBird SOLARPLUS Solar Export Tariff",

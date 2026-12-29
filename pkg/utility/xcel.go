@@ -1166,11 +1166,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			miNov1 := time.Date(2026, time.November, 1, 0, 0, 0, 0, miLocPtr)
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: miLocPtr,
-				},
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   miLocPtr,
 				DollarsPerKWH: 0.09425,
 				Description:   "Michigan Standard Supply Rate",
 			})
@@ -1178,7 +1176,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			const miDeliveryDollarsPerKWH = 0.0581
 			if year < 2026 {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
+					Start: yearStart, End: yearEnd, LocationPtr: miLocPtr,
 					DollarsPerKWH:  miDeliveryDollarsPerKWH - 0.01009,
 					GridAdditional: true,
 					Description:    "Michigan Standard Delivery & PSCR Charge",
@@ -1186,19 +1184,19 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			} else if year == 2026 {
 				periods = append(periods,
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: yearStart, End: miOct1, LocationPtr: miLocPtr},
+						Start: yearStart, End: miOct1, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH - 0.01009,
 						GridAdditional: true,
 						Description:    "Michigan Standard Delivery & PSCR Charge",
 					},
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: miOct1, End: miNov1, LocationPtr: miLocPtr},
+						Start: miOct1, End: miNov1, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.01009,
 						GridAdditional: true,
 						Description:    "Michigan Standard Delivery, EWR & PSCR Charge",
 					},
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: miNov1, End: yearEnd, LocationPtr: miLocPtr},
+						Start: miNov1, End: yearEnd, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.02500,
 						GridAdditional: true,
 						Description:    "Michigan Standard Delivery, EWR & PSCR Charge",
@@ -1206,7 +1204,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				)
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
+					Start: yearStart, End: yearEnd, LocationPtr: miLocPtr,
 					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.00740,
 					GridAdditional: true,
 					Description:    "Michigan Standard Delivery, EWR & PSCR Charge",
@@ -1223,7 +1221,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			const miDeliveryDollarsPerKWH = 0.0581
 			if year < 2026 {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
+					Start: yearStart, End: yearEnd, LocationPtr: miLocPtr,
 					DollarsPerKWH:  miDeliveryDollarsPerKWH - 0.01009,
 					GridAdditional: true,
 					Description:    "Michigan TOU Delivery & PSCR Charge",
@@ -1231,19 +1229,19 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			} else if year == 2026 {
 				periods = append(periods,
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: yearStart, End: miOct1, LocationPtr: miLocPtr},
+						Start: yearStart, End: miOct1, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH - 0.01009,
 						GridAdditional: true,
 						Description:    "Michigan TOU Delivery & PSCR Charge",
 					},
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: miOct1, End: miNov1, LocationPtr: miLocPtr},
+						Start: miOct1, End: miNov1, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.01009,
 						GridAdditional: true,
 						Description:    "Michigan TOU Delivery, EWR & PSCR Charge",
 					},
 					types.UtilityFeesPeriod{
-						TimePeriod:     types.TimePeriod{Start: miNov1, End: yearEnd, LocationPtr: miLocPtr},
+						Start: miNov1, End: yearEnd, LocationPtr: miLocPtr,
 						DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.02500,
 						GridAdditional: true,
 						Description:    "Michigan TOU Delivery, EWR & PSCR Charge",
@@ -1251,7 +1249,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				)
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: miLocPtr},
+					Start: yearStart, End: yearEnd, LocationPtr: miLocPtr,
 					DollarsPerKWH:  miDeliveryDollarsPerKWH + 0.008 - 0.00740,
 					GridAdditional: true,
 					Description:    "Michigan TOU Delivery, EWR & PSCR Charge",
@@ -1305,11 +1303,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			}
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
+				Start:          time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+				End:            time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr:    ctLocation,
 				DollarsPerKWH:  wiDeliveryDollarsPerKWH,
 				GridAdditional: true,
 				Description:    "Wisconsin Delivery Charge",
@@ -1352,11 +1348,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				baseDeliveryAdder = wiDeliveryDollarsPerKWH
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-						End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-						LocationPtr: ctLocation,
-					},
+					Start:          time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+					End:            time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+					LocationPtr:    ctLocation,
 					DollarsPerKWH:  wiDeliveryDollarsPerKWH,
 					GridAdditional: true,
 					Description:    "Wisconsin Delivery Charge",
@@ -1495,11 +1489,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				startMonth := time.Date(year, month, 1, 0, 0, 0, 0, ctLocation)
 				endMonth := time.Date(year, month+1, 1, 0, 0, 0, 0, ctLocation)
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       startMonth,
-						End:         endMonth,
-						LocationPtr: ctLocation,
-					},
+					Start:          startMonth,
+					End:            endMonth,
+					LocationPtr:    ctLocation,
 					DollarsPerKWH:  fuelDollarsPerKWH,
 					GridAdditional: true,
 					Description:    fmt.Sprintf("Texas Fuel Cost Recovery Factor (%s)", month.String()[:3]),
@@ -1517,7 +1509,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 
 			periods = append(periods, clipXcelPeriods([]types.UtilityFeesPeriod{
 				{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: ctLocation},
+					Start: yearStart, End: yearEnd, LocationPtr: ctLocation,
 					DollarsPerKWH:  0.001382,
 					GridAdditional: true,
 					Description:    "Texas EECRF Rider",
@@ -1525,7 +1517,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			}, txJan1, time.Time{})...)
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: ctLocation},
+				Start: yearStart, End: yearEnd, LocationPtr: ctLocation,
 				DollarsPerKWH:  0.005740,
 				GridAdditional: true,
 				Description:    "Texas DCRF Rider",
@@ -1533,7 +1525,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 
 			periods = append(periods, clipXcelPeriods([]types.UtilityFeesPeriod{
 				{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: ctLocation},
+					Start: yearStart, End: yearEnd, LocationPtr: ctLocation,
 					DollarsPerKWH:  0.003117,
 					GridAdditional: true,
 					Description:    "Texas GCRR Rider",
@@ -1542,7 +1534,7 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 
 			periods = append(periods, clipXcelPeriods([]types.UtilityFeesPeriod{
 				{
-					TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: ctLocation},
+					Start: yearStart, End: yearEnd, LocationPtr: ctLocation,
 					DollarsPerKWH:  0.004428,
 					GridAdditional: true,
 					Description:    "Texas TCRF Rider",
@@ -1552,11 +1544,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			// PUCT Docket No. 59422 Original Sheet IV-239: -$0.005140/kWh TCRF Refund across December 1–31, 2026.
 			if year == 2026 {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-						End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-						LocationPtr: ctLocation,
-					},
+					Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+					End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+					LocationPtr:    ctLocation,
 					DollarsPerKWH:  -0.005140,
 					GridAdditional: true,
 					Description:    "Texas TCRF Refund Rider (Docket 59422)",
@@ -1579,11 +1569,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 			yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation)
 
 			preAprPeriods := []types.UtilityFeesPeriod{{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0360,
 				SeparateGenerationCredit: true,
 				Description:              "Minnesota Occasional Delivery Solar Export Credit",
@@ -1809,11 +1797,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				})
 			}
 			return []types.UtilityFeesPeriod{{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.09425 + pscrDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Michigan DG-1 Standard Export Credit",
@@ -1901,11 +1887,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 		// flat credit of $0.0316/kWh for all hours
 		for _, year := range years {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
+				Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+				End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0316,
 				SeparateGenerationCredit: true,
 				Description:              "South Dakota Occasional Solar Export Credit",
@@ -1951,11 +1935,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 		// flat credit of $0.03646/kWh for all hours
 		for _, year := range years {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
+				Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+				End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.03646,
 				SeparateGenerationCredit: true,
 				Description:              "North Dakota Net Energy Billing Solar Export Credit",
@@ -2039,11 +2021,9 @@ func xcelPeriods(plan string, options types.UtilityRateOptions, years []int) []t
 				endMonth := time.Date(year, month+1, 1, 0, 0, 0, 0, ctLocation)
 
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       startMonth,
-						End:         endMonth,
-						LocationPtr: ctLocation,
-					},
+					Start:                    startMonth,
+					End:                      endMonth,
+					LocationPtr:              ctLocation,
 					DollarsPerKWH:            exportDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              fmt.Sprintf("Texas Net Billing Export Credit (%s)", month.String()[:3]),

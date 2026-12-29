@@ -1913,7 +1913,7 @@ func TestHandleHistoryEnergy(t *testing.T) {
 			dayStart := d.AddDate(0, 0, offset)
 			var dayHourly []types.EnergyStats
 			var forecastHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := dayStart.Add(time.Duration(h) * time.Hour)
 				var solar, dni, dhi float64
 				if h >= 14 && h <= 21 { // daytime in Chicago (UTC hours 14..21)
@@ -1978,7 +1978,7 @@ func TestHandleHistoryEnergy(t *testing.T) {
 
 		if assert.Len(t, res.Weather, 24) {
 			hasPositiveSolar := false
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				assert.Equal(t, fullModel[h].AvgHomeLoadKWH, loadModel[h].AvgHomeLoadKWH)
 				assert.InDelta(t, fullModel[h].AvgHomeLoadKWH, res.Weather[h].ImprovedHomeLoad, 1e-9)
 				if res.Weather[h].ImprovedSolarGeneration > 0 {

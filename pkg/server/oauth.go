@@ -142,7 +142,7 @@ func validateCIMDClientID(rawClientID string) (*url.URL, error) {
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("client_id metadata URL must include a non-root path")
 	}
-	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+	for seg := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if seg == "." || seg == ".." {
 			return nil, errors.New("client_id metadata URL must not contain dot path segments")
 		}

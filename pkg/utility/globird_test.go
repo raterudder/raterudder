@@ -623,7 +623,7 @@ func TestGloBirdUtility(t *testing.T) {
 					time.Date(2027, time.December, 31, 0, 0, 0, 0, loc),
 				}
 				for _, day := range checkDays {
-					for hour := 0; hour < 24; hour++ {
+					for hour := range 24 {
 						ts := day.Add(time.Duration(hour) * time.Hour)
 						baseMatches := 0
 						exportMatches := 0

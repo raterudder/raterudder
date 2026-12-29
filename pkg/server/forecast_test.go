@@ -24,7 +24,7 @@ import (
 func TestHandleForecast(t *testing.T) {
 	now := time.Date(2026, 3, 18, 12, 0, 0, 0, time.UTC)
 	defaultFuturePrices := make([]types.Price, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		pStart := now.Add(time.Duration(i) * time.Hour)
 		defaultFuturePrices[i] = types.Price{
 			DollarsPerKWH: 0.10,
@@ -385,10 +385,8 @@ func TestHandleForecast(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: now.Add(2 * time.Hour),
-						End:   now.Add(5 * time.Hour),
-					},
+					Start:      now.Add(2 * time.Hour),
+					End:        now.Add(5 * time.Hour),
 					ReserveSOC: 20.0,
 				},
 			},
@@ -715,7 +713,7 @@ func TestHandleForecast(t *testing.T) {
 		mockP.SetSystem(types.SiteIDNone, mockES)
 
 		futurePrices := make([]types.Price, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			pStart := now.Add(time.Duration(i) * time.Hour)
 			futurePrices[i] = types.Price{
 				DollarsPerKWH: 0.12,
@@ -1139,7 +1137,7 @@ func TestHandleForecast(t *testing.T) {
 		mockP.SetSystem(types.SiteIDNone, mockES)
 
 		futurePrices := make([]types.Price, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			pStart := now.Add(time.Duration(i) * time.Hour)
 			futurePrices[i] = types.Price{
 				DollarsPerKWH: 0.12,

@@ -250,11 +250,9 @@ func buildConsumersEnergyBaseYearPeriods(plan, scheme string, year int, effMay20
 		}
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-					LocationPtr: etLocation,
-				},
+				Start:         time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+				End:           time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+				LocationPtr:   etLocation,
 				DollarsPerKWH: rsmSupplyDollarsPerKWH + consumersEnergyPSCRDollarsPerKWH,
 				Description:   "Consumers Energy Rate RSM Tier 1 Energy Charge",
 			},
@@ -267,11 +265,9 @@ func buildConsumersEnergyBaseYearPeriods(plan, scheme string, year int, effMay20
 func buildConsumersEnergyGridAdditionalPeriod(scheme string, effMay2026 bool, windowStart, windowEnd time.Time) types.UtilityFeesPeriod {
 	if scheme == "legacy_nem" {
 		return types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       windowStart,
-				End:         windowEnd,
-				LocationPtr: etLocation,
-			},
+			Start:          windowStart,
+			End:            windowEnd,
+			LocationPtr:    etLocation,
 			DollarsPerKWH:  consumersEnergySurchargesDollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Consumers Energy Volumetric Surcharges",
@@ -279,11 +275,9 @@ func buildConsumersEnergyGridAdditionalPeriod(scheme string, effMay2026 bool, wi
 	}
 
 	return types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       windowStart,
-			End:         windowEnd,
-			LocationPtr: etLocation,
-		},
+		Start:          windowStart,
+		End:            windowEnd,
+		LocationPtr:    etLocation,
 		DollarsPerKWH:  consumersEnergyDistributionDollarsPerKWH(effMay2026) + consumersEnergySurchargesDollarsPerKWH,
 		GridAdditional: true,
 		Description:    "Consumers Energy Distribution & Surcharges",
@@ -335,22 +329,18 @@ func consumersEnergyPeriods(plan string, opts types.UtilityRateOptions, years []
 
 		if plan == "consumers_energy_rsm" {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: etLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              etLocation,
 				DollarsPerKWH:            0,
 				SeparateGenerationCredit: true,
 				Description:              "Consumers Energy Rate RSM Ineligible Export Credit",
 			})
 		} else if scheme == "simple_renewable" {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: etLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              etLocation,
 				DollarsPerKWH:            consumersEnergySimpleRenewableExportDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Consumers Energy Rule C11.4 Simple Renewable Energy Credit",

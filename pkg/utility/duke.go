@@ -862,13 +862,11 @@ func dukeIndianaPeriods(plan string, options types.UtilityRateOptions, years []i
 
 				// Discount period: 12 am - 4 am (all days)
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Super Off-Peak",
-						Start:       d,
-						End:         d.AddDate(0, 0, 1),
-						Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}},
-						LocationPtr: etLocation,
-					},
+					Name:          "Super Off-Peak",
+					Start:         d,
+					End:           d.AddDate(0, 0, 1),
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}},
+					LocationPtr:   etLocation,
 					DollarsPerKWH: roundDukeDollarsPerKWH(0.085679 + trackerAdderDollarsPerKWH),
 					Description:   "DEI Discount Hours",
 				})
@@ -878,31 +876,27 @@ func dukeIndianaPeriods(plan string, options types.UtilityRateOptions, years []i
 					if isWinter {
 						// On-Peak in Winter: 6 am - 8 am AND 5 pm - 9 pm
 						periods = append(periods, types.UtilityFeesPeriod{
-							TimePeriod: types.TimePeriod{
-								Name:  "On-Peak",
-								Start: d,
-								End:   d.AddDate(0, 0, 1),
-								Hours: []types.UtilityHourPeriod{
-									{HourStart: 6, HourEnd: 8},
-									{HourStart: 17, HourEnd: 21},
-								},
-								LocationPtr: etLocation,
+							Name:  "On-Peak",
+							Start: d,
+							End:   d.AddDate(0, 0, 1),
+							Hours: []types.UtilityHourPeriod{
+								{HourStart: 6, HourEnd: 8},
+								{HourStart: 17, HourEnd: 21},
 							},
+							LocationPtr:   etLocation,
 							DollarsPerKWH: roundDukeDollarsPerKWH(0.214198 + trackerAdderDollarsPerKWH),
 							Description:   "DEI Winter On-Peak",
 						})
 					} else {
 						// On-Peak in Non-Winter: 5 pm - 9 pm
 						periods = append(periods, types.UtilityFeesPeriod{
-							TimePeriod: types.TimePeriod{
-								Name:  "On-Peak",
-								Start: d,
-								End:   d.AddDate(0, 0, 1),
-								Hours: []types.UtilityHourPeriod{
-									{HourStart: 17, HourEnd: 21},
-								},
-								LocationPtr: etLocation,
+							Name:  "On-Peak",
+							Start: d,
+							End:   d.AddDate(0, 0, 1),
+							Hours: []types.UtilityHourPeriod{
+								{HourStart: 17, HourEnd: 21},
 							},
+							LocationPtr:   etLocation,
 							DollarsPerKWH: roundDukeDollarsPerKWH(0.214198 + trackerAdderDollarsPerKWH),
 							Description:   "DEI Summer On-Peak",
 						})
@@ -926,13 +920,11 @@ func dukeIndianaPeriods(plan string, options types.UtilityRateOptions, years []i
 				}
 
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Off-Peak",
-						Start:       d,
-						End:         d.AddDate(0, 0, 1),
-						Hours:       offPeakGaps,
-						LocationPtr: etLocation,
-					},
+					Name:          "Off-Peak",
+					Start:         d,
+					End:           d.AddDate(0, 0, 1),
+					Hours:         offPeakGaps,
+					LocationPtr:   etLocation,
 					DollarsPerKWH: roundDukeDollarsPerKWH(0.142799 + trackerAdderDollarsPerKWH),
 					Description:   "DEI Off-Peak",
 				})
@@ -953,11 +945,9 @@ func buildExportCreditPeriod(years []int, rate float64, description string) []ty
 	var periods []types.UtilityFeesPeriod
 	for _, year := range years {
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-				End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-				LocationPtr: etLocation,
-			},
+			Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+			End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+			LocationPtr:              etLocation,
 			DollarsPerKWH:            rate,
 			SeparateGenerationCredit: true,
 			Description:              description,

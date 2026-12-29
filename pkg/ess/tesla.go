@@ -2479,7 +2479,7 @@ type teslaProduct struct {
 	ResourceType string `json:"resource_type"`
 	GatewayID    string `json:"gateway_id"`
 	// this is sometimes a string and sometimes a number
-	ID interface{} `json:"id"`
+	ID any `json:"id"`
 }
 
 type teslaProductsResponse []teslaProduct

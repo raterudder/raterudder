@@ -732,24 +732,20 @@ func appendOctopusFluxWindow(
 	// 1. Off-Peak: 02:00 – 05:00
 	periods = append(periods,
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 2, HourEnd: 5}},
-			},
+			Name:          "Off-Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   lonLocation,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 2, HourEnd: 5}},
 			DollarsPerKWH: importOffPeakDollarsPerKWH,
 			Description:   "Octopus Flux Off-Peak Rate",
 		},
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak Export",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 2, HourEnd: 5}},
-			},
+			Name:                     "Off-Peak Export",
+			Start:                    start,
+			End:                      end,
+			LocationPtr:              lonLocation,
+			Hours:                    []types.UtilityHourPeriod{{HourStart: 2, HourEnd: 5}},
 			DollarsPerKWH:            exportOffPeakDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "Octopus Flux Off-Peak Export Tariff",
@@ -759,24 +755,20 @@ func appendOctopusFluxWindow(
 	// 2. Peak: 16:00 – 19:00
 	periods = append(periods,
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}},
-			},
+			Name:          "Peak",
+			Start:         start,
+			End:           end,
+			LocationPtr:   lonLocation,
+			Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}},
 			DollarsPerKWH: importPeakDollarsPerKWH,
 			Description:   "Octopus Flux Peak Rate",
 		},
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak Export",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}},
-			},
+			Name:                     "Peak Export",
+			Start:                    start,
+			End:                      end,
+			LocationPtr:              lonLocation,
+			Hours:                    []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}},
 			DollarsPerKWH:            exportPeakDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "Octopus Flux Peak Export Tariff",
@@ -786,24 +778,20 @@ func appendOctopusFluxWindow(
 	// 3. Standard / Day: 05:00 – 16:00 and 19:00 – 02:00
 	periods = append(periods,
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Standard",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       standardHours,
-			},
+			Name:          "Standard",
+			Start:         start,
+			End:           end,
+			LocationPtr:   lonLocation,
+			Hours:         standardHours,
 			DollarsPerKWH: importStandardDollarsPerKWH,
 			Description:   "Octopus Flux Standard Rate",
 		},
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Standard Export",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours:       standardHours,
-			},
+			Name:                     "Standard Export",
+			Start:                    start,
+			End:                      end,
+			LocationPtr:              lonLocation,
+			Hours:                    standardHours,
 			DollarsPerKWH:            exportStandardDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "Octopus Flux Standard Export Tariff",
@@ -869,40 +857,32 @@ func octopusIntelligentFluxFees(options types.UtilityRateOptions) ([]types.Utili
 	periods := []types.UtilityFeesPeriod{
 		// 1. Peak: 16:00 – 19:00 (1:1 import & export parity)
 		{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak",
-				LocationPtr: lonLocation,
-				Hours:       peakHours,
-			},
+			Name:          "Peak",
+			LocationPtr:   lonLocation,
+			Hours:         peakHours,
 			DollarsPerKWH: cfg.IntelliFluxPeakDollarsPerKWH,
 			Description:   "Intelligent Octopus Flux Peak Rate",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak Export",
-				LocationPtr: lonLocation,
-				Hours:       peakHours,
-			},
+			Name:                     "Peak Export",
+			LocationPtr:              lonLocation,
+			Hours:                    peakHours,
 			DollarsPerKWH:            cfg.IntelliFluxPeakDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "Intelligent Octopus Flux Peak Export Tariff",
 		},
 		// 2. Standard / Day: 00:00 – 16:00 and 19:00 – 24:00 (1:1 import & export parity)
 		{
-			TimePeriod: types.TimePeriod{
-				Name:        "Standard",
-				LocationPtr: lonLocation,
-				Hours:       standardHours,
-			},
+			Name:          "Standard",
+			LocationPtr:   lonLocation,
+			Hours:         standardHours,
 			DollarsPerKWH: cfg.IntelliFluxStandardDollarsPerKWH,
 			Description:   "Intelligent Octopus Flux Standard Rate",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Name:        "Standard Export",
-				LocationPtr: lonLocation,
-				Hours:       standardHours,
-			},
+			Name:                     "Standard Export",
+			LocationPtr:              lonLocation,
+			Hours:                    standardHours,
 			DollarsPerKWH:            cfg.IntelliFluxStandardDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "Intelligent Octopus Flux Standard Export Tariff",
@@ -930,35 +910,29 @@ func octopusExportPeriods(options types.UtilityRateOptions) []types.UtilityFeesP
 		peakHours := []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 19}}
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Name:        "Prime Export",
-					End:         primeDec2026Start,
-					LocationPtr: lonLocation,
-					Hours:       peakHours,
-				},
+				Name:                     "Prime Export",
+				End:                      primeDec2026Start,
+				LocationPtr:              lonLocation,
+				Hours:                    peakHours,
 				DollarsPerKWH:            octopusPrimeExportPeakDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Prime Outgoing Octopus Peak Export Tariff",
 			},
 			{
-				TimePeriod: types.TimePeriod{
-					Name:        "Prime Export",
-					Start:       primeDec2026Start,
-					LocationPtr: lonLocation,
-					Hours:       peakHours,
-				},
+				Name:                     "Prime Export",
+				Start:                    primeDec2026Start,
+				LocationPtr:              lonLocation,
+				Hours:                    peakHours,
 				DollarsPerKWH:            octopusPrimeExportDec2026PeakDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Prime Outgoing Octopus Peak Export Tariff",
 			},
 			{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak Export",
-					LocationPtr: lonLocation,
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 0, HourEnd: 16},
-						{HourStart: 19, HourEnd: 24},
-					},
+				Name:        "Off-Peak Export",
+				LocationPtr: lonLocation,
+				Hours: []types.UtilityHourPeriod{
+					{HourStart: 0, HourEnd: 16},
+					{HourStart: 19, HourEnd: 24},
 				},
 				DollarsPerKWH:            octopusPrimeExportOffPeakDollarsPerKWH,
 				SeparateGenerationCredit: true,
@@ -969,9 +943,7 @@ func octopusExportPeriods(options types.UtilityRateOptions) []types.UtilityFeesP
 	if exportDollarsPerKWH > 0 {
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					LocationPtr: lonLocation,
-				},
+				LocationPtr:              lonLocation,
 				DollarsPerKWH:            exportDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Outgoing Octopus Export Tariff",
@@ -989,29 +961,25 @@ func appendOctopusGoWindow(
 	return append(periods,
 		// 1. Overnight Off-Peak: 00:30 – 05:30 (5 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, MinuteStart: 30, HourEnd: 5, MinuteEnd: 30},
-				},
+			Name:        "Off-Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, MinuteStart: 30, HourEnd: 5, MinuteEnd: 30},
 			},
 			DollarsPerKWH: offPeakDollarsPerKWH,
 			Description:   "Octopus Go Off-Peak Rate",
 		},
 		// 2. Day Peak: 05:30 – 00:30 (19 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 0, MinuteEnd: 30},
-					{HourStart: 5, MinuteStart: 30, HourEnd: 24},
-				},
+			Name:        "Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 0, MinuteEnd: 30},
+				{HourStart: 5, MinuteStart: 30, HourEnd: 24},
 			},
 			DollarsPerKWH: peakDollarsPerKWH,
 			Description:   "Octopus Go Day Rate",
@@ -1065,29 +1033,25 @@ func appendOctopusIntelligentGoWindow(
 	return append(periods,
 		// 1. Overnight Off-Peak: 23:30 – 05:30 (6 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 23, MinuteStart: 30, HourEnd: 24},
-					{HourStart: 0, HourEnd: 5, MinuteEnd: 30},
-				},
+			Name:        "Off-Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 23, MinuteStart: 30, HourEnd: 24},
+				{HourStart: 0, HourEnd: 5, MinuteEnd: 30},
 			},
 			DollarsPerKWH: offPeakDollarsPerKWH,
 			Description:   "Intelligent Octopus Go Off-Peak Rate",
 		},
 		// 2. Day Peak: 05:30 – 23:30 (18 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 5, MinuteStart: 30, HourEnd: 23, MinuteEnd: 30},
-				},
+			Name:        "Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 5, MinuteStart: 30, HourEnd: 23, MinuteEnd: 30},
 			},
 			DollarsPerKWH: peakDollarsPerKWH,
 			Description:   "Intelligent Octopus Go Day Rate",
@@ -1170,46 +1134,40 @@ func appendOctopusCosyWindow(
 	return append(periods,
 		// 1. Off-Peak ("Cosy" hours): 04:00 – 07:00, 13:00 – 16:00, and 22:00 – 00:00 (8 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Off-Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 4, HourEnd: 7},
-					{HourStart: 13, HourEnd: 16},
-					{HourStart: 22, HourEnd: 24},
-				},
+			Name:        "Off-Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 4, HourEnd: 7},
+				{HourStart: 13, HourEnd: 16},
+				{HourStart: 22, HourEnd: 24},
 			},
 			DollarsPerKWH: offPeakDollarsPerKWH,
 			Description:   "Cosy Octopus Off-Peak Rate",
 		},
 		// 2. Peak: 16:00 – 19:00 (3 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Peak",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 16, HourEnd: 19},
-				},
+			Name:        "Peak",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 16, HourEnd: 19},
 			},
 			DollarsPerKWH: peakDollarsPerKWH,
 			Description:   "Cosy Octopus Peak Rate",
 		},
 		// 3. Standard / Day: 00:00 – 04:00, 07:00 – 13:00, and 19:00 – 22:00 (13 hours)
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Standard",
-				Start:       start,
-				End:         end,
-				LocationPtr: lonLocation,
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 4},
-					{HourStart: 7, HourEnd: 13},
-					{HourStart: 19, HourEnd: 22},
-				},
+			Name:        "Standard",
+			Start:       start,
+			End:         end,
+			LocationPtr: lonLocation,
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 4},
+				{HourStart: 7, HourEnd: 13},
+				{HourStart: 19, HourEnd: 22},
 			},
 			DollarsPerKWH: standardDollarsPerKWH,
 			Description:   "Cosy Octopus Standard Rate",

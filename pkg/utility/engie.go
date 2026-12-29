@@ -255,11 +255,9 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 	switch plan {
 	case "engie_solar_elec_single":
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       allYearStart,
-				End:         allYearEnd,
-				LocationPtr: cfg.Timezone,
-			},
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
 			DollarsPerKWH: cfg.ImportSingleDollarsPerKWH,
 			Description:   fmt.Sprintf("%s ENGIE Solar Elec Single Rate Usage Charge", loc),
 		})
@@ -272,96 +270,80 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 
 			// Segment 1: Summer Peak (Jan 1 - Mar 30, inclusive)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
 
 			// Segment 2: Non-Summer Non-Winter (Mar 31 - May 30, inclusive)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-				},
+				Name:          "Off-Peak",
+				Start:         time.Date(year, time.March, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Non-Summer Non-Winter Rate",
 			})
 
 			// Segment 3: Winter Peak (May 31 - Aug 30, inclusive)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Winter Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         time.Date(year, time.May, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Winter Off-Peak Rate",
 			})
 
 			// Segment 4: Non-Summer Non-Winter (Aug 31 - Oct 30, inclusive)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
-					LocationPtr: cfg.Timezone,
-				},
+				Name:          "Off-Peak",
+				Start:         time.Date(year, time.August, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
+				LocationPtr:   cfg.Timezone,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Non-Summer Non-Winter Rate",
 			})
 
 			// Segment 5: Summer Peak (Oct 31 - Dec 31, inclusive)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         time.Date(year, time.October, 31, 0, 0, 0, 0, cfg.Timezone),
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
@@ -380,40 +362,34 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 
 			for _, sp := range summerPeriods {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "On-Peak",
-						Start:         sp.start,
-						End:           sp.end,
-						LocationPtr:   cfg.Timezone,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         peakHours,
-					},
+					Name:          "On-Peak",
+					Start:         sp.start,
+					End:           sp.end,
+					LocationPtr:   cfg.Timezone,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         peakHours,
 					DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 					Description:   "Endeavour ENGIE Summer Weekday Peak Rate",
 				})
 
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Off-Peak",
-						Start:         sp.start,
-						End:           sp.end,
-						LocationPtr:   cfg.Timezone,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         offPeakHours,
-					},
+					Name:          "Off-Peak",
+					Start:         sp.start,
+					End:           sp.end,
+					LocationPtr:   cfg.Timezone,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         offPeakHours,
 					DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 					Description:   "Endeavour ENGIE Summer Weekday Off-Peak Rate",
 				})
 
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Off-Peak",
-						Start:         sp.start,
-						End:           sp.end,
-						LocationPtr:   cfg.Timezone,
-						DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-						Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
-					},
+					Name:          "Off-Peak",
+					Start:         sp.start,
+					End:           sp.end,
+					LocationPtr:   cfg.Timezone,
+					DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 					DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 					Description:   "Endeavour ENGIE Summer Weekend Off-Peak Rate",
 				})
@@ -427,77 +403,65 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 				winterPeakDollarsPerKWH = cfg.ImportPeakDollarsPerKWH
 			}
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "On-Peak",
-					Start:         winterStart,
-					End:           winterEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-					Hours:         peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         winterStart,
+				End:           winterEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+				Hours:         peakHours,
 				DollarsPerKWH: winterPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Winter Weekday Peak Rate",
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         winterStart,
-					End:           winterEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-					Hours:         offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         winterStart,
+				End:           winterEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Winter Weekday Off-Peak Rate",
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         winterStart,
-					End:           winterEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
-				},
+				Name:          "Off-Peak",
+				Start:         winterStart,
+				End:           winterEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Winter Weekend Off-Peak Rate",
 			})
 
 		case "energex":
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Peak Rate",
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Off-Peak Rate",
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Mid-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
-				},
+				Name:          "Mid-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Shoulder Rate",
 			})
@@ -505,25 +469,21 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 		default:
 			// Legacy VIC (Citipower, Powercor, United Energy, Jemena): 2-Period Everyday TOU
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 21}},
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 15, HourEnd: 21}},
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s ENGIE Everyday Peak Rate", loc),
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 15}, {HourStart: 21, HourEnd: 24}},
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 15}, {HourStart: 21, HourEnd: 24}},
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s ENGIE Everyday Off-Peak Rate", loc),
 			})
@@ -531,11 +491,9 @@ func engieLegacyYearPeriods(plan, loc string, cfg engieRateConfig, year int) []t
 	}
 
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       allYearStart,
-			End:         allYearEnd,
-			LocationPtr: cfg.Timezone,
-		},
+		Start:                    allYearStart,
+		End:                      allYearEnd,
+		LocationPtr:              cfg.Timezone,
 		DollarsPerKWH:            cfg.ExportFlatDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              fmt.Sprintf("%s ENGIE Solar Feed-in Tariff (Lower Tier)", loc),
@@ -553,11 +511,9 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 	switch plan {
 	case "engie_solar_elec_single":
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       allYearStart,
-				End:         allYearEnd,
-				LocationPtr: cfg.Timezone,
-			},
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
 			DollarsPerKWH: cfg.ImportSingleDollarsPerKWH,
 			Description:   fmt.Sprintf("%s ENGIE Solar Elec Single Rate Usage Charge", loc),
 		})
@@ -577,96 +533,80 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 
 			// Segment 1: Summer (Jan 1 - Mar 31, inclusive -> [Jan 1, Apr 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         apr1,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           apr1,
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         apr1,
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           apr1,
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
 
 			// Segment 2: Autumn Off-Peak (Apr 1 - May 31, inclusive -> [Apr 1, Jun 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       apr1,
-					End:         jun1,
-					LocationPtr: cfg.Timezone,
-				},
+				Name:          "Off-Peak",
+				Start:         apr1,
+				End:           jun1,
+				LocationPtr:   cfg.Timezone,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Non-Summer Non-Winter Rate",
 			})
 
 			// Segment 3: Winter (Jun 1 - Aug 31, inclusive -> [Jun 1, Sep 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       jun1,
-					End:         sep1,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         jun1,
+				End:           sep1,
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Winter Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       jun1,
-					End:         sep1,
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         jun1,
+				End:           sep1,
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Winter Off-Peak Rate",
 			})
 
 			// Segment 4: Spring Off-Peak (Sep 1 - Oct 31, inclusive -> [Sep 1, Nov 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       sep1,
-					End:         nov1,
-					LocationPtr: cfg.Timezone,
-				},
+				Name:          "Off-Peak",
+				Start:         sep1,
+				End:           nov1,
+				LocationPtr:   cfg.Timezone,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Non-Summer Non-Winter Rate",
 			})
 
 			// Segment 5: Summer (Nov 1 - Dec 31, inclusive -> [Nov 1, next Jan 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       nov1,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         nov1,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Peak Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       nov1,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         nov1,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Ausgrid ENGIE Summer Off-Peak Rate",
 			})
@@ -701,14 +641,12 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 				{start: nov1, end: allYearEnd},
 			} {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "On-Peak",
-						Start:         sp.start,
-						End:           sp.end,
-						LocationPtr:   cfg.Timezone,
-						DaysOfTheWeek: weekdays,
-						Hours:         peakHours,
-					},
+					Name:          "On-Peak",
+					Start:         sp.start,
+					End:           sp.end,
+					LocationPtr:   cfg.Timezone,
+					DaysOfTheWeek: weekdays,
+					Hours:         peakHours,
 					DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 					Description:   "Endeavour ENGIE Summer Weekday Peak Rate",
 				})
@@ -716,55 +654,47 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 
 			// Winter Weekday Peak: Apr 1 - Oct 31 ([Apr 1, Nov 1))
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "On-Peak",
-					Start:         apr1,
-					End:           nov1,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: weekdays,
-					Hours:         peakHours,
-				},
+				Name:          "On-Peak",
+				Start:         apr1,
+				End:           nov1,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: weekdays,
+				Hours:         peakHours,
 				DollarsPerKWH: cfg.ImportWinterPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Winter Weekday Peak Rate",
 			})
 
 			// Daily Sponge (10:00-14:00 every day)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Super Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       spongeHours,
-				},
+				Name:          "Super Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         spongeHours,
 				DollarsPerKWH: cfg.ImportSpongeDollarsPerKWH,
 				Description:   "Endeavour ENGIE Everyday Sponge Rate",
 			})
 
 			// Weekday Off-Peak (split around 10:00-14:00 Sponge and 16:00-20:00 Peak)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: weekdays,
-					Hours:         weekdayOffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: weekdays,
+				Hours:         weekdayOffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Weekday Off-Peak Rate",
 			})
 
 			// Weekend Off-Peak (split around 10:00-14:00 Sponge)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: weekends,
-					Hours:         weekendOffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: weekends,
+				Hours:         weekendOffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Endeavour ENGIE Weekend Off-Peak Rate",
 			})
@@ -773,39 +703,33 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 			// Energex 6900 3-Period Everyday TOU
 			// Peak: 16:00 - 21:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Peak Rate",
 			})
 
 			// Off-Peak: 11:00 - 16:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Off-Peak Rate",
 			})
 
 			// Shoulder: 21:00 - 11:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Mid-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
-				},
+				Name:          "Mid-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   "Energex ENGIE Everyday Shoulder Rate",
 			})
@@ -814,39 +738,33 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 			// VIC (Citipower, Powercor, United Energy, Jemena): 3-Period Everyday Saver TOU
 			// Peak: 16:00 - 21:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s ENGIE Everyday Peak Rate", loc),
 			})
 
 			// Saver: 11:00 - 16:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Super Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
-				},
+				Name:          "Super Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 16}},
 				DollarsPerKWH: cfg.ImportSaverDollarsPerKWH,
 				Description:   fmt.Sprintf("%s ENGIE Everyday Saver Rate", loc),
 			})
 
 			// Off-Peak: 21:00 - 11:00
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 21, HourEnd: 24}},
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s ENGIE Everyday Off-Peak Rate", loc),
 			})
@@ -861,11 +779,9 @@ func engieCurrentYearPeriods(plan, loc string, cfg engieRateConfig, year int) []
 	// Therefore, we statically apply the uncapped lower-tier feed-in credit ($0.03/kWh in NSW or $0.01/kWh in QLD/VIC).
 	// ====================================================================================
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       allYearStart,
-			End:         allYearEnd,
-			LocationPtr: cfg.Timezone,
-		},
+		Start:                    allYearStart,
+		End:                      allYearEnd,
+		LocationPtr:              cfg.Timezone,
 		DollarsPerKWH:            cfg.ExportFlatDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              fmt.Sprintf("%s ENGIE Solar Feed-in Tariff (Lower Tier)", loc),

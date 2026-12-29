@@ -2307,17 +2307,15 @@ func TestOctopusUtility(t *testing.T) {
 
 		mockDB := &storagemock.MockDatabase{}
 		var dbRows []types.PriceState
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ts := oldStart.Add(time.Duration(i) * 30 * time.Minute)
 			dbRows = append(dbRows, types.PriceState{
-				Price: types.Price{
-					Provider:                      "octopus",
-					TSStart:                       ts.UTC(),
-					TSEnd:                         ts.Add(30 * time.Minute).UTC(),
-					SeparateGenerationCredit:      true,
-					GenerationCreditDollarsPerKWH: 0.12 + float64(i)*0.01,
-				},
-				Confirmed: true,
+				Provider:                      "octopus",
+				TSStart:                       ts.UTC(),
+				TSEnd:                         ts.Add(30 * time.Minute).UTC(),
+				SeparateGenerationCredit:      true,
+				GenerationCreditDollarsPerKWH: 0.12 + float64(i)*0.01,
+				Confirmed:                     true,
 			})
 		}
 		mockDB.On("GetUtilityPrices", mock.Anything, "octopus_london", oldStart, oldEnd).Return(dbRows, nil).Once()
@@ -2353,7 +2351,7 @@ func TestOctopusUtility(t *testing.T) {
 				<-release
 			}
 			var results []octopusUnitRateEntry
-			for i := 0; i < 46; i++ {
+			for i := range 46 {
 				slot := today.Add(time.Duration(i) * 30 * time.Minute)
 				results = append(results, octopusUnitRateEntry{
 					ValueIncVAT: float64(10 + i),
@@ -2417,7 +2415,7 @@ func TestOctopusUtility(t *testing.T) {
 		// Seed only 00:00..02:00 today, leaving 14:00..16:00 missing
 		base.cache.StoreMemory("london", []types.PriceState{
 			{
-				Price:     types.Price{Provider: "octopus", TSStart: today, TSEnd: today.Add(30 * time.Minute), SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: 0.10},
+				Provider: "octopus", TSStart: today, TSEnd: today.Add(30 * time.Minute), SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: 0.10,
 				Confirmed: true,
 			},
 		})

@@ -109,12 +109,10 @@ var flowpowerVICRates = map[string]map[string]flowpowerRateConfig{
 func appendFlowPowerHappyHourExportPeriods(periods []types.UtilityFeesPeriod, start, end time.Time, peakExportDollarsPerKWH float64, planLabel string) []types.UtilityFeesPeriod {
 	// Evening Happy Hour export window (5:30 PM to 9:30 PM local time, everyday; Tier 1 first 15 kWh/day)
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: melLocation,
-			Hours:       []types.UtilityHourPeriod{{HourStart: 17, MinuteStart: 30, HourEnd: 21, MinuteEnd: 30}},
-		},
+		Start:                    start,
+		End:                      end,
+		LocationPtr:              melLocation,
+		Hours:                    []types.UtilityHourPeriod{{HourStart: 17, MinuteStart: 30, HourEnd: 21, MinuteEnd: 30}},
 		DollarsPerKWH:            peakExportDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              fmt.Sprintf("Flow Power %s Evening Export Window (5:30 PM - 9:30 PM)", planLabel),
@@ -122,14 +120,12 @@ func appendFlowPowerHappyHourExportPeriods(periods []types.UtilityFeesPeriod, st
 
 	// All other times export ($0.00/kWh)
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: melLocation,
-			Hours: []types.UtilityHourPeriod{
-				{HourStart: 0, HourEnd: 17, MinuteEnd: 30},
-				{HourStart: 21, MinuteStart: 30, HourEnd: 24},
-			},
+		Start:       start,
+		End:         end,
+		LocationPtr: melLocation,
+		Hours: []types.UtilityHourPeriod{
+			{HourStart: 0, HourEnd: 17, MinuteEnd: 30},
+			{HourStart: 21, MinuteStart: 30, HourEnd: 24},
 		},
 		DollarsPerKWH:            flowpowerExportOffPeakDollarsPerKWH,
 		SeparateGenerationCredit: true,
@@ -178,12 +174,10 @@ func flowpowerPeriods(plan string, opts types.UtilityRateOptions, years []int) (
 		switch plan {
 		case "flowpower_happy_hour_plus":
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Standard",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: melLocation,
-				},
+				Name:          "Standard",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   melLocation,
 				DollarsPerKWH: importDollarsPerKWH,
 				Description:   "Flow Power Happy Hour Plus Base Usage Rate",
 			})
@@ -198,26 +192,22 @@ func flowpowerPeriods(plan string, opts types.UtilityRateOptions, years []int) (
 		case "flowpower_4free":
 			// 4Free window (11:00 AM - 3:00 PM everyday, Tier 1 up to 8 kWh/hr, 32 kWh/day)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Super Off-Peak",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: melLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 15}},
-				},
+				Name:          "Super Off-Peak",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   melLocation,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 11, HourEnd: 15}},
 				DollarsPerKWH: 0.0000,
 				Description:   "Flow Power 4Free Everyday Free Window (11:00 AM - 3:00 PM)",
 			})
 
 			// All other times (3:00 PM - 11:00 AM everyday)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Standard",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: melLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 15, HourEnd: 24}},
-				},
+				Name:          "Standard",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   melLocation,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 11}, {HourStart: 15, HourEnd: 24}},
 				DollarsPerKWH: importDollarsPerKWH,
 				Description:   "Flow Power 4Free Standard Usage Rate",
 			})
@@ -232,22 +222,18 @@ func flowpowerPeriods(plan string, opts types.UtilityRateOptions, years []int) (
 
 		case "flowpower_home":
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Standard",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: melLocation,
-				},
+				Name:          "Standard",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   melLocation,
 				DollarsPerKWH: importDollarsPerKWH,
 				Description:   "Flow Power Flow Home Base Usage Rate",
 			})
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: melLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              melLocation,
 				DollarsPerKWH:            flowpowerHomeExportFlatDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Flow Power Flow Home Flat Solar Export Tariff",

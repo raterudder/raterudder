@@ -524,7 +524,7 @@ func LearnBatteryHeaterModel(
 	var heatingTemps, underTempTemps, flaggedExtras []float64
 	var heatingFlaggedHours int
 	hasModernStallTelemetry := false
-	for i := 0; i < len(sorted); i++ {
+	for i := range sorted {
 		h := sorted[i]
 		if isValidDirectStallHour(i) {
 			hasModernStallTelemetry = true
@@ -1052,7 +1052,7 @@ func LearnBatteryChargeRateModel(
 	}
 	binVals := make([]float64, chargeRateNumBins)
 	binWeights := make([]float64, chargeRateNumBins)
-	for b := 0; b < chargeRateNumBins; b++ {
+	for b := range chargeRateNumBins {
 		if n := len(binObs[b]); n > 0 {
 			med := linearPercentile(binObs[b], 0.5)
 			wp := wCold
@@ -1070,7 +1070,7 @@ func LearnBatteryChargeRateModel(
 	// 3. Propagate coldest observed bin downward to empty colder bins and linearly interpolate
 	// interior empty bins so cold derating never jumps back up to nameplate on unseen cold bins.
 	coldestObs := -1
-	for b := 0; b < chargeRateNumBins; b++ {
+	for b := range chargeRateNumBins {
 		if len(binObs[b]) > 0 {
 			coldestObs = b
 			break
@@ -1083,7 +1083,7 @@ func LearnBatteryChargeRateModel(
 			binWeights[b] = 0.5
 		}
 	}
-	for b := 0; b < chargeRateNumBins; b++ {
+	for b := range chargeRateNumBins {
 		if len(binObs[b]) > 0 {
 			continue
 		}
@@ -1118,7 +1118,7 @@ func LearnBatteryChargeRateModel(
 	mono := isotonicNonDecreasing(binVals, binWeights)
 	minKW := chargeRateMinFrac * nameplateMaxChargeKW
 	maxKW := chargeRateMaxFrac * nameplateMaxChargeKW
-	for b := 0; b < chargeRateNumBins; b++ {
+	for b := range chargeRateNumBins {
 		m.BinsKW[b] = min(max(mono[b], minKW), maxKW)
 	}
 	m.Learned = true

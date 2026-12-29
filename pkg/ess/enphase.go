@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1866,7 +1867,7 @@ func buildEnphaseTariffPlan(ctx context.Context, sched *types.TOUSchedule, now t
 			return (ranked[i].r.EndMin - ranked[i].r.StartMin) > (ranked[j].r.EndMin - ranked[j].r.StartMin)
 		})
 		kept := make([]enphaseMinuteRange, enphaseMaxPeakPeriods)
-		for i := 0; i < enphaseMaxPeakPeriods; i++ {
+		for i := range enphaseMaxPeakPeriods {
 			kept[i] = ranked[i].r
 		}
 		for i := enphaseMaxPeakPeriods; i < len(ranked); i++ {
@@ -2102,10 +2103,8 @@ func findEnphaseTariffDaySchedule(section *enphaseTariffSection, now time.Time) 
 		enphaseDay = 7
 	}
 	for i := range selectedSeason.Days {
-		for _, d := range selectedSeason.Days[i].Days {
-			if d == enphaseDay {
-				return &selectedSeason.Days[i]
-			}
+		if slices.Contains(selectedSeason.Days[i].Days, enphaseDay) {
+			return &selectedSeason.Days[i]
 		}
 	}
 	return &selectedSeason.Days[0]
@@ -2996,10 +2995,7 @@ func parseDailyStats(ctx context.Context, stat enphaseTodayStats, dayStart time.
 	startTime := time.Unix(stat.StartTime, 0).In(loc)
 
 	hourlyStatsMap := make(map[time.Time]*types.EnergyStats)
-	maxLen := len(stat.Consumption)
-	if len(stat.GridImport) > maxLen {
-		maxLen = len(stat.GridImport)
-	}
+	maxLen := max(len(stat.GridImport), len(stat.Consumption))
 	if len(stat.Production) > maxLen {
 		maxLen = len(stat.Production)
 	}
@@ -3414,7 +3410,7 @@ func filterFutureIntervals(ctx context.Context, res *enphaseTodayResponse, lastR
 		lastValidSOCIdx := -1
 		maxLen := max(len(stat.Consumption), len(stat.GridImport), len(stat.Production), len(stat.SOC))
 
-		for idx := 0; idx < maxLen; idx++ {
+		for idx := range maxLen {
 			intervalStartTime := stat.StartTime + int64(idx*intervalSecs)
 			if intervalStartTime > lastReportTime.Unix() {
 				break

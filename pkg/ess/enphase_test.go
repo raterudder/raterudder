@@ -2239,10 +2239,7 @@ func TestEnphase(t *testing.T) {
 	t.Run("SetModes BatteryModeExport DTG Schedule", func(t *testing.T) {
 		now := time.Now().UTC()
 		startH := now.Hour()
-		endH := startH + 2
-		if endH > 24 {
-			endH = 24
-		}
+		endH := min(startH+2, 24)
 		expectedStart := fmt.Sprintf("%02d:00", startH)
 		expectedEnd := fmt.Sprintf("%02d:00", endH)
 		if endH == 24 {
@@ -2484,7 +2481,7 @@ func TestEnphase(t *testing.T) {
 
 		// Build a 24h multi-tier schedule covering super-off-peak, off-peak, partial-peak, and peak (including curH)
 		var periods []types.TOUPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			imp := 0.12
 			exp := 0.04
 			solMode := types.SolarModeAny

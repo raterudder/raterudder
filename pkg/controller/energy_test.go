@@ -25,11 +25,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// Saturdays will have medium load (5.0) at hour 2 (2 AM).
 		// Other days have baseline low load (1.0).
 		startDate := now.Add(-35 * 24 * time.Hour)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			wd := dayTime.Weekday()
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 
@@ -76,7 +76,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if idx == 0 {
 				load = 0.2 // Outlier day (vacation)
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -112,7 +112,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if idx == 0 {
 				load = 10.0 // Outlier day (abnormally high usage)
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -147,7 +147,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if idx == 0 {
 				load = 0.2
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -173,7 +173,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		// 1 Saturday (load 3.0)
 		sat := now.Add(-7 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(sat.Year(), sat.Month(), sat.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     3.0,
@@ -182,7 +182,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// 2 Sundays (load 4.0)
 		sun1 := now.Add(-6 * 24 * time.Hour)
 		sun2 := now.Add(-13 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(sun1.Year(), sun1.Month(), sun1.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     4.0,
@@ -194,7 +194,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 		// 1 Monday (load 1.0)
 		mon := now.Add(-5 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(mon.Year(), mon.Month(), mon.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     1.0,
@@ -222,7 +222,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		// 1 Monday (load 3.0)
 		mon := now.Add(-7 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(mon.Year(), mon.Month(), mon.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     3.0,
@@ -230,7 +230,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 		// 1 Tuesday (load 4.0)
 		tue := now.Add(-6 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(tue.Year(), tue.Month(), tue.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     4.0,
@@ -238,7 +238,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 		// 1 Saturday (load 1.0)
 		sat := now.Add(-2 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(sat.Year(), sat.Month(), sat.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     1.0,
@@ -273,7 +273,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		for idx, m := range mondays {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 				if idx == 0 && h == 11 {
@@ -311,7 +311,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		for _, m := range mondays {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 				if h == 11 {
@@ -357,7 +357,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if idx < 4 {
 				load = 2.0
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -403,7 +403,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if idx < 4 {
 				load = 1.2
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -436,7 +436,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		for _, m := range mondays {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -490,7 +490,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 
 			var fHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.6 // Standby idle
 				if h >= 10 && h <= 20 {
@@ -513,7 +513,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		// Today's forecast is also 14°C
 		var todayFHours []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todayFHours = append(todayFHours, types.HourlyWeather{
 				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
 				TemperatureC: 14.0,
@@ -573,7 +573,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 
 			var fHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.6 // Standby idle
 				if h >= 10 && h <= 20 {
@@ -596,7 +596,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		// Today is 14°C
 		var todayFHours []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todayFHours = append(todayFHours, types.HourlyWeather{
 				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
 				TemperatureC: 14.0,
@@ -634,7 +634,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		for idx, m := range mondays {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 				if (idx == 0 || idx == 1) && h == 11 {
@@ -670,7 +670,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		for idx, m := range mondays {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(m.Year(), m.Month(), m.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.1
 				if idx == 0 && h == 11 {
@@ -706,7 +706,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			// Truncate to start at midnight of the day so hours 0-23 map correctly to the same calendar day.
 			dayStart := now.Add(time.Duration(-week*7*24) * time.Hour).Truncate(24 * time.Hour)
 			// Target Thursday
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.0
 				if h == 19 {
 					load = 3.0 // Single-hour Thursday evening appliance run
@@ -718,7 +718,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 			// Other weekday (Monday)
 			monStart := dayStart.Add(-3 * 24 * time.Hour).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: monStart.Add(time.Duration(h) * time.Hour),
 					HomeKWH:     1.0,
@@ -759,7 +759,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// 14 days: steady 1.0 kWh at hour 3, right-skewed at hour 18 (10 days at 1.0 kWh, 4 days at 4.0 kWh)
 		for d := 14; d >= 1; d-- {
 			dayStart := now.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.0
 				if h == 18 && d%3 == 0 {
 					load = 4.0
@@ -785,7 +785,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// 14 days with a left-skewed / bimodal distribution where P70 (2.0) > weighted mean (~1.6)
 		for d := 14; d >= 1; d-- {
 			dayStart := now.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 2.0
 				if d%3 == 0 {
 					load = 0.8
@@ -800,7 +800,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		consSettings := types.Settings{HomeLoadPredictionStrategy: "conservative"}
 		model, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, history, nil, consSettings)
 		if assert.Len(t, model, 24) {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				assert.GreaterOrEqual(t, model[h].ExpectedHomeLoadKWH, model[h].AvgHomeLoadKWH,
 					"conservative strategy ExpectedHomeLoadKWH must never undercut P70 AvgHomeLoadKWH at hour %d", h)
 			}
@@ -878,11 +878,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			var history []types.EnergyStats
 
 			startDate := now.Truncate(24*time.Hour).AddDate(0, 0, -28)
-			for d := 0; d < 28; d++ {
+			for d := range 28 {
 				dayTime := startDate.AddDate(0, 0, d)
 				wd := dayTime.Weekday()
 
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					load := 1.0
 					if h >= 12 && h <= 17 {
 						load = 1.5
@@ -937,9 +937,9 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		// 14 normal days (July 1 - July 14)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := baseDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: dayTime.Add(time.Duration(h) * time.Hour),
 					HomeKWH:     2.0,
@@ -950,7 +950,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// 7 vacation days (July 15 - July 21)
 		for d := 14; d < 21; d++ {
 			dayTime := baseDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: dayTime.Add(time.Duration(h) * time.Hour),
 					HomeKWH:     0.3,
@@ -966,7 +966,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			// Add today's morning points (7 AM to 11 AM at 2.0 kWh/hr)
 			var fullHistory []types.EnergyStats
 			fullHistory = append(fullHistory, history...)
-			for h := 0; h < 12; h++ {
+			for h := range 12 {
 				fullHistory = append(fullHistory, types.EnergyStats{
 					TSHourStart: nowDayPlusOne.Truncate(24 * time.Hour).Add(time.Duration(h) * time.Hour),
 					HomeKWH:     2.0,
@@ -988,13 +988,13 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			// Add July 22 (full normal day) and July 23 morning
 			var fullHistory []types.EnergyStats
 			fullHistory = append(fullHistory, history...)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				fullHistory = append(fullHistory, types.EnergyStats{
 					TSHourStart: time.Date(2026, 7, 22, h, 0, 0, 0, time.UTC),
 					HomeKWH:     2.0,
 				})
 			}
-			for h := 0; h < 12; h++ {
+			for h := range 12 {
 				fullHistory = append(fullHistory, types.EnergyStats{
 					TSHourStart: nowDayPlusTwo.Truncate(24 * time.Hour).Add(time.Duration(h) * time.Hour),
 					HomeKWH:     2.0,
@@ -1013,20 +1013,20 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 			var fullHistory []types.EnergyStats
 			// Include up to July 16 full day and July 17 morning (0.3 kWh/hr)
-			for d := 0; d < 16; d++ {
+			for d := range 16 {
 				dayTime := baseDate.AddDate(0, 0, d)
 				val := 2.0
 				if d >= 14 {
 					val = 0.3
 				}
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					fullHistory = append(fullHistory, types.EnergyStats{
 						TSHourStart: dayTime.Add(time.Duration(h) * time.Hour),
 						HomeKWH:     val,
 					})
 				}
 			}
-			for h := 0; h < 12; h++ {
+			for h := range 12 {
 				fullHistory = append(fullHistory, types.EnergyStats{
 					TSHourStart: nowOnVacation.Truncate(24 * time.Hour).Add(time.Duration(h) * time.Hour),
 					HomeKWH:     0.3,
@@ -1051,7 +1051,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		sigma := 5.0
 		peak := 5.0
 
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			if h >= 6 && h <= 20 {
 				dx := float64(h) - mu
@@ -1101,7 +1101,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).Add(-24 * time.Hour)
 
 		history := []types.EnergyStats{}
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: start.Add(time.Duration(h) * time.Hour),
 				SolarKWH:    0.0,
@@ -1112,7 +1112,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		settings := types.Settings{GridExportSolar: false, SolarBellCurveMultiplier: 1.0}
 		model, _, _, _ := c.BuildHourlyEnergyModel(ctx, now, history, nil, settings)
 
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			assert.InDelta(t, 0.0, model[h].AvgSolarKWH, 0.001, "Hour %d should have no solar", h)
 		}
 	})
@@ -1124,7 +1124,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).Add(-24 * time.Hour)
 
 		history := []types.EnergyStats{}
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			if h >= 8 && h <= 18 {
 				solar = 3.0
@@ -1155,7 +1155,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		mu := 13.5
 		sigma := 11.0 / 3.0
 
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			dx := float64(h) - mu
 			hourFactor := math.Exp(-(dx * dx) / (2 * sigma * sigma))
@@ -1194,14 +1194,14 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		mu := 13.5
 		sigma := 5.0
 
-		for day := 0; day < 6; day++ {
+		for day := range 6 {
 			peak := 5.0
 			if day == 0 {
 				peak = 10.0
 			}
 
 			dayStart := start.Add(time.Duration(day) * 24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 6 && h <= 20 {
 					dx := float64(h) - mu
@@ -1238,7 +1238,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		// Monday 7 days ago
 		m7 := now.Add(-7 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(m7.Year(), m7.Month(), m7.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     8.0,
@@ -1246,7 +1246,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 		// Monday 28 days ago
 		m28 := now.Add(-28 * 24 * time.Hour)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(m28.Year(), m28.Month(), m28.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     2.0,
@@ -1271,7 +1271,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		for week := 1; week <= 3; week++ {
 			dTime := now.Add(time.Duration(-week*7*24) * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: time.Date(dTime.Year(), dTime.Month(), dTime.Day(), h, 0, 0, 0, time.UTC),
 					HomeKWH:     1.0,
@@ -1284,7 +1284,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for week := 1; week <= 3; week++ {
 			dTime := now.Add(time.Duration(-week*7*24) * time.Hour)
 			var forecastHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				forecastHours = append(forecastHours, types.HourlyWeather{
 					TSHourStart:  time.Date(dTime.Year(), dTime.Month(), dTime.Day(), h, 0, 0, 0, time.UTC),
 					TemperatureC: 25.0,
@@ -1298,7 +1298,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		// Add today's weather forecast: extreme heatwave of 31.0C at hour 12 (which is > 25.0 + 2.0 and > 28.0)
 		var todayForecastHours []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			temp := 25.0
 			if h == 12 {
 				temp = 31.0 // 6C hotter than historical max (25.0C)
@@ -1329,7 +1329,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var mildWeather []types.Weather
 		mildWeather = append(mildWeather, weather[:3]...)
 		var todayMildForecast []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			temp := 24.0
 			if h == 12 {
 				temp = 27.0
@@ -1356,10 +1356,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				var tempC, load float64
 				switch {
@@ -1384,21 +1384,21 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			weather = append(weather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todayHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			tempC := 3.0
 			if h <= 8 {
 				tempC = -2.0
 			}
 			todayHW = append(todayHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: tempC,
 			})
 		}
 		weatherWithToday := append(weather, types.Weather{TSDayStart: todayStart, ForecastHours: todayHW})
@@ -1420,10 +1420,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var snapHistory []types.EnergyStats
 		var snapWeather []types.Weather
 
-		for d := 0; d < 27; d++ {
+		for d := range 27 {
 			dayTime := startSnap.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				var tempC, load float64
 				switch {
@@ -1448,21 +1448,21 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				snapHistory = append(snapHistory, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			snapWeather = append(snapWeather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todaySnapHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			tempC := 6.0
 			if h <= 8 {
 				tempC = 1.0
 			}
 			todaySnapHW = append(todaySnapHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: tempC,
 			})
 		}
 		snapWeather = append(snapWeather, types.Weather{TSDayStart: todayStart, ForecastHours: todaySnapHW})
@@ -1478,10 +1478,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		startSteady := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
 		var steadyHistory []types.EnergyStats
 		var steadyWeather []types.Weather
-		for d := 0; d < 22; d++ {
+		for d := range 22 {
 			dayTime := startSteady.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				tempC := 14.0
 				load := 1.0
@@ -1493,15 +1493,15 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				steadyHistory = append(steadyHistory, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			steadyWeather = append(steadyWeather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 		var todaySteadyHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todaySteadyHW = append(todaySteadyHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: 1.0},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: 1.0,
 			})
 		}
 		steadyWeather = append(steadyWeather, types.Weather{TSDayStart: todayStart, ForecastHours: todaySteadyHW})
@@ -1518,10 +1518,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 
-		for d := 0; d < 27; d++ {
+		for d := range 27 {
 			dayTime := startDate.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				var tempC, load float64
 				switch {
@@ -1546,21 +1546,21 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			weather = append(weather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todayHotHW, todayMildHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC)
 			tempHot := 24.0
 			if h >= 11 && h <= 19 {
 				tempHot = 33.0
 			}
-			todayHotHW = append(todayHotHW, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempHot}})
-			todayMildHW = append(todayMildHW, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: 18.0}})
+			todayHotHW = append(todayHotHW, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempHot})
+			todayMildHW = append(todayMildHW, types.HourlyWeather{TSHourStart: ts, TemperatureC: 18.0})
 		}
 
 		hotWeather := append(append([]types.Weather(nil), weather...), types.Weather{TSDayStart: todayStart, ForecastHours: todayHotHW})
@@ -1582,28 +1582,28 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 				if h == 5 || h == 6 {
 					load = 1.0 + 0.55*max(0.0, 10.0-tempC)
 				}
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			weather = append(weather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todayHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todayHW = append(todayHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: 1.0},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: 1.0,
 			})
 		}
 		weather = append(weather, types.Weather{TSDayStart: todayStart, ForecastHours: todayHW})
@@ -1621,10 +1621,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				var tempC, load float64
 				switch {
@@ -1649,21 +1649,21 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			weather = append(weather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todayHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			tempC := 26.0
 			if h >= 11 && h <= 19 {
 				tempC = 35.0
 			}
 			todayHW = append(todayHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: tempC,
 			})
 		}
 		weatherWithToday := append(weather, types.Weather{TSDayStart: todayStart, ForecastHours: todayHW})
@@ -1688,10 +1688,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			dayTime := startDate.AddDate(0, 0, d)
 			var hw []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				var tempC, load float64
 				switch {
@@ -1712,17 +1712,17 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 					}
 				}
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
-				hw = append(hw, types.HourlyWeather{TSHourStart: ts, HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: tempC}})
+				hw = append(hw, types.HourlyWeather{TSHourStart: ts, TemperatureC: tempC})
 			}
 			weather = append(weather, types.Weather{TSDayStart: dayTime, ForecastHours: hw})
 		}
 
 		todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		var todayHW []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todayHW = append(todayHW, types.HourlyWeather{
-				TSHourStart:          time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{TemperatureC: 1.0},
+				TSHourStart:  time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
+				TemperatureC: 1.0,
 			})
 		}
 		weather = append(weather, types.Weather{TSDayStart: todayStart, ForecastHours: todayHW})
@@ -1742,7 +1742,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		var history []types.EnergyStats
 		startDate := now.Add(-35 * 24 * time.Hour)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			dateStr := dayTime.Format("2006-01-02")
 			todayStr := now.Format("2006-01-02")
@@ -1755,7 +1755,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				continue
 			}
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -1765,7 +1765,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		// Today's loads before 12 PM are also low (0.5)
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(now.Year(), now.Month(), now.Day(), h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -1791,11 +1791,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-35 * 24 * time.Hour)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			wd := dayTime.Weekday()
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.2 // Standby overnight
 				if h >= 6 && h <= 10 {
@@ -1830,9 +1830,9 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-28 * 24 * time.Hour)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.15 // Standby base
 				if h == 6 {
@@ -1867,11 +1867,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-35 * 24 * time.Hour)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			wd := dayTime.Weekday()
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.2
 				if h >= 6 && h <= 10 {
@@ -1906,11 +1906,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-35 * 24 * time.Hour)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			wd := dayTime.Weekday()
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.2
 				if h >= 6 && h <= 10 {
@@ -1945,9 +1945,9 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-28 * 24 * time.Hour)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.2
 				if h >= 6 && h <= 10 {
@@ -1978,12 +1978,12 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Add(-28 * 24 * time.Hour)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			wd := dayTime.Weekday()
 			isYesterday := d == 27 // Last day in history (Friday)
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 0.08 // Standby baseline
 				if isYesterday {
@@ -2008,7 +2008,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		}
 
 		// Also include early morning hours of today (Saturday) prior to 6:00 AM (0..5 at standby 0.08 kWh)
-		for h := 0; h < 6; h++ {
+		for h := range 6 {
 			history = append(history, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 14, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.08,
@@ -2037,10 +2037,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var weather []types.Weather
 
 		startDate := time.Date(2025, 5, 31, 0, 0, 0, 0, chicagoLoc)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dayTime := startDate.AddDate(0, 0, d)
 			var fHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, chicagoLoc)
 				load := 1.0
 				// Make Saturday 23:00 very high (8.0 kWh) while Friday 23:00 is normal (1.0 kWh)
@@ -2089,10 +2089,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		//   yesterday must not wrap, no +1 neighbor is added. If todayStr h=0 (4.5 kWh) leaked in,
 		//   the 55th percentile would jump from 2.213 to 2.495.
 		startDate := time.Date(2025, 6, 26, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 3; d++ {
+		for d := range 3 {
 			dayTime := startDate.AddDate(0, 0, d)
 			dateStr := dayTime.Format("2006-01-02")
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				if dateStr == "2025-06-28" && h >= 12 {
 					continue
 				}
@@ -2141,10 +2141,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var history []types.EnergyStats
 
 		startDate := now.Truncate(24*time.Hour).AddDate(0, 0, -14)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startDate.AddDate(0, 0, d)
 			isEVNight := d%3 == 1 // 5 nights of EV charging out of 14
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 2.8 // Waking daytime/evening load (06:00-23:00)
 				if h >= 0 && h <= 5 {
 					load = 0.4 // Overnight sleeping baseline
@@ -2208,7 +2208,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 
 			var fHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				if isToday && h >= 6 {
 					// Only weather in the future on today, history up to hour 5
 				} else {
@@ -2265,7 +2265,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			dayTime := startDate.AddDate(0, 0, d)
 			isToday := d == 35
 			isSat := dayTime.Weekday() == time.Saturday
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				if isToday && h >= 5 {
 					continue
 				}
@@ -2315,7 +2315,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 
 			var fHours []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				if !isToday || h < 12 {
 					history = append(history, types.EnergyStats{
 						TSHourStart: time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC),
@@ -2350,7 +2350,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		now := time.Date(2026, 11, 8, 0, 0, 0, 0, chicagoLoc)
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 10, 25, 0, 0, 0, 0, chicagoLoc)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayStart := startDate.AddDate(0, 0, d)
 			nextDay := dayStart.AddDate(0, 0, 1)
 			for ts := dayStart; ts.Before(nextDay); ts = ts.Add(time.Hour) {
@@ -2392,7 +2392,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				dayTime := startDate.AddDate(0, 0, d)
 				isToday := d == 35
 				isSat := dayTime.Weekday() == time.Saturday && !isToday
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					if isToday && h >= 10 {
 						continue
 					}
@@ -2433,11 +2433,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		start := time.Date(2025, 5, 31, 0, 0, 0, 0, time.UTC)
 		nowSat := start.AddDate(0, 0, 35).Add(4 * time.Hour)
 		var satHistory []types.EnergyStats
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dt := start.AddDate(0, 0, d)
 			isSat := dt.Weekday() == time.Saturday
 			baseLoadKWH := 0.80 + 0.10*float64(d%5) // Natural daily variation so IQR > 0
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := baseLoadKWH
 				if isSat {
 					if h >= 6 && h <= 10 {
@@ -2466,11 +2466,11 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		sunStart := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
 		nowSun := sunStart.AddDate(0, 0, 35).Add(4 * time.Hour)
 		var sunHistory []types.EnergyStats
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dt := sunStart.AddDate(0, 0, d)
 			isSun := dt.Weekday() == time.Sunday
 			baseLoadKWH := 0.85 + 0.10*float64(d%4)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := baseLoadKWH
 				if isSun {
 					if h >= 10 && h <= 15 {
@@ -2510,7 +2510,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			dt := now.Truncate(24*time.Hour).AddDate(0, 0, -d)
 			isHotAfternoon := d%2 == 0
 			var wf []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				tempC := 20.0
 				loadKWH := 1.0
 				if h >= 13 && h <= 17 {
@@ -2551,7 +2551,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			out := make([]types.Weather, len(weather), len(weather)+1)
 			copy(out, weather)
 			var todayWF []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				tempC := 20.0
 				if h >= 13 && h <= 17 {
 					tempC = aftTempC
@@ -2597,7 +2597,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				loadKWH = 2.1
 			}
 			var wf []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
 					HomeKWH:     loadKWH,
@@ -2620,7 +2620,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				tempC float64
 			}{{today, todayTempC}, {tomorrow, tomorrowTempC}} {
 				var wf []types.HourlyWeather
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					wf = append(wf, types.HourlyWeather{
 						TSHourStart:  pair.day.Add(time.Duration(h) * time.Hour),
 						TemperatureC: pair.tempC,
@@ -2654,7 +2654,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			if d <= 4 {
 				loadKWH = 2.1
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart: dt.Add(time.Duration(h) * time.Hour),
 					HomeKWH:     loadKWH,
@@ -2697,7 +2697,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 				dayLoad = 2.8
 			}
 			var wf []types.HourlyWeather
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.8
 				if h >= 10 && h <= 20 {
 					load = dayLoad
@@ -2717,7 +2717,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		// Today is cold (5°C <= 10°C): selectedDatesMap must pull in the earlier 5°C other-weekday days.
 		today := now.Truncate(24 * time.Hour)
 		var todayWF []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			todayWF = append(todayWF, types.HourlyWeather{
 				TSHourStart:  today.Add(time.Duration(h) * time.Hour),
 				TemperatureC: 5.0,
@@ -2741,7 +2741,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for d := 28; d >= 1; d-- {
 			dt := today.AddDate(0, 0, -d)
 			dayWakingKWH := 1.10 + 0.10*float64(d%5)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 0.30
 				if h >= 6 && h <= 21 {
 					loadKWH = dayWakingKWH
@@ -2755,7 +2755,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		normalHist := append([]types.EnergyStats(nil), baseHistory...)
 		surgeHist := append([]types.EnergyStats(nil), baseHistory...)
-		for h := 0; h < 14; h++ {
+		for h := range 14 {
 			normalLoadKWH := 0.30
 			if h >= 6 {
 				normalLoadKWH = 1.30
@@ -2793,7 +2793,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			assert.Less(t, lift23, 0.05, "late-night hour 23:00 (+9h) must decay near zero")
 
 			// Tomorrow hours (00:00..13:00 of 2026-07-16) must not receive intraday AR(1) offset.
-			for h := 0; h < 10; h++ {
+			for h := range 10 {
 				assert.InDelta(t, modelNormal[h].AvgHomeLoadKWH, modelSurge[h].AvgHomeLoadKWH, 0.05,
 					"tomorrow hour %d AvgHomeLoadKWH must stay unaffected by intraday offset", h)
 			}
@@ -2807,7 +2807,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for d := 28; d >= 1; d-- {
 			dt := today.AddDate(0, 0, -d)
 			baseWaking := 2.00 + 0.15*float64(d%5)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 0.50
 				if h >= 6 && h <= 21 {
 					loadKWH = baseWaking
@@ -2824,7 +2824,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		normalHist := append([]types.EnergyStats(nil), baseHistory...)
 		quietHist := append([]types.EnergyStats(nil), baseHistory...)
-		for h := 0; h < 11; h++ {
+		for h := range 11 {
 			normalLoad := 0.50
 			quietLoad := 0.50
 			if h >= 6 {
@@ -2872,7 +2872,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for d := 28; d >= 1; d-- {
 			dt := today.AddDate(0, 0, -d)
 			dayWakingKWH := 1.10 + 0.10*float64(d%5)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 0.30
 				if h >= 6 && h <= 21 {
 					loadKWH = dayWakingKWH
@@ -2886,7 +2886,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		buildToday := func(overrides map[int]float64) []types.EnergyStats {
 			hist := append([]types.EnergyStats(nil), baseHistory...)
-			for h := 0; h < 14; h++ {
+			for h := range 14 {
 				loadKWH := 0.30
 				if h >= 6 {
 					loadKWH = 1.30
@@ -2946,7 +2946,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for d := 28; d >= 1; d-- {
 			dt := today.AddDate(0, 0, -d)
 			dayWakingKWH := 1.10 + 0.10*float64(d%5)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 0.30
 				if h >= 6 && h <= 21 {
 					loadKWH = dayWakingKWH
@@ -2963,7 +2963,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		now13 := today.Add(13 * time.Hour)
 		evHist := append([]types.EnergyStats(nil), baseHistory...)
 		normalHist := append([]types.EnergyStats(nil), baseHistory...)
-		for h := 0; h < 13; h++ {
+		for h := range 13 {
 			baseLoad := 0.30
 			if h >= 6 {
 				baseLoad = 1.30
@@ -2991,7 +2991,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 			}
 			vacHist = append(vacHist, pt)
 		}
-		for h := 0; h < 13; h++ {
+		for h := range 13 {
 			vacHist = append(vacHist, types.EnergyStats{TSHourStart: today.Add(time.Duration(h) * time.Hour), HomeKWH: 0.30})
 		}
 		vacModel, vacParams, _, _ := c.BuildHourlyEnergyModel(ctx, now13, vacHist, nil, types.Settings{})
@@ -3008,7 +3008,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 
 		// 4. Conservative strategy with a negative intraday shift must still preserve ExpectedHomeLoadKWH >= AvgHomeLoadKWH.
 		consQuietHist := append([]types.EnergyStats(nil), baseHistory...)
-		for h := 0; h < 13; h++ {
+		for h := range 13 {
 			loadKWH := 0.30
 			if h >= 6 {
 				loadKWH = 0.60
@@ -3038,7 +3038,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		for d := 28; d >= 1; d-- {
 			dt := today.AddDate(0, 0, -d)
 			dayWaking := 1.30 + 0.10*float64(d%5)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 0.40
 				if h >= 6 && h <= 21 {
 					loadKWH = dayWaking
@@ -3087,10 +3087,10 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		now := time.Date(2026, 6, 13, 0, 20, 0, 0, loc)
 		startDay := time.Date(2026, 5, 15, 0, 0, 0, 0, loc)
 		var calmHist, surgeHist []types.EnergyStats
-		for d := 0; d < 29; d++ {
+		for d := range 29 {
 			dayTime := startDay.AddDate(0, 0, d)
 			isYesterday := dayTime.Format("2006-01-02") == "2026-06-12"
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, loc)
 				baseLoad := 1.2
 				if dayTime.Weekday() == time.Saturday {
@@ -3135,7 +3135,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var adlBase, adlSurge []types.EnergyStats
 		for d := 14; d >= 0; d-- {
 			day := nowAdl.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, adelaide)
 				if !ts.Before(localHourStart(nowAdl, adelaide)) {
 					continue
@@ -3166,7 +3166,7 @@ func TestBuildHourlyEnergyModel(t *testing.T) {
 		var dstHist []types.EnergyStats
 		for d := 10; d >= 1; d-- {
 			day := time.Date(2026, 11, 1-d, 0, 0, 0, 0, chi)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, chi)
 				dstHist = append(dstHist, types.EnergyStats{TSHourStart: ts, TimeLocation: chi.String(), HomeKWH: 1.4})
 			}
@@ -3221,13 +3221,13 @@ func TestDetectLoadShift(t *testing.T) {
 		dayMap := make(map[string]*dayPoints)
 		dayAveragesMap := make(map[string]float64)
 		startDate := time.Date(2025, 5, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 33; d++ {
+		for d := range 33 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			dateStr := dayTime.Format("2006-01-02")
 			dayAveragesMap[dateStr] = baselineAvg
 			var pts []types.EnergyStats
 			var loads []float64
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC),
 					HomeKWH:     baselineAvg,
@@ -3250,7 +3250,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
 		var yLoads []float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3262,7 +3262,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Today before 12 PM has low load (0.5)
 		var tPts []types.EnergyStats
 		var tLoads []float64
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3285,7 +3285,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
 		var yLoads []float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3297,7 +3297,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Today's loads: Hours 0-7 low (0.5), Hours 8-11 normal (2.0)
 		var tPts []types.EnergyStats
 		var tLoads []float64
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			load := 0.5
 			if h >= 8 {
 				load = 2.0
@@ -3325,7 +3325,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap[yesterdayStr] = 2.0
 		var yPts []types.EnergyStats
 		var yLoads []float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     2.0,
@@ -3337,7 +3337,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Today is low (0.5)
 		var tPts []types.EnergyStats
 		var tLoads []float64
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3361,7 +3361,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
 		var yLoads []float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3388,12 +3388,12 @@ func TestDetectLoadShift(t *testing.T) {
 		dayMap := make(map[string]*dayPoints)
 		dayAveragesMap := make(map[string]float64)
 
-		for d := 0; d < 2; d++ {
+		for d := range 2 {
 			dayTime := time.Date(2025, 6, 10+d, 0, 0, 0, 0, time.UTC)
 			dateStr := dayTime.Format("2006-01-02")
 			dayAveragesMap[dateStr] = 2.0
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC),
 					HomeKWH:     2.0,
@@ -3405,7 +3405,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is low (0.5)
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3415,7 +3415,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today is low (0.5)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3439,7 +3439,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is low (0.5)
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3449,7 +3449,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today has low loads except Hour 5 which has 4.0
 		var tPts []types.EnergyStats
-		for h := 0; h < 8; h++ {
+		for h := range 8 {
 			load := 0.5
 			if h == 5 {
 				load = 4.0 // contradicts vacation
@@ -3477,7 +3477,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday average is low (0.5) but contains a late night spike of 4.0 at Hour 23
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			load := 0.5
 			if h == 23 {
 				load = 4.0 // contradicts vacation
@@ -3491,7 +3491,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today's loads before 2 AM: low (0.5)
 		var tPts []types.EnergyStats
-		for h := 0; h < 2; h++ {
+		for h := range 2 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3516,7 +3516,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
 		// Missing Hour 23, Hour 22, Hour 21 to create a gap!
-		for h := 0; h < 20; h++ {
+		for h := range 20 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3526,7 +3526,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today's loads before 2 AM: low (0.5)
 		var tPts []types.EnergyStats
-		for h := 0; h < 2; h++ {
+		for h := range 2 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3558,7 +3558,7 @@ func TestDetectLoadShift(t *testing.T) {
 			dayAveragesMap[dateStr] = val
 			// Populate hourly loads so baselineSums calculation works
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(2025, 5, 1+i, h, 0, 0, 0, time.UTC),
 					HomeKWH:     val, // Flat load equal to daily average
@@ -3570,7 +3570,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is low (0.1 -> active energy 0.0, which is < 0.02 bound)
 		dayAveragesMap[yesterdayStr] = 0.1
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.1,
@@ -3580,7 +3580,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today is also low (0.1 -> active energy 0.0, which is < 0.02 bound)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.1,
@@ -3608,11 +3608,11 @@ func TestDetectLoadShift(t *testing.T) {
 		// Standard formula: Q1 - 1.2*IQR = 2.0.
 		// Ceiling constraint: Q1 * 0.55 = 1.1.
 		// Lower bound becomes 1.1.
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = 2.1
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(2025, 5, 1+i, h, 0, 0, 0, time.UTC),
 					HomeKWH:     2.1,
@@ -3625,7 +3625,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Since 1.8 is NOT < 1.1, it should NOT trigger a vacation.
 		dayAveragesMap[yesterdayStr] = 1.9
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     1.9,
@@ -3635,7 +3635,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today also has 1.9 load
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     1.9,
@@ -3667,7 +3667,7 @@ func TestDetectLoadShift(t *testing.T) {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = val
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(2025, 5, 1+i, h, 0, 0, 0, time.UTC),
 					HomeKWH:     val,
@@ -3679,7 +3679,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is low (0.1 average -> 0.0 active)
 		dayAveragesMap[yesterdayStr] = 0.1
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.1,
@@ -3689,7 +3689,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today is low (0.1 average -> 0.0 active)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.1,
@@ -3724,7 +3724,7 @@ func TestDetectLoadShift(t *testing.T) {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = val
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(2025, 5, 1+i, h, 0, 0, 0, time.UTC),
 					HomeKWH:     val,
@@ -3736,7 +3736,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is low (0.5 average -> 0.4 active, which is < 0.5 bound)
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3746,7 +3746,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today is low (0.5 average -> 0.4 active, which is < 0.5 bound)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.5,
@@ -3769,7 +3769,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is high (6.0)
 		dayAveragesMap[yesterdayStr] = 6.0
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     6.0,
@@ -3779,7 +3779,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today is also high (6.0)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     6.0,
@@ -3801,11 +3801,11 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap := make(map[string]float64)
 
 		// 6 baseline days with high volatility: 1.0 to 3.0 (avg 2.0, Q1 ~2.0, Q1StdDev ~0.8)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = 2.0
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := 1.0
 				if h%2 == 0 {
 					val = 3.0
@@ -3821,7 +3821,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is moderately low (0.8 kWh/hr -> active 0.7, which is < 55% of Q1 active) and flat (StdDev = 0.0)
 		dayAveragesMap[yesterdayStr] = 0.8
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.8,
@@ -3831,7 +3831,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today morning is also flat (0.8 kWh/hr)
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.8,
@@ -3854,11 +3854,11 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap := make(map[string]float64)
 
 		// 6 baseline normal days (avg 2.0)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = 2.0
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := 1.0
 				if h%2 == 0 {
 					val = 3.0
@@ -3874,7 +3874,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is continuous flat EV charging at 7.2 kW (StdDev = 0.0, but yActive = 7.1 > 55% Q1)
 		dayAveragesMap[yesterdayStr] = 7.2
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     7.2,
@@ -3884,7 +3884,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today morning is also 7.2 kW
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     7.2,
@@ -3908,11 +3908,11 @@ func TestDetectLoadShift(t *testing.T) {
 		dayAveragesMap := make(map[string]float64)
 
 		// 6 baseline normal days
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			dateStr := time.Date(2025, 5, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			dayAveragesMap[dateStr] = 2.0
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(2025, 5, 1+i, h, 0, 0, 0, time.UTC),
 					HomeKWH:     2.0,
@@ -3924,7 +3924,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday was low (0.3) for hours 0-17, but high (3.5) for hours 18-23 (returned home at 6 PM yesterday)
 		dayAveragesMap[yesterdayStr] = 0.5
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			val := 0.3
 			if h >= 18 {
 				val = 3.5 // Returned home at 6 PM
@@ -3938,7 +3938,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today hours 0-1 are also high (3.5)
 		var tPts []types.EnergyStats
-		for h := 0; h < 2; h++ {
+		for h := range 2 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     3.5,
@@ -3965,7 +3965,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// 10 normal historical days with daily volatility and non-zero IQR across days
 		// (5 days at 2.1 kWh -> active 2.0; 5 days at 4.1 kWh -> active 4.0; Q1 = 2.0, IQR = 2.0,
 		// so dailyLowerBoundActive = 0.25 * Q1 = 0.50, while ceilingCap = 0.55 * Q1 = 1.10).
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			dateStr := time.Date(2025, 6, 1+i, 0, 0, 0, 0, time.UTC).Format("2006-01-02")
 			baseVal := 1.6
 			if i >= 5 {
@@ -3973,7 +3973,7 @@ func TestDetectLoadShift(t *testing.T) {
 			}
 			dayAveragesMap[dateStr] = baseVal + 0.5
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := baseVal
 				if h%4 == 0 {
 					val = baseVal + 2.0
@@ -3991,7 +3991,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// EXCEPT it only has 10 hours of data (< 18 hours minimum).
 		dayAveragesMap[yesterdayStr] = 0.9
 		var yPts []types.EnergyStats
-		for h := 0; h < 10; h++ {
+		for h := range 10 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.9,
@@ -4001,7 +4001,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today has 12 hours at 0.4 kWh
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.4,
@@ -4027,7 +4027,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is a full low vacation day (0.3 kWh)
 		dayAveragesMap[yesterdayStr] = 0.3
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.3,
@@ -4058,7 +4058,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Case 2: Today has 4 chronologically consecutive normal hours right before currentHour=12 (h=8, 9, 10, 11 at 2.5 kWh).
 		var tPtsConsecutive []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			val := 0.3
 			if h >= 8 {
 				val = 2.5
@@ -4088,7 +4088,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is a low vacation day (0.3 kWh)
 		dayAveragesMap[yesterdayStr] = 0.3
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.3,
@@ -4098,7 +4098,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// Today hours 0..3 are also low (0.3 kWh)
 		var tPts []types.EnergyStats
-		for h := 0; h < 4; h++ {
+		for h := range 4 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.3,
@@ -4124,7 +4124,7 @@ func TestDetectLoadShift(t *testing.T) {
 
 		// 20 normal baseline days (2.0 kWh/hr) followed by 10 prior vacation days (0.54 kWh/hr on 0.50 standby -> 0.04 active)
 		startDate := time.Date(2025, 5, 16, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 30; d++ {
+		for d := range 30 {
 			dTime := startDate.AddDate(0, 0, d)
 			dStr := dTime.Format("2006-01-02")
 			val := 2.0
@@ -4133,7 +4133,7 @@ func TestDetectLoadShift(t *testing.T) {
 			}
 			dayAveragesMap[dStr] = val
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				pts = append(pts, types.EnergyStats{
 					TSHourStart: time.Date(dTime.Year(), dTime.Month(), dTime.Day(), h, 0, 0, 0, time.UTC),
 					HomeKWH:     val,
@@ -4145,7 +4145,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday (2025-06-15) and Today (2025-06-16) continue the vacation at 0.54 kWh/hr
 		dayAveragesMap[yesterdayStr] = 0.54
 		var yPts []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 15, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.54,
@@ -4154,7 +4154,7 @@ func TestDetectLoadShift(t *testing.T) {
 		dayMap[yesterdayStr] = &dayPoints{date: yesterdayStr, points: yPts}
 
 		var tPts []types.EnergyStats
-		for h := 0; h < 12; h++ {
+		for h := range 12 {
 			tPts = append(tPts, types.EnergyStats{
 				TSHourStart: time.Date(2025, 6, 16, h, 0, 0, 0, time.UTC),
 				HomeKWH:     0.54,
@@ -4179,13 +4179,13 @@ func TestDetectLoadShift(t *testing.T) {
 		// 20 baseline days: 6 mild non-HVAC days (~1.05 kWh avg, active ~0.30 kWh, hourQ1 ~0.90 kWh, stddev ~0.35)
 		// and 14 normal active days (~2.25 kWh avg, active ~1.50 kWh, stddev ~0.85).
 		startDate := time.Date(2025, 6, 1, 0, 0, 0, 0, loc)
-		for d := 0; d < 20; d++ {
+		for d := range 20 {
 			dt := startDate.AddDate(0, 0, d)
 			dStr := dt.Format("2006-01-02")
 			isMild := d < 6
 			var pts []types.EnergyStats
 			var sum float64
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := 1.40
 				if h%2 == 0 {
 					val = 3.10
@@ -4209,7 +4209,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Yesterday is flat unoccupied standby (~0.93 kWh, active 0.18 kWh, stddev ~0.01)
 		var yPts []types.EnergyStats
 		yDate := time.Date(2025, 6, 21, 0, 0, 0, 0, loc)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			val := 0.92 + 0.02*float64(h%2)
 			yPts = append(yPts, types.EnergyStats{
 				TSHourStart: yDate.Add(time.Duration(h) * time.Hour),
@@ -4222,7 +4222,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// Today hours 00:00..12:00 remain flat at 0.93 kWh (>= mild-day hourQ1 0.88 kWh, but flat < 0.15 stddev)
 		tDate := time.Date(2025, 6, 22, 0, 0, 0, 0, loc)
 		var flatTodayPts []types.EnergyStats
-		for h := 0; h < 13; h++ {
+		for h := range 13 {
 			val := 0.92 + 0.02*float64(h%2)
 			flatTodayPts = append(flatTodayPts, types.EnergyStats{
 				TSHourStart: tDate.Add(time.Duration(h) * time.Hour),
@@ -4238,7 +4238,7 @@ func TestDetectLoadShift(t *testing.T) {
 		// If the household genuinely returns home at 09:00..12:00 with normal elevated volatile loads, escape triggers
 		var returnedPts []types.EnergyStats
 		returnLoads := map[int]float64{9: 1.80, 10: 2.50, 11: 2.00, 12: 2.70}
-		for h := 0; h < 13; h++ {
+		for h := range 13 {
 			val := 0.93
 			if rl, ok := returnLoads[h]; ok {
 				val = rl
@@ -4338,7 +4338,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 		for dStr, avg := range dayAveragesMap {
 			var loads []float64
 			var pts []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				l := avg
 				if dStr != "2025-06-05" && h%4 == 0 {
 					l += 2.0 // Add normal daily volatility
@@ -4382,7 +4382,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 		// Days 7-11 ago were a 5-day vacation (0.1 kWh flat).
 		// All other days (including yesterday & today) are normal occupancy (2.5 kWh baseline).
 		startDate := now.Add(-30 * 24 * time.Hour)
-		for d := 0; d < 30; d++ {
+		for d := range 30 {
 			dayTime := startDate.Add(time.Duration(d) * 24 * time.Hour)
 			daysAgo := int(now.Sub(dayTime).Hours() / 24)
 
@@ -4391,7 +4391,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 				load = 0.1 // 5-day vacation
 			}
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -4431,7 +4431,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 				load = 0.3
 			} else if d == 10 {
 				// Moderate average (1.2 kWh) with high volatility spikes (0.2 to 4.0 kWh)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					hLoad := 0.2
 					if h%4 == 0 {
 						hLoad = 4.2
@@ -4445,7 +4445,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 				continue
 			}
 
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				history = append(history, types.EnergyStats{
 					TSHourStart: ts,
@@ -4528,7 +4528,7 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 		dayMap := make(map[string]*dayPoints)
 
 		startDate := time.Date(2025, 5, 17, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 30; d++ {
+		for d := range 30 {
 			dStr := startDate.AddDate(0, 0, d).Format("2006-01-02")
 			avg := 2.2
 			if d >= 10 && d < 20 {
@@ -4595,13 +4595,13 @@ func TestIdentifyHistoricalVacationDays(t *testing.T) {
 			var avgs []float64
 
 			start := time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC)
-			for d := 0; d < 24; d++ {
+			for d := range 24 {
 				dt := start.AddDate(0, 0, d)
 				dStr := dt.Format("2006-01-02")
 				var pts []types.EnergyStats
 				var loads []float64
 				var sum float64
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					val := 1.20
 					if h >= 14 && h <= 20 {
 						val = 2.60 // Normal daily occupancy volatility (stddev ~0.62, avg ~1.61)
@@ -4701,7 +4701,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 			return nil
 		}
 		dp := &dayPoints{date: dateStr}
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			load := restLoad
 			if h >= 6 && h <= 10 {
 				load = mornLoad
@@ -4823,7 +4823,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 			dTime, err := time.ParseInLocation("2006-01-02", s, utc)
 			require.NoError(t, err)
 			dp := &dayPoints{date: s}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.0
 				if h == 6 || h == 7 {
 					load = 2.0
@@ -4863,7 +4863,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 			dTime, err := time.ParseInLocation("2006-01-02", s, utc)
 			require.NoError(t, err)
 			dp := &dayPoints{date: s}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.0
 				if h >= 6 && h <= 10 {
 					load = -0.5 // negative or zero ignored
@@ -4953,7 +4953,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		validDaysMap := make(map[string]bool)
 
 		startDate := time.Date(2025, 6, 1, 0, 0, 0, 0, utc)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dTime := startDate.AddDate(0, 0, d)
 			dStr := dTime.Format("2006-01-02")
 			mornLoad := 1.0
@@ -4976,7 +4976,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		validDaysMap := make(map[string]bool)
 
 		startDate := time.Date(2025, 6, 1, 0, 0, 0, 0, utc)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dStr := startDate.AddDate(0, 0, d).Format("2006-01-02")
 			dayMap[dStr] = makeDay(dStr, 1.2, 1.2, utc)
 			validDaysMap[dStr] = true
@@ -5118,7 +5118,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		spikeHours := []int{12, 14, 10, 13}
 		satIdx := 0
 		startDate := time.Date(2025, 6, 1, 0, 0, 0, 0, utc)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dTime := startDate.AddDate(0, 0, d)
 			dStr := dTime.Format("2006-01-02")
 			wd := dTime.Weekday()
@@ -5128,7 +5128,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 				satIdx++
 			}
 			dp := &dayPoints{date: dStr}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 1.0
 				matchedTempC := 20.0
 				divergedTempC := 20.0
@@ -5181,11 +5181,11 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		mornDayMap := make(map[string]*dayPoints)
 		mornValid := make(map[string]bool)
 		mornDivergedWeather := make(map[time.Time]float64)
-		for d := 0; d < 28; d++ {
+		for d := range 28 {
 			dTime := startDate.AddDate(0, 0, d)
 			dStr := dTime.Format("2006-01-02")
 			dp := &dayPoints{date: dStr}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				loadKWH := 1.0
 				tempC := 20.0
 				if dTime.Weekday() == time.Saturday {
@@ -5217,7 +5217,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		dstDivergedWeather := make(map[time.Time]float64)
 
 		dstStart := time.Date(2025, 10, 16, 0, 0, 0, 0, chicagoLoc) // Thursday
-		for d := 0; d < 25; d++ {
+		for d := range 25 {
 			dTime := dstStart.AddDate(0, 0, d)
 			nextDay := dTime.AddDate(0, 0, 1)
 			dStr := dTime.Format("2006-01-02")
@@ -5256,7 +5256,7 @@ func TestDetectDayOfWeekOutliers(t *testing.T) {
 		istDivergedWeather := make(map[time.Time]float64)
 
 		istStart := time.Date(2025, 6, 5, 0, 0, 0, 0, istLoc) // Thursday
-		for d := 0; d < 25; d++ {
+		for d := range 25 {
 			dTime := istStart.AddDate(0, 0, d)
 			nextDay := dTime.AddDate(0, 0, 1)
 			dStr := dTime.Format("2006-01-02")
@@ -5319,13 +5319,13 @@ func TestApplyOutlierDayCalmMorningDampening(t *testing.T) {
 		dayMap := make(map[string]*dayPoints)
 		validDaysMap := make(map[string]bool)
 		startDate := time.Date(2025, 5, 30, 0, 0, 0, 0, time.UTC) // Friday
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dt := startDate.AddDate(0, 0, d)
 			ds := dt.Format("2006-01-02")
 			isFri := dt.Weekday() == time.Friday
 			var pts []types.EnergyStats
 			var loads []float64
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := 1.0
 				if isFri && h >= 7 && h <= 17 {
 					val = 2.8
@@ -5354,7 +5354,7 @@ func TestApplyOutlierDayCalmMorningDampening(t *testing.T) {
 		var hasHour [24]bool
 		var targetTimes [24]time.Time
 		var rawAvgLoadA, rawP75LoadA [24]float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hasHour[h] = true
 			if h < 10 {
 				targetTimes[h] = todayDate.AddDate(0, 0, 1).Add(time.Duration(h) * time.Hour)
@@ -5461,13 +5461,13 @@ func TestApplyOutlierDayCalmMorningDampening(t *testing.T) {
 		dayMap := make(map[string]*dayPoints)
 		validDaysMap := make(map[string]bool)
 		startDate := time.Date(2025, 5, 30, 0, 0, 0, 0, chicagoLoc) // Friday
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dt := startDate.AddDate(0, 0, d)
 			ds := dt.Format("2006-01-02")
 			isFri := dt.Weekday() == time.Friday
 			var pts []types.EnergyStats
 			var loads []float64
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				val := 1.0
 				if isFri && h >= 17 && h <= 21 {
 					val = 2.8
@@ -5499,7 +5499,7 @@ func TestApplyOutlierDayCalmMorningDampening(t *testing.T) {
 		var hasHour [24]bool
 		var targetTimes [24]time.Time
 		var rawAvg, rawP75 [24]float64
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hasHour[h] = true
 			if h < 10 {
 				targetTimes[h] = time.Date(2025, 7, 5, h, 0, 0, 0, chicagoLoc)
@@ -5729,7 +5729,7 @@ func TestBuildHourlyLoadModel(t *testing.T) {
 	for d := 14; d >= 0; d-- {
 		dayStart := now.AddDate(0, 0, -d)
 		var wHours []types.HourlyWeather
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := dayStart.Add(time.Duration(h) * time.Hour)
 			var solar float64
 			var dni, dhi float64

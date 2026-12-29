@@ -83,12 +83,9 @@ func (s *Server) handleJoin(w http.ResponseWriter, r *http.Request) {
 
 		usePrefix := false
 		if len(prefix) >= 5 {
-			minDigits := 8 - len(prefix) - 1
-			if minDigits < 1 {
-				minDigits = 1
-			}
+			minDigits := max(8-len(prefix)-1, 1)
 
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				try := prefix
 				if i > 0 || len(prefix) < 8 {
 					try = fmt.Sprintf("%s_%0*d", prefix, minDigits, i)

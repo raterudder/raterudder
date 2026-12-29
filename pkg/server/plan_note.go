@@ -123,7 +123,7 @@ func resolveActivePlanNote(
 
 	// Retrospective lookup: find the most recent earlier note whose window is active now.
 	for i := len(earlierActions) - 1; i >= 0; i-- {
-		act := earlierActions[i]
+		act := &earlierActions[i]
 		if act.Plan == nil || act.Plan.Note == nil {
 			continue
 		}

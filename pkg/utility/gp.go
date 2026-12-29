@@ -478,11 +478,9 @@ func gpPeriods(plan string, options types.UtilityRateOptions, years []int) []typ
 				exportCreditDollarsPerKWH = gpInstantaneousRates[2027] // fallback
 			}
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-					LocationPtr: etLocation,
-				},
+				Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+				End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+				LocationPtr:              etLocation,
 				DollarsPerKWH:            exportCreditDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              fmt.Sprintf("GP RNR Instantaneous Export Credit (%d)", year),

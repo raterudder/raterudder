@@ -270,10 +270,7 @@ func truncateReportField(s string, maxBytes int) string {
 		return ""
 	}
 	var b strings.Builder
-	initCap := len(s)
-	if initCap > maxBytes {
-		initCap = maxBytes
-	}
+	initCap := min(len(s), maxBytes)
 	b.Grow(initCap)
 
 	escapedLen := 0
@@ -487,8 +484,7 @@ func (s *Server) handleReportBrowser(w http.ResponseWriter, r *http.Request) {
 
 	var reports []BrowserReport
 	if err := json.NewDecoder(r.Body).Decode(&reports); err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			log.Ctx(ctx).WarnContext(ctx, "browser report body too large", slog.Any("error", err))
 			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
 			return

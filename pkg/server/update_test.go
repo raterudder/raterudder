@@ -2058,12 +2058,10 @@ func TestHandleUpdate(t *testing.T) {
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&errBuf, &slog.HandlerOptions{Level: slog.LevelError})))
 
 		action, _, err := srv.performSiteUpdate(ctx, "site1", settingsWithVersion{
-			Settings: types.Settings{
-				ESS:             "tesla",
-				MinBatterySOC:   5.0,
-				UtilityProvider: "test",
-			},
-			version: types.CurrentSettingsVersion,
+			ESS:             "tesla",
+			MinBatterySOC:   5.0,
+			UtilityProvider: "test",
+			version:         types.CurrentSettingsVersion,
 		}, types.Credentials{}, false)
 		require.NoError(t, err)
 		if assert.NotNil(t, action) {
@@ -2190,14 +2188,12 @@ func TestHandleUpdate(t *testing.T) {
 			defer cancel()
 
 			action, status, err := srv.performSiteUpdate(siteCtx, "site-budget-tight", settingsWithVersion{
-				Settings: types.Settings{
-					ESS:             "tesla",
-					ESSTimeZone:     "UTC",
-					MinBatterySOC:   10.0,
-					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
-				},
-				version: types.CurrentSettingsVersion,
+				ESS:             "tesla",
+				ESSTimeZone:     "UTC",
+				MinBatterySOC:   10.0,
+				UtilityProvider: "test",
+				Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
+				version:         types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
 			require.NoError(t, err)
 			assert.Empty(t, status)
@@ -2291,14 +2287,12 @@ func TestHandleUpdate(t *testing.T) {
 			defer cancel()
 
 			action, _, err := srv.performSiteUpdate(siteCtx, "site-budget-skip", settingsWithVersion{
-				Settings: types.Settings{
-					ESS:             "tesla",
-					ESSTimeZone:     "UTC",
-					MinBatterySOC:   10.0,
-					UtilityProvider: "test",
-					Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
-				},
-				version: types.CurrentSettingsVersion,
+				ESS:             "tesla",
+				ESSTimeZone:     "UTC",
+				MinBatterySOC:   10.0,
+				UtilityProvider: "test",
+				Location:        &types.SiteLocation{Latitude: 34.0, Longitude: -118.0},
+				version:         types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
 			require.NoError(t, err)
 			if assert.NotNil(t, action) {
@@ -2643,14 +2637,12 @@ func TestHandleUpdate(t *testing.T) {
 			var logBuf bytes.Buffer
 			ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))
 			_, _, err = srv.performSiteUpdate(ctx, "site-tz", settingsWithVersion{
-				Settings: types.Settings{
-					ESS:             "tesla",
-					ESSTimeZone:     savedTZ,
-					Pause:           true,
-					UtilityProvider: "test",
-					MinBatterySOC:   20.0,
-				},
-				version: types.CurrentSettingsVersion,
+				ESS:             "tesla",
+				ESSTimeZone:     savedTZ,
+				Pause:           true,
+				UtilityProvider: "test",
+				MinBatterySOC:   20.0,
+				version:         types.CurrentSettingsVersion,
 			}, types.Credentials{}, false)
 			require.NoError(t, err)
 			mockS.AssertExpectations(t)
@@ -3215,7 +3207,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		now := time.Date(2026, 7, 20, 10, 0, 0, 0, time.UTC)
 
 		futurePrices := make([]types.Price, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			tStep := now.Add(time.Duration(i) * time.Hour)
 			rate := 0.08
 			if i >= 14 && i <= 19 {
@@ -3255,7 +3247,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		}, nil)
 		mockES.On("SetModes", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return(true, nil)
 
-		for i := 0; i < numSites; i++ {
+		for i := range numSites {
 			siteID := fmt.Sprintf("site-perf-%03d", i+1)
 			settingsMap[siteID] = types.Settings{
 				Release:             "production",
@@ -3565,7 +3557,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		assert.Equal(t, http.StatusOK, w.Result().StatusCode)
 
 		var found bool
-		for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(logBuf.String()), "\n") {
 			if line == "" {
 				continue
 			}
@@ -3898,9 +3890,7 @@ func TestHandleUpdateSites(t *testing.T) {
 				return
 			}
 			parentCtx := common.CtxWaitGroupParent(callCtx)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), time.Second)
 				defer cancel()
 				if parentCtx != nil {
@@ -3918,7 +3908,7 @@ func TestHandleUpdateSites(t *testing.T) {
 					log.Ctx(asyncCtx).InfoContext(asyncCtx, "deferred setModes verification finished")
 				case <-asyncCtx.Done():
 				}
-			}()
+			})
 		}).Return(true, nil).Once()
 
 		var outageStatusCalls atomic.Int32
@@ -3974,7 +3964,7 @@ func TestHandleUpdateSites(t *testing.T) {
 		assert.Equal(t, int32(1), pushDispatched.Load(), "outage push notification should be delivered")
 
 		var sawSite1DeferredLog, sawSite2OutageLog bool
-		for _, line := range strings.Split(strings.TrimSpace(logBuf.String()), "\n") {
+		for line := range strings.SplitSeq(strings.TrimSpace(logBuf.String()), "\n") {
 			if line == "" {
 				continue
 			}
@@ -4131,9 +4121,7 @@ func TestHandleUpdateSites(t *testing.T) {
 				return
 			}
 			parentCtx := common.CtxWaitGroupParent(callCtx)
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(callCtx), 5*time.Second)
 				defer cancel()
 				if parentCtx != nil {
@@ -4149,7 +4137,7 @@ func TestHandleUpdateSites(t *testing.T) {
 				case <-asyncCtx.Done():
 					deferredSetModesAborted.Store(true)
 				}
-			}()
+			})
 		}).Return(true, nil).Once()
 
 		var outageStatusCalls atomic.Int32
@@ -4668,7 +4656,7 @@ func TestUpdateEnergyHistory(t *testing.T) {
 			controller: controller.NewController(),
 		}
 
-		_, _, err := srv.performSiteUpdate(context.Background(), "site1", settingsWithVersion{Settings: types.Settings{UtilityProvider: "test"}}, types.Credentials{}, false)
+		_, _, err := srv.performSiteUpdate(context.Background(), "site1", settingsWithVersion{UtilityProvider: "test"}, types.Credentials{}, false)
 		assert.NoError(t, err)
 
 		mockS.AssertCalled(t, "GetPriceHistory", mock.Anything, "site1", mock.Anything, mock.Anything)
@@ -5455,7 +5443,7 @@ func TestUpdateWeatherHistory(t *testing.T) {
 		seenOffsets := make(map[time.Duration]bool)
 		var nonZeroDay time.Time
 		var nonZeroOffset time.Duration
-		for d := 0; d < 30; d++ {
+		for d := range 30 {
 			day := baseDay.AddDate(0, 0, d)
 			off := siteStaggerOffset(siteID, day)
 			seenOffsets[off] = true
@@ -5519,11 +5507,9 @@ func TestSetESSModes(t *testing.T) {
 		mockES.On("SetModes", mock.Anything, types.BatteryModeChargeAny, types.SolarModeAny, mock.Anything).Return(true, nil)
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 3,
-					LastAttempt:            time.Now().Add(-time.Hour),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 3,
+				LastAttempt:            time.Now().Add(-time.Hour),
 			},
 			version: 1,
 		}
@@ -5558,11 +5544,9 @@ func TestSetESSModes(t *testing.T) {
 		}
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 3,
-					LastAttempt:            time.Now().Add(-time.Hour),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 3,
+				LastAttempt:            time.Now().Add(-time.Hour),
 			},
 			version: 1,
 		}
@@ -5588,10 +5572,8 @@ func TestSetESSModes(t *testing.T) {
 		}
 
 		s0 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 0,
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 0,
 			},
 			version: 1,
 		}
@@ -5604,11 +5586,9 @@ func TestSetESSModes(t *testing.T) {
 
 		// 2. Second permanent unauthorized error when ConsecutiveSetFailures >= 1 jumps to 40
 		s1 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 1,
-					LastAttempt:            time.Now(),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 1,
+				LastAttempt:            time.Now(),
 			},
 			version: 1,
 		}
@@ -5649,11 +5629,9 @@ func TestSetESSModes(t *testing.T) {
 		}
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveSetFailures: 1,
-					LastAttempt:            time.Now(),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveSetFailures: 1,
+				LastAttempt:            time.Now(),
 			},
 			version: 1,
 		}
@@ -5675,8 +5653,8 @@ func TestSetESSModes(t *testing.T) {
 		}).Return(true, nil)
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{ESS: "tesla"},
-			version:  1,
+			ESS:     "tesla",
+			version: 1,
 		}
 
 		srv := &Server{}
@@ -5694,7 +5672,7 @@ func TestSetESSModes(t *testing.T) {
 		mockES.On("SetModes", mock.Anything, types.BatteryModeChargeAny, types.SolarModeAny, mock.Anything).Return(true, nil).Once()
 
 		srv := &Server{}
-		settings := settingsWithVersion{Settings: types.Settings{ESS: "tesla"}, version: 1}
+		settings := settingsWithVersion{ESS: "tesla", version: 1}
 
 		changed1, err1 := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeNoExport, types.ModesOptions{}, settings)
 		require.NoError(t, err1)
@@ -5722,7 +5700,7 @@ func TestSetESSModes(t *testing.T) {
 			storage:            mockS,
 			setModesRetryDelay: time.Millisecond,
 		}
-		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+		settings := settingsWithVersion{ESS: "franklin", version: 1}
 
 		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
 		require.NoError(t, err)
@@ -5745,7 +5723,7 @@ func TestSetESSModes(t *testing.T) {
 			storage:            mockS,
 			setModesRetryDelay: time.Millisecond,
 		}
-		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+		settings := settingsWithVersion{ESS: "franklin", version: 1}
 
 		changed, err := srv.setESSModes(context.Background(), "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
 		assert.ErrorIs(t, err, timeoutErr)
@@ -5765,7 +5743,7 @@ func TestSetESSModes(t *testing.T) {
 		srv := &Server{
 			setModesRetryDelay: time.Millisecond,
 		}
-		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+		settings := settingsWithVersion{ESS: "franklin", version: 1}
 
 		changed, err := srv.setESSModes(ctx, "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
@@ -5792,7 +5770,7 @@ func TestSetESSModes(t *testing.T) {
 		srv := &Server{
 			setModesRetryDelay: 5 * time.Second,
 		}
-		settings := settingsWithVersion{Settings: types.Settings{ESS: "franklin"}, version: 1}
+		settings := settingsWithVersion{ESS: "franklin", version: 1}
 
 		start := time.Now()
 		changed, err := srv.setESSModes(ctx, "test-site", mockES, types.BatteryModeLoad, types.SolarModeAny, types.ModesOptions{}, settings)
@@ -5819,13 +5797,11 @@ func TestSetESSModes(t *testing.T) {
 
 		// Snapshot from ListSitesSettings becomes stale when notifications and battery reserve update concurrently
 		staleSnapshot := settingsWithVersion{
-			Settings: types.Settings{
-				ESS:                  "tesla",
-				MinBatterySOC:        20,
-				EncryptedCredentials: []byte("initial-cipher"),
-			},
-			version:   types.CurrentSettingsVersion,
-			updatedAt: fixedNow.Add(-time.Hour),
+			ESS:                  "tesla",
+			MinBatterySOC:        20,
+			EncryptedCredentials: []byte("initial-cipher"),
+			version:              types.CurrentSettingsVersion,
+			updatedAt:            fixedNow.Add(-time.Hour),
 		}
 		require.NoError(t, srv.storage.UpdateSiteNotificationSettings(context.Background(), "site-modes-rmw", "member@example.com", types.UserNotificationSettings{
 			MorningSummaryEnabled: true,
@@ -5921,12 +5897,10 @@ func TestSetESSModes(t *testing.T) {
 		}, types.CurrentSettingsVersion, fixedNow)
 
 		staleSnapshot := settingsWithVersion{
-			Settings: types.Settings{
-				ESS:                  "tesla",
-				EncryptedCredentials: encOrig,
-			},
-			version:   types.CurrentSettingsVersion,
-			updatedAt: fixedNow.Add(-5 * time.Minute),
+			ESS:                  "tesla",
+			EncryptedCredentials: encOrig,
+			version:              types.CurrentSettingsVersion,
+			updatedAt:            fixedNow.Add(-5 * time.Minute),
 		}
 
 		var logBuf bytes.Buffer
@@ -6053,12 +6027,10 @@ func TestMergeUtilityVPPEvents(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: now.Add(-24 * time.Hour),
-						End:   now.Add(48 * time.Hour),
-						Hours: []types.UtilityHourPeriod{
-							{HourStart: 14, HourEnd: 17},
-						},
+					Start: now.Add(-24 * time.Hour),
+					End:   now.Add(48 * time.Hour),
+					Hours: []types.UtilityHourPeriod{
+						{HourStart: 14, HourEnd: 17},
 					},
 					ReserveSOC: 20.0,
 				},
@@ -6098,10 +6070,8 @@ func TestMergeUtilityVPPEvents(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: now.Add(3 * time.Hour),
-						End:   now.Add(5 * time.Hour),
-					},
+					Start:      now.Add(3 * time.Hour),
+					End:        now.Add(5 * time.Hour),
 					ReserveSOC: 40.0,
 				},
 			},
@@ -6137,10 +6107,8 @@ func TestMergeUtilityVPPEvents(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: now.Add(3 * time.Hour),
-						End:   now.Add(4 * time.Hour),
-					},
+					Start:      now.Add(3 * time.Hour),
+					End:        now.Add(4 * time.Hour),
 					ReserveSOC: 40.0,
 				},
 			},
@@ -6165,10 +6133,8 @@ func TestMergeUtilityVPPEvents(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: now.Add(25 * time.Hour),
-						End:   now.Add(27 * time.Hour),
-					},
+					Start:      now.Add(25 * time.Hour),
+					End:        now.Add(27 * time.Hour),
 					ReserveSOC: 50.0,
 				},
 			},
@@ -6314,7 +6280,7 @@ func TestGetFuturePrices(t *testing.T) {
 		var histPrices []types.Price
 		for day := 1; day <= 3; day++ {
 			dStart := todayStart.AddDate(0, 0, -day)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				rate := 0.10 + float64(h)*0.005 + float64(day)*0.01
 				grid := 0.03
 				if h == 14 {
@@ -6392,7 +6358,7 @@ func TestGetFuturePrices(t *testing.T) {
 				DollarsPerKWH: 0.18,
 			})
 		}
-		for hr := 0; hr < 12; hr++ {
+		for hr := range 12 {
 			st := tomorrowStart.Add(time.Duration(hr) * time.Hour)
 			partialPrices = append(partialPrices, types.Price{
 				Provider:      "ameren",
@@ -6504,7 +6470,7 @@ func TestGetFuturePrices(t *testing.T) {
 		var histPrices []types.Price
 		for day := 1; day <= 3; day++ {
 			dStart := todayStart.AddDate(0, 0, -day)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				rate := 0.20
 				if h == 14 {
 					if day == 1 {
@@ -6576,7 +6542,7 @@ func TestGetFuturePrices(t *testing.T) {
 		var histPrices []types.Price
 		for day := 1; day <= 3; day++ {
 			dStart := todayStart.AddDate(0, 0, -day)
-			for slot := 0; slot < 48; slot++ {
+			for slot := range 48 {
 				st := dStart.Add(time.Duration(slot) * 30 * time.Minute)
 				importRate := 0.2802
 				periodName := "peak"
@@ -6763,7 +6729,7 @@ func TestGetFuturePrices(t *testing.T) {
 		var histPrices []types.Price
 		for day := 1; day <= 3; day++ {
 			dStart := todayStart.AddDate(0, 0, -day)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				st := dStart.Add(time.Duration(h) * time.Hour)
 				if h == 8 {
 					histPrices = append(histPrices,
@@ -7230,10 +7196,8 @@ func TestGetCombinedHistory(t *testing.T) {
 		}
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSTimeZone: nyLoc.String(),
-				Location:    &types.SiteLocation{},
-			},
+			ESSTimeZone: nyLoc.String(),
+			Location:    &types.SiteLocation{},
 		}
 
 		energy, weather, err := srv.getCombinedHistory(context.Background(), "site1", settings, historyStart, now, summaries)
@@ -7280,10 +7244,8 @@ func TestGetCombinedHistory(t *testing.T) {
 		}
 
 		settings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSTimeZone: "UTC",
-				Location:    &types.SiteLocation{},
-			},
+			ESSTimeZone: "UTC",
+			Location:    &types.SiteLocation{},
 		}
 
 		energy, weather, err := srv.getCombinedHistory(context.Background(), "site1", settings, historyStart, queryEnd, summaries)
@@ -7319,12 +7281,10 @@ func TestGetCombinedHistory(t *testing.T) {
 		}
 
 		locSettings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSTimeZone: chicagoLoc.String(),
-				Location: &types.SiteLocation{
-					Latitude:  41.8781,
-					Longitude: -87.6298,
-				},
+			ESSTimeZone: chicagoLoc.String(),
+			Location: &types.SiteLocation{
+				Latitude:  41.8781,
+				Longitude: -87.6298,
 			},
 		}
 
@@ -7380,7 +7340,7 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		// 3. ESS outage (no unsummarized energy <= yesterday, only today's data) and nil Location: zero warnings and zero GetWeather calls.
 		nilLocSettings := settingsWithVersion{
-			Settings: types.Settings{Location: nil},
+			Location: nil,
 		}
 		mockOutage := &mockStorage{}
 		mockOutage.On("GetEnergyHistory", mock.Anything, "site1", yesterday, today.AddDate(0, 0, 1)).Return([]types.DailyEnergyStats{
@@ -7433,10 +7393,8 @@ func TestGetCombinedHistory(t *testing.T) {
 
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
 		locSettings := settingsWithVersion{
-			Settings: types.Settings{
-				ESSTimeZone: chicagoLoc.String(),
-				Location:    &types.SiteLocation{Latitude: 41.8, Longitude: -87.6},
-			},
+			ESSTimeZone: chicagoLoc.String(),
+			Location:    &types.SiteLocation{Latitude: 41.8, Longitude: -87.6},
 		}
 
 		energy, weatherRes, err := srv.getCombinedHistory(context.Background(), "site1", locSettings, historyStart, now, summaries)
@@ -7478,7 +7436,7 @@ func TestGetCombinedHistory(t *testing.T) {
 		}, nil).Once()
 
 		srv := &Server{storage: mockS, nowFunc: func() time.Time { return now }}
-		settings := settingsWithVersion{Settings: types.Settings{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}}
+		settings := settingsWithVersion{ESSTimeZone: chicagoLoc.String(), Location: &types.SiteLocation{}}
 
 		var warnBuf bytes.Buffer
 		ctx := log.With(context.Background(), slog.New(slog.NewJSONHandler(&warnBuf, &slog.HandlerOptions{Level: slog.LevelWarn})))

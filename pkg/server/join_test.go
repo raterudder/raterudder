@@ -535,7 +535,7 @@ func TestHandleJoin(t *testing.T) {
 
 		// Create a request with 5 existing sites in context
 		sites := make([]types.UserSite, 5)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			sites[i] = types.UserSite{ID: fmt.Sprintf("site%d", i)}
 		}
 

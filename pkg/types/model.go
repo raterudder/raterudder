@@ -89,7 +89,7 @@ type UserApp struct {
 
 	// Pending OAuth authorization code fields (cleared atomically upon token exchange).
 	PendingCodeHash  string    `json:"pendingCodeHash,omitempty"`
-	PendingExpiresAt time.Time `json:"pendingExpiresAt,omitempty,omitzero"`
+	PendingExpiresAt time.Time `json:"pendingExpiresAt,omitzero"`
 	CodeChallenge    string    `json:"codeChallenge,omitempty"`
 	RedirectURI      string    `json:"redirectURI,omitempty"`
 }
@@ -132,7 +132,7 @@ type User struct {
 	RevokedSessions []RevokedSession   `json:"revokedSessions,omitempty"`
 	Subscriptions   []PushSubscription `json:"subscriptions,omitempty"`
 	Apps            []UserApp          `json:"apps,omitempty"`
-	TSTermsAccepted time.Time          `json:"tsTermsAccepted,omitempty,omitzero"`
+	TSTermsAccepted time.Time          `json:"tsTermsAccepted,omitzero"`
 }
 
 // ActionReason represents the type of action taken by the system.
@@ -179,7 +179,7 @@ type ModesOptions struct {
 // Action represents a control decision made by the system.
 type Action struct {
 	Timestamp               time.Time        `json:"timestamp"`
-	SystemTimestamp         time.Time        `json:"systemTimestamp,omitempty,omitzero"`
+	SystemTimestamp         time.Time        `json:"systemTimestamp,omitzero"`
 	Location                string           `json:"location,omitempty"`
 	BatteryMode             BatteryMode      `json:"batteryMode"`
 	SolarMode               SolarMode        `json:"solarMode"`
@@ -190,15 +190,15 @@ type Action struct {
 	CurrentPrice            *Price           `json:"currentPrice,omitempty"`
 	FuturePrice             *Price           `json:"futurePrice,omitempty"`
 	SystemStatus            SystemStatus     `json:"systemStatus"`
-	HitDeficitAt            time.Time        `json:"deficitAt,omitempty,omitzero"`
-	HitCapacityAt           time.Time        `json:"capacityAt,omitempty,omitzero"`
+	HitDeficitAt            time.Time        `json:"deficitAt,omitzero"`
+	HitCapacityAt           time.Time        `json:"capacityAt,omitzero"`
 	StrategyBenefitDollars  float64          `json:"strategyBenefitDollars,omitempty"`
 	DryRun                  bool             `json:"dryRun,omitempty"`
 	Fault                   bool             `json:"fault,omitempty"`
 	Failed                  bool             `json:"failed,omitempty"`
 	Paused                  bool             `json:"paused,omitempty"`
 	Error                   string           `json:"error,omitempty"`
-	SimulationParams        SimulationParams `json:"simulationParams,omitempty"`
+	SimulationParams        SimulationParams `json:"simulationParams,omitzero"`
 	Plan                    *Plan            `json:"plan,omitempty"`
 	PlanZstd                []byte           `json:"planZstd,omitempty"`
 	RecentHomeUsageKWH      float64          `json:"recentHomeUsageKWH,omitempty"`
@@ -212,9 +212,9 @@ type Action struct {
 	planLocation   *time.Location
 
 	// Deprecated: use HitDeficitAt
-	HitBufferedDeficitAt time.Time `json:"hitBufferedDeficitAt,omitempty,omitzero"`
+	HitBufferedDeficitAt time.Time `json:"hitBufferedDeficitAt,omitzero"`
 	// Deprecated: use HitDeficitAt
-	HitThresholdDeficitAt time.Time `json:"hitThresholdDeficitAt,omitempty,omitzero"`
+	HitThresholdDeficitAt time.Time `json:"hitThresholdDeficitAt,omitzero"`
 	// Deprecated: use BatteryMode
 	TargetBatteryMode BatteryMode `json:"targetBatteryMode,omitempty"`
 	// Deprecated: use SolarMode
@@ -563,7 +563,7 @@ type NotificationLog struct {
 	StatusCode int               `json:"statusCode"`
 	Error      string            `json:"error,omitempty"`
 	Clicked    bool              `json:"clicked,omitempty"`
-	TSClicked  time.Time         `json:"tsClicked,omitempty"`
+	TSClicked  time.Time         `json:"tsClicked,omitzero"`
 	Metadata   map[string]string `json:"metadata,omitempty"`
 }
 
@@ -602,8 +602,8 @@ const (
 type PlanNote struct {
 	Kind        PlanNoteKind  `json:"kind"`
 	Cause       PlanNoteCause `json:"cause,omitempty"`
-	WindowStart time.Time     `json:"windowStart,omitempty,omitzero"`
-	WindowEnd   time.Time     `json:"windowEnd,omitempty,omitzero"`
+	WindowStart time.Time     `json:"windowStart,omitzero"`
+	WindowEnd   time.Time     `json:"windowEnd,omitzero"`
 	TargetSOC   int           `json:"targetSoc,omitempty"`
 	Summary     string        `json:"summary,omitempty"`
 	Description string        `json:"description,omitempty"`

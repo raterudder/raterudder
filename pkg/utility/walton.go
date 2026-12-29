@@ -170,11 +170,9 @@ func waltonPeriods(plan string, opts types.UtilityRateOptions, years []int) []ty
 		// Export Credits - Avoided Energy Cost
 		// Avoided Energy Cost rate: Flat $0.026/kWh year-round
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-				End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-				LocationPtr: etLocation,
-			},
+			Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+			End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+			LocationPtr:              etLocation,
 			DollarsPerKWH:            0.026,
 			SeparateGenerationCredit: true,
 			Description:              "Walton EMC Avoided Energy Cost Export Credit",

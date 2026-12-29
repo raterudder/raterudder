@@ -66,11 +66,11 @@ func TestTOUUtility(t *testing.T) {
 	t.Run("GetPeriods TOU returns named periods excluding separate generation credits", func(t *testing.T) {
 		u := &genericTOU{
 			periods: []types.UtilityFeesPeriod{
-				{TimePeriod: types.TimePeriod{Name: "On-Peak"}, DollarsPerKWH: 0.20},
-				{TimePeriod: types.TimePeriod{Name: "Off-Peak"}, DollarsPerKWH: 0.10},
-				{TimePeriod: types.TimePeriod{Name: "Export"}, DollarsPerKWH: 0.05, SeparateGenerationCredit: true},
-				{TimePeriod: types.TimePeriod{Name: "Battery Export"}, DollarsPerKWH: 0.08, SeparateBatteryGenerationCredit: true},
-				{TimePeriod: types.TimePeriod{Name: "Grid Fee"}, DollarsPerKWH: 0.02, GridAdditional: true},
+				{Name: "On-Peak", DollarsPerKWH: 0.20},
+				{Name: "Off-Peak", DollarsPerKWH: 0.10},
+				{Name: "Export", DollarsPerKWH: 0.05, SeparateGenerationCredit: true},
+				{Name: "Battery Export", DollarsPerKWH: 0.08, SeparateBatteryGenerationCredit: true},
+				{Name: "Grid Fee", DollarsPerKWH: 0.02, GridAdditional: true},
 			},
 		}
 		periods, err := u.GetPeriods(context.Background())
@@ -133,15 +133,11 @@ func TestTOUUtility(t *testing.T) {
 		u := &genericTOU{
 			periods: []types.UtilityFeesPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						LocationPtr: ctLocation,
-					},
+					LocationPtr:   ctLocation,
 					DollarsPerKWH: 0.10,
 				},
 				{
-					TimePeriod: types.TimePeriod{
-						LocationPtr: ctLocation,
-					},
+					LocationPtr:    ctLocation,
 					DollarsPerKWH:  0.05,
 					GridAdditional: true,
 				},
@@ -162,15 +158,11 @@ func TestTOUUtility(t *testing.T) {
 		u := &genericTOU{
 			periods: []types.UtilityFeesPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						LocationPtr: ctLocation,
-					},
+					LocationPtr:   ctLocation,
 					DollarsPerKWH: 0.10,
 				},
 				{
-					TimePeriod: types.TimePeriod{
-						LocationPtr: etLocation,
-					},
+					LocationPtr:    etLocation,
 					DollarsPerKWH:  0.05,
 					GridAdditional: true,
 				},
@@ -783,32 +775,26 @@ func TestTOUUtility(t *testing.T) {
 			name: "15min_test",
 			periods: []types.UtilityFeesPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Hours: []types.UtilityHourPeriod{
-							{HourStart: 0, HourEnd: 8, MinuteEnd: 15},
-						},
-						LocationPtr: etLocation,
+					Hours: []types.UtilityHourPeriod{
+						{HourStart: 0, HourEnd: 8, MinuteEnd: 15},
 					},
+					LocationPtr:   etLocation,
 					DollarsPerKWH: 0.10,
 					Description:   "Base Morning",
 				},
 				{
-					TimePeriod: types.TimePeriod{
-						Hours: []types.UtilityHourPeriod{
-							{HourStart: 8, MinuteStart: 15, HourEnd: 8, MinuteEnd: 45},
-						},
-						LocationPtr: etLocation,
+					Hours: []types.UtilityHourPeriod{
+						{HourStart: 8, MinuteStart: 15, HourEnd: 8, MinuteEnd: 45},
 					},
+					LocationPtr:   etLocation,
 					DollarsPerKWH: 0.40,
 					Description:   "Peak 15-Min",
 				},
 				{
-					TimePeriod: types.TimePeriod{
-						Hours: []types.UtilityHourPeriod{
-							{HourStart: 8, MinuteStart: 45, HourEnd: 24},
-						},
-						LocationPtr: etLocation,
+					Hours: []types.UtilityHourPeriod{
+						{HourStart: 8, MinuteStart: 45, HourEnd: 24},
 					},
+					LocationPtr:   etLocation,
 					DollarsPerKWH: 0.10,
 					Description:   "Base Day/Night",
 				},

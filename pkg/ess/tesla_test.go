@@ -4861,7 +4861,7 @@ func TestTesla(t *testing.T) {
 
 	t.Run("DoRequest Tariff Truncation", func(t *testing.T) {
 		largeTariff := make(map[string]any)
-		for i := 0; i < 150; i++ {
+		for i := range 150 {
 			largeTariff[fmt.Sprintf("season_%d", i)] = "some large string content taking up plenty of bytes"
 		}
 		smallTariff := map[string]any{
@@ -5399,7 +5399,7 @@ func TestTesla(t *testing.T) {
 		teslaSys.baseURL = "http://tesla.mock"
 
 		var wg sync.WaitGroup
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()

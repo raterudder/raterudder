@@ -35,7 +35,7 @@ func (o settingOverrides) apply(settings *types.Settings) ([]string, error) {
 	}
 
 	if o.periodMinSOC != "" {
-		for _, pair := range strings.Split(o.periodMinSOC, ",") {
+		for pair := range strings.SplitSeq(o.periodMinSOC, ",") {
 			pair = strings.TrimSpace(pair)
 			if pair == "" {
 				continue

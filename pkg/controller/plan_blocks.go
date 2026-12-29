@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/raterudder/raterudder/pkg/log"
@@ -352,7 +353,7 @@ func buildTimelineBlocks(
 	}
 	var initBlocks []initialBlock
 	start := 0
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		split := hasHardSplit(i)
 		if !split && i+1 < len(timeline) {
 			samePrice := isSamePrice(timeline[i].importRate, timeline[i].exportRate, timeline[i+1].importRate, timeline[i+1].exportRate) &&
@@ -928,7 +929,7 @@ func expandBlockAction(
 	if _, ok := getHardOverride(block.startIdx, choice, startState, timeline, vppEvents, settings, currentStatus, defaultSolarMode, history); ok {
 		effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
 		simState := startState
-		for i := 0; i < L; i++ {
+		for i := range L {
 			ov, _ := getHardOverride(block.startIdx+i, choice, simState, timeline, vppEvents, settings, currentStatus, defaultSolarMode, history)
 			actions[i] = ov
 			simState, _ = stepPhysics(simState, ov, timeline[block.startIdx+i], settings, effRT)
@@ -941,7 +942,7 @@ func expandBlockAction(
 	// homeowner-facing description once the full winning trajectory is finalized.
 	switch choice.actionType {
 	case blockActionLoad:
-		for i := 0; i < L; i++ {
+		for i := range L {
 			actions[i] = actionCandidate{
 				batteryMode: types.BatteryModeLoad,
 				solarMode:   defaultSolarMode,
@@ -953,7 +954,7 @@ func expandBlockAction(
 		// targetSOC floor to shed excess battery energy before an upcoming solar/peak cycle, discharge in
 		// BatteryModeLoad at the start of the block down to floorSOC and hold the remainder in Standby.
 		if choice.targetSOC <= 0 {
-			for i := 0; i < L; i++ {
+			for i := range L {
 				actions[i] = actionCandidate{
 					batteryMode: types.BatteryModeStandby,
 					solarMode:   defaultSolarMode,
@@ -965,7 +966,7 @@ func expandBlockAction(
 		floorSOC := max(choice.targetSOC, block.minSOC)
 		simState := startState
 		discharging := simState.soc > floorSOC+socTargetTolerancePct
-		for i := 0; i < L; i++ {
+		for i := range L {
 			step := block.startIdx + i
 			batMode := types.BatteryModeStandby
 			if discharging {
@@ -992,7 +993,7 @@ func expandBlockAction(
 		effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
 		floorSOC := max(choice.targetSOC, block.minSOC)
 		solarExportStartIdx, hasSolarExport := findSolarExportStartIdx(block, startState, timeline, settings, defaultSolarMode, floorSOC, effRT, lastAction)
-		for i := 0; i < L; i++ {
+		for i := range L {
 			actions[i] = solarExportOrLoadCandForStep(block.startIdx+i, solarExportStartIdx, hasSolarExport, defaultSolarMode)
 		}
 
@@ -1036,7 +1037,7 @@ func expandBlockAction(
 			(effectiveTarget <= startState.soc+socTargetTolerancePct &&
 				!madePreHeatProgress &&
 				(!inReserveDeficit || !settings.GridChargeBatteries || choice.targetSOC <= startState.soc+socTargetTolerancePct)) {
-			for i := 0; i < L; i++ {
+			for i := range L {
 				actions[i] = actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
 			}
 			break
@@ -1200,9 +1201,9 @@ func expandBlockAction(
 					}
 				} else {
 					bufferSteps := min(2, L-K)
-					for i := len(tiedPositions) - 1; i >= 0; i-- {
-						if tiedPositions[i]+K-1 <= block.endIdx-bufferSteps {
-							bestStart = tiedPositions[i]
+					for _, tiedPosition := range slices.Backward(tiedPositions) {
+						if tiedPosition+K-1 <= block.endIdx-bufferSteps {
+							bestStart = tiedPosition
 							break
 						}
 					}
@@ -1251,7 +1252,7 @@ func expandBlockAction(
 
 		// Intervals outside the contiguous K-step charge window [chosenStart .. chosenStart+chosenK-1]
 		// hold in BatteryModeStandby so the battery does not immediately discharge newly charged energy.
-		for i := 0; i < L; i++ {
+		for i := range L {
 			step := block.startIdx + i
 			if step >= chosenStart && step < chosenStart+chosenK {
 				actions[i] = actionCandidate{
@@ -1294,7 +1295,7 @@ func expandBlockAction(
 
 		if endLoadSOC <= floorSOC+socTargetTolerancePct {
 			// Home load alone drains the battery down to or below floorSOC; run prefixCandForStep across the entire block.
-			for i := 0; i < L; i++ {
+			for i := range L {
 				actions[i] = prefixCandForStep(block.startIdx + i)
 			}
 			break
@@ -1336,7 +1337,7 @@ func expandBlockAction(
 			}
 		}
 
-		for i := 0; i < L; i++ {
+		for i := range L {
 			step := block.startIdx + i
 			if step >= chosenStart && step < chosenStart+chosenK {
 				actions[i] = actionCandidate{
@@ -1372,7 +1373,7 @@ func expandAndStepBlockPlanInto(
 	history []types.EnergyStats,
 ) ([]actionCandidate, []planState, []intervalMetrics) {
 	totalSteps := 0
-	for b := 0; b < len(blocks); b++ {
+	for b := range blocks {
 		if L := blocks[b].endIdx - blocks[b].startIdx + 1; L > 0 {
 			totalSteps += L
 		}
@@ -1394,13 +1395,13 @@ func expandAndStepBlockPlanInto(
 
 	states[0] = initial
 	pos := 0
-	for b := 0; b < len(blocks); b++ {
+	for b := range blocks {
 		L := blocks[b].endIdx - blocks[b].startIdx + 1
 		if L <= 0 {
 			continue
 		}
 		expanded := expandBlockAction(actions[pos:pos+L:pos+L], &scratch.tiedPositions, blocks[b], choices[b], states[pos], timeline, vppEvents, settings, currentStatus, lastAction, history)
-		for i := 0; i < L; i++ {
+		for i := range L {
 			states[pos+i+1], metrics[pos+i] = stepPhysics(states[pos+i], expanded[i], timeline[pos+i], settings, roundTripEff)
 		}
 		pos += L
@@ -1429,7 +1430,7 @@ func expandBlockPlan(
 	full := make([]actionCandidate, 0, len(timeline))
 	var tiedBuf []int
 	st := initial
-	for b := 0; b < len(blocks); b++ {
+	for b := range blocks {
 		L := blocks[b].endIdx - blocks[b].startIdx + 1
 		if L <= 0 {
 			continue
@@ -1867,7 +1868,7 @@ func validateCandidateTrajectory(
 	metrics := make([]intervalMetrics, len(timeline))
 	states[0] = initialState
 
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		states[i+1], metrics[i] = stepPhysics(states[i], actions[i], timeline[i], settings, roundTripEff)
 	}
 
@@ -1891,7 +1892,7 @@ func validateTrajectoryStates(
 	}
 
 	firstChargeIdx := -1
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		if actions[i].batteryMode == types.BatteryModeChargeAny {
 			firstChargeIdx = i
 			break
@@ -1919,7 +1920,7 @@ func validateTrajectoryStates(
 		return timeline[idx].batteryExportRate
 	}
 
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		if actions[i].batteryMode == types.BatteryModeStandby &&
 			actions[i].reason != types.ActionReasonVPPPrep &&
 			actions[i].reason != types.ActionReasonVPPActive &&
@@ -2017,7 +2018,7 @@ func validateTrajectoryStates(
 	hasPriorCharge := false
 	var maxPriorChargeRate float64
 	var preChargeSOC float64
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		if actions[i].batteryMode == types.BatteryModeExport &&
 			actions[i].reason != types.ActionReasonVPPActive &&
 			actions[i].reason != types.ActionReasonVPPPrep &&
@@ -2059,7 +2060,7 @@ func validateTrajectoryStates(
 			preChargeSOC = 0
 		}
 	}
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		if actions[i].batteryMode == types.BatteryModeExport &&
 			actions[i].reason != types.ActionReasonVPPActive &&
 			metrics[i].batExportKWH > minSignificantBatteryPowerKW*timeline[i].durationHours {
@@ -2102,7 +2103,7 @@ func validateTrajectoryStates(
 		var priorCharge priorChargeState
 		initialSOC := initialState.soc
 		initialMinSOC := timeline[0].minSOC
-		for i := 0; i < len(timeline); i++ {
+		for i := range timeline {
 			if !timeline[i].isReserveDeficitStep(states[i], states[i+1], actions[i], initialSOC, initialMinSOC) {
 				deficitStartIdx = -1
 				priorCharge.update(actions[i], states[i], states[i+1], timeline[i], initialSOC, initialMinSOC)
@@ -2321,7 +2322,7 @@ func hasUnrecoveredBlockDeficit(
 ) bool {
 	pc := priorCharge
 	deficitStartIdx := priorDeficitStartIdx
-	for idx := 0; idx < blockLen; idx++ {
+	for idx := range blockLen {
 		tIdx := block.startIdx + idx
 		act := checkActs[idx]
 		if !timeline[tIdx].isReserveDeficitStep(checkStates[idx], checkStates[idx+1], act, initialSOC, initialMinSOC) {
@@ -2361,7 +2362,7 @@ func scoreCandidateTrajectory(
 	states[0] = initial
 	optParams := settings.GetOptimizationParams()
 	wear := getWearRates(settings, optParams)
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		states[i+1], metrics[i] = stepPhysics(states[i], actions[i], timeline[i], settings, roundTripEff)
 	}
 	score, totalPhysicalCost = scoreTrajectoryStates(actions, states, metrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, nil)
@@ -2444,7 +2445,7 @@ func scoreTrajectoryStates(
 ) (score float64, totalPhysicalCost float64) {
 	hasPrecomputedPeaks := len(upcomingHigherPeaks) == len(timeline)
 	var discountedPhysicalCost, wearSum, penaltySum, elapsedHours float64
-	for i := 0; i < len(timeline); i++ {
+	for i := range timeline {
 		totalPhysicalCost += metrics[i].costDollars
 		dur := max(0.0, timeline[i].durationHours)
 		midHours := elapsedHours + 0.5*dur
@@ -2470,7 +2471,7 @@ func scoreTrajectoryStates(
 	var vppDeficitSOC int
 	for _, vpp := range vppEvents {
 		if vpp.mandatory && settings.GridChargeBatteries && !initial.chargingDisabled {
-			for i := 0; i < len(timeline); i++ {
+			for i := range timeline {
 				if timeline[i].endTime.Equal(vpp.deadline) || (timeline[i].startTime.Before(vpp.deadline) && timeline[i].endTime.After(vpp.deadline)) {
 					vppDeficitSOC += calculateVPPDeficitSOC(initial, states[i+1], vpp.deadline, chargeEff, settings.GridChargeBatteries, timeline)
 				}
@@ -2656,7 +2657,7 @@ func critiqueBlockPlan(
 		hasPrecomputed := contiguousBlocks && len(tcActs) == len(timeline) && len(tcStates) == len(timeline)+1
 		if hasPrecomputed {
 			needCheck := false
-			for k := 0; k < len(blocks); k++ {
+			for k := range blocks {
 				if k == skipIdxA || k == skipIdxB {
 					continue
 				}
@@ -2700,7 +2701,7 @@ func critiqueBlockPlan(
 		var priorCharge priorChargeState
 		deficitStartIdx := -1
 		decoupleIdx := 0
-		for k := 0; k < len(blocks); k++ {
+		for k := range blocks {
 			blockEntryStates[k] = blockStartState
 			blockDrainedSOC[k] = 0
 			wasRecoveryCharge := false
@@ -2943,13 +2944,13 @@ func critiqueBlockPlan(
 	}
 	// Iterative single-block & paired-block critique loop (up to 5 rounds).
 	maxCritiqueIters := 5
-	for iter := 0; iter < maxCritiqueIters; iter++ {
+	for iter := range maxCritiqueIters {
 		bestIterScore := currentScore
 		foundImprovement := false
 
 		evaluateVariantBatch := func(skipA, skipB int) {
 			numBase := len(scratch.variantChoices)
-			for i := 0; i < numBase; i++ {
+			for i := range numBase {
 				trialChoices := scratch.variantChoices[i]
 				trialActs, trialStates, trialMetrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 				if tcRec, ok := ensureReserveRecoveryBlocks(trialChoices, trialActs, trialStates, skipA, skipB, false); ok {
@@ -2982,7 +2983,7 @@ func critiqueBlockPlan(
 
 		// 1. Single-block trials: test replacing one block's action at a time.
 
-		for b := 0; b < len(blocks); b++ {
+		for b := range blocks {
 			minSOC := blocks[b].minSOC
 			blockStartState := initialState
 			if blocks[b].startIdx < len(currentStates) {
@@ -3677,7 +3678,7 @@ func optimizeBlockTargets(
 	chargeCount := 0
 	exportBlockIdx := -1
 	directSolarExportBlockIdx := -1
-	for b := 0; b < len(blocks); b++ {
+	for b := range blocks {
 		if choices[b].actionType == blockActionCharge {
 			chargeCount++
 			if chargeBlockIdx == -1 {
@@ -3698,7 +3699,7 @@ func optimizeBlockTargets(
 	// prefer the first Charge block that actually adds SOC for the 2D joint (C, E) search.
 	if chargeCount > 1 && exportBlockIdx != -1 {
 		if _, initStates, _ := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); len(initStates) > 0 {
-			for b := 0; b < len(blocks); b++ {
+			for b := range blocks {
 				if choices[b].actionType != blockActionCharge || len(initStates) <= blocks[b].endIdx+1 {
 					continue
 				}
@@ -3835,9 +3836,9 @@ func optimizeBlockTargets(
 	// Run up to 2 passes so that when a downstream block's target is refined in pass 1 (e.g. a morning solar Charge
 	// block stepping down from 100% to 98% to leave headroom for late-block solar), an earlier Charge block can
 	// re-evaluate in pass 2 and drop unnecessary pre-charging.
-	for pass := 0; pass < 2; pass++ {
+	for range 2 {
 		changed := false
-		for b := 0; b < len(blocks); b++ {
+		for b := range blocks {
 			switch choices[b].actionType {
 			case blockActionCharge:
 				minC := blocks[b].minSOC
@@ -4326,7 +4327,7 @@ func optimizeBlockTargets(
 			}
 			tMetrics := scratch.trialMetrics[:len(timeline)]
 			tStates[0] = initial
-			for i := 0; i < len(timeline); i++ {
+			for i := range timeline {
 				tStates[i+1], tMetrics[i] = stepPhysics(tStates[i], tActs[i], timeline[i], settings, roundTripEff)
 			}
 			scratch.trialStates = tStates

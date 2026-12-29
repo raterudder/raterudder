@@ -5184,7 +5184,7 @@ func TestFranklin(t *testing.T) {
 			var socs []float64
 			var gridHome []float64
 			var zeros []float64
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				for m := 0; m < 60; m += 5 {
 					times = append(times, fmt.Sprintf("%s %02d:%02d:00", dayStr, h, m))
 					socs = append(socs, 50.0)

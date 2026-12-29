@@ -130,14 +130,14 @@ func linearRegression(xs, ys []float64) (float64, float64, float64) {
 		return 0, 0, 0
 	}
 	var sumX, sumY float64
-	for i := 0; i < n; i++ {
+	for i := range n {
 		sumX += xs[i]
 		sumY += ys[i]
 	}
 	meanX := sumX / float64(n)
 	meanY := sumY / float64(n)
 	var num, denX, denY float64
-	for i := 0; i < n; i++ {
+	for i := range n {
 		dx := xs[i] - meanX
 		dy := ys[i] - meanY
 		num += dx * dy
@@ -173,10 +173,7 @@ func floorPercentileSortedOrCopy(vals []float64, p float64) float64 {
 	s := make([]float64, len(vals))
 	copy(s, vals)
 	sort.Float64s(s)
-	idx := int(math.Floor(float64(len(s)-1) * p))
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(int(math.Floor(float64(len(s)-1)*p)), 0)
 	if idx >= len(s) {
 		idx = len(s) - 1
 	}
@@ -262,7 +259,7 @@ func detectSingleHVACMode(
 	var maxHrTempC [24]float64
 	var minHrDegDeltaC [24]float64
 	var maxHrDegDeltaC [24]float64
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		minHrTempC[hr] = math.MaxFloat64
 		maxHrTempC[hr] = -math.MaxFloat64
 		minHrDegDeltaC[hr] = math.MaxFloat64
@@ -371,7 +368,7 @@ func detectSingleHVACMode(
 	}
 
 	activeHoursCount := 0
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		if len(xsHr[hr]) < p.minDays || activeCountHr[hr] < p.minActiveDays {
 			continue
 		}
@@ -547,7 +544,7 @@ type seasonalHourMedians struct {
 
 func computeSeasonalHourMedians(byHour [24][]hourTempLoad) seasonalHourMedians {
 	var res seasonalHourMedians
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		var coldVals, hotVals []float64
 		for _, tl := range byHour[hr] {
 			if tl.tempC < coldHeatingBaseTempC {

@@ -169,8 +169,8 @@ func TestDetectEVCharging(t *testing.T) {
 		// With >= 4 local core hours >= 8.2 kW and >= 6.5 kW step, adaptive thresholds rise to 6.8 / 5.4 kW.
 		baseTime := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.2
@@ -196,8 +196,8 @@ func TestDetectEVCharging(t *testing.T) {
 		// GuardSlowNight2H keeps the default 4.8 / 3.5 kW thresholds so the slower EV is still detected.
 		baseTime := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.2
@@ -269,8 +269,8 @@ func TestDetectEVCharging(t *testing.T) {
 		// DetectEVCharging anchors 01:00-02:00 and raises thresholds to 6.8 / 5.4 kW.
 		baseTime := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if h == 1 || h == 2 {
 					load = 11.2
@@ -300,8 +300,8 @@ func TestDetectEVCharging(t *testing.T) {
 		require.NoError(t, err)
 		baseNY := time.Date(2026, 7, 1, 0, 0, 0, 0, nyLoc)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 10 || h == 11) {
 					load = 11.2 // High-power daytime session
@@ -360,10 +360,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		checkChargerPower := func(t *testing.T, evKW float64) {
 			var history []types.EnergyStats
 			startDate := time.Date(2026, 7, 20, 0, 0, 0, 0, time.UTC) // Monday
-			for d := 0; d < 28; d++ {
+			for d := range 28 {
 				dayTime := startDate.AddDate(0, 0, d)
 				wd := dayTime.Weekday()
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					load := 1.0
 					if h >= 12 && h <= 17 {
 						load = 1.5
@@ -414,9 +414,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		// and normal household cycling appliances (3.5 kW electric dryer) are NOT flagged as EV outliers.
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.0
 				if d == 2 && (h == 13 || h == 14 || h == 15) {
 					load = 2.4 // Level 1 charger (1.0 base + 1.4 kW)
@@ -445,9 +445,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		weatherByHour := make(map[time.Time]float64)
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				load := 1.0
 				temp := 21.0
@@ -503,10 +503,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		// with the 0.5 kWh overnight sleeping baseline rather than daytime AC levels.
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startDate.AddDate(0, 0, d)
 			isEVNight := d%3 == 0
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.2
 				if h >= 0 && h <= 5 {
 					load = 0.5
@@ -541,11 +541,11 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		//    without chaining to a second adjacent hour (04:00).
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 12; d++ {
+		for d := range 12 {
 			dayTime := startDate.AddDate(0, 0, d)
 			// 9 out of 12 nights (75%) have EV charging at 01:00-02:00 (plus a 3.8 kWh shoulder at 03:00)
 			isEVNight := d%4 != 3
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 1.1
 				if h >= 0 && h <= 6 {
 					load = 0.6
@@ -586,9 +586,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		//   NOT qualify as an actual EV anchor (< 8.0 kW) and does NOT pull adjacent 4.0 kWh at 19:00 into Pass 2.
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			dayTime := startDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.4
@@ -637,9 +637,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 	t.Run("SlowNightGuardProtectsMixedTwoEVHousehold", func(t *testing.T) {
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			dayTime := startDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.4 // Fast EV sessions (4 high-core hours)
@@ -671,9 +671,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		// - Overnight 0.8 kWh baseline at 01:00 hitting 8.4 kWh EV charge (step 7.6 kWh) -> stripped.
 		var history []types.EnergyStats
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 7; d++ {
+		for d := range 7 {
 			dayTime := startDate.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.8
 				if h >= 12 && h <= 21 {
 					load = 1.5
@@ -714,9 +714,9 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		buildBase := func(days int, baseKW float64) []types.EnergyStats {
 			startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 			var hist []types.EnergyStats
-			for d := 0; d < days; d++ {
+			for d := range days {
 				dayTime := startDate.AddDate(0, 0, d)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					hist = append(hist, types.EnergyStats{
 						TSHourStart: time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC),
 						HomeKWH:     baseKW,
@@ -805,10 +805,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		startDate := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.Truncate(time.Hour).UTC()] = tempC
 				load := 1.2
@@ -837,10 +837,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
 		evDays := map[int]bool{2: true, 6: true, 10: true, 14: true}
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.Truncate(time.Hour).UTC()] = tempC
 				load := 1.0
@@ -879,10 +879,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
 		evDays := map[int]bool{11: true, 13: true, 15: true}
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.Truncate(time.Hour).UTC()] = tempC
 				load := 0.8 + 0.025*max(0.0, 10.0-tempC)
@@ -908,10 +908,10 @@ func TestDetectIntermittentEVAndLoadSpikes(t *testing.T) {
 		startDate := time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 18.0 + float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.Truncate(time.Hour).UTC()] = tempC
 				load := 0.8

@@ -104,24 +104,22 @@ func eversourceVPPPeriods(opts types.UtilityRateOptions, years []int) (types.Uti
 
 		for _, month := range []time.Month{time.June, time.July, time.August} {
 			p := types.UtilityVPPPeriod{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(year, month, 1, 0, 0, 0, 0, etLocation),
-					End:   time.Date(year, month+1, 1, 0, 0, 0, 0, etLocation),
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 17, HourEnd: 20},
-					},
-					DaysOfTheWeek: []time.Weekday{
-						time.Monday,
-						time.Tuesday,
-						time.Wednesday,
-						time.Thursday,
-						time.Friday,
-					},
-					SpecificDates:    holidays,
-					SpecificDatesNot: true,
-					LocationPtr:      etLocation,
+				Start: time.Date(year, month, 1, 0, 0, 0, 0, etLocation),
+				End:   time.Date(year, month+1, 1, 0, 0, 0, 0, etLocation),
+				Hours: []types.UtilityHourPeriod{
+					{HourStart: 17, HourEnd: 20},
 				},
-				ReserveSOC: 20,
+				DaysOfTheWeek: []time.Weekday{
+					time.Monday,
+					time.Tuesday,
+					time.Wednesday,
+					time.Thursday,
+					time.Friday,
+				},
+				SpecificDates:    holidays,
+				SpecificDatesNot: true,
+				LocationPtr:      etLocation,
+				ReserveSOC:       20,
 			}
 			periods = append(periods, p)
 		}
@@ -787,7 +785,7 @@ func fillEversourceVPPWeekdayRates(rates []vppDailyRate, targetStart, today time
 }
 
 func (c *baseEversourceVPP) fetchHistoryAndCache(ctx context.Context) error {
-	_, err, _ := c.sfGroup.Do("vppHistoryFetch", func() (interface{}, error) {
+	_, err, _ := c.sfGroup.Do("vppHistoryFetch", func() (any, error) {
 		req, err := http.NewRequestWithContext(ctx, "GET", c.vppHistoryURL, nil)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create request for eversource vpp history: %w", err)

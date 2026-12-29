@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -1379,7 +1380,7 @@ func (c *Controller) buildPostHorizonValuation(
 	var postHorizonSolarSurplusKWH float64
 	lastHourRate := postHorizon.knownPostHorizonRate
 	defaultHourlyLoadKWH := defaultPostHorizonLoadKWH / float64(postHorizonLoadForecastHours)
-	for h := 0; h < postHorizonLoadForecastHours; h++ {
+	for h := range postHorizonLoadForecastHours {
 		tStart := horizonEnd.Add(time.Duration(h) * time.Hour)
 		tEnd := tStart.Add(time.Hour)
 
@@ -1886,8 +1887,7 @@ func estimateInitialThermalState(
 		var elapsed float64
 		var latestCountedHourEnd time.Time
 		expectedEnd := now.Truncate(time.Hour)
-		for i := len(recent) - 1; i >= 0; i-- {
-			h := recent[i]
+		for _, h := range slices.Backward(recent) {
 			hEnd := h.TSHourStart.Add(time.Hour)
 			if hEnd.After(expectedEnd.Add(time.Minute)) {
 				continue
@@ -1973,8 +1973,7 @@ func estimateInitialThermalState(
 	}
 
 	expectedEnd := now.Truncate(time.Hour)
-	for i := len(recent) - 1; i >= 0; i-- {
-		h := recent[i]
+	for _, h := range slices.Backward(recent) {
 		hEnd := h.TSHourStart.Add(time.Hour)
 		if hEnd.After(expectedEnd.Add(time.Minute)) {
 			continue
@@ -2804,7 +2803,7 @@ func finalizeDecisionAndPlan(
 	var periods []types.PlanPeriod
 	var totalCostDollars, totalExportCredits float64
 
-	for i := 0; i < len(resolvedActions); i++ {
+	for i := range resolvedActions {
 		action := resolvedActions[i]
 		interval := timeline[i]
 		if !interval.startTime.Before(planDisplayEnd) {
@@ -2919,14 +2918,14 @@ func calculateRecentUsageVsQ3(
 
 	var s1, s2, sCurr types.EnergyStats
 	// History is chronologically ordered, so search backwards from the end
-	for i := len(history) - 1; i >= 0; i-- {
-		th := localHour(history[i].TSHourStart)
+	for _, h := range slices.Backward(history) {
+		th := localHour(h.TSHourStart)
 		if th.Equal(t1) && s1.HomeKWH == 0 {
-			s1 = history[i]
+			s1 = h
 		} else if th.Equal(t2) && s2.HomeKWH == 0 {
-			s2 = history[i]
+			s2 = h
 		} else if th.Equal(currentHour) && sCurr.HomeKWH == 0 {
-			sCurr = history[i]
+			sCurr = h
 		}
 		if s1.HomeKWH != 0 && s2.HomeKWH != 0 && sCurr.HomeKWH != 0 {
 			break

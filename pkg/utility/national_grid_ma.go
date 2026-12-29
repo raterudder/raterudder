@@ -186,7 +186,7 @@ func nationalGridMAPeriods(plan string, opts types.UtilityRateOptions, years []i
 		yearStart := time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation)
 		yearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod:     types.TimePeriod{Start: yearStart, End: yearEnd, LocationPtr: etLocation},
+			Start: yearStart, End: yearEnd, LocationPtr: etLocation,
 			DollarsPerKWH:  nationalGridMANonCreditableDeliveryDollarsPerKWH,
 			GridAdditional: true,
 			Description:    gridAdditionalDesc,

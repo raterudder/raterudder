@@ -18,7 +18,7 @@ type HourlySavingsStatsDebugging struct {
 // SavingsStats is the response type for the savings endpoint
 type SavingsStats struct {
 	Timestamp       time.Time                     `json:"timestamp"`
-	EndTimestamp    time.Time                     `json:"endTimestamp,omitempty"`
+	EndTimestamp    time.Time                     `json:"endTimestamp,omitzero"`
 	Cost            float64                       `json:"cost"`
 	Credit          float64                       `json:"credit"`
 	BatterySavings  float64                       `json:"batterySavings"` // Estimated Battery Savings = Avoided - Charging

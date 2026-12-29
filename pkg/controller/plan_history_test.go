@@ -258,19 +258,19 @@ func TestPlanHistory(t *testing.T) {
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
 				settings.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 1}}}, MinBatterySOC: 30},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}}, MinBatterySOC: 50},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}}, MinBatterySOC: 30},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 1}}, MinBatterySOC: 30},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}, MinBatterySOC: 50},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}, MinBatterySOC: 30},
 				}
 			case "site15":
 				settings.MinBatterySOC = 20
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
 				settings.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}}}, MinBatterySOC: 20},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 16}}}, MinBatterySOC: 80},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}}}, MinBatterySOC: 20},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}}}, MinBatterySOC: 80},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}}, MinBatterySOC: 20},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 16}}, MinBatterySOC: 80},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}}, MinBatterySOC: 20},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}}, MinBatterySOC: 80},
 				}
 				dcCoupled = true
 			case "site16":
@@ -405,7 +405,7 @@ func TestPlanHistory(t *testing.T) {
 						}
 					}
 				} else {
-					for k := 0; k < 24; k++ {
+					for k := range 24 {
 						tFuture := tCurrent.Truncate(time.Hour).Add(time.Duration(k) * time.Hour)
 						stat, _ := findEnergyStats(dataset.EnergyHistory, tFuture, fileLoc)
 						mockHistory = append(mockHistory, types.EnergyStats{
@@ -420,7 +420,7 @@ func TestPlanHistory(t *testing.T) {
 					var forecastHours []types.HourlyWeather
 					var firstSolarTime time.Time
 					var lastSolarTime time.Time
-					for k := 0; k < 24; k++ {
+					for k := range 24 {
 						tFuture := tCurrent.Truncate(time.Hour).Add(time.Duration(k) * time.Hour)
 						stat, _ := findEnergyStats(dataset.EnergyHistory, tFuture, fileLoc)
 						if stat.SolarKWH > 0.05 {
@@ -514,7 +514,7 @@ func TestPlanHistory(t *testing.T) {
 
 				// Run minute-by-minute simulation for the interval [tCurrent, tNext]
 				stepMinutes := int(math.Ceil(duration.Minutes()))
-				for m := 0; m < stepMinutes; m++ {
+				for m := range stepMinutes {
 					tMin := tCurrent.Add(time.Duration(m) * time.Minute)
 					dt := 1.0 / 60.0
 
@@ -737,7 +737,7 @@ func TestPlanHistory(t *testing.T) {
 func findDominatedPlanPeriods(plan types.Plan) []string {
 	var violations []string
 	periods := plan.Periods
-	for i := 0; i < len(periods); i++ {
+	for i := range periods {
 		p := periods[i]
 		// 1. HoldThenCheaperExport
 		if p.BatteryMode == types.BatteryModeStandby &&

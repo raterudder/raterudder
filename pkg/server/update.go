@@ -2774,7 +2774,7 @@ func flattenDailyEnergyStats(daily []types.DailyEnergyStats) []types.EnergyStats
 func getCronGroups(nowTime time.Time, kind string, idx int, total int) ([]int, error) {
 	if kind == "" {
 		allGroups := make([]int, 16)
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			allGroups[i] = i + 1
 		}
 		return allGroups, nil
@@ -2784,7 +2784,7 @@ func getCronGroups(nowTime time.Time, kind string, idx int, total int) ([]int, e
 	switch kind {
 	case "all":
 		groups = make([]int, 16)
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			groups[i] = i + 1
 		}
 	case "comed":

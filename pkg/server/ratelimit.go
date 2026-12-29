@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -216,8 +217,8 @@ func getClientIP(r *http.Request) string {
 		}
 
 		found := false
-		for i := len(ips) - 1; i >= 0; i-- {
-			ipStr := strings.TrimSpace(ips[i])
+		for i, rawIP := range slices.Backward(ips) {
+			ipStr := strings.TrimSpace(rawIP)
 			ip := net.ParseIP(ipStr)
 			if ip != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
 				remoteIP = ipStr

@@ -203,7 +203,7 @@ func (f *FirestoreProvider) getDocWithRetry(ctx context.Context, docRef *firesto
 	const maxAttempts = 3
 	backoff := 50 * time.Millisecond
 
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
 		doc, err := docRef.Get(attemptCtx)
 		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, err)
@@ -258,7 +258,7 @@ func (f *FirestoreProvider) readModifyWriteDoc(
 	const maxBackoff = 500 * time.Millisecond
 
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		doc, err := f.getDocWithRetry(ctx, docRef)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {
@@ -656,7 +656,7 @@ func (f *FirestoreProvider) GetActionHistory(ctx context.Context, siteID string,
 	backoff := 50 * time.Millisecond
 	consecutiveFailures := 0
 
-	for totalAttempt := 0; totalAttempt < maxStreamTotalAttempts; totalAttempt++ {
+	for totalAttempt := range maxStreamTotalAttempts {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
 		q := coll.
 			Where("earliestDate", ">=", queryStart).
@@ -773,7 +773,7 @@ func (f *FirestoreProvider) GetLatestAction(ctx context.Context, siteID string) 
 	backoff := 50 * time.Millisecond
 
 	var doc *firestore.DocumentSnapshot
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
 		iter := coll.
 			OrderBy("latestDate", firestore.Desc).

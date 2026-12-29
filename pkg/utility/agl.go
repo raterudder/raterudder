@@ -221,11 +221,9 @@ func aglFlatExportPeriods(tz *time.Location, exportDollarsPerKWH float64, years 
 		start := time.Date(year, time.January, 1, 0, 0, 0, 0, tz)
 		end := time.Date(year+1, time.January, 1, 0, 0, 0, 0, tz)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       start,
-				End:         end,
-				LocationPtr: tz,
-			},
+			Start:                    start,
+			End:                      end,
+			LocationPtr:              tz,
 			DollarsPerKWH:            exportDollarsPerKWH,
 			SeparateGenerationCredit: true,
 			Description:              "AGL Solar Feed-in Tariff",
@@ -241,25 +239,21 @@ func aglEveningPeakExportPeriods(tz *time.Location, peakExportDollarsPerKWH, off
 		end := time.Date(year+1, time.January, 1, 0, 0, 0, 0, tz)
 		periods = append(periods,
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       start,
-					End:         end,
-					LocationPtr: tz,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 17, HourEnd: 21}},
-				},
+				Start:                    start,
+				End:                      end,
+				LocationPtr:              tz,
+				Hours:                    []types.UtilityHourPeriod{{HourStart: 17, HourEnd: 21}},
 				DollarsPerKWH:            peakExportDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              fmt.Sprintf("AGL %s Evening Peak Export (5-9 PM)", planLabel),
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       start,
-					End:         end,
-					LocationPtr: tz,
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 0, HourEnd: 17},
-						{HourStart: 21, HourEnd: 24},
-					},
+				Start:       start,
+				End:         end,
+				LocationPtr: tz,
+				Hours: []types.UtilityHourPeriod{
+					{HourStart: 0, HourEnd: 17},
+					{HourStart: 21, HourEnd: 24},
 				},
 				DollarsPerKWH:            offPeakExportDollarsPerKWH,
 				SeparateGenerationCredit: true,

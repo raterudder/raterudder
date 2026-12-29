@@ -19,6 +19,7 @@ package utility
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -3045,11 +3046,8 @@ func getSDGENBTExportRate(t time.Time, applicationYear ...string) float64 {
 	if !isWeekend {
 		holidays := getSDGEHolidays(year)
 		dateStr := t.Format("2006-01-02")
-		for _, h := range holidays {
-			if h == dateStr {
-				isWeekend = true
-				break
-			}
+		if slices.Contains(holidays, dateStr) {
+			isWeekend = true
 		}
 	}
 
@@ -3282,15 +3280,13 @@ func sdgePeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					weekdayKey := fmt.Sprintf("%s_Weekday_%d", monthStr, hour)
 					weekdayDollarsPerKWH := sdgeNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekdayKey) + accPlusDollarsPerKWH
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      ptLocation,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: true,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         true,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekdayDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SDG&E NBT Weekday Export Credit (Hour %d)", hour),
@@ -3299,28 +3295,24 @@ func sdgePeriods(plan string, options types.UtilityRateOptions, years []int) []t
 					weekendKey := fmt.Sprintf("%s_Weekend_%d", monthStr, hour)
 					weekendDollarsPerKWH := sdgeNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekendKey) + accPlusDollarsPerKWH
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      ptLocation,
-							DaysOfTheWeek:    []time.Weekday{time.Saturday, time.Sunday},
-							SpecificDatesNot: false,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Saturday, time.Sunday},
+						SpecificDatesNot:         false,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SDG&E NBT Weekend Export Credit (Hour %d)", hour),
 					})
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      ptLocation,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: false,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         false,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SDG&E NBT Holiday Export Credit (Hour %d)", hour),
@@ -3330,7 +3322,7 @@ func sdgePeriods(plan string, options types.UtilityRateOptions, years []int) []t
 		}
 	}
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod:     types.TimePeriod{LocationPtr: ptLocation},
+		LocationPtr:    ptLocation,
 		DollarsPerKWH:  nemSTNBCDollarsPerKWH,
 		GridAdditional: true,
 		Description:    "SDG&E Non-Bypassable Charges",

@@ -207,7 +207,7 @@ func TestParseVPPHistory(t *testing.T) {
 			sb.WriteString(`<table class="table"><thead><tr><th>Date</th><th colspan="2">Last Resort Service</th><th colspan="2">Residential</th></tr>`)
 			sb.WriteString(`<tr><td>&nbsp;</td><td>On-Peak</td><td>Off-Peak</td><td>On-Peak</td><td>Off-Peak</td></tr></thead><tbody>`)
 			// Write ~1,800 historical rows per month table (~2.1 MB total across 12 tables)
-			for i := 0; i < 1800; i++ {
+			for i := range 1800 {
 				year := 2026 - (i / 20)
 				day := (i % 20) + 1
 				fmt.Fprintf(&sb, "<tr><td>%02d/%02d/%04d</td><td>0.09301</td><td>0.08860</td><td>0.15000</td><td>0.08330</td></tr>\n", int(month), day, year)
@@ -576,13 +576,11 @@ func TestBaseEversourceVPP(t *testing.T) {
 
 		dbState := []types.PriceState{
 			{
-				Price: types.Price{
-					TSStart:       start,
-					TSEnd:         end,
-					DollarsPerKWH: 0.15,
-					PeriodName:    "Eversource CT VPP On-Peak",
-				},
-				Confirmed: true,
+				TSStart:       start,
+				TSEnd:         end,
+				DollarsPerKWH: 0.15,
+				PeriodName:    "Eversource CT VPP On-Peak",
+				Confirmed:     true,
 			},
 		}
 
@@ -1019,7 +1017,7 @@ func TestBaseEversourceVPP(t *testing.T) {
 			n, _ := w.Write([]byte(header))
 			writtenBytes.Add(int64(n))
 			chunk := []byte(strings.Repeat(" ", 64*1024))
-			for i := 0; i < 160; i++ { // 10 MiB > 8 MiB
+			for range 160 { // 10 MiB > 8 MiB
 				nw, writeErr := w.Write(chunk)
 				writtenBytes.Add(int64(nw))
 				if writeErr != nil {

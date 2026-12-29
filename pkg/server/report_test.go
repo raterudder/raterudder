@@ -272,7 +272,7 @@ func TestReportBrowser(t *testing.T) {
 	t.Run("Handle Too Many Reports", func(t *testing.T) {
 		// Generate an array of 15 reports
 		var reports []map[string]any
-		for i := 0; i < 15; i++ {
+		for range 15 {
 			reports = append(reports, map[string]any{
 				"type": "unknown-report-type",
 				"url":  "https://example.com/doc",

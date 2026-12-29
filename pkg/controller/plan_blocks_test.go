@@ -26,7 +26,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 	t.Run("AdaptiveBanding_ComEdHourlyPricing", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 48)
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			rate := 0.05 + 0.35*math.Sin(float64(i)/48.0*math.Pi)
 			timeline[i] = planInterval{
@@ -56,7 +56,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 	t.Run("HardBoundaries_VPP_Reserve", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			minSOC := 20.0
 			if i >= 12 {
@@ -104,7 +104,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		evSettings := baseSettings
 		evSettings.EVChargingStandby = true
 		timelineEV := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := nightNow.Add(time.Duration(i*30) * time.Minute)
 			timelineEV[i] = planInterval{
 				startTime:         ti,
@@ -132,7 +132,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
 		rates := []float64{0.10, 0.10, -0.02, -0.02, 0.10, 0.10}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -161,7 +161,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// Create 12 intervals with alternating reserve floors (20% and 50%) plus a negative price at interval 0
 		// so that every interval boundary is a hard split and len(blocks) == 12 > targetTimelineBlocks (10).
 		timeline := make([]planInterval, 12)
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			minSOC := 20.0
 			if i%2 == 1 {
@@ -198,7 +198,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// 1. Flat-rate 24h timeline with daytime solar (09:00-16:00):
 		// Second pass must split at solar start (09:00) and 1h-padded solar end (17:00) into 3 blocks.
 		timelineSolar := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			solar := 0.0
 			if i >= 9 && i <= 15 {
@@ -237,7 +237,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// 2. Flat-rate 24h timeline without solar:
 		// Second pass must split into 3 segments (an initial ~2h segment plus two halves).
 		timelineNoSolar := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			timelineNoSolar[i] = planInterval{
 				startTime:         ti,
@@ -262,7 +262,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// load from 16:00-18:00. Second pass must split the 12h daytime Off-Peak block around the net-solar window.
 		timelineTOU := make([]planInterval, 24)
 		touStart := time.Date(2026, 6, 15, 6, 0, 0, 0, time.UTC)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := touStart.Add(time.Duration(i) * time.Hour)
 			rate := 0.12
 			if i >= 12 && i < 16 {
@@ -317,7 +317,7 @@ func TestExpandBlockAction(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
 		rates := []float64{0.20, 0.20, 0.05, 0.05, 0.20, 0.20}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -349,7 +349,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_BuffersBeforeBlockEndOnTies", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -374,7 +374,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_StepZeroContinuity", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -407,7 +407,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockExport_WithLoadPrefix_And_WithDirectSolarExportPrefix", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -430,7 +430,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		timelineSolar := make([]planInterval, 4)
 		copy(timelineSolar, timeline)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			timelineSolar[i].solarKWH = 2.0
 		}
 		actsDSEPre := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionExport, targetSOC: 60.0, useSolarExportPrefix: true}, state80, timelineSolar, nil, settings, types.SystemStatus{}, nil, nil)
@@ -449,7 +449,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// BatteryModeLoad + SolarModeAny for the early intervals and then switch to SolarModeExport
 		// for the remaining sunny intervals once enough energy is banked.
 		timeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			solar := 2.5
 			load := 0.5
@@ -490,7 +490,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_HeadroomClampedForSolarSurplus", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 8)
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			solar := 0.0
 			if i >= 4 && i < 6 {
@@ -573,8 +573,8 @@ func TestExpandBlockAction(t *testing.T) {
 		// 7-day history with 11.2 kW 48A charger overnight sessions raises adaptive threshold to 6.8 / 5.4 kW.
 		baseTime := evTime.AddDate(0, 0, -7).Truncate(24 * time.Hour)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.2
@@ -649,7 +649,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_ReserveDeficitRecoveryHoldsStandbyAfterCharge", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -677,7 +677,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("DirectSolarExport_ManageTOUSchedules", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -704,7 +704,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		touActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, timeline, nil, touSettings, types.SystemStatus{}, nil, nil)
 		require.Len(t, touActs, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			assert.Equal(t, types.SolarModeExport, touActs[i].solarMode)
 		}
 
@@ -717,7 +717,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		noTouActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, timeline, nil, noTouSettings, types.SystemStatus{}, nil, nil)
 		require.Len(t, noTouActs, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			assert.Equal(t, types.SolarModeAny, noTouActs[i].solarMode, "When ManageTOUSchedules is false, solar mode must fall back to default SolarModeAny")
 		}
 
@@ -739,7 +739,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		contActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, trickleTimeline, nil, touSettings, types.SystemStatus{}, lastSolarExport, nil)
 		if assert.Len(t, contActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.SolarModeExport, contActs[i].solarMode)
 			}
 		}
@@ -763,7 +763,7 @@ func TestExpandBlockAction(t *testing.T) {
 		t.Parallel()
 		// 4 intervals, each draining ~5% SOC (0.94868 kWh AC load on a 20 kWh pack at 90% RTE).
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -782,7 +782,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 1. Default targetSOC == 0 holds the entire block in BatteryModeStandby.
 		fullStandbyActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionStandby}, start45, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		require.Len(t, fullStandbyActs, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			assert.Equal(t, types.BatteryModeStandby, fullStandbyActs[i].batteryMode)
 		}
 
@@ -802,7 +802,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 3x20m block where 6.0 kW home load (2.0 kWh per 20m) saturates a 5.0 kW MaxGridImportKW cap,
 		// preventing testState.soc from rising above 15.0% (< 20.0% minSOC).
 		timeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -829,7 +829,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 1. Eligible deficit recovery keeps ChargeAny across all intervals despite 0% simulated SOC gain.
 		cappedActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, cappedActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, cappedActs[i].batteryMode, "Import-capped deficit recovery must keep ChargeAny at interval %d", i)
 				assert.InDelta(t, 20.0, cappedActs[i].targetSOC, 0.01)
 			}
@@ -840,7 +840,7 @@ func TestExpandBlockAction(t *testing.T) {
 		noGridCharge.GridChargeBatteries = false
 		noGridActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, noGridCharge, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, noGridActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, noGridActs[i].batteryMode)
 			}
 		}
@@ -850,13 +850,13 @@ func TestExpandBlockAction(t *testing.T) {
 		disabledState.chargingDisabled = true
 		disabledActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, disabledState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, disabledActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, disabledActs[i].batteryMode)
 			}
 		}
 		statusDisabledActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{BatteryChargingDisabled: true}, nil, nil)
 		if assert.Len(t, statusDisabledActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, statusDisabledActs[i].batteryMode)
 			}
 		}
@@ -864,7 +864,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 4. Keep Standby when choice.targetSOC does not exceed startState.soc + socTargetTolerancePct.
 		lowTargetActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 14.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, lowTargetActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, lowTargetActs[i].batteryMode)
 			}
 		}
@@ -875,7 +875,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 57-minute cheap block (3 intervals) < 60-minute preHeatRemainingHours -> SOC does not rise in the block,
 		// but preHeatRemainingHours drops from 1.0h to ~0.05h. expandBlockAction must keep ChargeAny with a real targetSOC.
 		shortTL := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i*19) * time.Minute)
 			shortTL[i] = planInterval{
 				startTime:         ti,
@@ -905,7 +905,7 @@ func TestExpandBlockAction(t *testing.T) {
 		}
 		acts := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, acts, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, acts[i].batteryMode, "pure pre-heat interval %d must stay ChargeAny", i)
 				assert.InDelta(t, 60.0, acts[i].targetSOC, 1e-6, "pure pre-heat must dispatch choice.targetSOC, not startSOC")
 			}
@@ -916,7 +916,7 @@ func TestExpandBlockAction(t *testing.T) {
 		noGrid.GridChargeBatteries = false
 		noGridActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, noGrid, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, noGridActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, noGridActs[i].batteryMode)
 			}
 		}
@@ -927,7 +927,7 @@ func TestExpandBlockAction(t *testing.T) {
 		deficitState.energyKWH = 30.0 * 0.15
 		deficitActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, deficitState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, deficitActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, deficitActs[i].batteryMode)
 			}
 		}
@@ -939,7 +939,7 @@ func TestExpandBlockAction(t *testing.T) {
 		nearPureState.maxChargeKW = 4.0
 		nearPureActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, nearPureState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, nearPureActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, nearPureActs[i].batteryMode, "near-pure pre-heat interval %d must stay ChargeAny", i)
 				assert.InDelta(t, 60.0, nearPureActs[i].targetSOC, 1e-6, "near-pure pre-heat must preserve choice.targetSOC for hardware dispatch")
 			}
@@ -956,7 +956,7 @@ func TestExpandBlockAction(t *testing.T) {
 		zeroChargeState.maxChargeKW = 0.0
 		thawActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, zeroChargeState, thawTL, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, thawActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, thawActs[i].batteryMode, "Standby-only thaw must not emit pointless ChargeAny")
 			}
 		}
@@ -968,7 +968,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// On a 13.5 kWh battery at 5 kW (30m steps), K=1 only reaches ~32.5% SOC (< 48.95%), whereas K=2 reaches ~50% SOC.
 		// expandBlockAction must not break at K=1 on peakReached, and must stop at K=2 so intervals 2..5 stay in Standby for solar.
 		sunnyTimeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			solar := 0.0
 			if i >= 4 {
@@ -1050,7 +1050,7 @@ func TestExpandBlockAction(t *testing.T) {
 		largePackDeficit := planState{soc: 15.0, energyKWH: 27.0 * 0.15, capacityKWH: 27.0, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
 		unreachActs := expandBlockAction(nil, nil, unreachBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 80.0}, largePackDeficit, unreachTimeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, unreachActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, unreachActs[i].batteryMode, "Inverter-limited unreachable minSOC must keep continuous ChargeAny at interval %d", i)
 			}
 		}
@@ -1164,7 +1164,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		// Warming daytime cold block (-4°C -> +6°C) should place charging in the warmest window with margin, even if step 0 has BatteryUnderTemp.
 		warmTimeline := make([]planInterval, 18) // 6 hours at 20m
-		for i := 0; i < 18; i++ {
+		for i := range 18 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			tempC := -4.0 + 10.0*(float64(i)/17.0)
 			warmTimeline[i] = planInterval{
@@ -1233,7 +1233,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 	}
 	blocks := []timelineBlock{blockCheap, blockExpensive}
 	baseTimeline := make([]planInterval, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		ti := now.Add(time.Duration(i*20) * time.Minute)
 		imp := 0.05
 		exp := 0.04
@@ -1339,7 +1339,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		peakFirstBlocks := []timelineBlock{peakBlock0, offPeakBlock1}
 		trickleTimeline := make([]planInterval, len(baseTimeline))
 		copy(trickleTimeline, baseTimeline)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			trickleTimeline[i].importRate = 0.40
 			trickleTimeline[i].exportRate = 0.35
 			trickleTimeline[i].batteryExportRate = 0.35
@@ -1783,7 +1783,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		fullReserveBlock.endIdx = 2
 		fullReserveBlock.minSOC = 100.0
 		fullReserveTimeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			fullReserveTimeline[i] = planInterval{
 				startTime:         ti,
@@ -2898,7 +2898,7 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		// must prefer holding through On-Peak to preserve free cushion against peak load spikes.
 		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
 		var timeline []planInterval
-		for h := 0; h < 10; h++ {
+		for h := range 10 {
 			ts := t0.Add(time.Duration(h) * time.Hour)
 			var imp, load float64
 			minSOC := 30.0
@@ -2969,7 +2969,7 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		c := NewController()
 		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
 		require.Len(t, path.actions, len(timeline))
-		for h := 0; h < 3; h++ {
+		for h := range 3 {
 			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-peak Off-Peak hour %d must hold in Standby", h)
 		}
 		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "On-Peak must discharge in Load")
@@ -2984,7 +2984,7 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		// still be chosen over holding surplus into the cheaper Discount tier.
 		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
 		var timeline []planInterval
-		for h := 0; h < 8; h++ {
+		for h := range 8 {
 			ts := t0.Add(time.Duration(h) * time.Hour)
 			var imp, load float64
 			minSOC := 30.0
@@ -3041,7 +3041,7 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		// surplus pre-peak and cancelling out due to an overly low peak-count cap.
 		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
 		var timeline []planInterval
-		for h := 0; h < 34; h++ {
+		for h := range 34 {
 			ts := t0.Add(time.Duration(h) * time.Hour)
 			hr := ts.Hour()
 			imp := 0.15
@@ -3079,7 +3079,7 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		c := NewController()
 		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
 		require.Len(t, path.actions, len(timeline))
-		for h := 0; h < 3; h++ {
+		for h := range 3 {
 			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-Peak-1 Off-Peak hour %d must hold in Standby on 34h 3-peak horizon", h)
 		}
 		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "Day 1 AM On-Peak must discharge in Load")
@@ -3377,7 +3377,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 	now := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	// 4 intervals of 30 min (2 hours total). Block 0: cheap ($0.05), Block 1: expensive ($0.50)
 	timeline := make([]planInterval, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ti := now.Add(time.Duration(i*30) * time.Minute)
 		rate := 0.05
 		exp := 0.04
@@ -3676,7 +3676,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		// 1. Initial SOC deficit (12% < 20% minSOC) in a sunny block where the first two 20m intervals are dark
 		// (40m > chargeCompletionBufferDuration) and later intervals have strong solar lifting block-end SOC to 100%.
 		sunnyDeficitTimeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			solar := 0.0
 			if i >= 2 {
@@ -3708,7 +3708,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			startTime: now, endTime: now.Add(time.Hour), durationHours: 1.0,
 			importRate: 0.12, exportRate: 0.04, batteryExportRate: 0.04, loadKWH: 1.0, minSOC: 20.0,
 		}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Hour + time.Duration(i*20)*time.Minute)
 			solar := 0.0
 			if i >= 2 {
@@ -3772,7 +3772,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		pathCap := c.searchOptimalPlanBlocks(ctx, capTimeline, capState, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, capStatus, nil, nil)
 		if assert.Len(t, pathCap.actions, 5) {
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				assert.Equal(t, types.BatteryModeChargeAny, pathCap.actions[i].batteryMode, "Must maintain ChargeAny across import-capped intervals and into Block 1 recovery")
 			}
 			assert.GreaterOrEqual(t, pathCap.states[5].soc, 20.0-reserveDeficitChargeTolerancePct)
@@ -3980,7 +3980,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		var tl []planInterval
 		// 16:00-21:00 On-Peak ($0.3206, minSOC 15%), 15 x 20min intervals, 0.38 kWh load each (~13.5% SOC on 42 kWh)
 		tPeak := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
-		for i := 0; i < 15; i++ {
+		for i := range 15 {
 			ts := tPeak.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -3990,7 +3990,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		// 21:00-07:00 Overnight Off-Peak ($0.2847, minSOC 20%), 30 x 20min intervals
 		tNight := tPeak.Add(5 * time.Hour)
-		for i := 0; i < 30; i++ {
+		for i := range 30 {
 			ts := tNight.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4000,7 +4000,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		// 07:00-11:00 Morning Off-Peak ($0.2847, minSOC 20%), 12 x 20min intervals
 		tMorn := tNight.Add(10 * time.Hour)
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			ts := tMorn.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4039,7 +4039,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		// Pass 1 must still generate partial-Load Standby targeting 40% even though netSolarKWH >= 0.
 		t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 		var tlSunny []planInterval
-		for i := 0; i < 9; i++ { // 12:00-15:00: +1.0 kWh net solar/interval (+9.0 kWh total)
+		for i := range 9 { // 12:00-15:00: +1.0 kWh net solar/interval (+9.0 kWh total)
 			ts := t0.Add(time.Duration(i*20) * time.Minute)
 			tlSunny = append(tlSunny, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4082,7 +4082,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		// Case 2: Narrow cushion (minSOC=37%, startSOC=41.5% <= minSOC+5%) before 40% Off-Peak step-up.
 		tNarrow := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
 		var tlNarrow []planInterval
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ts := tNarrow.Add(time.Duration(i*20) * time.Minute)
 			tlNarrow = append(tlNarrow, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4141,7 +4141,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		// Block 2: 10:00-14:00 Super Off-Peak ($0.1233) — strong solar fills battery to 100% and exports at $0.0576
 		b2Start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			ts := b2Start.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4150,7 +4150,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		// Block 3: 14:00-16:00 Off-Peak ($0.4657) — afternoon solar surplus
 		b3Start := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ts := b3Start.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4159,7 +4159,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		// Block 4: 16:00-21:00 On-Peak ($0.5238)
 		b4Start := time.Date(2026, 12, 23, 16, 0, 0, 0, time.UTC)
-		for i := 0; i < 15; i++ {
+		for i := range 15 {
 			ts := b4Start.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -4208,7 +4208,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		t0 := time.Date(2026, 12, 26, 4, 20, 0, 0, time.UTC)
 		var tl []planInterval
 		add := func(startMin, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         s,
@@ -4274,7 +4274,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 	}
 	now := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	timeline := make([]planInterval, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ti := now.Add(time.Duration(i*30) * time.Minute)
 		rate := 0.05
 		exp := 0.04
@@ -4326,7 +4326,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		// Block 1: peak $0.40/kWh, load 1.0 kWh (only needs ~1.1 kWh from battery = ~28% SOC).
 		// Overcharging to 100% (13.5 kWh) would waste grid charge energy and cycle wear.
 		timelineLoad := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			rate := 0.05
 			load := 0.1
@@ -4747,7 +4747,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		}
 		t2000 := time.Date(2026, 11, 8, 20, 0, 0, 0, time.UTC)
 		timelineSplit := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			ts := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
 			exp := 0.20254
@@ -4858,7 +4858,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		c := NewController()
 		t2000 := time.Date(2026, 11, 8, 20, 0, 0, 0, time.UTC)
 		timelineStandby := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			ti := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
 			exp := 0.04
@@ -5063,7 +5063,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		c3 := NewController()
 		t06 := time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
 		var tl3 []planInterval
-		for i := 0; i < 48; i++ { // 16 hours in 20-min steps (06:00-22:00)
+		for i := range 48 { // 16 hours in 20-min steps (06:00-22:00)
 			ti := t06.Add(time.Duration(i*20) * time.Minute)
 			h := ti.Hour()
 			imp, exp, load, sol := 0.30, 0.29, 0.60, 0.0
@@ -5100,7 +5100,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		path3 := c3.searchOptimalPlanBlocks(ctx, tl3, init100, nil, postSuperOff, nem2Cfg, st100, nil, nil)
 		require.NotNil(t, path3)
 		hasMidPeakLoad, hasMidPeakStandby := false, false
-		for idx := 0; idx < 30; idx++ {
+		for idx := range 30 {
 			if path3.actions[idx].batteryMode == types.BatteryModeLoad {
 				hasMidPeakLoad = true
 			}
@@ -5134,7 +5134,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		var tl []planInterval
 		addIntervals := func(startHr, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
 			base := t0.Add(time.Duration(startHr) * time.Hour)
-			for i := 0; i < count; i++ {
+			for i := range count {
 				s := base.Add(time.Duration(i*20) * time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         s,
@@ -5244,7 +5244,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var tl []planInterval
 		addIntervals := func(startHour, count int, imp, exp, load, solar, minSOC float64) {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				ts := t0.Add(time.Duration(startHour)*time.Hour + time.Duration(i*20)*time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         ts,
@@ -5335,7 +5335,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var tl []planInterval
 		addIntervals := func(offsetHours, count int, imp, exp, load, solar, minSOC float64) {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				ts := t0.Add(time.Duration(offsetHours)*time.Hour + time.Duration(i*20)*time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         ts,
@@ -5478,7 +5478,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		// Pass 2 must allow shifting discharge from cheaper Block 1 ($0.2847) into pricier Block 0 ($0.3206)
 		// even though endDropSOC < blockDropSOC and solarGainSOC == 0.
 		var tl []planInterval
-		for i := 0; i < 15; i++ {
+		for i := range 15 {
 			ts := t0.Add(time.Duration(i*20) * time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -5486,7 +5486,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 				loadKWH: 0.38, minSOC: 15.0,
 			})
 		}
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			ts := t0.Add(5*time.Hour + time.Duration(i*20)*time.Minute)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
@@ -5517,7 +5517,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.Len(t, path.actions, len(tl))
 		var peakDischargeKWH float64
-		for i := 0; i < 15; i++ {
+		for i := range 15 {
 			peakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
 		}
 		assert.Greater(t, peakDischargeKWH, 3.0, "Pass 2 must shift discharge from cheaper Off-Peak Load into pricier On-Peak Standby")
@@ -5534,7 +5534,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		// Block 1 is >16h away and horizon-discounted.
 		var tl []planInterval
 		// 6h Off-Peak at $0.28 (Standby)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ts := t0.Add(time.Duration(i) * time.Hour)
 			tl = append(tl, planInterval{
 				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
@@ -5589,7 +5589,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.Len(t, path.actions, len(tl))
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			assert.Equal(t, types.BatteryModeStandby, path.actions[i].batteryMode,
 				"Pass 2 must not steal discharge from an equal-price downstream Load block (interval %d)", i)
 		}
@@ -5603,7 +5603,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		// with GridChargeBatteries=false starting at 14:20 (horizon ending at 14:40 tomorrow inside the 40% period).
 		t0 := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
 		var tl []planInterval
-		for i := 0; i < 73; i++ {
+		for i := range 73 {
 			ts := t0.Add(time.Duration(i*20) * time.Minute)
 			hr := ts.Hour()
 			imp := 0.2847
@@ -5947,7 +5947,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		// Mock history with typical solar and home load
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h <= 17 {
 					solar = 4.0
@@ -6060,7 +6060,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := startAfternoon.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 10 && h < 16 {
 					solar = 6.0
@@ -6153,7 +6153,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := nowNoon.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h < 17 {
 					solar = 3.0
@@ -6253,7 +6253,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 			var history []types.EnergyStats
 			for d := 1; d <= 7; d++ {
 				dayStart := time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					solar := 0.0
 					switch h {
 					case 9:
@@ -6541,7 +6541,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := now.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := dayStart.Add(time.Duration(h) * time.Hour)
 				load := 0.5
 				if h >= 2 && h <= 8 {
@@ -6726,7 +6726,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 			MinBatterySOC:       10.0,
 			GridChargeBatteries: true,
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
-				{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}}, MinBatterySOC: 50},
+				{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}, MinBatterySOC: 50},
 			},
 		}
 		timeline := []planInterval{
@@ -6875,7 +6875,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t1100.Year(), t1100.Month(), t1100.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h < 17 {
 					solar = 6.0
@@ -6960,7 +6960,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var fallHistory []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t0640.Year(), t0640.Month(), t0640.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 8:
@@ -7040,7 +7040,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			day := time.Date(t1000.Year(), t1000.Month(), t1000.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				hist = append(hist, types.EnergyStats{
 					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      0.65,
@@ -7086,7 +7086,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 
 	b.Run("TOUPeak", func(b *testing.B) {
 		timeline := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			tStep := now.Add(time.Duration(i) * time.Hour)
 			rate := 0.08
 			if i >= 9 && i <= 12 {
@@ -7140,7 +7140,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 			0.075, 0.098, 0.145, 0.180, // 04:00-08:00 morning ramp
 		}
 		timeline := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			tStep := now.Add(time.Duration(i*20) * time.Minute)
 			hourIdx := i / 3
 			hourOfDay := tStep.Hour()
@@ -7199,7 +7199,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 			ManageTOUSchedules:  true,
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 20, HourEnd: 6}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 20, HourEnd: 6}},
 					MinBatterySOC: 50.0,
 				},
 			},

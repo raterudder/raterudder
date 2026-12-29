@@ -508,7 +508,7 @@ func TestERCOT(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
 
-		emptyExportZone := &baseERCOTExportZone{baseERCOTZone: baseERCOTZone{base: base, loadZone: ""}}
+		emptyExportZone := &baseERCOTExportZone{base: base, loadZone: ""}
 		_, err = emptyExportZone.GetCurrentPrice(ctx)
 		require.Error(t, err)
 		assert.ErrorContains(t, err, "ercot load zone is required")
@@ -1097,7 +1097,7 @@ func TestERCOT(t *testing.T) {
 			assert.Equal(t, yesterday.Add(23*time.Hour), confirmed1[len(confirmed1)-1].TSEnd)
 		}
 		if assert.Len(t, firstUpsert, 24) {
-			for i := 0; i < 23; i++ {
+			for i := range 23 {
 				assert.True(t, firstUpsert[i].Confirmed, "completed hour %d must be confirmed", i)
 			}
 			assert.False(t, firstUpsert[23].Confirmed, "partial HE 24 missing interval 4 must not be marked confirmed in DB")
@@ -1339,7 +1339,7 @@ func TestERCOT(t *testing.T) {
 			assert.InDelta(t, 0.500, confirmed1[3].DollarsPerKWH, 1e-6)
 		}
 		if assert.Len(t, firstUpsert, 23) {
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				assert.True(t, firstUpsert[i].Confirmed, "contiguous completed hour %d before gap must be confirmed", i)
 			}
 			// Missing HE 5 is omitted; subsequent complete hours HE 6..24 (indices 4..22) must NOT be confirmed ahead of gap
@@ -1763,7 +1763,7 @@ func TestERCOT(t *testing.T) {
 
 		// Pre-populate cache with HE 1..13 confirmed ($0.030/kWh) and HE 14 partial ($0.040/kWh, 3-interval average)
 		stalePrices := make([]types.Price, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			start := dayStart.Add(time.Duration(h) * time.Hour)
 			price := 0.030
 			if h >= 13 {
@@ -1816,7 +1816,7 @@ func TestERCOT(t *testing.T) {
 		base.seedRTMCache("LZ_HOUSTON", dayStart, stalePrices, nowCT.Add(-5*time.Minute+time.Millisecond), dayStart.Add(13*time.Hour))
 
 		var wg sync.WaitGroup
-		for i := 0; i < 20; i++ {
+		for i := range 20 {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
@@ -1938,7 +1938,7 @@ func TestERCOT(t *testing.T) {
 
 		var price types.Price
 		var err error
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			price, err = base.GetCurrentPrice(ctx, "LZ_HOUSTON")
 			if err == nil {
 				break
@@ -2017,7 +2017,7 @@ func TestERCOT(t *testing.T) {
 		nowCT := dayStart.Add(10 * time.Hour)
 
 		rawPrices := make([]types.Price, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := dayStart.Add(time.Duration(h) * time.Hour)
 			switch h {
 			case 8:
@@ -2117,7 +2117,7 @@ func TestERCOT(t *testing.T) {
 		h14Today := time.Date(2026, time.July, 15, 14, 0, 0, 0, ctLocation)
 
 		dayPrices := make([]types.Price, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			start := dayStart.Add(time.Duration(h) * time.Hour)
 			dayPrices[h] = types.Price{
 				Provider:                      "ercot",
@@ -2367,18 +2367,16 @@ func TestERCOT(t *testing.T) {
 
 		makeDayStates := func(day time.Time, price float64) []types.PriceState {
 			out := make([]types.PriceState, 24)
-			for i := 0; i < 24; i++ {
+			for i := range 24 {
 				ts := day.Add(time.Duration(i) * time.Hour)
 				out[i] = types.PriceState{
-					Price: types.Price{
-						Provider:                      "ercot",
-						TSStart:                       ts,
-						TSEnd:                         ts.Add(time.Hour),
-						DollarsPerKWH:                 price,
-						SeparateGenerationCredit:      true,
-						GenerationCreditDollarsPerKWH: price,
-					},
-					Confirmed: false,
+					Provider:                      "ercot",
+					TSStart:                       ts,
+					TSEnd:                         ts.Add(time.Hour),
+					DollarsPerKWH:                 price,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: price,
+					Confirmed:                     false,
 				}
 			}
 			return out

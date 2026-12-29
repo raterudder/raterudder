@@ -162,7 +162,7 @@ func validateSavingsPeriods(periods []savingsPeriod) error {
 	}
 
 	// Require every pair of periods to be either nested within one another or contiguous.
-	for i := 0; i < len(periods); i++ {
+	for i := range periods {
 		for j := i + 1; j < len(periods); j++ {
 			a := periods[i]
 			b := periods[j]

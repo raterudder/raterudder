@@ -699,7 +699,7 @@ func TestUtilityFeesPeriodApply(t *testing.T) {
 
 	t.Run("Contains logic: outside hour range", func(t *testing.T) {
 		up := UtilityFeesPeriod{
-			TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}}, // 12:00 is exclusive
+			Hours:         []UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}, // 12:00 is exclusive
 			DollarsPerKWH: 0.10,
 		}
 		p := Price{TSStart: testTime, DollarsPerKWH: basePrice} // 12:00
@@ -715,10 +715,8 @@ func TestUtilityFeesPeriodApply(t *testing.T) {
 		chi, err := time.LoadLocation("America/Chicago")
 		require.NoError(t, err)
 		up := UtilityFeesPeriod{
-			TimePeriod: TimePeriod{
-				LocationPtr: chi,
-				Hours:       []UtilityHourPeriod{{HourStart: 9, HourEnd: 17}},
-			},
+			LocationPtr:   chi,
+			Hours:         []UtilityHourPeriod{{HourStart: 9, HourEnd: 17}},
 			DollarsPerKWH: 0.10,
 		}
 		p := Price{TSStart: testTime, DollarsPerKWH: basePrice}
@@ -827,11 +825,11 @@ func TestApplyUtilityFeesPeriods(t *testing.T) {
 	t.Run("Periods outside timing", func(t *testing.T) {
 		periods := []UtilityFeesPeriod{
 			{
-				TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 0, HourEnd: 6}}}, // Should not apply (testTime is 12:00)
+				Hours:         []UtilityHourPeriod{{HourStart: 0, HourEnd: 6}}, // Should not apply (testTime is 12:00)
 				DollarsPerKWH: 1.00,
 			},
 			{
-				TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 6, HourEnd: 18}}}, // Should apply
+				Hours:         []UtilityHourPeriod{{HourStart: 6, HourEnd: 18}}, // Should apply
 				DollarsPerKWH: 0.05,
 			},
 		}
@@ -874,19 +872,19 @@ func TestApplyUtilityFeesPeriods(t *testing.T) {
 	t.Run("Separate battery generation credit and BuyAllSellAll", func(t *testing.T) {
 		periods := []UtilityFeesPeriod{
 			{
-				TimePeriod:    TimePeriod{Name: "On-Peak"},
+				Name:          "On-Peak",
 				DollarsPerKWH: 0.15788,
 				BuyAllSellAll: true,
 				Description:   "Retail On-Peak",
 			},
 			{
-				TimePeriod:               TimePeriod{Name: "VoS"},
+				Name:                     "VoS",
 				DollarsPerKWH:            0.1289,
 				SeparateGenerationCredit: true,
 				Description:              "Value of Solar",
 			},
 			{
-				TimePeriod:                      TimePeriod{Name: "Battery"},
+				Name:                            "Battery",
 				DollarsPerKWH:                   0.0,
 				SeparateBatteryGenerationCredit: true,
 				Description:                     "Battery Export Credit",
@@ -912,7 +910,7 @@ func TestApplyUtilityFeesPeriods(t *testing.T) {
 	t.Run("Zero-dollar ERCOT wholesale interval prices export credit at $0.00/kWh", func(t *testing.T) {
 		periods := []UtilityFeesPeriod{
 			{
-				TimePeriod:    TimePeriod{Name: "On-Peak"},
+				Name:          "On-Peak",
 				DollarsPerKWH: 0.1800,
 				Description:   "Tesla Dynamic On-Peak Energy Rate",
 			},

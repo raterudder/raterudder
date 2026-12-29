@@ -458,7 +458,7 @@ func (c *Controller) buildHourlyEnergyModel(
 	var forecastWindowTempSumC float64
 	var forecastWindowTempCount int
 	nowHrUTC := now.Truncate(time.Hour).UTC()
-	for offset := 0; offset < 24; offset++ {
+	for offset := range 24 {
 		if tC, ok := weatherByHour[nowHrUTC.Add(time.Duration(offset)*time.Hour)]; ok {
 			forecastWindowTempSumC += tC
 			forecastWindowTempCount++
@@ -1018,10 +1018,10 @@ func (c *Controller) buildHourlyEnergyModel(
 	var targetTimes [24]time.Time
 
 	// Predict hourly profile for each hour of the upcoming 24-hour cycle.
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		var targetTime time.Time
 		tCur := now.In(loc)
-		for i := 0; i < 24; i++ {
+		for range 24 {
 			if tCur.Hour() == h {
 				targetTime = tCur.Truncate(time.Hour)
 				break
@@ -1157,10 +1157,7 @@ func (c *Controller) buildHourlyEnergyModel(
 				continue
 			}
 			dTime := d.dayTime
-			ageDays := int(targetTime.Sub(dTime).Hours() / 24)
-			if ageDays < 0 {
-				ageDays = 0
-			}
+			ageDays := max(int(targetTime.Sub(dTime).Hours()/24), 0)
 
 			// Base weight based on age decay.
 			var baseWeight float64
@@ -1426,7 +1423,7 @@ func (c *Controller) buildHourlyEnergyModel(
 
 	var sumActiveLoadA float64
 	var activeHourCount int
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if hasHour[h] {
 			sumActiveLoadA += max(0.0, rawAvgLoadA[h]-standbyLoad)
 			activeHourCount++
@@ -1438,7 +1435,7 @@ func (c *Controller) buildHourlyEnergyModel(
 	}
 
 	result := make([]TimeProfile, 24)
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if !hasHour[h] {
 			result[h] = TimeProfile{Hour: h}
 			continue
@@ -1655,7 +1652,7 @@ func (c *Controller) buildHourlyEnergyModel(
 			if detectedShift != "down" && validCount >= intradayResidualMinHours && resDen > 0 {
 				aggResKWH := resNum / resDen
 				nowHourAnchor := nowLocal.Truncate(time.Hour)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					if !hasHour[h] {
 						continue
 					}
@@ -2341,7 +2338,7 @@ func detectLoadShift(
 	// Compute hourly metrics (Q1 and Q3) across baseline days for early escape checks.
 	// Q1 (25th percentile) and Q3 (75th percentile) define the boundaries of normal occupancy hourly loads.
 	hourQ1s := make(map[int]float64)
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		var hourLoads []float64
 		for _, dStr := range baselineDays {
 			if d, ok := dayMap[dStr]; ok {

@@ -994,7 +994,7 @@ func TestHandleHistorySavings(t *testing.T) {
 				},
 			},
 		}
-		for h := 0; h < 25; h++ {
+		for h := range 25 {
 			ts := dstStart.Add(time.Duration(h) * time.Hour)
 			mockStore.prices = append(mockStore.prices, types.Price{
 				TSStart:       ts,

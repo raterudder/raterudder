@@ -1429,7 +1429,7 @@ func (s *Server) validateAndCalculateMinBatterySOCPeriods(ctx context.Context, s
 			}
 		}
 
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			count := 0
 			for _, p := range newSettings.MinBatterySOCPeriods {
 				for _, hp := range p.Hours {

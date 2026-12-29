@@ -363,11 +363,9 @@ func buildConEdYearPeriods(plan string, locKey string, year int, delivery conedD
 		// SC 1 Rate I: Residential and Religious Service (Tier 1 <= 250 kWh/month flat volumetric rate).
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-					LocationPtr: etLocation,
-				},
+				Start:         time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+				End:           time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+				LocationPtr:   etLocation,
 				DollarsPerKWH: delivery.rate1Tier1DollarsPerKWH + zone.rate1AllHoursMSCDollarsPerKWH + ridersDollarsPerKWH,
 				Description:   "Con Edison SC 1 Rate I Tier 1 Charge",
 			},

@@ -661,7 +661,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 14; d++ {
 			day := runNow.Add(time.Duration(-d*24) * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 9:
@@ -774,7 +774,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 14; d++ {
 			day := runNow.Add(time.Duration(-d*24) * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 7:
@@ -992,7 +992,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		// BuildHourlyEnergyModel must fall back to history so load/solar forecasts do not collapse,
 		// while detectEVChargingWithThresholds must still evaluate against completedHistory only.
 		var forwardHistory []types.EnergyStats
-		for k := 0; k < 24; k++ {
+		for k := range 24 {
 			ts := hourStart.Add(time.Duration(k) * time.Hour)
 			solar := 0.0
 			if ts.Hour() >= 10 && ts.Hour() <= 15 {
@@ -1058,8 +1058,8 @@ func TestBuildPlanningTimeline(t *testing.T) {
 				Latitude:     41.88,
 				Longitude:    -87.63,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: dayH11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayH12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayH11, GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayH12, GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
 				},
 			})
 		}
@@ -1072,8 +1072,8 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			Latitude:     41.88,
 			Longitude:    -87.63,
 			ForecastHours: []types.HourlyWeather{
-				{TSHourStart: h11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
-				{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+				{TSHourStart: h11, GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60},
+				{TSHourStart: h12, GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60},
 			},
 			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
@@ -1083,7 +1083,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 
 		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
 		var futurePrices []types.Price
-		for k := 0; k < 12; k++ {
+		for k := range 12 {
 			ts := now.Add(time.Duration(k) * time.Hour)
 			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
 		}
@@ -1190,9 +1190,9 @@ func TestBuildPlanningTimeline(t *testing.T) {
 				Latitude:     41.88,
 				Longitude:    -87.63,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: dayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(11 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayMidnight.Add(12 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayMidnight.Add(13 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
 				},
 			})
 		}
@@ -1203,9 +1203,9 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			Latitude:     41.88,
 			Longitude:    -87.63,
 			ForecastHours: []types.HourlyWeather{
-				{TSHourStart: todayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
-				{TSHourStart: todayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
-				{TSHourStart: todayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(11 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
+				{TSHourStart: todayMidnight.Add(12 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
+				{TSHourStart: todayMidnight.Add(13 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
 			},
 			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
@@ -1214,7 +1214,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		})
 		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
 		var futurePrices []types.Price
-		for k := 0; k < 6; k++ {
+		for k := range 6 {
 			ts := now.Add(time.Duration(k) * time.Hour)
 			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
 		}
@@ -1237,7 +1237,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		t0 := time.Date(2026, 8, 15, 9, 0, 0, 0, loc)
 		timeline := []planInterval{{startTime: t0, endTime: t0.Add(time.Hour), durationHours: 1, importRate: 0.10}}
 		var model []TimeProfile
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			unc := 0.0
 			if h >= 10 && h <= 14 {
@@ -1262,13 +1262,13 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 10; d >= 1; d-- {
 			day := now.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, loc)
 				hist = append(hist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: 2.0, SolarKWH: 3.0})
 			}
 		}
 		var prices []types.Price
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := now.Add(time.Duration(h) * time.Hour)
 			prices = append(prices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.15})
 		}
@@ -1309,7 +1309,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		evSettings.EVChargingStandby = true
 		nowPreEV := time.Date(2026, 6, 15, 19, 59, 45, 0, loc)
 		var evPrices []types.Price
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := time.Date(2026, 6, 15, 19+h, 0, 0, 0, loc)
 			rate := 0.10
 			if h == 0 {
@@ -1362,7 +1362,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		// 3. 30-minute tariff periods stay intact (not split into 20m + 10m).
 		now30 := time.Date(2026, 12, 7, 7, 0, 0, 0, loc)
 		var halfHourPrices []types.Price
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ts := now30.Add(time.Duration(i) * 30 * time.Minute)
 			halfHourPrices = append(halfHourPrices, types.Price{TSStart: ts, TSEnd: ts.Add(30 * time.Minute), DollarsPerKWH: 0.20})
 		}
@@ -1528,7 +1528,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 		}
 
 		mockModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			mockModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.5}
 		}
 
@@ -1544,7 +1544,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 
 		// When ExpectedHomeLoadKWH is populated, post-horizon valuation (>= 6h ahead) uses it instead of AvgHomeLoadKWH
 		expectedModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			expectedModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.5, ExpectedHomeLoadKWH: 2.25}
 		}
 		phExp := c.buildPostHorizonValuation(timeline, nil, types.Settings{}, types.SystemStatus{}, expectedModel)
@@ -1558,7 +1558,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 
 		// Verify net load (AvgHomeLoadKWH - AvgSolarKWH) paired with per-hour futurePrices and sorted by rate descending
 		solarModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			if h >= 8 && h < 14 {
 				solar = 3.0 // Net solar surplus during 08:00-14:00
@@ -2805,7 +2805,7 @@ func TestStepPhysics(t *testing.T) {
 
 		// 2. Sitting idle in sub-zero (-4°C) for 14 steps (4.67h * 1.25x = 5.83h >= 5.5h) triggers pre-heat stall.
 		soaked := st
-		for i := 0; i < 14; i++ {
+		for i := range 14 {
 			it := coldSubZero
 			it.startTime = t0.Add(time.Duration(i*20) * time.Minute)
 			it.endTime = it.startTime.Add(20 * time.Minute)
@@ -2818,7 +2818,7 @@ func TestStepPhysics(t *testing.T) {
 
 		// 3. First 3 ChargeAny steps (60 min) are stalled on resistive heating; 4th step charges normally.
 		cur := soaked
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			it := coldSubZero
 			it.startTime = t0.Add(time.Duration((14+i)*20) * time.Minute)
 			it.endTime = it.startTime.Add(20 * time.Minute)
@@ -3060,7 +3060,7 @@ func TestStepPhysics(t *testing.T) {
 		warmIt.loadKWH = 0.2
 		warmIt.tempC = 8.0
 		curWarm := st
-		for i := 0; i < 6; i++ {
+		for range 6 {
 			curWarm, _ = stepPhysics(curWarm, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, warmIt, settings, 0.90)
 		}
 		assert.Less(t, curWarm.idleColdHours, batteryColdSoakThresholdHours, "warm ambient must decay idleColdHours")
@@ -4772,7 +4772,7 @@ func TestPlanScenarios(t *testing.T) {
 		}
 
 		var futurePrices []types.Price
-		for h := 0; h < 4; h++ {
+		for h := range 4 {
 			futurePrices = append(futurePrices, types.Price{
 				TSStart:              time.Date(2026, 6, 16, h, 0, 0, 0, chicagoLoc),
 				TSEnd:                time.Date(2026, 6, 16, h+1, 0, 0, 0, chicagoLoc),
@@ -5654,7 +5654,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			day := now.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h < 11 {
 					solar = 4.0
@@ -5723,7 +5723,7 @@ func TestPlanScenarios(t *testing.T) {
 		}
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  now.AddDate(0, 0, -d).Truncate(24 * time.Hour).Add(time.Duration(h) * time.Hour),
 					HomeKWH:      1.5,
@@ -5834,7 +5834,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for week := 1; week <= 4; week++ {
 			dayStart := now.Add(time.Duration(-week*7*24) * time.Hour).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      1.0,
@@ -6029,7 +6029,7 @@ func TestPlanScenarios(t *testing.T) {
 		// Mock 7 days of solar history showing 25 kWh daytime solar
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h <= 16 {
 					solar = 4.0 // ~36 kWh solar per day
@@ -6106,7 +6106,7 @@ func TestPlanScenarios(t *testing.T) {
 
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h <= 15 {
 					solar = 1.0 // Modest 7 kWh/day solar vs ~38 kWh/day load (net deficit)
@@ -6272,7 +6272,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t1503.Year(), t1503.Month(), t1503.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      hourlyLoad[h],
@@ -6385,7 +6385,7 @@ func TestPlanScenarios(t *testing.T) {
 			var hist []types.EnergyStats
 			for d := 1; d <= 7; d++ {
 				dayStart := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					hist = append(hist, types.EnergyStats{
 						TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 						HomeKWH:      hourlyLoadKWH,
@@ -6628,7 +6628,7 @@ func TestPlanScenarios(t *testing.T) {
 		var dynHistory []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t0000.Year(), t0000.Month(), t0000.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.2
 				if h >= 15 && h < 19 {
 					load = 1.1 // ~4.4 kWh total peak load, requiring ~1 hour of 5 kW pre-charging
@@ -6693,7 +6693,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tStart.Year(), tStart.Month(), tStart.Day(), 0, 0, 0, 0, ctLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 4.0
@@ -6742,7 +6742,7 @@ func TestPlanScenarios(t *testing.T) {
 		baseDay := time.Date(2026, 10, 15, 0, 0, 0, 0, ctLoc)
 		for d := 1; d <= 5; d++ {
 			day := baseDay.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 3.5
@@ -6825,7 +6825,7 @@ func TestPlanScenarios(t *testing.T) {
 		var noSolarHist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := baseDay.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				noSolarHist = append(noSolarHist, types.EnergyStats{
 					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      0.9,
@@ -6892,7 +6892,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ctLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 3.0
@@ -6980,7 +6980,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ptLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				switch h {
 				case 9:
@@ -7221,7 +7221,7 @@ func TestPlanScenarios(t *testing.T) {
 			// while keeping 12:00-19:00 home load identical at 0.65 kWh/hr across both histories.
 			altLoad := 0.5 + 0.5*float64(d%6)
 			soc := 90.0
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := day.Add(time.Duration(h) * time.Hour)
 				home := disLoad
 				if h >= 20 {
@@ -7316,7 +7316,7 @@ func TestPlanScenarios(t *testing.T) {
 		for d := 10; d >= 1; d-- {
 			day := now.Truncate(24*time.Hour).AddDate(0, 0, -d)
 			weather = append(weather, makeWeatherDay(day, 1.0))
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := day.Add(time.Duration(h) * time.Hour)
 				es := types.EnergyStats{TSHourStart: ts, HomeKWH: 0.70}
 				if d <= 5 && h == 7 {
@@ -7365,7 +7365,7 @@ func BenchmarkPlan(b *testing.B) {
 	}
 
 	futurePrices := make([]types.Price, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		rate := 0.08
 		if i >= 9 && i <= 12 {
@@ -7415,7 +7415,7 @@ func BenchmarkPlan_FullScenario(b *testing.B) {
 	}
 
 	futurePrices := make([]types.Price, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		rate := 0.08
 		if i >= 9 && i <= 13 {
@@ -7432,7 +7432,7 @@ func BenchmarkPlan_FullScenario(b *testing.B) {
 	// 24 hours of mock history and weather
 	history := make([]types.EnergyStats, 24)
 	var forecastHours []types.HourlyWeather
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		solar := 0.0
 		if i >= 2 && i <= 10 {

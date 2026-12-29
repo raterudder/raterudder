@@ -110,7 +110,7 @@ func TestComEd(t *testing.T) {
 		}
 		resCh := make(chan result, numGoroutines)
 
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			go func() {
 				price, err := c.GetCurrentPrice(context.Background())
 				resCh <- result{price: price, err: err}
@@ -124,7 +124,7 @@ func TestComEd(t *testing.T) {
 		close(doneCh)
 
 		// Collect results
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			res := <-resCh
 			require.NoError(t, res.err)
 			assert.Equal(t, 0.02, res.price.DollarsPerKWH)
@@ -231,7 +231,7 @@ func TestComEd(t *testing.T) {
 			// 1. Valid Past Hour (2 hours ago) - 12 entries
 			// 0, 5, 10, ..., 55 minutes past the hour = 12 entries
 			validStart := now.Add(-2 * time.Hour).Truncate(time.Hour)
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				t := validStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, makeEntry(t, "2.0"))
 			}
@@ -239,7 +239,7 @@ func TestComEd(t *testing.T) {
 			// 2. Partial Past Hour (3 hours ago) - 10 entries
 			// Missing two entries but includes the 55-min one to pass duration check
 			partialStart := now.Add(-3 * time.Hour).Truncate(time.Hour)
-			for i := 0; i < 9; i++ {
+			for i := range 9 {
 				t := partialStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, makeEntry(t, "3.0"))
 			}
@@ -248,7 +248,7 @@ func TestComEd(t *testing.T) {
 			// 3. Almost Full Past Hour (4 hours ago) - 11 entries
 			// Missing one entry but includes the 55-min one to pass duration check
 			almostFullStart := now.Add(-4 * time.Hour).Truncate(time.Hour)
-			for i := 0; i < 10; i++ {
+			for i := range 10 {
 				t := almostFullStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, makeEntry(t, "5.0"))
 			}
@@ -257,7 +257,7 @@ func TestComEd(t *testing.T) {
 			// 4. Future Hour (1 hour ahead) - 12 entries
 			// Should be ignored even if full because it's in the future
 			futureStart := now.Add(1 * time.Hour).Truncate(time.Hour)
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				t := futureStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, makeEntry(t, "4.0"))
 			}
@@ -360,7 +360,7 @@ func TestComEd(t *testing.T) {
 
 		// DB mock should start from `start.Add(time.Hour)`
 		m.On("GetUtilityPrices", mock.Anything, "comed", start.Add(time.Hour), end2).Return([]types.PriceState{
-			{Price: types.Price{TSStart: start.Add(time.Hour), DollarsPerKWH: 0.05}, Confirmed: true, TSUpdated: time.Now()},
+			{TSStart: start.Add(time.Hour), DollarsPerKWH: 0.05, Confirmed: true, TSUpdated: time.Now()},
 		}, nil)
 
 		prices4, err := c.GetConfirmedPrices(ctx, start, end2)
@@ -382,7 +382,7 @@ func TestComEd(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			httpCalls.Add(1)
 			var entries []string
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				t1 := syncStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"2.0"}`, t1.UnixMilli()))
 				t2 := syncStart.Add(time.Hour + time.Duration(i*5)*time.Minute)
@@ -404,7 +404,7 @@ func TestComEd(t *testing.T) {
 		}), 0).Return(nil).Once()
 
 		ctx := context.Background()
-		for i := 0; i < 10; i++ {
+		for i := range 10 {
 			currentNow = baseNow.Add(time.Duration(i) * time.Second)
 			prices, err := c.GetConfirmedPrices(ctx, syncStart, currentNow.Add(12*time.Hour))
 			require.NoError(t, err)
@@ -433,7 +433,7 @@ func TestComEd(t *testing.T) {
 			<-releaseCh
 
 			var entries []string
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				sampleTS := syncStart.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"4.0"}`, sampleTS.UnixMilli()))
 			}
@@ -454,7 +454,7 @@ func TestComEd(t *testing.T) {
 		}
 		resCh := make(chan workerResult, workers)
 
-		for i := 0; i < workers; i++ {
+		for i := range workers {
 			workerIdx := i
 			go func() {
 				// Each worker runs at a distinct second offset (and alternates UTC vs CT locations)
@@ -473,7 +473,7 @@ func TestComEd(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 		close(releaseCh)
 
-		for i := 0; i < workers; i++ {
+		for range workers {
 			res := <-resCh
 			require.NoError(t, res.err)
 			if assert.Len(t, res.prices, 1) {
@@ -522,7 +522,7 @@ func TestComEd(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			httpCalls.Add(1)
 			var entries []string
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				sampleTS := hour13.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"5.0"}`, sampleTS.UnixMilli()))
 			}
@@ -539,7 +539,7 @@ func TestComEd(t *testing.T) {
 		// DB only has hour 12 confirmed and is missing hour 13 completely
 		m.On("GetUtilityPrices", mock.Anything, "comed", hour12, hour14).Return([]types.PriceState{
 			{
-				Price:     types.Price{Provider: "comed_besh", TSStart: hour12, TSEnd: hour13, DollarsPerKWH: 0.02},
+				Provider: "comed_besh", TSStart: hour12, TSEnd: hour13, DollarsPerKWH: 0.02,
 				Confirmed: true,
 				TSUpdated: nowCT.Add(-time.Hour),
 			},
@@ -570,7 +570,7 @@ func TestComEd(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			httpCalls.Add(1)
 			var entries []string
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				t12 := hour12.Add(time.Duration(i*5) * time.Minute)
 				entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"2.0"}`, t12.UnixMilli()))
 			}
@@ -652,7 +652,7 @@ func TestComEd(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var entries []string
 			for h := replayDay; h.Before(replayEnd); h = h.Add(time.Hour) {
-				for i := 0; i < 12; i++ {
+				for i := range 12 {
 					sampleTS := h.Add(time.Duration(i*5) * time.Minute)
 					entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"2.5"}`, sampleTS.UnixMilli()))
 				}
@@ -690,7 +690,7 @@ func TestComEd(t *testing.T) {
 		ctx := context.Background()
 
 		m.On("GetUtilityPrices", mock.Anything, "comed", now.Truncate(time.Hour).Add(-time.Hour), now.Truncate(time.Hour).Add(48*time.Hour)).Return([]types.PriceState{
-			{Price: types.Price{TSStart: now, DollarsPerKWH: 0.0105009}, Confirmed: false, TSUpdated: time.Now()}, // Using a stable price for test
+			{TSStart: now, DollarsPerKWH: 0.0105009, Confirmed: false, TSUpdated: time.Now()}, // Using a stable price for test
 		}, nil).Once()
 		m.On("UpsertUtilityPrices", mock.Anything, "comed", mock.MatchedBy(func(p []types.PriceState) bool {
 			return len(p) > 0
@@ -707,9 +707,9 @@ func TestComEd(t *testing.T) {
 		c.cache.ClearCooldown("future")
 
 		var dbPrices []types.PriceState
-		for i := 0; i < 11; i++ {
+		for i := range 11 {
 			dbPrices = append(dbPrices, types.PriceState{
-				Price:     types.Price{TSStart: now.Truncate(time.Hour).Add(time.Duration(i+1) * time.Hour), DollarsPerKWH: 0.05},
+				TSStart: now.Truncate(time.Hour).Add(time.Duration(i+1) * time.Hour), DollarsPerKWH: 0.05,
 				Confirmed: false,
 				TSUpdated: time.Now(),
 			})
@@ -730,7 +730,7 @@ func TestComEd(t *testing.T) {
 
 		now := time.Now().In(ctLocation).Truncate(time.Hour)
 		var prices []types.Price
-		for i := 0; i < 11; i++ {
+		for i := range 11 {
 			prices = append(prices, types.Price{
 				TSStart:       now.Add(time.Duration(i+1) * time.Hour),
 				DollarsPerKWH: 0.10,
@@ -740,8 +740,8 @@ func TestComEd(t *testing.T) {
 		c.cache.StoreMemory("", pricesToStates(prices, false, time.Now()))
 		c.cache.MarkCooldown("future")
 		c.recordRecentPriceStates([]types.PriceState{
-			{Price: types.Price{TSStart: now.Add(-time.Hour), DollarsPerKWH: 0.10}, Confirmed: true, TSUpdated: time.Now()},
-			{Price: types.Price{TSStart: now, DollarsPerKWH: 0.10}, Confirmed: false, TSUpdated: time.Now()},
+			{TSStart: now.Add(-time.Hour), DollarsPerKWH: 0.10, Confirmed: true, TSUpdated: time.Now()},
+			{TSStart: now, DollarsPerKWH: 0.10, Confirmed: false, TSUpdated: time.Now()},
 		})
 
 		// GetFuturePrices should return from memory without calling DB when recentPriceStates are also cached
@@ -767,7 +767,7 @@ func TestComEd(t *testing.T) {
 
 		// 1. Setup memory cache with 5 prices starting from now
 		var cachedPrices []types.Price
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			pStart := nowHour.Add(time.Duration(i) * time.Hour)
 			cachedPrices = append(cachedPrices, types.Price{
 				TSStart:       pStart,
@@ -783,16 +783,14 @@ func TestComEd(t *testing.T) {
 
 		// Setup DB with 6 more prices
 		var dbPrices []types.PriceState
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			pStart := expectedDBStart.Add(time.Duration(i) * time.Hour)
 			dbPrices = append(dbPrices, types.PriceState{
-				Price: types.Price{
-					TSStart:       pStart,
-					TSEnd:         pStart.Add(time.Hour),
-					DollarsPerKWH: 0.20,
-				},
-				Confirmed: false,
-				TSUpdated: time.Now(),
+				TSStart:       pStart,
+				TSEnd:         pStart.Add(time.Hour),
+				DollarsPerKWH: 0.20,
+				Confirmed:     false,
+				TSUpdated:     time.Now(),
 			})
 		}
 
@@ -807,7 +805,7 @@ func TestComEd(t *testing.T) {
 		require.Len(t, futures, 11)
 
 		// First 5 should be 0.10 (cached)
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			assert.Equal(t, 0.10, futures[i].DollarsPerKWH, "expected cached price for index %d", i)
 		}
 		// Next 6 should be 0.20 (DB)
@@ -1793,13 +1791,11 @@ func TestComEd(t *testing.T) {
 		c.client = ts.Client()
 		c.cache.StoreMemory("", []types.PriceState{
 			{
-				Price: types.Price{
-					Provider:      "comed_besh",
-					TSStart:       now.Add(-90 * time.Minute),
-					TSEnd:         now.Add(-30 * time.Minute),
-					DollarsPerKWH: 0.045,
-				},
-				Confirmed: true,
+				Provider:      "comed_besh",
+				TSStart:       now.Add(-90 * time.Minute),
+				TSEnd:         now.Add(-30 * time.Minute),
+				DollarsPerKWH: 0.045,
+				Confirmed:     true,
 			},
 		})
 		c.cache.MarkCooldownAt("current", now.Add(-10*time.Minute))
@@ -1825,14 +1821,12 @@ func TestComEd(t *testing.T) {
 		dbStart := now.Add(-6 * time.Hour).Truncate(time.Hour)
 		dbPrices := []types.PriceState{
 			{
-				Price: types.Price{
-					Provider:      "comed_besh",
-					TSStart:       now.Truncate(time.Hour).Add(-1 * time.Hour),
-					TSEnd:         now.Truncate(time.Hour),
-					DollarsPerKWH: 0.055,
-				},
-				Confirmed: true,
-				TSUpdated: now.Add(-45 * time.Minute),
+				Provider:      "comed_besh",
+				TSStart:       now.Truncate(time.Hour).Add(-1 * time.Hour),
+				TSEnd:         now.Truncate(time.Hour),
+				DollarsPerKWH: 0.055,
+				Confirmed:     true,
+				TSUpdated:     now.Add(-45 * time.Minute),
 			},
 		}
 
@@ -1861,13 +1855,11 @@ func TestComEd(t *testing.T) {
 		c.client = ts.Client()
 		c.cache.StoreMemory("", []types.PriceState{
 			{
-				Price: types.Price{
-					Provider:      "comed_besh",
-					TSStart:       now.Add(-3 * time.Hour),
-					TSEnd:         now.Add(-2 * time.Hour),
-					DollarsPerKWH: 0.045,
-				},
-				Confirmed: true,
+				Provider:      "comed_besh",
+				TSStart:       now.Add(-3 * time.Hour),
+				TSEnd:         now.Add(-2 * time.Hour),
+				DollarsPerKWH: 0.045,
+				Confirmed:     true,
 			},
 		})
 		c.cache.MarkCooldownAt("current", now.Add(-10*time.Minute))
@@ -1902,7 +1894,7 @@ func TestComEd(t *testing.T) {
 		// 1. DB currently has an unconfirmed day-ahead estimate (0.042) with no SubDollarsPerKWH
 		m.On("GetUtilityPrices", mock.Anything, "comed", start, end).Return([]types.PriceState{
 			{
-				Price:     types.Price{TSStart: start, TSEnd: end, DollarsPerKWH: 0.042},
+				TSStart: start, TSEnd: end, DollarsPerKWH: 0.042,
 				Confirmed: false,
 				TSUpdated: start.Add(-12 * time.Hour),
 			},
@@ -1933,7 +1925,7 @@ func TestComEd(t *testing.T) {
 
 		m.On("GetUtilityPrices", mock.Anything, "comed", start, end).Return([]types.PriceState{
 			{
-				Price:                types.Price{TSStart: start, TSEnd: end, DollarsPerKWH: 0.025},
+				TSStart: start, TSEnd: end, DollarsPerKWH: 0.025,
 				Confirmed:            false,
 				OrigEstDollarsPerKWH: 0.042,
 				SubDollarsPerKWH:     []float64{0.025},
@@ -1970,7 +1962,7 @@ func TestComEd(t *testing.T) {
 			// - Current in-progress hour (nowHour) with k=2 samples: 4.0 cents ($0.04) and 16.0 cents ($0.16)
 			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var entries []string
-				for i := 0; i < 12; i++ {
+				for i := range 12 {
 					sampleTime := prevHour.Add(time.Duration(i*5) * time.Minute)
 					entries = append(entries, fmt.Sprintf(`{"millisUTC":"%d","price":"3.0"}`, sampleTime.UnixMilli()))
 				}
@@ -1990,12 +1982,12 @@ func TestComEd(t *testing.T) {
 			// DB has unconfirmed day-ahead estimates for prevHour ($0.05) and nowHour ($0.04)
 			m.On("GetUtilityPrices", mock.Anything, "comed", mock.Anything, mock.Anything).Return([]types.PriceState{
 				{
-					Price:     types.Price{TSStart: prevHour, TSEnd: prevHour.Add(time.Hour), DollarsPerKWH: 0.05},
+					TSStart: prevHour, TSEnd: prevHour.Add(time.Hour), DollarsPerKWH: 0.05,
 					Confirmed: false,
 					TSUpdated: nowHour.Add(-12 * time.Hour),
 				},
 				{
-					Price:     types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.04},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.04,
 					Confirmed: false,
 					TSUpdated: nowHour.Add(-12 * time.Hour),
 				},
@@ -2063,7 +2055,7 @@ func TestComEd(t *testing.T) {
 
 			m.On("GetUtilityPrices", mock.Anything, "comed", mock.Anything, mock.Anything).Return([]types.PriceState{
 				{
-					Price:     types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.12},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.12,
 					Confirmed: false,
 					TSUpdated: nowHour.Add(-12 * time.Hour),
 				},
@@ -2112,7 +2104,7 @@ func TestComEd(t *testing.T) {
 
 			m.On("GetUtilityPrices", mock.Anything, "comed", mock.Anything, mock.Anything).Return([]types.PriceState{
 				{
-					Price:     types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.02},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.02,
 					Confirmed: false,
 					TSUpdated: nowHour.Add(-12 * time.Hour),
 				},
@@ -2161,7 +2153,7 @@ func TestComEd(t *testing.T) {
 
 			m.On("GetUtilityPrices", mock.Anything, "comed", mock.Anything, mock.Anything).Return([]types.PriceState{
 				{
-					Price:     types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.15},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.15,
 					Confirmed: false,
 					TSUpdated: nowHour.Add(-12 * time.Hour),
 				},
@@ -2237,14 +2229,14 @@ func TestComEd(t *testing.T) {
 			curPredStored := predictWholeHourPrice(0.04, []float64{0.04, 0.04, 0.04}, 0.10)
 			m.On("GetUtilityPrices", mock.Anything, "comed", prevHour, nowHour.Add(48*time.Hour)).Return([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04},
+					TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04,
 					Confirmed:            true,
 					OrigEstDollarsPerKWH: 0.10,
 					SubDollarsPerKWH:     []float64{0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04},
 					TSUpdated:            now,
 				},
 				{
-					Price:                types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: curPredStored},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: curPredStored,
 					Confirmed:            false,
 					OrigEstDollarsPerKWH: 0.10,
 					SubDollarsPerKWH:     []float64{0.04, 0.04, 0.04},
@@ -2306,7 +2298,7 @@ func TestComEd(t *testing.T) {
 
 			// Populate c.cachedFuture with 12 raw PJM hours at $0.05/kWh
 			var cachedRaw []types.Price
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				hStart := nowHour.Add(time.Duration(i) * time.Hour)
 				cachedRaw = append(cachedRaw, types.Price{
 					Provider:      "comed_besh",
@@ -2323,7 +2315,7 @@ func TestComEd(t *testing.T) {
 			// Clamped at +$0.08 -> e0Prior = 0.35 * 0.08 = +0.028.
 			c.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.30},
+					TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.30,
 					Confirmed:            true,
 					OrigEstDollarsPerKWH: 0.05,
 					TSUpdated:            now,
@@ -2352,7 +2344,7 @@ func TestComEd(t *testing.T) {
 			// e0Obs = 0.03 - 0.05 = -0.02, w_3 = 0.5 -> e0 = 0.5*(-0.02) + 0.5*(0.028) = +0.004
 			c.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.03},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.03,
 					Confirmed:            false,
 					OrigEstDollarsPerKWH: 0.05,
 					SubDollarsPerKWH:     []float64{0.03, 0.03, 0.03},
@@ -2385,7 +2377,7 @@ func TestComEd(t *testing.T) {
 			// Seed cachedFuture directly (simulating a hit where recentPriceStates was empty)
 			// with negative day-ahead estimate (-$0.01/kWh) for nowHour and L=1, and $0.02/kWh thereafter.
 			var cached []types.Price
-			for i := 0; i < 12; i++ {
+			for i := range 12 {
 				est := 0.02
 				if i <= 1 {
 					est = -0.01
@@ -2404,13 +2396,13 @@ func TestComEd(t *testing.T) {
 			// and actual prices even more negative (-0.03), so error = -0.03 - (-0.01) = -0.02.
 			dbRecent := []types.PriceState{
 				{
-					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: -0.03},
+					TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: -0.03,
 					Confirmed:            true,
 					OrigEstDollarsPerKWH: -0.01,
 					TSUpdated:            now,
 				},
 				{
-					Price:                types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: -0.03},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: -0.03,
 					Confirmed:            false,
 					OrigEstDollarsPerKWH: -0.01,
 					SubDollarsPerKWH:     []float64{-0.03, -0.03, -0.03},
@@ -2460,7 +2452,7 @@ func TestComEd(t *testing.T) {
 
 			c.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04},
+					TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04,
 					Confirmed:            true,
 					OrigEstDollarsPerKWH: 0.18,
 					TSUpdated:            now,
@@ -2488,7 +2480,7 @@ func TestComEd(t *testing.T) {
 			// w_1 = 1 / (1 + 3) = 0.25 -> e0 = 0.25 * (-0.018) + 0.75 * scaledPrior.
 			c.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.032},
+					TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.032,
 					Confirmed:            false,
 					OrigEstDollarsPerKWH: 0.05,
 					SubDollarsPerKWH:     []float64{0.032},
@@ -2516,7 +2508,7 @@ func TestComEd(t *testing.T) {
 			c2.cache.MarkCooldownAt("future", now)
 			c2.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04},
+					TSStart: prevHour, TSEnd: nowHour, DollarsPerKWH: 0.04,
 					Confirmed:            true,
 					OrigEstDollarsPerKWH: 0.18,
 					TSUpdated:            now,
@@ -2542,8 +2534,8 @@ func TestComEd(t *testing.T) {
 		c := newBaseComEdHourly(nil)
 		c.nowFunc = func() time.Time { return nowCT }
 		c.cache.StoreMemory("", []types.PriceState{
-			{Price: types.Price{TSStart: h10, TSEnd: h11, DollarsPerKWH: 0.04}, Confirmed: true},
-			{Price: types.Price{TSStart: h11, TSEnd: h11.Add(time.Hour), DollarsPerKWH: 0.05}, Confirmed: true},
+			{TSStart: h10, TSEnd: h11, DollarsPerKWH: 0.04, Confirmed: true},
+			{TSStart: h11, TSEnd: h11.Add(time.Hour), DollarsPerKWH: 0.05, Confirmed: true},
 		})
 
 		// Mid-hour historical end [10:00, 10:30) includes the overlapping 10:00-11:00 hour
@@ -2595,18 +2587,18 @@ func TestComEd(t *testing.T) {
 		c.nowFunc = func() time.Time { return nowCT }
 		// Pre-seed cache with only nowHour (23:00 CT)
 		c.cache.StoreMemory("", []types.PriceState{
-			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.04}},
+			{Provider: "comed_besh", TSStart: nowHour, TSEnd: nowHour.Add(time.Hour), DollarsPerKWH: 0.04},
 		})
 
 		// DB returns 22:00, 23:00, and 12 hours of tomorrow
 		dbRows := []types.PriceState{
-			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour.Add(-time.Hour).UTC(), TSEnd: nowHour.UTC(), DollarsPerKWH: 0.03}, Confirmed: true, OrigEstDollarsPerKWH: 0.03},
-			{Price: types.Price{Provider: "comed_besh", TSStart: nowHour.UTC(), TSEnd: nowHour.Add(time.Hour).UTC(), DollarsPerKWH: 0.04}, Confirmed: false, OrigEstDollarsPerKWH: 0.04},
+			{Provider: "comed_besh", TSStart: nowHour.Add(-time.Hour).UTC(), TSEnd: nowHour.UTC(), DollarsPerKWH: 0.03, Confirmed: true, OrigEstDollarsPerKWH: 0.03},
+			{Provider: "comed_besh", TSStart: nowHour.UTC(), TSEnd: nowHour.Add(time.Hour).UTC(), DollarsPerKWH: 0.04, Confirmed: false, OrigEstDollarsPerKWH: 0.04},
 		}
 		for i := 1; i <= 12; i++ {
 			ts := nowHour.Add(time.Duration(i) * time.Hour)
 			dbRows = append(dbRows, types.PriceState{
-				Price:     types.Price{Provider: "comed_besh", TSStart: ts.UTC(), TSEnd: ts.Add(time.Hour).UTC(), DollarsPerKWH: 0.05},
+				Provider: "comed_besh", TSStart: ts.UTC(), TSEnd: ts.Add(time.Hour).UTC(), DollarsPerKWH: 0.05,
 				Confirmed: false,
 			})
 		}
@@ -2665,7 +2657,7 @@ func TestComEd(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			var items []string
 			for _, h := range []time.Time{h10, h10.Add(time.Hour)} {
-				for m := 0; m < 12; m++ {
+				for m := range 12 {
 					items = append(items, fmt.Sprintf(`{"millisUTC":"%d","price":"4.0"}`, h.Add(time.Duration(m)*5*time.Minute).UnixMilli()))
 				}
 			}
@@ -2711,7 +2703,7 @@ func TestComEd(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			c.recordRecentPriceStates([]types.PriceState{
 				{
-					Price:                types.Price{TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.06},
+					TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.06,
 					Confirmed:            false,
 					OrigEstDollarsPerKWH: 0.08,
 					SubDollarsPerKWH:     []float64{0.04},
@@ -2731,7 +2723,7 @@ func TestComEd(t *testing.T) {
 
 		// DB initially has a day-ahead-only row for nowHour (no SubDollarsPerKWH)
 		staleDBNow := types.PriceState{
-			Price:     types.Price{TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.08},
+			TSStart: nowHour, TSEnd: nextHour, DollarsPerKWH: 0.08,
 			Confirmed: false,
 			TSUpdated: nowCT.Add(-time.Hour),
 		}

@@ -70,7 +70,7 @@ func TestFeats(t *testing.T) {
 
 		// Find two siteIDs with known buckets for deterministic testing
 		var lowBucketSite, highBucketSite string
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			candidate := fmt.Sprintf("site-%d", i)
 			b := siteBucket(candidate)
 			if b < 10 && lowBucketSite == "" {
@@ -125,7 +125,7 @@ func TestFeats(t *testing.T) {
 
 		// Another site in <25% bucket not in blocklist matches Rule 2 via percentage
 		var anotherLowSite string
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			candidate := fmt.Sprintf("other-site-%d", i)
 			if siteBucket(candidate) < 25 {
 				anotherLowSite = candidate
@@ -138,7 +138,7 @@ func TestFeats(t *testing.T) {
 
 		// Another site in >=25% bucket not in allowlist falls back to default (false)
 		var anotherHighSite string
-		for i := 0; i < 1000; i++ {
+		for i := range 1000 {
 			candidate := fmt.Sprintf("other-site-%d", i)
 			if siteBucket(candidate) >= 25 {
 				anotherHighSite = candidate

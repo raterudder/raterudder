@@ -31,8 +31,7 @@ func isTransientOpenMeteoErr(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	msg := err.Error()
@@ -46,7 +45,7 @@ func retryOpenMeteoIntegration[T any](t testing.TB, fn func() (T, error)) (T, er
 
 	var zero T
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		res, err := fn()
 		if err == nil {
 			return res, nil

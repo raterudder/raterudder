@@ -599,7 +599,7 @@ func TestSendWebPush(t *testing.T) {
 
 			authHeader := capturedReq.Header.Get("Authorization")
 			require.True(t, strings.HasPrefix(authHeader, "vapid t="))
-			jwtPart := strings.Split(strings.TrimPrefix(authHeader, "vapid t="), ",")[0]
+			jwtPart, _, _ := strings.Cut(strings.TrimPrefix(authHeader, "vapid t="), ",")
 			segments := strings.Split(jwtPart, ".")
 			if assert.Len(t, segments, 3) {
 				claimsJSON, decErr := base64.RawURLEncoding.DecodeString(segments[1])
@@ -3984,9 +3984,7 @@ func TestHandleEveningSummaryNotifications(t *testing.T) {
 			MinBatterySOC: 5.0, // base setting is 5%
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Hours: []types.UtilityHourPeriod{{HourStart: 19, HourEnd: 23}},
-					},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 19, HourEnd: 23}},
 					MinBatterySOC: 25.0,
 				},
 			},
@@ -6487,7 +6485,7 @@ func TestHandlePriceSpikeNotifications(t *testing.T) {
 		for d := 8; d >= 0; d-- {
 			dayStart := todayStart.AddDate(0, 0, -d)
 			isWeekend := dayStart.Weekday() == time.Saturday || dayStart.Weekday() == time.Sunday
-			for hr := 0; hr < 24; hr++ {
+			for hr := range 24 {
 				st := dayStart.Add(time.Duration(hr) * time.Hour)
 				rate := 0.20754
 				if !isWeekend && hr >= 12 && hr < 20 {
@@ -7256,10 +7254,8 @@ func TestHandleVPPDispatchNotifications(t *testing.T) {
 		vppInfo := types.UtilityVPPInfo{
 			Mandatory: []types.UtilityVPPPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Start: nowMorning.Add(-15 * time.Minute),
-						End:   nowMorning.Add(45 * time.Minute),
-					},
+					Start: nowMorning.Add(-15 * time.Minute),
+					End:   nowMorning.Add(45 * time.Minute),
 				},
 			},
 		}
@@ -7667,14 +7663,12 @@ func TestHandleNotifications(t *testing.T) {
 		fetcher := srv.newCachedUserFetcher()
 
 		var wg sync.WaitGroup
-		for i := 0; i < 5; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range 5 {
+			wg.Go(func() {
 				u, err := fetcher(context.Background(), "user1@test.com")
 				assert.NoError(t, err)
 				assert.Equal(t, "user1@test.com", u.Email)
-			}()
+			})
 		}
 		wg.Wait()
 
@@ -8774,7 +8768,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		dayDate := now.AddDate(0, 0, -d)
 		dayStart := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), 0, 0, 0, 0, loc)
 		var hourly []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hTime := dayStart.Add(time.Duration(h) * time.Hour)
 			load := 0.5
 			if h >= 17 && h <= 19 {
@@ -9701,7 +9695,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			dayDate := now.AddDate(0, 0, -d)
 			dayStart := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), 0, 0, 0, 0, loc)
 			var hourly []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				hTime := dayStart.Add(time.Duration(h) * time.Hour)
 				load := 0.5
 				if (d == 2 || d == 4) && h >= 6 && h <= 8 {
@@ -9872,7 +9866,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 		dayDate := now.AddDate(0, 0, -d)
 		dayStart := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), 0, 0, 0, 0, loc)
 		var hourly []types.EnergyStats
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hTime := dayStart.Add(time.Duration(h) * time.Hour)
 			hourly = append(hourly, types.EnergyStats{
 				TSHourStart:   hTime,
@@ -10073,7 +10067,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 			dayDate := now.AddDate(0, 0, -d)
 			dayStart := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), 0, 0, 0, 0, loc)
 			var hourly []types.EnergyStats
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				hTime := dayStart.Add(time.Duration(h) * time.Hour)
 				soc := 30.0
 				if h < 6 {
@@ -10107,11 +10101,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 				MinBatterySOC: 20.0,
 				MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 					{
-						TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}}},
+						Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
 						MinBatterySOC: 50.0,
 					},
 					{
-						TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}},
+						Hours:         []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}},
 						MinBatterySOC: 20.0,
 					},
 				},
@@ -10172,11 +10166,11 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 				MinBatterySOC: 20.0,
 				MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 					{
-						TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}}},
+						Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 16}},
 						MinBatterySOC: 20.0,
 					},
 					{
-						TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 24}}},
+						Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 24}},
 						MinBatterySOC: 50.0,
 					},
 				},
@@ -10333,7 +10327,7 @@ func TestHandleHighHomeLoadNotifications(t *testing.T) {
 				dayDate := now.AddDate(0, 0, -d)
 				dayStart := time.Date(dayDate.Year(), dayDate.Month(), dayDate.Day(), 0, 0, 0, 0, loc)
 				var hourly []types.EnergyStats
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					hTime := dayStart.Add(time.Duration(h) * time.Hour)
 					soc := 60.0
 					if d == 3 && (h >= 6 && h <= 8) {

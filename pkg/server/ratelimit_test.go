@@ -458,12 +458,10 @@ func TestRateLimitMiddleware(t *testing.T) {
 		concurrency := 100
 
 		// Have 100 goroutines try to get the limiter for the same IP concurrently
-		for i := 0; i < concurrency; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+		for range concurrency {
+			wg.Go(func() {
 				_ = s.getClientLimiter("10.0.0.99")
-			}()
+			})
 		}
 
 		wg.Wait()
@@ -564,7 +562,7 @@ func TestRateLimitMiddleware(t *testing.T) {
 		handler := s.rateLimitMiddleware(dummyHandler)
 
 		const reportIP = "198.51.100.77:12345"
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			req := httptest.NewRequest("POST", "/api/report/browser", nil)
 			req.RemoteAddr = reportIP
 			w := httptest.NewRecorder()
@@ -589,7 +587,7 @@ func TestRateLimitMiddleware(t *testing.T) {
 
 		// Exhausting the sensitive bucket must NOT block /api/report/browser for the same IP.
 		const loginIP = "198.51.100.78:12345"
-		for i := 0; i < 5; i++ {
+		for i := range 5 {
 			req := httptest.NewRequest("POST", "/api/auth/login", nil)
 			req.RemoteAddr = loginIP
 			w := httptest.NewRecorder()

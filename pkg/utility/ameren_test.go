@@ -147,7 +147,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		}
 		resCh := make(chan result, numGoroutines)
 
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			go func() {
 				price, err := c.GetCurrentPrice(context.Background())
 				resCh <- result{price: price, err: err}
@@ -161,7 +161,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		close(doneCh)
 
 		// Collect results
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			res := <-resCh
 			require.NoError(t, res.err)
 			assert.Equal(t, "ameren_psp", res.price.Provider)
@@ -415,15 +415,13 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 		var fullDayPrices []types.PriceState
 		start = time.Date(nowEST.Year(), nowEST.Month(), nowEST.Day(), 0, 0, 0, 0, estLocation).In(ctLocation)
 		end = start.Add(24 * time.Hour)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			fullDayPrices = append(fullDayPrices, types.PriceState{
-				Price: types.Price{
-					TSStart:       start.Add(time.Duration(i) * time.Hour).UTC(),
-					TSEnd:         start.Add(time.Duration(i+1) * time.Hour).UTC(),
-					DollarsPerKWH: 0.01 * amerenLossFactor(start.Add(time.Duration(i)*time.Hour)),
-				},
-				Confirmed: true,
-				TSUpdated: now,
+				TSStart:       start.Add(time.Duration(i) * time.Hour).UTC(),
+				TSEnd:         start.Add(time.Duration(i+1) * time.Hour).UTC(),
+				DollarsPerKWH: 0.01 * amerenLossFactor(start.Add(time.Duration(i)*time.Hour)),
+				Confirmed:     true,
+				TSUpdated:     now,
 			},
 			)
 		}
@@ -511,7 +509,7 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 
 		misoStart := time.Date(2024, time.January, 15, 0, 0, 0, 0, estLocation).In(ctLocation)
 		var cached []types.Price
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			cached = append(cached, types.Price{TSStart: misoStart.Add(time.Duration(i) * time.Hour), TSEnd: misoStart.Add(time.Duration(i+1) * time.Hour), DollarsPerKWH: 0.1})
 		}
 
@@ -748,20 +746,18 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 
 		// 1. Legacy 23-record DB result on 2026-11-01 (missing 06:00Z) logs WARN, fetches API, and upserts 24 EST hours.
 		var legacy23 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := fallStart.Add(time.Duration(i) * time.Hour)
 			if ts.Equal(time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC)) {
 				continue
 			}
 			legacy23 = append(legacy23, types.PriceState{
-				Price: types.Price{
-					Provider:      "ameren_psp",
-					TSStart:       ts.UTC(),
-					TSEnd:         ts.Add(time.Hour).UTC(),
-					DollarsPerKWH: 0.99,
-				},
-				Confirmed: true,
-				TSUpdated: nowFall,
+				Provider:      "ameren_psp",
+				TSStart:       ts.UTC(),
+				TSEnd:         ts.Add(time.Hour).UTC(),
+				DollarsPerKWH: 0.99,
+				Confirmed:     true,
+				TSUpdated:     nowFall,
 			})
 		}
 		require.Len(t, legacy23, 23)
@@ -816,17 +812,15 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		springEnd := springStart.Add(24 * time.Hour)
 
 		var springDB24 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := springStart.Add(time.Duration(i) * time.Hour)
 			springDB24 = append(springDB24, types.PriceState{
-				Price: types.Price{
-					Provider:      "ameren_psp",
-					TSStart:       ts.UTC(),
-					TSEnd:         ts.Add(time.Hour).UTC(),
-					DollarsPerKWH: (float64(10+i) / 1000.0) * amerenLossFactor(ts),
-				},
-				Confirmed: true,
-				TSUpdated: nowSpring,
+				Provider:      "ameren_psp",
+				TSStart:       ts.UTC(),
+				TSEnd:         ts.Add(time.Hour).UTC(),
+				DollarsPerKWH: (float64(10+i) / 1000.0) * amerenLossFactor(ts),
+				Confirmed:     true,
+				TSUpdated:     nowSpring,
 			})
 		}
 
@@ -866,7 +860,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		summerStart := time.Date(2026, time.July, 15, 0, 0, 0, 0, estLocation).In(ctLocation)
 		summerEnd := summerStart.Add(24 * time.Hour)
 		var shiftedLegacy24 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := summerStart.Add(time.Duration(i) * time.Hour)
 			shiftedLegacy24 = append(shiftedLegacy24, types.PriceState{
 				Price: types.Price{
@@ -922,16 +916,14 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		m := &storagemock.MockDatabase{}
 		makeDay := func(start time.Time, basePrice float64) []types.PriceState {
 			rows := make([]types.PriceState, 24)
-			for i := 0; i < 24; i++ {
+			for i := range 24 {
 				ts := start.In(ctLocation).Add(time.Duration(i) * time.Hour)
 				rows[i] = types.PriceState{
-					Price: types.Price{
-						Provider:      "ameren_psp",
-						TSStart:       ts.UTC(),
-						TSEnd:         ts.Add(time.Hour).UTC(),
-						DollarsPerKWH: basePrice + float64(i)*0.001,
-					},
-					Confirmed: true,
+					Provider:      "ameren_psp",
+					TSStart:       ts.UTC(),
+					TSEnd:         ts.Add(time.Hour).UTC(),
+					DollarsPerKWH: basePrice + float64(i)*0.001,
+					Confirmed:     true,
 				}
 			}
 			return rows

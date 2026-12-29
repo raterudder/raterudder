@@ -275,7 +275,7 @@ func TestSMUDUtility(t *testing.T) {
 			time.Date(2026, time.June, 14, 0, 0, 0, 0, ptLocation),
 			time.Date(2026, time.November, 22, 0, 0, 0, 0, ptLocation),
 		} {
-			for h := 0; h < 7*24; h++ {
+			for h := range 7 * 24 {
 				ts := startDay.Add(time.Duration(h) * time.Hour)
 				baseMatches := 0
 				solarMatches := 0
