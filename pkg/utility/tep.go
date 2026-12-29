@@ -3,21 +3,26 @@ package utility
 // Tariff Audit Metadata
 // - Provider(s): tep (Tucson Electric Power (TEP))
 // - Official Sources:
-//   - https://www.tep.com/rates/ (TEP Residential Pricing Plans Portal: Schedules TRRES, TRREST, TRRESD, TRRESDT, and TRDSOTE under ACC Decision No. 79065)
-//   - https://docs.tep.com/wp-content/uploads/TEP-Statement-of-Charges.pdf (TEP Statement of Charges: active residential rates for Riders R-1, R-2, R-6, R-8, R-9, R-14, R-16, and R-17)
+//   - https://www.tep.com/rates/ (TEP Residential Pricing Plans Portal: Schedules TRRES, TRREST, TRRESD, TRRESDT, and TRDSOTE)
+//   - https://docs.tep.com/wp-content/uploads/TEP-Statement-of-Charges.pdf (Live TEP Statement of Charges eff. 2026-12-01: PPFAC -$0.007150/kWh, DSMS +$0.001539/kWh, LFCR +2.6336%, TCA +$0.002319/kWh, ARAM $0.00)
+//   - https://docs.tep.com/wp-content/uploads/101-TRRES.pdf (Schedule 101-TRRES eff. 2026-12-01: $0.103070/kWh Tier 1 delivery and flat $0.038767/kWh year-round base power supply)
+//   - https://docs.tep.com/wp-content/uploads/102-TRREST.pdf (Schedule 102-TRREST eff. 2026-12-01: $0.111194/kWh Tier 1 delivery and $0.035457/kWh Winter On-Peak base supply)
+//   - https://docs.tep.com/wp-content/uploads/111-TRDSOTE.pdf (Schedule 111-TRDSOTE eff. 2026-12-01: $0.052956/kWh flat demand delivery and $0.039694/kWh Winter On-Peak base supply)
+//   - https://docket.images.azcc.gov/0000217772.pdf (ACC Decision No. 82251 in Docket E-01933A-25-0103 approving Dec 1, 2026 TEP base schedules, -$0.001350/kWh DSMS credit, end of Riders R-9 ECA and R-17 TEAM, and $0.00 Rider R-22 ARAM)
+//   - https://docket.images.azcc.gov/E000056619.pdf (TEP Docket E-01933A-25-0103 Statement of Charges compliance filing eff. 2026-12-01 with +$0.001539/kWh DSMS)
+//   - https://docket.images.azcc.gov/E000056104.pdf (TEP 2027 Rider R-16 TCA filing in Docket E-01933A-22-0107 raising residential TCA to +$0.006022/kWh eff. 2027-01-01)
 //   - https://docket.images.azcc.gov/0000216438.pdf (ACC Decision No. 81710: Rider R-1 PPFAC -$0.007150/kWh credit)
-//   - https://docket.images.azcc.gov/E000051507.pdf (TEP Tariff Sheet 801-1: Rider R-1 PPFAC -$0.007150/kWh and Rider R-2 DSMS +$0.002889/kWh)
-//   - https://docket.images.azcc.gov/E000047822.pdf (TEP Rider R-16 TCA Filing: residential Transmission Cost Adjustor +$0.002319/kWh eff. 2026-01-01)
+//   - https://docket.images.azcc.gov/E000051507.pdf (TEP Tariff Sheet 801-1: Rider R-1 PPFAC -$0.007150/kWh and historical pre-Dec 2026 Rider R-2 DSMS +$0.002889/kWh)
+//   - https://docket.images.azcc.gov/E000047822.pdf (TEP 2026 Rider R-16 TCA Filing: residential Transmission Cost Adjustor +$0.002319/kWh eff. 2026-01-01)
 //   - https://docket.images.azcc.gov/0000217571.pdf (ACC Decision No. 82206: Rider R-8 LFCR raised from +1.8886% to +2.6336% [2.1707% EE + 0.4629% DG])
 //   - https://docket.images.azcc.gov/E000055365.pdf (TEP Tariff Sheet 801-2: Rider R-8 LFCR effective 2026-10-15, Rider R-6 REST-TS1 caps/DG flat fee, and Rider R-14 RCP tranches)
 //   - https://docket.images.azcc.gov/E000055374.pdf (TEP Conforming Schedules H-3 & H-4 in Docket E-01933A-25-0103: residential LFCR billing base (Delivery + BaseSupply + PPFAC + TCA) and cancelled schedules TRRESDTX and TRSOTE)
 //   - https://docket.images.azcc.gov/0000217433.pdf (ACC Decision No. 82172: Rider R-14 RCP export credit $0.0462/kWh eff. 2026-10-01, replacing $0.0513/kWh)
-//   - https://www.azcc.gov/news/home/2026/11/18/acc-votes-on-tep-rate-case (ACC November 17, 2026 vote in Docket E-01933A-25-0103 for rates taking effect 2026-12-01)
-// - Effective Window: 2026-01-01 through 2027-12-31 (ACC Decision No. 79065 base schedules until superseded by signed Docket E-01933A-25-0103 compliance sheets; Rider R-8 LFCR +2.6336% eff. 2026-10-15 and Rider R-14 RCP $0.0462/kWh eff. 2026-10-01 carried through 2027-12-31)
-// - Revision Cadence: Annual / Periodic (Jan 1 Rider R-16 TCA, Oct 1 Rider R-14 RCP & Rider R-1 PPFAC, Oct 15 Rider R-8 LFCR, plus general rate case orders)
-// - Next Audit Due: 2026-12-05 (Check docketed compliance sheets in ACC Docket E-01933A-25-0103 following the December 1, 2026 effective date)
-// - Last Verified: 2026-11-28
-// - Modeling Notes: Assumes Tier 1 monthly consumption (0-500 kWh) on tiered delivery schedules TRRES and TRREST (delivery is flat across all kWh on three-part TRRESD, TRRESDT, and TRDSOTE). Applies mandatory ACC volumetric adjustors as (Delivery + BaseSupply + PPFAC + TCA) * (1 + LFCR) + DSMS per Schedule H-4, with Rider R-1 PPFAC (-$0.007150/kWh), Rider R-16 TCA (+$0.002319/kWh), Rider R-2 DSMS (+$0.002889/kWh), and Rider R-8 LFCR (+1.8886% before 2026-10-15, +2.6336% from 2026-10-15). Excludes fixed monthly basic service charges, per-kW demand charges on TRRESD/TRRESDT/TRDSOTE, Rider R-6 REST-TS1 (Sheet 706, $10.37/mo residential cap and $8.44/mo solar-flat DG charge), and sub-mill Riders R-9 ECA and R-17 TEAM; cancelled schedules TRRESDTX and TRSOTE per Schedule H-3 are omitted. Default "rcp_2026" locks $0.0462/kWh under Rider R-14 (with locked cohorts "rcp_2025" through "rcp_2018" and grandfathered 1:1 retail net metering "net" under Rider R-4), while legacy "rcp" and empty netMeteringScheme step down from $0.0513/kWh to $0.0462/kWh on 2026-10-01.
+// - Effective Window: 2026-01-01 through 2027-12-31 (ACC Decision No. 79065 base schedules through 2026-11-30 with Rider R-8 LFCR +2.6336% eff. 2026-10-15; ACC Decision No. 82251 base schedules and +$0.001539/kWh DSMS eff. 2026-12-01; Rider R-16 TCA +$0.006022/kWh eff. 2027-01-01; Rider R-14 RCP $0.0462/kWh eff. 2026-10-01 carried through 2027-12-31)
+// - Revision Cadence: Annual / Periodic (Jan 1 Rider R-16 TCA, Apr 1 Rider R-1 PPFAC, Oct 1 Rider R-14 RCP, Oct 15 Rider R-8 LFCR, plus general rate case orders)
+// - Next Audit Due: 2027-04-01 (Check annual Rider R-1 PPFAC reset and any Rider R-2 DSMS or Rider R-8 LFCR compliance filings)
+// - Last Verified: 2026-12-23
+// - Modeling Notes: Assumes Tier 1 monthly consumption (0-500 kWh) on tiered delivery schedules TRRES and TRREST (delivery is flat across all kWh on three-part TRRESD, TRRESDT, and TRDSOTE). Applies mandatory ACC volumetric adjustors as (Delivery + BaseSupply + PPFAC + TCA) * (1 + LFCR) + DSMS per Schedule H-4, with Rider R-1 PPFAC (-$0.007150/kWh), Rider R-16 TCA (+$0.002319/kWh in 2026, +$0.006022/kWh eff. 2027-01-01 per Doc E000056104), Rider R-2 DSMS (+$0.002889/kWh before 2026-12-01, +$0.001539/kWh eff. 2026-12-01 per Decision No. 82251 / Doc E000056619), and Rider R-8 LFCR (+1.8886% before 2026-10-15, +2.6336% from 2026-10-15). Under Decision No. 82251 eff. 2026-12-01, TRRES and TRRESD use flat year-round $0.038767/kWh base power supply, TRREST and TRRESDT use $0.035457/kWh Winter On-Peak base supply per Schedule 102-TRREST, and TRDSOTE retains $0.039694/kWh Winter On-Peak base supply per Schedule 111-TRDSOTE. Riders R-9 ECA and R-17 TEAM ended under Decision No. 82251, while Rider R-22 ARAM is $0.00. Excludes fixed monthly basic service charges, per-kW demand charges on TRRESD/TRRESDT/TRDSOTE, Rider R-6 REST-TS1 (Sheet 706, $10.37/mo residential cap and $8.44/mo solar-flat DG charge), and cancelled schedules TRRESDTX and TRSOTE per Schedule H-3. Default "rcp_2026" locks $0.0462/kWh under Rider R-14 (with locked cohorts "rcp_2025" through "rcp_2018" and grandfathered 1:1 retail net metering "net" under Rider R-4), while legacy "rcp" and empty netMeteringScheme step down from $0.0513/kWh to $0.0462/kWh on 2026-10-01.
 
 import (
 	"strings"
@@ -27,37 +32,53 @@ import (
 )
 
 const (
-	// Delivery Energy Charges ($/kWh).
+	// Delivery Energy Charges ($/kWh) - ACC Decision No. 79065 (through 2026-11-30).
 	// NOTE: TRRES and TRREST delivery charges are tiered by monthly consumption
 	// (<= 500, 501-1,000, > 1,000 kWh); we assume Tier 1 usage.
 	tepBasicDeliveryDollarsPerKWH  = 0.086720 // Tier 1 (0 - 500 kWh)
 	tepTOUDeliveryDollarsPerKWH    = 0.093556 // Tier 1 (0 - 500 kWh)
 	tepDemandDeliveryDollarsPerKWH = 0.044556 // Flat across all kWh for TRRESD, TRRESDT, and TRDSOTE
 
-	// Base Power Supply Charges ($/kWh) - Non-TOU (TRRES and TRRESD)
+	// Base Power Supply Charges ($/kWh) - Non-TOU (TRRES and TRRESD, through 2026-11-30)
 	tepSummerBaseSupplyDollarsPerKWH = 0.043711 // May - September
 	tepWinterBaseSupplyDollarsPerKWH = 0.039632 // October - April
 
-	// Base Power Supply Charges ($/kWh) - TOU (TRREST, TRRESDT, and TRDSOTE)
+	// Base Power Supply Charges ($/kWh) - TOU (TRREST, TRRESDT, and TRDSOTE, through 2026-11-30)
 	tepSummerOnPeakSupplyDollarsPerKWH  = 0.099166 // May - September On-Peak
 	tepSummerOffPeakSupplyDollarsPerKWH = 0.028296 // May - September Off-Peak
-	tepWinterOnPeakSupplyDollarsPerKWH  = 0.039694 // October - April On-Peak
+	tepWinterOnPeakSupplyDollarsPerKWH  = 0.039694 // October - April On-Peak (also retained by TRDSOTE eff. 2026-12-01 per Schedule 111-TRDSOTE)
 	tepWinterOffPeakSupplyDollarsPerKWH = 0.031266 // October - April Off-Peak
 
-	// Base Power Supply Charges ($/kWh) - Super Off-Peak EV (TRDSOTE)
+	// Base Power Supply Charges ($/kWh) - Super Off-Peak EV (TRDSOTE, through 2026-11-30)
 	tepSummerSuperOffPeakSupplyDollarsPerKWH = 0.019908 // May - September Super Off-Peak (10 PM - 5 AM daily)
 	tepWinterSuperOffPeakSupplyDollarsPerKWH = 0.019076 // October - April Super Off-Peak (10 PM - 5 AM daily)
 
+	// Delivery Energy Charges ($/kWh) - ACC Decision No. 82251 (eff. 2026-12-01).
+	tepDec2026BasicDeliveryDollarsPerKWH  = 0.103070 // Schedule 101-TRRES Tier 1 (0 - 500 kWh)
+	tepDec2026TOUDeliveryDollarsPerKWH    = 0.111194 // Schedule 102-TRREST Tier 1 (0 - 500 kWh)
+	tepDec2026DemandDeliveryDollarsPerKWH = 0.052956 // Schedule 111-TRDSOTE / TRRESD / TRRESDT flat demand delivery
+
+	// Base Power Supply Charges ($/kWh) - ACC Decision No. 82251 (eff. 2026-12-01).
+	tepDec2026BaseSupplyDollarsPerKWH               = 0.038767 // Flat year-round for TRRES and TRRESD
+	tepDec2026SummerOnPeakSupplyDollarsPerKWH       = 0.088580 // May - September On-Peak
+	tepDec2026SummerOffPeakSupplyDollarsPerKWH      = 0.025275 // May - September Off-Peak
+	tepDec2026WinterOnPeakSupplyDollarsPerKWH       = 0.035457 // October - April On-Peak for TRREST and TRRESDT (Schedule 102-TRREST)
+	tepDec2026WinterOffPeakSupplyDollarsPerKWH      = 0.027928 // October - April Off-Peak
+	tepDec2026SummerSuperOffPeakSupplyDollarsPerKWH = 0.017783 // May - September Super Off-Peak (10 PM - 5 AM daily)
+	tepDec2026WinterSuperOffPeakSupplyDollarsPerKWH = 0.017040 // October - April Super Off-Peak (10 PM - 5 AM daily)
+
 	// Mandatory ACC Volumetric Bill Adjustors:
 	// - Rider R-1 Purchased Power and Fuel Adjustment Clause (PPFAC, Decision 81710 / Sheet 801-1): -$0.007150/kWh
-	// - Rider R-2 Demand Side Management Surcharge (DSMS, Sheet 801-1): +$0.002889/kWh
-	// - Rider R-16 Transmission Cost Adjustor (TCA, Filing E000047822, eff. 2026-01-01): +$0.002319/kWh
+	// - Rider R-2 Demand Side Management Surcharge (DSMS): +$0.002889/kWh through 2026-11-30 (Sheet 801-1); +$0.001539/kWh eff. 2026-12-01 (Decision 82251 / Doc E000056619)
+	// - Rider R-16 Transmission Cost Adjustor (TCA): +$0.002319/kWh in 2026 (Doc E000047822); +$0.006022/kWh eff. 2027-01-01 (Doc E000056104)
 	// - Rider R-8 Lost Fixed Cost Recovery (LFCR, Decision 82206 / Sheet 801-2): +1.8886% before 2026-10-15, +2.6336% eff. 2026-10-15
-	tepPPFACDollarsPerKWH     = -0.007150
-	tepDSMSDollarsPerKWH      = 0.002889
-	tepTCADollarsPerKWH       = 0.002319
-	tepLFCRPreOct152026Factor = 0.018886
-	tepLFCROct152026Factor    = 0.026336
+	tepPPFACDollarsPerKWH       = -0.007150
+	tepDSMSDollarsPerKWH        = 0.002889
+	tepDec2026DSMSDollarsPerKWH = 0.001539
+	tepTCADollarsPerKWH         = 0.002319
+	tep2027TCADollarsPerKWH     = 0.006022
+	tepLFCRPreOct152026Factor   = 0.018886
+	tepLFCROct152026Factor      = 0.026336
 
 	// Rider R-14 Resource Comparison Proxy (RCP) 10-year locked export credit cohorts ($/kWh)
 	tepRCP2026DollarsPerKWH = 0.0462 // Oct 1, 2026 - Sep 30, 2027 (Decision No. 82172 / Sheet 801-2)
@@ -70,8 +91,8 @@ const (
 	tepRCP2018DollarsPerKWH = 0.0964 // Sep 2018 - Sep 30, 2019
 )
 
-func tepImportDollarsPerKWH(deliveryDollarsPerKWH, baseSupplyDollarsPerKWH, lfcrFactor float64) float64 {
-	return (deliveryDollarsPerKWH+baseSupplyDollarsPerKWH+tepPPFACDollarsPerKWH+tepTCADollarsPerKWH)*(1+lfcrFactor) + tepDSMSDollarsPerKWH
+func tepImportDollarsPerKWH(deliveryDollarsPerKWH, baseSupplyDollarsPerKWH float64, w tepRateWindow) float64 {
+	return (deliveryDollarsPerKWH+baseSupplyDollarsPerKWH+tepPPFACDollarsPerKWH+w.tcaDollarsPerKWH)*(1+w.lfcrFactor) + w.dsmsDollarsPerKWH
 }
 
 func clipTEPPeriods(periods []types.UtilityFeesPeriod, windowStart, windowEnd time.Time) []types.UtilityFeesPeriod {
@@ -90,37 +111,89 @@ func clipTEPPeriods(periods []types.UtilityFeesPeriod, windowStart, windowEnd ti
 	return clipped
 }
 
-type tepLFCRWindow struct {
-	start      time.Time
-	end        time.Time
-	lfcrFactor float64
+type tepRateWindow struct {
+	start                                  time.Time
+	end                                    time.Time
+	basicDeliveryDollarsPerKWH             float64
+	touDeliveryDollarsPerKWH               float64
+	demandDeliveryDollarsPerKWH            float64
+	summerBaseSupplyDollarsPerKWH          float64
+	winterBaseSupplyDollarsPerKWH          float64
+	summerOnPeakSupplyDollarsPerKWH        float64
+	summerOffPeakSupplyDollarsPerKWH       float64
+	winterOnPeakSupplyDollarsPerKWH        float64
+	trdsoteWinterOnPeakSupplyDollarsPerKWH float64
+	winterOffPeakSupplyDollarsPerKWH       float64
+	summerSuperOffPeakSupplyDollarsPerKWH  float64
+	winterSuperOffPeakSupplyDollarsPerKWH  float64
+	tcaDollarsPerKWH                       float64
+	dsmsDollarsPerKWH                      float64
+	lfcrFactor                             float64
 }
 
-func tepLFCRWindowsForYear(year int) []tepLFCRWindow {
+func tep2023BaseRateWindow(start, end time.Time, lfcrFactor float64) tepRateWindow {
+	return tepRateWindow{
+		start:                                  start,
+		end:                                    end,
+		basicDeliveryDollarsPerKWH:             tepBasicDeliveryDollarsPerKWH,
+		touDeliveryDollarsPerKWH:               tepTOUDeliveryDollarsPerKWH,
+		demandDeliveryDollarsPerKWH:            tepDemandDeliveryDollarsPerKWH,
+		summerBaseSupplyDollarsPerKWH:          tepSummerBaseSupplyDollarsPerKWH,
+		winterBaseSupplyDollarsPerKWH:          tepWinterBaseSupplyDollarsPerKWH,
+		summerOnPeakSupplyDollarsPerKWH:        tepSummerOnPeakSupplyDollarsPerKWH,
+		summerOffPeakSupplyDollarsPerKWH:       tepSummerOffPeakSupplyDollarsPerKWH,
+		winterOnPeakSupplyDollarsPerKWH:        tepWinterOnPeakSupplyDollarsPerKWH,
+		trdsoteWinterOnPeakSupplyDollarsPerKWH: tepWinterOnPeakSupplyDollarsPerKWH,
+		winterOffPeakSupplyDollarsPerKWH:       tepWinterOffPeakSupplyDollarsPerKWH,
+		summerSuperOffPeakSupplyDollarsPerKWH:  tepSummerSuperOffPeakSupplyDollarsPerKWH,
+		winterSuperOffPeakSupplyDollarsPerKWH:  tepWinterSuperOffPeakSupplyDollarsPerKWH,
+		tcaDollarsPerKWH:                       tepTCADollarsPerKWH,
+		dsmsDollarsPerKWH:                      tepDSMSDollarsPerKWH,
+		lfcrFactor:                             lfcrFactor,
+	}
+}
+
+func tepDec2026BaseRateWindow(start, end time.Time, tcaDollarsPerKWH float64) tepRateWindow {
+	return tepRateWindow{
+		start:                                  start,
+		end:                                    end,
+		basicDeliveryDollarsPerKWH:             tepDec2026BasicDeliveryDollarsPerKWH,
+		touDeliveryDollarsPerKWH:               tepDec2026TOUDeliveryDollarsPerKWH,
+		demandDeliveryDollarsPerKWH:            tepDec2026DemandDeliveryDollarsPerKWH,
+		summerBaseSupplyDollarsPerKWH:          tepDec2026BaseSupplyDollarsPerKWH,
+		winterBaseSupplyDollarsPerKWH:          tepDec2026BaseSupplyDollarsPerKWH,
+		summerOnPeakSupplyDollarsPerKWH:        tepDec2026SummerOnPeakSupplyDollarsPerKWH,
+		summerOffPeakSupplyDollarsPerKWH:       tepDec2026SummerOffPeakSupplyDollarsPerKWH,
+		winterOnPeakSupplyDollarsPerKWH:        tepDec2026WinterOnPeakSupplyDollarsPerKWH,
+		trdsoteWinterOnPeakSupplyDollarsPerKWH: tepWinterOnPeakSupplyDollarsPerKWH,
+		winterOffPeakSupplyDollarsPerKWH:       tepDec2026WinterOffPeakSupplyDollarsPerKWH,
+		summerSuperOffPeakSupplyDollarsPerKWH:  tepDec2026SummerSuperOffPeakSupplyDollarsPerKWH,
+		winterSuperOffPeakSupplyDollarsPerKWH:  tepDec2026WinterSuperOffPeakSupplyDollarsPerKWH,
+		tcaDollarsPerKWH:                       tcaDollarsPerKWH,
+		dsmsDollarsPerKWH:                      tepDec2026DSMSDollarsPerKWH,
+		lfcrFactor:                             tepLFCROct152026Factor,
+	}
+}
+
+func tepRateWindowsForYear(year int) []tepRateWindow {
 	if year == 2026 {
 		jan1 := time.Date(2026, time.January, 1, 0, 0, 0, 0, mstLocation)
 		oct15 := time.Date(2026, time.October, 15, 0, 0, 0, 0, mstLocation)
+		dec1 := time.Date(2026, time.December, 1, 0, 0, 0, 0, mstLocation)
 		nextJan1 := time.Date(2027, time.January, 1, 0, 0, 0, 0, mstLocation)
-		return []tepLFCRWindow{
-			{
-				start:      jan1,
-				end:        oct15,
-				lfcrFactor: tepLFCRPreOct152026Factor,
-			},
-			{
-				start:      oct15,
-				end:        nextJan1,
-				lfcrFactor: tepLFCROct152026Factor,
-			},
+		return []tepRateWindow{
+			tep2023BaseRateWindow(jan1, oct15, tepLFCRPreOct152026Factor),
+			tep2023BaseRateWindow(oct15, dec1, tepLFCROct152026Factor),
+			tepDec2026BaseRateWindow(dec1, nextJan1, tepTCADollarsPerKWH),
 		}
 	}
 	if year < 2026 {
-		return []tepLFCRWindow{
-			{lfcrFactor: tepLFCRPreOct152026Factor},
+		return []tepRateWindow{
+			tep2023BaseRateWindow(time.Time{}, time.Time{}, tepLFCRPreOct152026Factor),
 		}
 	}
-	return []tepLFCRWindow{
-		{lfcrFactor: tepLFCROct152026Factor},
+	return []tepRateWindow{
+		tepDec2026BaseRateWindow(time.Time{}, time.Time{}, tep2027TCADollarsPerKWH),
 	}
 }
 
@@ -364,7 +437,7 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 	for _, year := range years {
 		holidays := getTEPHolidays(year)
 
-		for _, w := range tepLFCRWindowsForYear(year) {
+		for _, w := range tepRateWindowsForYear(year) {
 			var raw []types.UtilityFeesPeriod
 
 			switch plan {
@@ -375,14 +448,14 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 						Year:               year,
 						MonthStart:         time.May,
 						MonthEnd:           time.September,
-						OtherDollarsPerKWH: tepImportDollarsPerKWH(tepBasicDeliveryDollarsPerKWH, tepSummerBaseSupplyDollarsPerKWH, w.lfcrFactor),
+						OtherDollarsPerKWH: tepImportDollarsPerKWH(w.basicDeliveryDollarsPerKWH, w.summerBaseSupplyDollarsPerKWH, w),
 						OtherDescription:   "TEP Basic (TRRES) Summer Energy Charge",
 					},
 					{
 						Year:               year,
 						MonthStart:         time.October,
 						MonthEnd:           time.April,
-						OtherDollarsPerKWH: tepImportDollarsPerKWH(tepBasicDeliveryDollarsPerKWH, tepWinterBaseSupplyDollarsPerKWH, w.lfcrFactor),
+						OtherDollarsPerKWH: tepImportDollarsPerKWH(w.basicDeliveryDollarsPerKWH, w.winterBaseSupplyDollarsPerKWH, w),
 						OtherDescription:   "TEP Basic (TRRES) Winter Energy Charge",
 					},
 				})
@@ -393,10 +466,10 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					year,
 					holidays,
 					tepTOUPeriodRates{
-						summerOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(tepTOUDeliveryDollarsPerKWH, tepSummerOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						summerOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepTOUDeliveryDollarsPerKWH, tepSummerOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(tepTOUDeliveryDollarsPerKWH, tepWinterOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepTOUDeliveryDollarsPerKWH, tepWinterOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
+						summerOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(w.touDeliveryDollarsPerKWH, w.summerOnPeakSupplyDollarsPerKWH, w),
+						summerOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.touDeliveryDollarsPerKWH, w.summerOffPeakSupplyDollarsPerKWH, w),
+						winterOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(w.touDeliveryDollarsPerKWH, w.winterOnPeakSupplyDollarsPerKWH, w),
+						winterOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.touDeliveryDollarsPerKWH, w.winterOffPeakSupplyDollarsPerKWH, w),
 					},
 					"TEP TOU (TRREST)",
 				))
@@ -404,8 +477,8 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 			case "tep_trresd":
 				// Residential Peak Demand (Rate TRRESD)
 				// Energy charge is uniform within each season, while On-Peak windows define when monthly kW demand is measured.
-				summerDollarsPerKWH := tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerBaseSupplyDollarsPerKWH, w.lfcrFactor)
-				winterDollarsPerKWH := tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterBaseSupplyDollarsPerKWH, w.lfcrFactor)
+				summerDollarsPerKWH := tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerBaseSupplyDollarsPerKWH, w)
+				winterDollarsPerKWH := tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.winterBaseSupplyDollarsPerKWH, w)
 
 				raw = buildPeriods(mstLocation, buildTEPTOUPeriods(
 					year,
@@ -425,10 +498,10 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					year,
 					holidays,
 					tepTOUPeriodRates{
-						summerOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						summerOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
+						summerOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerOnPeakSupplyDollarsPerKWH, w),
+						summerOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerOffPeakSupplyDollarsPerKWH, w),
+						winterOnPeakDollarsPerKWH:  tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.winterOnPeakSupplyDollarsPerKWH, w),
+						winterOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.winterOffPeakSupplyDollarsPerKWH, w),
 					},
 					"TEP Demand TOU (TRRESDT)",
 				))
@@ -439,12 +512,12 @@ func tepPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					year,
 					holidays,
 					tepTOUPeriodRates{
-						summerOnPeakDollarsPerKWH:       tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						summerOffPeakDollarsPerKWH:      tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						summerSuperOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepSummerSuperOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOnPeakDollarsPerKWH:       tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterOnPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterOffPeakDollarsPerKWH:      tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
-						winterSuperOffPeakDollarsPerKWH: tepImportDollarsPerKWH(tepDemandDeliveryDollarsPerKWH, tepWinterSuperOffPeakSupplyDollarsPerKWH, w.lfcrFactor),
+						summerOnPeakDollarsPerKWH:       tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerOnPeakSupplyDollarsPerKWH, w),
+						summerOffPeakDollarsPerKWH:      tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerOffPeakSupplyDollarsPerKWH, w),
+						summerSuperOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.summerSuperOffPeakSupplyDollarsPerKWH, w),
+						winterOnPeakDollarsPerKWH:       tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.trdsoteWinterOnPeakSupplyDollarsPerKWH, w),
+						winterOffPeakDollarsPerKWH:      tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.winterOffPeakSupplyDollarsPerKWH, w),
+						winterSuperOffPeakDollarsPerKWH: tepImportDollarsPerKWH(w.demandDeliveryDollarsPerKWH, w.winterSuperOffPeakSupplyDollarsPerKWH, w),
 					},
 					"TEP Demand Super Off-Peak EV (TRDSOTE)",
 				))
