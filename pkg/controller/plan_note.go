@@ -81,7 +81,7 @@ func detectPlanNote(
 		hasPrePeakCharge := false
 		cheapestPrePeakRate := timeline[0].importRate
 		var prePeakSolarKWH float64
-		for i := range peakStartIdx {
+		for i := 0; i < peakStartIdx && i < len(timeline) && i < len(winningPath.actions); i++ {
 			if winningPath.actions[i].batteryMode == types.BatteryModeChargeAny {
 				hasPrePeakCharge = true
 			}

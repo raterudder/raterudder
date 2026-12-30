@@ -1459,12 +1459,13 @@ func isBlockActionAllowed(
 	blocks []timelineBlock,
 	startState planState,
 	vppEvents []vppAnchor,
-	knownPostHorizonRate float64,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
 	currentStatus types.SystemStatus,
 	timeline []planInterval,
 	lastAction *types.Action,
 ) bool {
+	knownPostHorizonRate := postHorizon.maxImportRate()
 	optParams := settings.GetOptimizationParams()
 	effRT := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
@@ -1570,7 +1571,7 @@ func isBlockActionAllowed(
 			// A hybrid DirectSolarExport -> Export block is only allowed if DirectSolarExport
 			// itself is allowed in this block at the same target floor.
 			choice := blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: cand.targetSOC}
-			if !isBlockActionAllowed(blockIdx, block, choice, blocks, startState, vppEvents, knownPostHorizonRate, settings, currentStatus, timeline, lastAction) {
+			if !isBlockActionAllowed(blockIdx, block, choice, blocks, startState, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 				return false
 			}
 		}
@@ -1672,7 +1673,7 @@ func isBlockActionAllowed(
 		return false
 
 	case blockActionStandby:
-		solarRechargeAvoidance := blockSolarRechargeAvoidance(blockIdx, block, blocks, startState, timeline, knownPostHorizonRate, settings, effRT)
+		solarRechargeAvoidance := blockSolarRechargeAvoidance(blockIdx, block, blocks, startState, timeline, postHorizon, settings, effRT)
 
 		// Disallow holding in Standby on any block when no VPP event, no higher import rate
 		// (in downstream blocks or post-horizon slices), no export rate exceeding this block's
@@ -1684,7 +1685,7 @@ func isBlockActionAllowed(
 		// above maxStepUpMinSOC, and full-block Standby (targetSOC <= 0) is only allowed when already
 		// at/below maxStepUpMinSOC or when discharging even the first interval would breach it.
 		hasNonStepUpReason, maxStepUpMinSOC := standbyStepUpFloorCap(
-			blockIdx, block, blocks, startState, hasVPPAhead, solarRechargeAvoidance,
+			blockIdx, block, blocks, startState, timeline, hasVPPAhead, solarRechargeAvoidance,
 			knownPostHorizonRate, settings, wear, effRT,
 		)
 		if !hasNonStepUpReason {
@@ -1737,13 +1738,17 @@ func isBlockActionAllowed(
 			//   (c) Buy-All / Sell-All or NEM solar recharge avoidance makes holding at 100% SOC cheaper than cycling.
 			hasUnrefilledPeakAhead := false
 			hasProfitableSolarOverflowAhead := solarRechargeAvoidance
+			canDirectSolarExport := settings.ManageTOUSchedules && !isFlatNEM
+			canBatteryExport := settings.GridExportBatteries && settings.ManageTOUSchedules && !isFlatNEM
 			var cumNetKWH float64
 			for j := 1; j < len(blocks); j++ {
 				cumNetKWH += blocks[j].netSolarKWH
 				if blocks[j].maxImportRate > block.avgImportRate+priceMaterialityThresholdDollars && cumNetKWH < 0 {
 					hasUnrefilledPeakAhead = true
 				}
-				if blocks[j].netSolarKWH > 0 && !blocks[j].buyAllSellAll && blocks[j].maxExportRate > block.avgImportRate+priceMaterialityThresholdDollars {
+				if (canBatteryExport && blocks[j].maxBatteryExportRate > block.avgImportRate+priceMaterialityThresholdDollars) ||
+					(settings.GridExportSolar && !blocks[j].buyAllSellAll &&
+						blockHasExportableSolarAbove(blocks[j], timeline, canDirectSolarExport, block.avgImportRate+priceMaterialityThresholdDollars)) {
 					hasProfitableSolarOverflowAhead = true
 				}
 			}
@@ -1759,6 +1764,32 @@ func isBlockActionAllowed(
 	return true
 }
 
+// blockHasExportableSolarAbove reports whether block contains any interval with solar that can
+// actually be exported to the grid at an export rate strictly above minExportRate. Under
+// SolarModeAny (canDirectSolarExport == false), solar only exports when generation exceeds on-site
+// load; under DirectSolarExport (canDirectSolarExport == true, i.e. ManageTOUSchedules && !flatNEM),
+// the battery covers load so meaningful solar (>= minSignificantSolarKW) exports even when solar <= load.
+func blockHasExportableSolarAbove(block timelineBlock, timeline []planInterval, canDirectSolarExport bool, minExportRate float64) bool {
+	if len(timeline) == 0 {
+		return false
+	}
+	startIdx := max(0, block.startIdx)
+	endIdx := min(block.endIdx, len(timeline)-1)
+	for k := startIdx; k <= endIdx; k++ {
+		iv := timeline[k]
+		if iv.exportRate <= minExportRate {
+			continue
+		}
+		if iv.solarKWH > iv.loadKWH+minSolarGenerationKW*iv.durationHours {
+			return true
+		}
+		if canDirectSolarExport && iv.solarKWH >= minSignificantSolarKW*iv.durationHours {
+			return true
+		}
+	}
+	return false
+}
+
 // blockSolarRechargeAvoidance reports whether holding in Standby on a non-peak solar block is
 // justified because solar recharge under Buy-All / Sell-All or high-export Net Metering (e.g.,
 // NEM 1.0/2.0) costs more than importing at block.minImportRate * modelRTE.
@@ -1768,7 +1799,7 @@ func blockSolarRechargeAvoidance(
 	blocks []timelineBlock,
 	startState planState,
 	timeline []planInterval,
-	knownPostHorizonRate float64,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
 	effRT float64,
 ) bool {
@@ -1778,10 +1809,10 @@ func blockSolarRechargeAvoidance(
 	chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
 	modelRTE := chargeEff * dischargeEff
 	if block.buyAllSellAll {
-		if !hasTimelineSolar(timeline) {
+		if !hasTimelineSolar(timeline) && !postHorizon.hasPostHorizonSolar && postHorizon.postHorizonSolarSurplusKWH <= 0 {
 			return false
 		}
-		if knownPostHorizonRate > block.minImportRate*modelRTE+priceEpsilonForEquality {
+		if postHorizon.maxImportRate() > block.minImportRate*modelRTE+priceEpsilonForEquality {
 			return true
 		}
 		for j := blockIdx + 1; j < len(blocks); j++ {
@@ -1791,7 +1822,7 @@ func blockSolarRechargeAvoidance(
 		}
 		return false
 	}
-	_, ok := solarExportBeatsBatteryCycle(timeline, settings, block.minImportRate, chargeEff, dischargeEff)
+	_, ok := solarExportBeatsBatteryCycle(timeline, postHorizon, settings, block.minImportRate, chargeEff, dischargeEff)
 	return ok
 }
 
@@ -1805,6 +1836,7 @@ func standbyStepUpFloorCap(
 	block timelineBlock,
 	blocks []timelineBlock,
 	startState planState,
+	timeline []planInterval,
 	hasVPPAhead bool,
 	solarRechargeAvoidance bool,
 	knownPostHorizonRate float64,
@@ -1818,10 +1850,14 @@ func standbyStepUpFloorCap(
 	chargeEff, dischargeEff, _ := startState.batteryModel.resolveEfficiencies(effRT)
 	modelRTE := sanitizeRoundTripEfficiency(chargeEff * dischargeEff)
 	canGridRecharge := settings.GridChargeBatteries && !startState.chargingDisabled
+	isFlatNEM := settings.UtilityRateOptions.IsFlatNetMetering()
+	canDirectSolarExport := settings.ManageTOUSchedules && !isFlatNEM
+	canBatteryExport := settings.GridExportBatteries && settings.ManageTOUSchedules && !isFlatNEM
 	for j := blockIdx + 1; j < len(blocks); j++ {
 		if blocks[j].maxImportRate > block.minImportRate+priceEpsilonForEquality ||
-			(settings.GridExportBatteries && blocks[j].maxBatteryExportRate > block.minImportRate+priceEpsilonForEquality) ||
-			(settings.GridExportSolar && !blocks[j].buyAllSellAll && blocks[j].maxExportRate > block.minImportRate+priceEpsilonForEquality) {
+			(canBatteryExport && blocks[j].maxBatteryExportRate > block.minImportRate+priceEpsilonForEquality) ||
+			(settings.GridExportSolar && !blocks[j].buyAllSellAll &&
+				blockHasExportableSolarAbove(blocks[j], timeline, canDirectSolarExport, block.minImportRate+priceEpsilonForEquality)) {
 			return true, 0
 		}
 		if blocks[j].minSOC > block.minSOC+socTargetTolerancePct &&
@@ -2611,9 +2647,6 @@ func critiqueBlockPlan(
 	optParams := settings.GetOptimizationParams()
 	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
-	// Use maxImportRate() rather than knownPostHorizonRate (a 4-hour average) so a 1-hour
-	// post-horizon price spike in postHorizonSlices is not averaged away during pre-filtering.
-	maxPostRate := postHorizon.maxImportRate()
 
 	// Start with all blocks defaulting to self-consumption (blockActionLoad).
 	currentChoices := make([]blockActionChoice, len(blocks))
@@ -2753,7 +2786,7 @@ func critiqueBlockPlan(
 					for j := decoupleIdx; j < k; j++ {
 						if blockDrainedSOC[j] > 0 &&
 							blocks[j].avgImportRate <= blocks[k].minImportRate+priceEpsilonForEquality &&
-							isBlockActionAllowed(j, blocks[j], standbyChoice, blocks, blockEntryStates[j], vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+							isBlockActionAllowed(j, blocks[j], standbyChoice, blocks, blockEntryStates[j], vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 							drainedCheaperSOC += blockDrainedSOC[j]
 						}
 					}
@@ -2763,7 +2796,7 @@ func critiqueBlockPlan(
 				}
 				if !avoidableByEarlierHold && hasUnrecoveredBlockDeficit(blocks[k], len(expanded), checkActs, checkStates, timeline, priorCharge, deficitStartIdx, initialDeficitWait, initialState.soc, timeline[0].minSOC) {
 					cand := blockActionChoice{actionType: blockActionCharge, targetSOC: blocks[k].minSOC}
-					if isBlockActionAllowed(k, blocks[k], cand, blocks, blockStartState, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+					if isBlockActionAllowed(k, blocks[k], cand, blocks, blockStartState, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 						tcRec[k] = cand
 						if !wasRecoveryCharge {
 							changed = true
@@ -2827,6 +2860,83 @@ func critiqueBlockPlan(
 	if baseValid {
 		currentScore = baseScore
 	}
+
+	// On high-export NEM / Buy-All-Sell-All solar sites where holding non-peak blocks in Standby
+	// avoids round-trip cycling losses, blocks with no materially higher peak ahead (flat/narrow-spread
+	// weekend horizons or 3+-block post-peak off-peak tails such as Friday evening -> Saturday) do not
+	// trigger appendInterveningOffPeakHolds. 1- and 2-block Standby mutations from all-Load only shift
+	// discharge into cheaper/discounted later blocks and get trapped in the all-Load local optimum.
+	// Evaluate a single post-peak/flat Standby seed (stepping state forward block-by-block and only
+	// flipping blocks with no higher peak ahead where solar recharge avoidance holds and SOC > reserve)
+	// and adopt it when strictly better than the baseline by at least Pass 1's $0.001 improvement gate.
+	hasSolarAvoidance := false
+	for b := range blocks {
+		if blockSolarRechargeAvoidance(b, blocks[b], blocks, initialState, timeline, postHorizon, settings, roundTripEff) {
+			hasSolarAvoidance = true
+			break
+		}
+	}
+	if hasSolarAvoidance && len(blocks) > 0 {
+		seedChoices := make([]blockActionChoice, len(blocks))
+		standbyCand := blockActionChoice{actionType: blockActionStandby}
+		seedState := initialState
+		standbyBlocksInSeed := 0
+		for b := range blocks {
+			choice := blockActionChoice{actionType: blockActionLoad}
+			hasPeakOrBatExportAhead := false
+			for p := b + 1; p < len(blocks); p++ {
+				if blocks[p].isHighestPrice ||
+					(settings.GridExportBatteries && blocks[p].maxBatteryExportRate > blocks[b].avgImportRate+priceMaterialityThresholdDollars) {
+					hasPeakOrBatExportAhead = true
+					break
+				}
+			}
+			if !blocks[b].isHighestPrice &&
+				!hasPeakOrBatExportAhead &&
+				seedState.soc > blocks[b].minSOC+reserveFloorToleranceSOC &&
+				blockHasNetLoadInterval(blocks[b], timeline) &&
+				blockSolarRechargeAvoidance(b, blocks[b], blocks, seedState, timeline, postHorizon, settings, roundTripEff) &&
+				isBlockActionAllowed(b, blocks[b], standbyCand, blocks, seedState, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
+				choice = standbyCand
+				standbyBlocksInSeed++
+			}
+			seedChoices[b] = choice
+			expanded := expandBlockAction(scratch.blockActs, &scratch.tiedPositions, blocks[b], choice, seedState, timeline, vppEvents, settings, currentStatus, lastAction, history)
+			scratch.blockActs = expanded
+			for idx, act := range expanded {
+				seedState, _ = stepPhysics(seedState, act, timeline[blocks[b].startIdx+idx], settings, roundTripEff)
+			}
+		}
+		// Only seed when 3+ blocks flip to Standby; 1- and 2-block Standby schedules are already
+		// reachable by Pass 1's single and paired critique rounds alongside Export/Charge candidates.
+		if standbyBlocksInSeed >= 3 {
+			seedActs, seedStates, seedMetrics := expandAndStepBlockPlanInto(scratch, seedChoices, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
+			seedValid, _ := validateTrajectoryStates(seedActs, seedStates, seedMetrics, timeline, settings, wear, initialState, initialDeficitWait)
+			if !seedValid {
+				scratch.resetVariants()
+				if tcRec, ok := ensureReserveRecoveryBlocks(seedChoices, seedActs, seedStates, -1, -1, false); ok {
+					recActs, recStates, recMetrics := expandAndStepBlockPlanInto(scratch, tcRec, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
+					if recValid, _ := validateTrajectoryStates(recActs, recStates, recMetrics, timeline, settings, wear, initialState, initialDeficitWait); recValid {
+						copy(seedChoices, tcRec)
+						seedActs, seedStates, seedMetrics = recActs, recStates, recMetrics
+						seedValid = true
+					}
+				}
+			}
+			if seedValid {
+				seedScore, _ := scoreTrajectoryStates(seedActs, seedStates, seedMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
+				if !baseValid || seedScore <= currentScore-0.001 {
+					copy(currentChoices, seedChoices)
+					scratch.currentStates = append(scratch.currentStates[:0], seedStates...)
+					currentStates = scratch.currentStates
+					currentScore = seedScore
+					baseValid = true
+					baseValidReason = ""
+				}
+			}
+		}
+	}
+
 	log.Ctx(ctx).DebugContext(ctx, "plan baseline evaluated",
 		slog.Bool("valid", baseValid),
 		slog.String("baseValidReason", baseValidReason),
@@ -3091,7 +3201,7 @@ func critiqueBlockPlan(
 				if sameBlockChoice(cand, currentChoices[b]) {
 					continue
 				}
-				if !isBlockActionAllowed(b, blocks[b], cand, blocks, blockStartState, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+				if !isBlockActionAllowed(b, blocks[b], cand, blocks, blockStartState, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 					continue
 				}
 				copy(baseTrial, currentChoices)
@@ -3310,8 +3420,9 @@ func critiqueBlockPlan(
 				// profitable solar export (including midpoint, standby, exact downstream minSOC step-ups, and
 				// coarse floors so delayed-start solar export can be discovered alongside pre-charging/holding
 				// and fine-tuned in Pass 2).
-				canDirectSolarExportB := settings.ManageTOUSchedules && settings.GridExportSolar && !blocks[b].buyAllSellAll && blockHasSolar[b] &&
-					blocks[b].maxExportRate > blocks[a].minImportRate+priceEpsilonForEquality
+				canDirectSolarExportB := settings.ManageTOUSchedules && settings.GridExportSolar &&
+					!settings.UtilityRateOptions.IsFlatNetMetering() && !blocks[b].buyAllSellAll &&
+					blockHasExportableSolarAbove(blocks[b], timeline, true, blocks[a].minImportRate+priceEpsilonForEquality)
 				if canDirectSolarExportB {
 					addDirectSolarExportPairs := func(floor float64) {
 						addPairedTrial([2]blockActionChoice{
@@ -3478,11 +3589,11 @@ func critiqueBlockPlan(
 						(a == 0 || pt[0].actionType != blockActionCharge) {
 						continue
 					}
-					if !isBlockActionAllowed(a, blocks[a], pt[0], blocks, stateA, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+					if !isBlockActionAllowed(a, blocks[a], pt[0], blocks, stateA, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 						continue
 					}
 					stateB := estimatePairedBlockStartState(a, b, pt, blocks, currentChoices, currentStates, initialState, roundTripEff, timeline)
-					if !isBlockActionAllowed(b, blocks[b], pt[1], blocks, stateB, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+					if !isBlockActionAllowed(b, blocks[b], pt[1], blocks, stateB, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 						continue
 					}
 					copy(baseTrial, currentChoices)
@@ -3506,7 +3617,7 @@ func critiqueBlockPlan(
 							if blocks[k].startIdx < len(currentStates) {
 								stateK = currentStates[blocks[k].startIdx]
 							}
-							if isBlockActionAllowed(k, blocks[k], standbyCand, blocks, stateK, vppEvents, maxPostRate, settings, currentStatus, timeline, lastAction) {
+							if isBlockActionAllowed(k, blocks[k], standbyCand, blocks, stateK, vppEvents, postHorizon, settings, currentStatus, timeline, lastAction) {
 								tcHold[k] = standbyCand
 								hasPrecedingLoad = true
 							}
@@ -3971,9 +4082,9 @@ func optimizeBlockTargets(
 						}
 					}
 					blockStartSt := initStates[blocks[b].startIdx]
-					solarAvoid := blockSolarRechargeAvoidance(b, blocks[b], blocks, blockStartSt, timeline, postHorizon.maxImportRate(), settings, roundTripEff)
+					solarAvoid := blockSolarRechargeAvoidance(b, blocks[b], blocks, blockStartSt, timeline, postHorizon, settings, roundTripEff)
 					hasNonStepUpReason, maxStepUpMinSOC := standbyStepUpFloorCap(
-						b, blocks[b], blocks, blockStartSt, hasVPPAhead, solarAvoid,
+						b, blocks[b], blocks, blockStartSt, timeline, hasVPPAhead, solarAvoid,
 						postHorizon.maxImportRate(), settings, wear, roundTripEff,
 					)
 					if !hasNonStepUpReason && maxStepUpMinSOC > 0 {

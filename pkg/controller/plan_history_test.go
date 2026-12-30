@@ -67,7 +67,7 @@ func calculateMinFuturePrice(priceHistory []types.Price, start time.Time) float6
 
 var planBaselines = map[string]float64{
 	"site1_march.json":             -3.910,
-	"site1_may.json":               -15.587,
+	"site1_may.json":               -15.595,
 	"site1_september.json":         38.093,
 	"site2_april.json":             0.661,
 	"site2_march.json":             9.830,
@@ -93,9 +93,9 @@ var planBaselines = map[string]float64{
 	"site15_september.json":        3.369,
 	"site16_late-september.json":   3.066,
 	"site5_mid-october.json":       1.786,
-	"site19_nov-cold.json":         2.603,
+	"site19_nov-cold.json":         2.596,
 	"site20_nov-nem2.json":         13.275,
-	"site21_dec-cold-preheat.json": 21.360,
+	"site21_dec-cold-preheat.json": 20.754,
 }
 
 // TestPlanHistory evaluates the Plan engine against real-world recorded site history datasets.

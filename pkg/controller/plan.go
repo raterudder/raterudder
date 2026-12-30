@@ -139,6 +139,11 @@ const (
 	// household consumption immediately following the planning horizon for terminal battery valuation.
 	postHorizonLoadForecastHours = 4
 
+	// minPostHorizonSolarSurplusKWH (0.5 kWh) is the minimum cumulative gross AC solar surplus across
+	// the 4-hour post-horizon window required before post-horizon solar can activate NEM solar-export
+	// floor valuation, preventing a tiny single-hour cloudy blip from locking the entire battery.
+	minPostHorizonSolarSurplusKWH = 0.5
+
 	// defaultPostHorizonLoadKWH (6.0 kWh) is the fallback post-horizon household load requirement
 	// used when hourly energy forecast models are unavailable (e.g. unit tests or sparse history),
 	// corresponding to 4 hours of baseline residential consumption at 1.5 kW.
@@ -372,9 +377,12 @@ type postHorizonLoadSlice struct {
 // postHorizonValuation holds the forecasted electricity rates, net load slices, and solar surplus
 // immediately following the planning horizon for terminal battery valuation.
 type postHorizonValuation struct {
-	knownPostHorizonRate       float64 // Blended replacement rate across the post-horizon window ($/kWh)
-	postHorizonSolarSurplusKWH float64 // Forecasted net DC solar surplus across the post-horizon window (kWh)
-	postHorizonSlices          []postHorizonLoadSlice
+	knownPostHorizonRate          float64 // Blended replacement rate across the post-horizon window ($/kWh)
+	postHorizonSolarSurplusKWH    float64 // Forecasted net DC solar surplus across the post-horizon window (kWh)
+	postHorizonMinSolarExportRate float64 // Lowest solar export rate ($/kWh) across post-horizon solar-surplus hours
+	hasPostHorizonSolarSurplus    bool    // True when post-horizon has meaningful net solar surplus (>= minSignificantSolarKW gross and >0 net)
+	hasPostHorizonSolar           bool    // True when at least one post-horizon hour has meaningful raw solar generation (> minSolarGenerationKW)
+	postHorizonSlices             []postHorizonLoadSlice
 }
 
 // maxImportRate returns the highest post-horizon import rate across both the blended
@@ -547,6 +555,15 @@ func (c *Controller) Plan(
 	}
 	vppEvents = filterVPPAnchorsToTimeline(vppEvents, timeline)
 	postHorizon := c.buildPostHorizonValuation(timeline, futurePrices, settings, currentStatus, model)
+	log.Ctx(ctx).DebugContext(ctx, "post-horizon valuation built",
+		slog.Float64("knownPostHorizonRateDollars", postHorizon.knownPostHorizonRate),
+		slog.Float64("maxPostHorizonRateDollars", postHorizon.maxImportRate()),
+		slog.Float64("postHorizonSolarSurplusKWH", postHorizon.postHorizonSolarSurplusKWH),
+		slog.Bool("hasPostHorizonSolarSurplus", postHorizon.hasPostHorizonSolarSurplus),
+		slog.Float64("postHorizonMinSolarExportRateDollars", postHorizon.postHorizonMinSolarExportRate),
+		slog.Bool("hasPostHorizonSolar", postHorizon.hasPostHorizonSolar),
+		slog.Int("postHorizonSliceCount", len(postHorizon.postHorizonSlices)),
+	)
 
 	// 4. Initial battery state & per-site learned battery conversion and heater models
 	completedHistory := FilterCompletedHourlyStats(history, now)
@@ -603,7 +620,7 @@ func (c *Controller) Plan(
 	winningPath := c.searchOptimalPlanBlocks(ctx, timeline, initialState, vppEvents, postHorizon, settings, currentStatus, lastAction, completedHistory)
 
 	// 6. Finalize output: extract immediate Decision for hardware dispatch and full Plan for UI
-	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, lastAction, currentPrice, now, settings, history, model)
+	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, postHorizon, currentStatus, lastAction, currentPrice, now, settings, history, model)
 	decision.SimulationParams = simParams
 	decision.Action.SimulationParams = simParams
 
@@ -1377,14 +1394,45 @@ func (c *Controller) buildPostHorizonValuation(
 			break
 		}
 	}
+	timelineStart := timeline[0].startTime
+	nowPrice := timeline[0].price
+	hasActiveNowPrice := nowPrice.TSEnd.After(timelineStart)
+	allPrices := make([]types.Price, 0, len(futurePrices)+len(timeline))
+	var prevPriceStart time.Time
+	for i := range timeline {
+		p := timeline[i].price
+		if !p.TSEnd.IsZero() && (prevPriceStart.IsZero() || !p.TSStart.Equal(prevPriceStart)) {
+			allPrices = append(allPrices, p)
+			prevPriceStart = p.TSStart
+		}
+	}
+	for _, fp := range futurePrices {
+		if !fp.TSEnd.After(timelineStart) {
+			continue
+		}
+		if hasActiveNowPrice && (fp.Contains(timelineStart) || (!nowPrice.TSStart.IsZero() && fp.TSStart.Equal(nowPrice.TSStart))) {
+			continue
+		}
+		allPrices = append(allPrices, fp)
+	}
+
+	lastTL := timeline[len(timeline)-1]
+	lastHourExportRate := lastTL.exportRate
+	if !lastTL.price.TSEnd.IsZero() {
+		lastHourExportRate = lastTL.price.ExportRateDollars(settings, allPrices)
+	}
+
 	var postHorizonSolarSurplusKWH float64
+	var grossPostHorizonSolarSurplusKWH float64
+	var minSurplusExportRate float64
+	sawSurplusHour := false
 	lastHourRate := postHorizon.knownPostHorizonRate
 	defaultHourlyLoadKWH := defaultPostHorizonLoadKWH / float64(postHorizonLoadForecastHours)
 	for h := range postHorizonLoadForecastHours {
 		tStart := horizonEnd.Add(time.Duration(h) * time.Hour)
 		tEnd := tStart.Add(time.Hour)
 
-		var weightedSum, overlapHrs float64
+		var weightedSum, weightedExportSum, overlapHrs float64
 		for _, p := range futurePrices {
 			if p.TSEnd.After(tStart) && p.TSStart.Before(tEnd) {
 				oStart := p.TSStart
@@ -1398,14 +1446,18 @@ func (c *Controller) buildPostHorizonValuation(
 				dur := oEnd.Sub(oStart).Hours()
 				if dur > 0 {
 					weightedSum += dur * p.ImportRateDollars()
+					weightedExportSum += dur * p.ExportRateDollars(settings, allPrices)
 					overlapHrs += dur
 				}
 			}
 		}
 		hourRate := lastHourRate
+		hourExportRate := lastHourExportRate
 		if overlapHrs > 0 {
 			hourRate = max(0.0, weightedSum/overlapHrs)
 			lastHourRate = hourRate
+			hourExportRate = weightedExportSum / overlapHrs
+			lastHourExportRate = hourExportRate
 		}
 
 		prof := findTimeProfile(model, tStart)
@@ -1414,6 +1466,16 @@ func (c *Controller) buildPostHorizonValuation(
 			homeLoadKWH = interpolateHorizonLoadKWH(prof, tStart.Sub(timeline[0].startTime).Hours())
 		}
 		postHorizonSolarKWH := max(0.0, prof.AvgSolarKWH-postHorizonCushionFactor*prof.SolarUncertaintyKWH)
+		if postHorizonSolarKWH > minSolarGenerationKW*1.0 {
+			postHorizon.hasPostHorizonSolar = true
+		}
+		if postHorizonSolarKWH > homeLoadKWH+minSolarGenerationKW*1.0 {
+			grossPostHorizonSolarSurplusKWH += postHorizonSolarKWH - homeLoadKWH
+			if !sawSurplusHour || hourExportRate < minSurplusExportRate {
+				minSurplusExportRate = hourExportRate
+			}
+			sawSurplusHour = true
+		}
 		netLoadKWH := homeLoadKWH - postHorizonSolarKWH
 		if netLoadKWH <= 0 {
 			// Convert AC surplus solar into stored DC battery energy via one-way charging efficiency
@@ -1434,6 +1496,10 @@ func (c *Controller) buildPostHorizonValuation(
 		}
 	}
 	postHorizon.postHorizonSolarSurplusKWH = postHorizonSolarSurplusKWH
+	if sawSurplusHour && grossPostHorizonSolarSurplusKWH >= minPostHorizonSolarSurplusKWH && postHorizonSolarSurplusKWH > 0 {
+		postHorizon.hasPostHorizonSolarSurplus = true
+		postHorizon.postHorizonMinSolarExportRate = minSurplusExportRate
+	}
 	// Sort slices from highest to lowest rate so banked battery energy is valued against the most
 	// expensive post-horizon hours first (preserving strict concavity of terminal valuation).
 	sort.SliceStable(postHorizon.postHorizonSlices, func(i, j int) bool {
@@ -2233,7 +2299,7 @@ func calculateTerminalValuation(
 	var solarExportFloorRate float64
 	if len(timeline) > 0 && settings.GridExportSolar {
 		if timeline[len(timeline)-1].price.BuyAllSellAll {
-			hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
+			hasSolar := postHorizon.hasPostHorizonSolar || postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
 			if hasSolar {
 				// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
 				// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
@@ -2242,20 +2308,29 @@ func calculateTerminalValuation(
 				// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
 				return -(remainingKWH * replacementRate)
 			}
-		} else if minSolarExportRate, ok := solarExportBeatsBatteryCycle(timeline, settings, replacementRate, chargeEff, dischargeEff); ok {
-			// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
-			// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
-			// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
-			// minSolarExportRate / chargeEff in export credits. Cap the floor at
-			// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
-			// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
-			// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
-			var horizonHours float64
-			for i := range timeline {
-				horizonHours += max(0.0, timeline[i].durationHours)
+		} else {
+			// Terminal valuation prices battery energy entering the post-horizon window at horizonEnd:
+			// when post-horizon has real solar surplus, evaluate the export floor against post-horizon's
+			// export rate rather than a 24h-old in-horizon export rate; otherwise fall back to timeline.
+			evalTL := timeline
+			if postHorizon.hasPostHorizonSolarSurplus {
+				evalTL = nil
 			}
-			maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
-			solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
+			if minSolarExportRate, ok := solarExportBeatsBatteryCycle(evalTL, postHorizon, settings, replacementRate, chargeEff, dischargeEff); ok {
+				// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
+				// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
+				// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
+				// minSolarExportRate / chargeEff in export credits. Cap the floor at
+				// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
+				// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
+				// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
+				var horizonHours float64
+				for i := range timeline {
+					horizonHours += max(0.0, timeline[i].durationHours)
+				}
+				maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
+				solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
+			}
 		}
 	}
 	for _, slice := range postHorizon.postHorizonSlices {
@@ -2311,10 +2386,12 @@ func minTimelineSolarSurplusExportRate(timeline []planInterval) (minExportRate f
 }
 
 // solarExportBeatsBatteryCycle returns true when a non-Buy-All/Sell-All solar site with solar
-// export enabled has daytime net-solar-surplus export compensation high enough that exporting solar
-// and importing at importRate beats cycling energy through the battery (minSolarExportRate > importRate * modelRTE).
+// export enabled has daytime net-solar-surplus export compensation (in-horizon or in the immediate
+// post-horizon window) high enough that exporting solar and importing at importRate beats cycling
+// energy through the battery (minSolarExportRate > importRate * modelRTE).
 func solarExportBeatsBatteryCycle(
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
 	importRate float64,
 	chargeEff, dischargeEff float64,
@@ -2323,6 +2400,10 @@ func solarExportBeatsBatteryCycle(
 		return 0, false
 	}
 	minExp, hasSurplus := minTimelineSolarSurplusExportRate(timeline)
+	if !hasSurplus && postHorizon.hasPostHorizonSolarSurplus {
+		minExp = postHorizon.postHorizonMinSolarExportRate
+		hasSurplus = true
+	}
 	if !hasSurplus || minExp == math.MaxFloat64 {
 		return 0, false
 	}
@@ -2338,7 +2419,9 @@ func resolvePlanActionReason(
 	winningPath *planPath,
 	stepIdx int,
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
+	effRT float64,
 	maxHorizonImportRate, minHorizonImportRate float64,
 ) (types.ActionReason, string, *types.Price) {
 	if winningPath == nil || stepIdx >= len(winningPath.actions) || stepIdx >= len(timeline) {
@@ -2513,27 +2596,28 @@ func resolvePlanActionReason(
 			}
 		}
 
-		if peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality {
+		for j := stepIdx + 1; j < len(timeline); j++ {
+			if timeline[j].minSOC > minSOC+socTargetTolerancePct && state.soc <= timeline[j].minSOC+5.0 {
+				return types.ActionReasonDeficitSaveForPeak,
+					"Preserving battery in standby for upcoming reserve target.", &timeline[j].price
+			}
+		}
+		var chargeEff, dischargeEff float64
+		if stepIdx < len(winningPath.states) {
+			chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(effRT)
+		} else {
+			oneWay := math.Sqrt(sanitizeRoundTripEfficiency(effRT))
+			chargeEff, dischargeEff = oneWay, oneWay
+		}
+		if (peakIdx == -1 || timeline[peakIdx].importRate*chargeEff*dischargeEff <= importRate+priceEpsilonForEquality) &&
+			postHorizon.maxImportRate()*chargeEff*dischargeEff <= importRate+priceEpsilonForEquality {
 			if interval.price.BuyAllSellAll {
 				return types.ActionReasonHoldSimilarPrice,
 					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
 			}
-			var chargeEff, dischargeEff float64
-			if stepIdx < len(winningPath.states) {
-				chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(settings.GetOptimizationParams().RoundTripEfficiency)
-			} else {
-				oneWay := math.Sqrt(sanitizeRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency))
-				chargeEff, dischargeEff = oneWay, oneWay
-			}
-			if _, ok := solarExportBeatsBatteryCycle(timeline, settings, importRate, chargeEff, dischargeEff); ok {
+			if _, ok := solarExportBeatsBatteryCycle(timeline, postHorizon, settings, importRate, chargeEff, dischargeEff); ok {
 				return types.ActionReasonHoldSimilarPrice,
 					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
-			}
-			for j := stepIdx + 1; j < len(timeline); j++ {
-				if timeline[j].minSOC > minSOC+socTargetTolerancePct && state.soc <= timeline[j].minSOC+5.0 {
-					return types.ActionReasonDeficitSaveForPeak,
-						"Preserving battery in standby for upcoming reserve target.", &timeline[j].price
-				}
 			}
 		}
 
@@ -2618,6 +2702,7 @@ func finalizeDecisionAndPlan(
 	ctx context.Context,
 	winningPath *planPath,
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	initialStatus types.SystemStatus,
 	lastAction *types.Action,
 	currentPrice types.Price,
@@ -2637,11 +2722,12 @@ func finalizeDecisionAndPlan(
 	// are contextual to the full trajectory (e.g., peak discharge, waiting for scheduled charge,
 	// sufficient battery until charge, holding for daytime solar refill, or preventing solar curtailment).
 	minHorizonImportRate, maxHorizonImportRate := calculateTimelinePriceRange(timeline)
+	effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, initialStatus)
 
 	resolvedActions := make([]actionCandidate, min(len(winningPath.actions), len(timeline)))
 	for i := range resolvedActions {
 		action := winningPath.actions[i]
-		reason, desc, futPrice := resolvePlanActionReason(winningPath, i, timeline, settings, maxHorizonImportRate, minHorizonImportRate)
+		reason, desc, futPrice := resolvePlanActionReason(winningPath, i, timeline, postHorizon, settings, effRT, maxHorizonImportRate, minHorizonImportRate)
 		action.reason = reason
 		action.description = desc
 		action.futurePrice = futPrice
@@ -2803,7 +2889,7 @@ func finalizeDecisionAndPlan(
 	var periods []types.PlanPeriod
 	var totalCostDollars, totalExportCredits float64
 
-	for i := range resolvedActions {
+	for i := 0; i < len(resolvedActions) && i < len(timeline); i++ {
 		action := resolvedActions[i]
 		interval := timeline[i]
 		if !interval.startTime.Before(planDisplayEnd) {
