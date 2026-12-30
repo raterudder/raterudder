@@ -91,5 +91,5 @@ existing `pkg/types` schemas (`UtilityProviderInfo`, `UtilityRateInfo`,
    - Add explicit `t.Run` subtests inside `Test<FunctionName>` using `u.priceForTime(ts)` on `*genericTOU` to verify exact `DollarsPerKWH` and `GenerationCreditDollarsPerKWH` across seasons, peak/off-peak/free windows, weekday/weekend/holiday rules, and effective-date transitions.
 4. **Verification commands**:
    - `go fmt ./pkg/utility/...`
-   - `GOMAXPROCS=1 go test ./pkg/utility -run "^(TestListUtilities|TestRatesCoverAllTime|Test<Utility>.*)$"`
+   - `GOMAXPROCS=2 go test ./pkg/utility -run "^(TestListUtilities|TestRatesCoverAllTime|Test<Utility>.*)$"`
    - If `web/src/pages/SupportedUtilitiesPage.tsx` changed: `cd web && npx vitest run src/pages/SupportedUtilitiesPage.test.tsx`

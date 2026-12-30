@@ -30,15 +30,15 @@ Follow this end-to-end workflow whenever fixing a real-world site issue (such as
 ## 4. Implement & Verify Locally
 1. Implement the approved changes cleanly across the affected packages.
 2. Add targeted `t.Run` subtests inside the existing top-level `Test<FunctionName>` functions in the matching `*_test.go` files (never create separate top-level test functions for feature variants).
-3. Run formatting, tests, and build (always with `GOMAXPROCS=1`, never `-v`, never redirecting output to files):
+3. Run formatting, tests, and build (always with `GOMAXPROCS=2`, never `-v`, never redirecting output to files):
    - `go fmt ./pkg/...`
    - Focused `-race` tests on the touched functions first.
    - Offline `-race -short` tests on touched packages:
-     `GOMAXPROCS=1 go test -race -short -timeout=5m -skip '^Test(Plan|Energy)History$' ./pkg/...` (scoped to affected packages)
+     `GOMAXPROCS=2 go test -race -short -timeout=5m -skip '^Test(Plan|Energy)History$' ./pkg/...` (scoped to affected packages)
    - Historical replays when `pkg/controller` is touched:
-     `GOMAXPROCS=1 go test -timeout=8m ./pkg/controller -run '^Test(Plan|Energy)History$'`
+     `GOMAXPROCS=2 go test -timeout=8m ./pkg/controller -run '^Test(Plan|Energy)History$'`
    - Binary build check:
-     `GOMAXPROCS=1 go build -tags timetzdata ./cmd/...`
+     `GOMAXPROCS=2 go build -tags timetzdata ./cmd/...`
 
 ## 5. Adversarial Code Review (`Gemini Neon (High)`)
 1. Invoke a `research` subagent with:
@@ -55,10 +55,10 @@ Follow this end-to-end workflow whenever fixing a real-world site issue (such as
 
 ## 7. Update History Baselines to Exact Matches
 Whenever `pkg/controller` changes shift any `TestPlanHistory` (or `TestEnergyHistory`) results:
-1. Temporarily switch the per-site assertion in `pkg/controller/plan_history_test.go` (`TestPlanHistory`) to an exact `assert.Equal(t, baseNetCost, simAdjustedNetCostRounded, ...)` check (without passing `-v`) and run `GOMAXPROCS=1 go test -timeout=8m ./pkg/controller -run '^TestPlanHistory$'` to list every site whose rounded 3-decimal cost changed.
+1. Temporarily switch the per-site assertion in `pkg/controller/plan_history_test.go` (`TestPlanHistory`) to an exact `assert.Equal(t, baseNetCost, simAdjustedNetCostRounded, ...)` check (without passing `-v`) and run `GOMAXPROCS=2 go test -timeout=8m ./pkg/controller -run '^TestPlanHistory$'` to list every site whose rounded 3-decimal cost changed.
 2. Update `planBaselines` in `pkg/controller/plan_history_test.go` to the exact rounded values (and `energyHistoryBaselines` in `pkg/controller/energy_history_test.go` if energy model code changed).
 3. Restore the normal `allowedBuffer := 0.10` / `assert.LessOrEqual` assertion.
-4. Re-run `GOMAXPROCS=1 go test -timeout=8m ./pkg/controller -run '^TestPlanHistory$'` and `GOMAXPROCS=1 go test ./pkg/controller -run '^TestFixturePrivacy$'` to confirm everything passes.
+4. Re-run `GOMAXPROCS=2 go test -timeout=8m ./pkg/controller -run '^TestPlanHistory$'` and `GOMAXPROCS=2 go test ./pkg/controller -run '^TestFixturePrivacy$'` to confirm everything passes.
 
 ## 8. Replay Original Site Incident & Final Report
 1. Re-run `go run ./cmd/replayplan --site=<siteID> --date=<YYYY-MM-DD> --detail-at=<HH:MM,...> --chain-actions=false` (invoked directly unsandboxed per `debug-site`) on the original site and date.
