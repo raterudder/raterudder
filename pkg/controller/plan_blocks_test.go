@@ -1189,6 +1189,38 @@ func TestExpandBlockAction(t *testing.T) {
 		indoorActs := expandBlockAction(nil, nil, block, choice, indoorState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		assert.Equal(t, types.BatteryModeStandby, indoorActs[0].batteryMode, "indoor site should keep just-in-time charging at end of overnight block")
 	})
+
+	t.Run("Charge100UsesTightStopTolerance", func(t *testing.T) {
+		t.Parallel()
+		// Starting at 76.1% on a 13.5 kWh battery with 10 kW charge (~23.4% SOC per 20m at 94.87% one-way eff),
+		// K=1 reaches ~99.5% (within the general 0.5% socTargetTolerancePct, but short of 100%).
+		// When targeting 100%, expandBlockAction must use a second interval in the same block to reach 100.0%.
+		t0 := time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC)
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+		}
+		block := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.06, avgImportRate: 0.06, maxImportRate: 0.06}
+		st := planState{
+			time:           t0,
+			soc:            76.1,
+			energyKWH:      13.5 * 0.761,
+			capacityKWH:    13.5,
+			maxChargeKW:    10.0,
+			maxDischargeKW: 5.0,
+		}
+		cfg := types.Settings{GridChargeBatteries: true, OptimizationProfile: "balanced"}
+		acts := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, st, tl, nil, cfg, types.SystemStatus{}, nil, nil)
+		require.Len(t, acts, 3)
+		chargeCount := 0
+		for _, a := range acts {
+			if a.batteryMode == types.BatteryModeChargeAny {
+				chargeCount++
+			}
+		}
+		assert.Equal(t, 2, chargeCount, "Charge(100%) must use 2 intervals to finish to 100.0% rather than stopping at ~99.5%")
+	})
 }
 
 func TestIsBlockActionAllowed(t *testing.T) {
@@ -4293,7 +4325,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		require.NotEmpty(t, choices)
 		assert.Equal(t, blockActionCharge, choices[0].actionType, "Pass 1 must discover small morning deficit top-up instead of staying in Standby")
 
-		refined := optimizeBlockTargets(ctx, choices, blocks, tl, initSt, nil, postH, st, types.SystemStatus{}, nil, 0, nil, nil)
+		_, refined := optimizeBlockTargets(ctx, choices, blocks, tl, initSt, nil, postH, st, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, refined)
 		require.Len(t, refined.actions, len(tl))
 		assert.Equal(t, types.BatteryModeChargeAny, refined.actions[0].batteryMode)
@@ -4552,6 +4584,68 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("RecordSkeletonAndSameBlockSkeleton", func(t *testing.T) {
+		t.Parallel()
+		// sameBlockSkeleton ignores targetSOC on Charge/Export, distinguishes useSolarExportPrefix,
+		// and distinguishes full Standby (targetSOC == 0) from partial-Load Standby (targetSOC > 0).
+		assert.True(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionCharge, targetSOC: 100}, {actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: false}},
+			[]blockActionChoice{{actionType: blockActionCharge, targetSOC: 50}, {actionType: blockActionExport, targetSOC: 60, useSolarExportPrefix: false}},
+		))
+		assert.False(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: false}},
+			[]blockActionChoice{{actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: true}},
+		))
+		assert.False(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 0}},
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 60}},
+		))
+		assert.True(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 40}},
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 60}},
+		))
+
+		scratch := newPlanSearchScratch(4, 2)
+		// Empty, NaN, and Inf inputs must be ignored.
+		scratch.recordSkeleton(nil, 1.0)
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionLoad}}, math.NaN())
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionLoad}}, math.Inf(1))
+		assert.Empty(t, scratch.topSkeletons)
+
+		// Record 6 distinct skeletons; only top pass2TopSkeletonCount (5) survive sorted ascending.
+		s1 := []blockActionChoice{{actionType: blockActionLoad}, {actionType: blockActionLoad}}
+		s2 := []blockActionChoice{{actionType: blockActionStandby}, {actionType: blockActionLoad}}
+		s3 := []blockActionChoice{{actionType: blockActionStandby, targetSOC: 50}, {actionType: blockActionLoad}}
+		s4 := []blockActionChoice{{actionType: blockActionCharge, targetSOC: 100}, {actionType: blockActionLoad}}
+		s5 := []blockActionChoice{{actionType: blockActionExport, targetSOC: 20}, {actionType: blockActionLoad}}
+		s6 := []blockActionChoice{{actionType: blockActionDirectSolarExport, targetSOC: 20}, {actionType: blockActionLoad}}
+		scratch.recordSkeleton(s1, 3.0)
+		scratch.recordSkeleton(s2, 2.0)
+		scratch.recordSkeleton(s3, 4.0)
+		scratch.recordSkeleton(s4, 1.5)
+		scratch.recordSkeleton(s5, 1.0)
+		scratch.recordSkeleton(s6, 2.5) // evicts s3 (4.0)
+
+		// Verify copy isolation: mutating caller slice must not mutate stored skeleton.
+		s5[0].actionType = blockActionLoad
+		if assert.Len(t, scratch.topSkeletons, pass2TopSkeletonCount) {
+			assert.InDelta(t, 1.0, scratch.topSkeletons[0].score, 1e-9)
+			assert.Equal(t, blockActionExport, scratch.topSkeletons[0].choices[0].actionType)
+			assert.InDelta(t, 1.5, scratch.topSkeletons[1].score, 1e-9)
+			assert.InDelta(t, 2.0, scratch.topSkeletons[2].score, 1e-9)
+			assert.InDelta(t, 2.5, scratch.topSkeletons[3].score, 1e-9)
+			assert.InDelta(t, 3.0, scratch.topSkeletons[4].score, 1e-9)
+		}
+
+		// Updating an existing skeleton with a strictly better score re-sorts it to #0.
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionCharge, targetSOC: 50}, {actionType: blockActionLoad}}, 0.5)
+		if assert.Len(t, scratch.topSkeletons, pass2TopSkeletonCount) {
+			assert.InDelta(t, 0.5, scratch.topSkeletons[0].score, 1e-9)
+			assert.Equal(t, blockActionCharge, scratch.topSkeletons[0].choices[0].actionType)
+			assert.InDelta(t, 50.0, scratch.topSkeletons[0].choices[0].targetSOC, 1e-9)
+		}
+	})
 }
 
 func TestOptimizeBlockTargets(t *testing.T) {
@@ -4597,7 +4691,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	path := optimizeBlockTargets(ctx, choices, blocks, timeline, state, nil, postHorizonValuation{}, settings, types.SystemStatus{}, nil, 0, nil, nil)
+	_, path := optimizeBlockTargets(ctx, choices, blocks, timeline, state, nil, postHorizonValuation{}, settings, types.SystemStatus{}, nil, 0, nil, nil)
 	require.NotNil(t, path)
 	require.Len(t, path.actions, 4)
 
@@ -4647,7 +4741,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 20.0},
 		}
 
-		pathLoad := optimizeBlockTargets(ctx, choicesLoad, blocksLoad, timelineLoad, state, nil, postHorizonValuation{}, noExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathLoad := optimizeBlockTargets(ctx, choicesLoad, blocksLoad, timelineLoad, state, nil, postHorizonValuation{}, noExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathLoad)
 		maxSOC := 0.0
 		for _, st := range pathLoad.states {
@@ -4697,7 +4791,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionCharge, targetSOC: 100.0},
 			{actionType: blockActionLoad},
 		}
-		path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		require.Len(t, path.actions, len(tl))
 		assert.Equal(t, types.BatteryModeChargeAny, path.actions[0].batteryMode)
@@ -4711,7 +4805,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		nearPureInit := coldInit
 		nearPureInit.preHeatRemainingHours = 54.0 / 60.0
 		nearPureInit.maxChargeKW = 3.0
-		pathNear := optimizeBlockTargets(ctx, ch, blks, tl, nearPureInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathNear := optimizeBlockTargets(ctx, ch, blks, tl, nearPureInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathNear)
 		require.Len(t, pathNear.actions, len(tl))
 		assert.Equal(t, types.BatteryModeChargeAny, pathNear.actions[0].batteryMode)
@@ -4758,7 +4852,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionCharge, targetSOC: 100.0},
 			{actionType: blockActionLoad},
 		}
-		path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		require.Len(t, path.actions, len(tl))
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode, "collapsed expensive Block 0 must stay Standby, not be resurrected by alignment")
@@ -4830,7 +4924,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 50.0},
 		}
 
-		pathCloud := optimizeBlockTargets(ctx, choicesCloud, blocksCloud, timelineCloud, startStateCloud, nil, postHorizonValuation{}, cloudDipSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathCloud := optimizeBlockTargets(ctx, choicesCloud, blocksCloud, timelineCloud, startStateCloud, nil, postHorizonValuation{}, cloudDipSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathCloud)
 		require.Len(t, pathCloud.states, 4)
 
@@ -4908,7 +5002,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 50.0},
 		}
 
-		pathMulti := optimizeBlockTargets(ctx, choicesMulti, blocksMulti, timelineMulti, startStateMulti, nil, postHorizonValuation{}, multiExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathMulti := optimizeBlockTargets(ctx, choicesMulti, blocksMulti, timelineMulti, startStateMulti, nil, postHorizonValuation{}, multiExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathMulti)
 		require.Len(t, pathMulti.states, 5)
 		assert.GreaterOrEqual(t, pathMulti.states[3].soc, 50.0-socTargetTolerancePct,
@@ -4951,7 +5045,8 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var logBuf bytes.Buffer
 		debugCtx := log.With(ctx, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		optimizeBlockTargets(debugCtx, choicesNoExport, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		optChoices, optPath := optimizeBlockTargets(debugCtx, choicesNoExport, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		finalizeOptimizedPlanPath(debugCtx, optChoices, optPath, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		assert.Contains(t, logBuf.String(), "Load:$0.001(+$0.000)",
 			"Step-0 Load comparison candidate must use SolarModeNoExport (curtailing solar, $0.001 holding cost) rather than zero-value SolarModeUnspec (exporting 4.5 kWh * $0.30 = -$1.349)")
@@ -4996,7 +5091,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 15.0},
 		}
 
-		pathFine := optimizeBlockTargets(ctx, choicesFine, blocksFine, timelineFine, state18kWh, nil, postHorizonValuation{knownPostHorizonRate: 0.24}, fineSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathFine := optimizeBlockTargets(ctx, choicesFine, blocksFine, timelineFine, state18kWh, nil, postHorizonValuation{knownPostHorizonRate: 0.24}, fineSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathFine)
 		require.Len(t, pathFine.metrics, 4)
 		assert.InDelta(t, 98.0, pathFine.actions[0].targetSOC, 0.1,
@@ -5108,7 +5203,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		assert.Equal(t, blockActionCharge, winningChoices[0].actionType, "Pass 1 initially adopts a split pre-charge in Block 0")
 		assert.Equal(t, blockActionCharge, winningChoices[1].actionType, "Pass 1 schedules main pre-peak charge in Block 1")
 
-		pathSplit := optimizeBlockTargets(ctx, winningChoices, blocksSplit, timelineSplit, initSplit, nil, postHorizonSplit, splitSettings, status30kWh, nil, 0, nil, nil)
+		_, pathSplit := optimizeBlockTargets(ctx, winningChoices, blocksSplit, timelineSplit, initSplit, nil, postHorizonSplit, splitSettings, status30kWh, nil, 0, nil, nil)
 		require.NotNil(t, pathSplit)
 		require.Len(t, pathSplit.actions, 72)
 
@@ -5311,7 +5406,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionStandby, targetSOC: 0},
 			{actionType: blockActionStandby, targetSOC: 0},
 		}
-		path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, vosCfg, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, vosCfg, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
 			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on BuyAllSellAll")
@@ -5342,7 +5437,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionStandby, targetSOC: 0},
 			{actionType: blockActionStandby, targetSOC: 0},
 		}
-		path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, nem2Cfg, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, nem2Cfg, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
 			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on NEM 2.0")
@@ -5525,6 +5620,113 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		for idx := 6; idx < 12; idx++ {
 			assert.InDelta(t, 0.0, pathCloudy.metrics[idx].gridImportKWH, 0.01,
 				"Cloudy On-Peak interval %d must have zero grid import", idx)
+		}
+	})
+
+	t.Run("StandbyAndPartialStandby_NearlyFullSuperOffPeakPreservesForPricierOffPeak", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+
+		// 3-tier TOU tariff starting at 00:43 in Super Off-Peak ($0.0550) at 98.1% SOC with lastAction=Standby
+		// (so blockActionCharge is disallowed in Block 0 because SOC >= almostFullSOC and not continuing charge).
+		// Block 1 (05:00-07:00 Off-Peak, $0.1048) has large 20-min loads (2.63 kWh) that exceed full capacity when
+		// combined with Block 2 (07:00-09:00 On-Peak, $0.3144), and afternoon solar refills to 100% at $0.0238 export.
+		// Pass 1 must pair full Standby in Block 0 with partial-Load Standby in Block 1 (rather than trapping in
+		// partial-Load Standby in Block 0 + full Standby in Block 1).
+		t0 := time.Date(2026, 12, 28, 0, 43, 0, 0, time.UTC)
+		var tl []planInterval
+		// Truncated 17-min opening step [00] 00:43-01:00 (0.83 kWh ~ 5.8% SOC)
+		tl = append(tl, planInterval{
+			startTime:         t0,
+			endTime:           time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC),
+			durationHours:     17.0 / 60.0,
+			importRate:        0.0550,
+			exportRate:        0.0238,
+			batteryExportRate: 0.0238,
+			loadKWH:           0.83,
+			solarKWH:          0.0,
+			minSOC:            40.0,
+		})
+		addIntervals := func(startHr, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
+			base := time.Date(2026, 12, 28, startHr, 0, 0, 0, time.UTC)
+			for i := range count {
+				s := base.Add(time.Duration(i*20) * time.Minute)
+				tl = append(tl, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     20.0 / 60.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            minSOC,
+				})
+			}
+		}
+		// 01:00-05:00 Super Off-Peak (12 intervals, minSOC 40%)
+		addIntervals(1, 12, 0.0550, 0.0238, 0.85, 0.0, 40.0)
+		// 05:00-07:00 Off-Peak (6 intervals, minSOC 20%, 2.63 kWh/20m)
+		addIntervals(5, 6, 0.1048, 0.0238, 2.63, 0.0, 20.0)
+		// 07:00-09:00 On-Peak (6 intervals, minSOC 5%, 1.15 kWh/20m)
+		addIntervals(7, 6, 0.3144, 0.0940, 1.15, 0.05, 5.0)
+		// 09:00-10:00 Post-Peak Off-Peak (3 intervals, minSOC 5%, net load)
+		addIntervals(9, 3, 0.1048, 0.0238, 0.90, 0.68, 5.0)
+		// 10:00-16:00 Sunny midday Off-Peak (18 intervals, minSOC 20%, refills battery to 100%)
+		addIntervals(10, 18, 0.1048, 0.0238, 0.85, 2.50, 20.0)
+
+		sett := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			GridExportSolar:                         true,
+			MinBatterySOC:                           5.0,
+			MinArbitrageDifferenceDollarsPerKWH:     0.02,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.02,
+			OptimizationProfile:                     "balanced",
+			ManageTOUSchedules:                      true,
+		}
+		status := types.SystemStatus{
+			Timestamp:             t0,
+			BatterySOC:            98.1,
+			BatteryCapacityKWH:    15.0,
+			MaxBatteryChargeKW:    8.0,
+			MaxBatteryDischargeKW: 10.0,
+		}
+		initSt := planState{
+			time:           t0,
+			soc:            98.1,
+			energyKWH:      15.0 * 0.981,
+			capacityKWH:    15.0,
+			maxChargeKW:    8.0,
+			maxDischargeKW: 10.0,
+		}
+		lastAct := &types.Action{
+			Timestamp:   t0.Add(-20 * time.Minute),
+			BatteryMode: types.BatteryModeStandby,
+			SolarMode:   types.SolarModeAny,
+		}
+		postH := postHorizonValuation{knownPostHorizonRate: 0.1048}
+
+		path := c.searchOptimalPlanBlocks(ctx, tl, initSt, nil, postH, sett, status, lastAct, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+
+		// Every Super Off-Peak interval (00:43-05:00, indices 0..12) must remain in Standby at 98.1% SOC.
+		for idx := range 13 {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[idx].batteryMode,
+				"Super Off-Peak interval %d must hold in Standby rather than discharging ahead of $0.1048 Off-Peak Standby", idx)
+		}
+		assert.InDelta(t, 98.1, path.states[13].soc, 0.1,
+			"Battery must enter 05:00 Off-Peak at full 98.1%% SOC")
+		// 05:00-07:00 Off-Peak (indices 13..18) must partially discharge in Load and hold the tail in Standby.
+		assert.Equal(t, types.BatteryModeLoad, path.actions[13].batteryMode,
+			"05:00 Off-Peak start must discharge in BatteryModeLoad")
+		assert.Equal(t, types.BatteryModeStandby, path.actions[18].batteryMode,
+			"06:40 Off-Peak tail must hold in Standby to protect 07:00-09:00 On-Peak")
+		// 07:00-09:00 On-Peak (indices 19..24) must have zero grid import and no premature battery export.
+		for idx := 19; idx < 25; idx++ {
+			assert.InDelta(t, 0.0, path.metrics[idx].gridImportKWH, 0.01,
+				"On-Peak interval %d must have zero grid import", idx)
 		}
 	})
 
@@ -5735,10 +5937,10 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		init1 := planState{time: t0, soc: 85.0, energyKWH: 13.5 * 0.85, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0}
 		post1 := postHorizonValuation{knownPostHorizonRate: 0.08}
 
-		wantPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, wantPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		scratch := newPlanSearchScratch(len(tl1), len(blocks1))
-		gotPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
+		_, gotPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
 		snapshotActs1 := append([]actionCandidate(nil), gotPath1.actions...)
 		snapshotStates1 := append([]planState(nil), gotPath1.states...)
 		snapshotMetrics1 := append([]intervalMetrics(nil), gotPath1.metrics...)
@@ -5750,8 +5952,8 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionExport, targetSOC: 20.0},
 		}
 		init2 := planState{time: t0, soc: 25.0, energyKWH: 13.5 * 0.25, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0}
-		gotPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
-		wantPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, gotPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
+		_, wantPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		assert.Equal(t, wantPath1, gotPath1)
 		assert.Equal(t, snapshotActs1, gotPath1.actions, "Reusing planSearchScratch must not mutate prior planPath.actions")
@@ -5806,7 +6008,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.2847}},
 		}
 
-		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.Len(t, path.actions, len(tl))
 		var peakDischargeKWH float64
 		for i := range 15 {
@@ -5879,7 +6081,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.28}},
 		}
 
-		path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.Len(t, path.actions, len(tl))
 		for i := range 6 {
 			assert.Equal(t, types.BatteryModeStandby, path.actions[i].batteryMode,
@@ -6014,6 +6216,20 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		require.NotEmpty(t, pathMaterial.actions)
 		assert.Equal(t, types.BatteryModeStandby, pathMaterial.actions[0].batteryMode,
 			"material Standby savings (>= $0.0025) must still switch from Load to Standby immediately")
+
+		// A blockActionCharge refined down to zero ChargeAny intervals (pure Standby) must also
+		// respect step-0 Load->Standby hysteresis when lastAction=Load.
+		blocksNoise := buildTimelineBlocks(ctx, tlNoise, nil, st, types.SystemStatus{}, nil)
+		chargeChoices := make([]blockActionChoice, len(blocksNoise))
+		chargeChoices[0] = blockActionChoice{actionType: blockActionCharge, targetSOC: 30.0}
+		for i := 1; i < len(chargeChoices); i++ {
+			chargeChoices[i] = blockActionChoice{actionType: blockActionLoad}
+		}
+		optZeroChoices, optZeroPath := optimizeBlockTargets(ctx, chargeChoices, blocksNoise, tlNoise, initSt, nil, post, st, types.SystemStatus{}, prevLoad, 0, nil, nil)
+		pathZeroCharge := finalizeOptimizedPlanPath(ctx, optZeroChoices, optZeroPath, blocksNoise, tlNoise, initSt, nil, post, st, types.SystemStatus{}, prevLoad, 0, nil, nil)
+		require.NotEmpty(t, pathZeroCharge.actions)
+		assert.Equal(t, types.BatteryModeLoad, pathZeroCharge.actions[0].batteryMode,
+			"zero-charge blockActionCharge (pure Standby) must retain Load on sub-$0.0025 advantage")
 	})
 }
 

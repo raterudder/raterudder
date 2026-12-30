@@ -725,16 +725,18 @@ func findSolarExportStartIdx(
 
 	isContinuingSolarExport := block.startIdx == 0 && lastAction != nil && lastAction.SolarMode == types.SolarModeExport
 
+	prefixSt := startState
+	var prefixGridImportKWH float64
 	for s := block.startIdx; s <= block.endIdx; s++ {
 		minSolarKW := minSignificantSolarKW
 		if isContinuingSolarExport && s == block.startIdx {
 			minSolarKW = minSolarGenerationKW
 		}
-		simSt := startState
-		var simGridImportKWH float64
+		simSt := prefixSt
+		simGridImportKWH := prefixGridImportKWH
 		marginOK := true
 		hasSunnyExport := false
-		for k := block.startIdx; k <= block.endIdx; k++ {
+		for k := s; k <= block.endIdx; k++ {
 			cand := solarExportOrLoadCandForStep(k, s, true, defaultSolarMode)
 			if cand.solarMode == types.SolarModeExport && timeline[k].solarKWH >= minSolarKW*timeline[k].durationHours {
 				if simSt.soc <= timeline[k].minSOC+solarExportReserveMarginPct {
@@ -746,15 +748,53 @@ func findSolarExportStartIdx(
 			var m intervalMetrics
 			simSt, m = stepPhysics(simSt, cand, timeline[k], settings, effRT)
 			simGridImportKWH += m.gridImportKWH
+			if simGridImportKWH > pureGridImportKWH+0.01 {
+				break
+			}
 		}
 		if marginOK && hasSunnyExport &&
 			simSt.soc >= targetEndSOC-socTargetTolerancePct &&
 			simGridImportKWH <= pureGridImportKWH+0.01 {
 			return s, true
 		}
+		var pm intervalMetrics
+		prefixSt, pm = stepPhysics(prefixSt, actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: defaultSolarMode}, timeline[s], settings, effRT)
+		prefixGridImportKWH += pm.gridImportKWH
 	}
 
 	return 0, false
+}
+
+const (
+	// pass2TopSkeletonCount is the maximum number of distinct Pass 1 actionType skeletons
+	// (including the Pass 1 winner) refined through Pass 2 so competing regimes compare at
+	// their optimized continuous targets rather than coarse Pass 1 approximations.
+	pass2TopSkeletonCount = 5
+
+	// pass2RunnerUpMaxScoreGapDollars caps Pass 2 refinement to runner-up skeletons whose
+	// coarse Pass 1 score is within $0.25 of the Pass 1 winner.
+	pass2RunnerUpMaxScoreGapDollars = 0.25
+)
+
+type planSkeletonCandidate struct {
+	choices []blockActionChoice
+	score   float64
+}
+
+func sameBlockSkeleton(a, b []blockActionChoice) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].actionType != b[i].actionType || a[i].useSolarExportPrefix != b[i].useSolarExportPrefix {
+			return false
+		}
+		if (a[i].actionType == blockActionStandby && a[i].targetSOC > 0) !=
+			(b[i].actionType == blockActionStandby && b[i].targetSOC > 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // planSearchScratch holds reusable trajectory, window, and choice buffers for a single
@@ -788,6 +828,8 @@ type planSearchScratch struct {
 	choicePool          []blockActionChoice
 	choicePoolUsed      int
 	upcomingHigherPeaks []int
+	upcomingPeaksCapKWH float64
+	topSkeletons        []planSkeletonCandidate
 }
 
 func newPlanSearchScratch(numIntervals, numBlocks int) *planSearchScratch {
@@ -827,6 +869,48 @@ func (s *planSearchScratch) resetVariants() {
 	s.choicePoolUsed = 0
 }
 
+func (s *planSearchScratch) recordSkeleton(choices []blockActionChoice, score float64) {
+	if len(choices) == 0 || math.IsInf(score, 0) || math.IsNaN(score) {
+		return
+	}
+	for i := range s.topSkeletons {
+		if sameBlockSkeleton(s.topSkeletons[i].choices, choices) {
+			if score < s.topSkeletons[i].score-planScoreTieEpsilon {
+				s.topSkeletons[i].score = score
+				copy(s.topSkeletons[i].choices, choices)
+				for i > 0 && s.topSkeletons[i].score < s.topSkeletons[i-1].score {
+					s.topSkeletons[i], s.topSkeletons[i-1] = s.topSkeletons[i-1], s.topSkeletons[i]
+					i--
+				}
+			}
+			return
+		}
+	}
+	if len(s.topSkeletons) >= pass2TopSkeletonCount && score >= s.topSkeletons[len(s.topSkeletons)-1].score-planScoreTieEpsilon {
+		return
+	}
+	var slot int
+	if len(s.topSkeletons) < pass2TopSkeletonCount {
+		copied := make([]blockActionChoice, len(choices))
+		copy(copied, choices)
+		s.topSkeletons = append(s.topSkeletons, planSkeletonCandidate{choices: copied, score: score})
+		slot = len(s.topSkeletons) - 1
+	} else {
+		slot = len(s.topSkeletons) - 1
+		if cap(s.topSkeletons[slot].choices) < len(choices) {
+			s.topSkeletons[slot].choices = make([]blockActionChoice, len(choices))
+		} else {
+			s.topSkeletons[slot].choices = s.topSkeletons[slot].choices[:len(choices)]
+		}
+		copy(s.topSkeletons[slot].choices, choices)
+		s.topSkeletons[slot].score = score
+	}
+	for slot > 0 && s.topSkeletons[slot].score < s.topSkeletons[slot-1].score {
+		s.topSkeletons[slot], s.topSkeletons[slot-1] = s.topSkeletons[slot-1], s.topSkeletons[slot]
+		slot--
+	}
+}
+
 func (s *planSearchScratch) cloneChoices(src []blockActionChoice) []blockActionChoice {
 	n := len(src)
 	if n == 0 {
@@ -849,37 +933,46 @@ func (s *planSearchScratch) cloneChoices(src []blockActionChoice) []blockActionC
 // true) or average battery export rate (when importRate is false) is within priceEpsilonForEquality
 // of the block's best K-window rate.
 func findBestBatteryRateWindowsInto(dst []int, timeline []planInterval, startIdx, endIdx, K int, importRate bool) []int {
-	bestAvg := -math.MaxFloat64
-	if importRate {
-		bestAvg = math.MaxFloat64
+	numWindows := endIdx - K + 1 - startIdx + 1
+	if numWindows <= 0 || K <= 0 {
+		return dst[:0]
 	}
-	for s := startIdx; s <= endIdx-K+1; s++ {
-		var sum float64
-		for t := s; t < s+K; t++ {
-			if importRate {
-				sum += timeline[t].importRate
-			} else {
-				sum += timeline[t].batteryExportRate
-			}
+	var avgStack [128]float64
+	var avgs []float64
+	if numWindows <= len(avgStack) {
+		avgs = avgStack[:numWindows]
+	} else {
+		avgs = make([]float64, numWindows)
+	}
+	var sum float64
+	for t := startIdx; t < startIdx+K; t++ {
+		if importRate {
+			sum += timeline[t].importRate
+		} else {
+			sum += timeline[t].batteryExportRate
 		}
-		avg := sum / float64(K)
+	}
+	invK := 1.0 / float64(K)
+	bestAvg := sum * invK
+	avgs[0] = bestAvg
+	for i := 1; i < numWindows; i++ {
+		addIdx := startIdx + i + K - 1
+		remIdx := startIdx + i - 1
+		if importRate {
+			sum += timeline[addIdx].importRate - timeline[remIdx].importRate
+		} else {
+			sum += timeline[addIdx].batteryExportRate - timeline[remIdx].batteryExportRate
+		}
+		avg := sum * invK
+		avgs[i] = avg
 		if (importRate && avg < bestAvg) || (!importRate && avg > bestAvg) {
 			bestAvg = avg
 		}
 	}
 	tiedPositions := dst[:0]
-	for s := startIdx; s <= endIdx-K+1; s++ {
-		var sum float64
-		for t := s; t < s+K; t++ {
-			if importRate {
-				sum += timeline[t].importRate
-			} else {
-				sum += timeline[t].batteryExportRate
-			}
-		}
-		avg := sum / float64(K)
+	for i, avg := range avgs {
 		if (importRate && avg <= bestAvg+priceEpsilonForEquality) || (!importRate && avg >= bestAvg-priceEpsilonForEquality) {
-			tiedPositions = append(tiedPositions, s)
+			tiedPositions = append(tiedPositions, startIdx+i)
 		}
 	}
 	return tiedPositions
@@ -965,28 +1058,34 @@ func expandBlockAction(
 		effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
 		floorSOC := max(choice.targetSOC, block.minSOC)
 		simState := startState
-		discharging := simState.soc > floorSOC+socTargetTolerancePct
 		for i := range L {
-			step := block.startIdx + i
-			batMode := types.BatteryModeStandby
-			if discharging {
-				loadCand := actionCandidate{
-					batteryMode: types.BatteryModeLoad,
-					solarMode:   defaultSolarMode,
+			if simState.soc <= floorSOC+socTargetTolerancePct {
+				for j := i; j < L; j++ {
+					actions[j] = actionCandidate{
+						batteryMode: types.BatteryModeStandby,
+						solarMode:   defaultSolarMode,
+					}
 				}
-				nextState, _ := stepPhysics(simState, loadCand, timeline[step], settings, effRT)
-				if simState.soc > floorSOC+socTargetTolerancePct && nextState.soc >= floorSOC-socTargetTolerancePct {
-					batMode = types.BatteryModeLoad
-				} else {
-					discharging = false
-				}
+				break
 			}
-			cand := actionCandidate{
-				batteryMode: batMode,
+			step := block.startIdx + i
+			loadCand := actionCandidate{
+				batteryMode: types.BatteryModeLoad,
 				solarMode:   defaultSolarMode,
 			}
-			actions[i] = cand
-			simState, _ = stepPhysics(simState, cand, timeline[step], settings, effRT)
+			nextState, _ := stepPhysics(simState, loadCand, timeline[step], settings, effRT)
+			if nextState.soc >= floorSOC-socTargetTolerancePct {
+				actions[i] = loadCand
+				simState = nextState
+			} else {
+				for j := i; j < L; j++ {
+					actions[j] = actionCandidate{
+						batteryMode: types.BatteryModeStandby,
+						solarMode:   defaultSolarMode,
+					}
+				}
+				break
+			}
 		}
 
 	case blockActionDirectSolarExport:
@@ -1005,13 +1104,6 @@ func expandBlockAction(
 		// (so step 2 below finds a short window K << L). Clamping to testState.soc only comes into play when
 		// the block is so short or inverter-power-limited (e.g. a 1-hour block where charging all L=3 intervals
 		// only raises SOC from 20% to 55%) that even charging for the entire block cannot reach choice.targetSOC.
-		effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
-		testState := startState
-		for k := block.startIdx; k <= block.endIdx; k++ {
-			cand := actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: defaultSolarMode, targetSOC: 100}
-			testState, _ = stepPhysics(testState, cand, timeline[k], settings, effRT)
-		}
-		effectiveTarget := min(choice.targetSOC, testState.soc)
 		initialSOC := currentStatus.BatterySOC
 		if block.startIdx == 0 {
 			initialSOC = startState.soc
@@ -1023,20 +1115,32 @@ func expandBlockAction(
 		deficitFloor := reserveDeficitFloorSOC(block.minSOC, initialSOC, initialMinSOC)
 		inReserveDeficit := startState.soc < deficitFloor
 		chargingDisabled := startState.chargingDisabled || currentStatus.BatteryChargingDisabled
+		if chargingDisabled || (inReserveDeficit && !settings.GridChargeBatteries) || choice.targetSOC <= startState.soc+socTargetTolerancePct {
+			for i := range L {
+				actions[i] = actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
+			}
+			break
+		}
+
+		effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, currentStatus)
+		testState := startState
+		for k := block.startIdx; k <= block.endIdx; k++ {
+			cand := actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: defaultSolarMode, targetSOC: 100}
+			testState, _ = stepPhysics(testState, cand, timeline[k], settings, effRT)
+		}
+		effectiveTarget := min(choice.targetSOC, testState.soc)
 
 		// If the battery enters the block already at or above effectiveTarget (e.g. after prior solar gain
 		// or when Pass 2 tests a lower targetSOC candidate) or if charging is disabled so no SOC can be
 		// added, no ChargeAny intervals are needed; hold the block in Standby. During an active reserve
 		// deficit with grid charging enabled, or when pre-heating makes meaningful thermal progress toward
 		// charging in a subsequent block, keep ChargeAny active even if testState.soc did not rise yet.
-		madePreHeatProgress := settings.GridChargeBatteries && !chargingDisabled &&
+		madePreHeatProgress := settings.GridChargeBatteries &&
 			startState.preHeatRemainingHours > 1e-6 &&
-			testState.preHeatRemainingHours < startState.preHeatRemainingHours-1e-6 &&
-			choice.targetSOC > startState.soc+socTargetTolerancePct
-		if chargingDisabled || (inReserveDeficit && !settings.GridChargeBatteries) ||
-			(effectiveTarget <= startState.soc+socTargetTolerancePct &&
-				!madePreHeatProgress &&
-				(!inReserveDeficit || !settings.GridChargeBatteries || choice.targetSOC <= startState.soc+socTargetTolerancePct)) {
+			testState.preHeatRemainingHours < startState.preHeatRemainingHours-1e-6
+		if effectiveTarget <= startState.soc+socTargetTolerancePct &&
+			!madePreHeatProgress &&
+			(!inReserveDeficit || !settings.GridChargeBatteries) {
 			for i := range L {
 				actions[i] = actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: defaultSolarMode}
 			}
@@ -1234,8 +1338,13 @@ func expandBlockAction(
 				// When pre-heating made progress, do not exit early before pre-heating reaches the full-block
 				// thermal progress (avoids stopping prematurely when testState.soc barely exceeds startSOC+0.5%).
 				preHeatComplete := !madePreHeatProgress || windowEndPreHeat <= testState.preHeatRemainingHours+1e-6
-				// if we already hit 100 then there's no need to keep finding a longer window
-				if windowReachedReserve && preHeatComplete && (windowEndSOC >= effectiveTarget-socTargetTolerancePct || peakReached >= 100.0-socTargetTolerancePct) {
+				// if we already hit effectiveTarget (using a tight tolerance when targeting 100% so Charge(100%)
+				// does not stop 0.5% short when another interval in the same block can finish to 100%), stop searching.
+				targetTol := socTargetTolerancePct
+				if effectiveTarget >= 100.0-socTargetTolerancePct {
+					targetTol = 0.05
+				}
+				if windowReachedReserve && preHeatComplete && (windowEndSOC >= effectiveTarget-targetTol || peakReached >= 100.0-targetTol) {
 					chosenK = K
 					chosenStart = bestStart
 					chosenTarget = max(windowEndSOC, min(choice.targetSOC, block.minSOC))
@@ -1465,6 +1574,9 @@ func isBlockActionAllowed(
 	timeline []planInterval,
 	lastAction *types.Action,
 ) bool {
+	if cand.actionType == blockActionLoad {
+		return true
+	}
 	knownPostHorizonRate := postHorizon.maxImportRate()
 	optParams := settings.GetOptimizationParams()
 	effRT := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
@@ -1553,15 +1665,14 @@ func isBlockActionAllowed(
 		if hasArbitrageAhead {
 			return true
 		}
-		for _, vpp := range vppEvents {
-			if vpp.eventStart.After(blockStart) {
-				return true
-			}
-		}
-		return false
+		return hasVPPAhead
 
 	case blockActionExport:
 		if !settings.ManageTOUSchedules || !settings.GridExportBatteries || isFlatNEM {
+			return false
+		}
+		blockMaxBatExp := block.maxBatteryExportRate
+		if blockMaxBatExp <= 0 || startState.soc <= block.minSOC+socTargetTolerancePct {
 			return false
 		}
 		if cand.useSolarExportPrefix {
@@ -1576,10 +1687,6 @@ func isBlockActionAllowed(
 			}
 		}
 
-		blockMaxBatExp := block.maxBatteryExportRate
-		if blockMaxBatExp <= 0 {
-			return false
-		}
 		minHorizonImportRate := block.minImportRate
 		minHorizonExportRate := blockMaxBatExp
 		maxHorizonExportRate := blockMaxBatExp
@@ -1927,11 +2034,21 @@ func validateTrajectoryStates(
 		return false, "length mismatch"
 	}
 
+	var hasExport, hasSolarExport, hasCharge bool
 	firstChargeIdx := -1
-	for i := range timeline {
-		if actions[i].batteryMode == types.BatteryModeChargeAny {
-			firstChargeIdx = i
-			break
+	for i := range actions {
+		switch actions[i].batteryMode {
+		case types.BatteryModeExport:
+			hasExport = true
+		case types.BatteryModeChargeAny:
+			if !hasCharge {
+				firstChargeIdx = i
+				hasCharge = true
+			}
+		case types.BatteryModeLoad:
+			if actions[i].solarMode == types.SolarModeExport {
+				hasSolarExport = true
+			}
 		}
 	}
 
@@ -1956,90 +2073,92 @@ func validateTrajectoryStates(
 		return timeline[idx].batteryExportRate
 	}
 
-	for i := range timeline {
-		if actions[i].batteryMode == types.BatteryModeStandby &&
-			actions[i].reason != types.ActionReasonVPPPrep &&
-			actions[i].reason != types.ActionReasonVPPActive &&
-			actions[i].reason != types.ActionReasonEVChargingStandby &&
-			states[i].soc > timeline[i].minSOC+1.0 {
-			standbyImportedFromGrid := metrics[i].gridImportKWH > minSolarGenerationKW*timeline[i].durationHours
-			// Track the lowest SOC reached after Standby interval i so we can distinguish between exporting
-			// net solar surplus added after Standby (states[j+1].soc >= minSOCSinceStandby, which only requires
-			// exportRate >= importRate) versus exporting into the battery cushion that was held at grid-import
-			// expense during Standby (states[j+1].soc < minSOCSinceStandby, which requires wear.exportGatePerKWH).
-			minSOCSinceStandby := states[i+1].soc
-			for j := i + 1; j < len(timeline); j++ {
-				if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
-					break
-				}
-				// Break if the trajectory hits a capacity boundary that decouples earlier and later decisions:
-				// - Lower boundary: hitting the reserve floor (minSOC), or starting a new grid charge (ChargeAny).
-				// - Upper boundary: rooftop solar refilling the battery to full (states[j+1].soc >= almostFullSOC
-				//   with states[j+1].soc > states[j].soc, where states[j+1] is the ending SOC of interval j).
-				//   Requiring states[j+1].soc > states[j].soc ensures we only break when solar actually refills
-				//   the battery to >=98%, not when the battery was already sitting at >=98% in Standby.
-				if states[j].soc <= max(timeline[i].minSOC, timeline[j].minSOC)+1.0 ||
-					(actions[j].batteryMode == types.BatteryModeChargeAny && metrics[j].gridChargeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours) ||
-					(states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC) {
-					break
-				}
-				if actions[j].batteryMode == types.BatteryModeExport {
-					minExportDiff := -dominatedPeriodPriceGapDollars
-					if standbyImportedFromGrid && states[j+1].soc < minSOCSinceStandby-socTargetTolerancePct {
-						minExportDiff = wear.exportGatePerKWH - priceEpsilonForEquality
+	if hasExport || hasSolarExport {
+		for i := range timeline {
+			if actions[i].batteryMode == types.BatteryModeStandby &&
+				actions[i].reason != types.ActionReasonVPPPrep &&
+				actions[i].reason != types.ActionReasonVPPActive &&
+				actions[i].reason != types.ActionReasonEVChargingStandby &&
+				states[i].soc > timeline[i].minSOC+1.0 {
+				standbyImportedFromGrid := metrics[i].gridImportKWH > minSolarGenerationKW*timeline[i].durationHours
+				// Track the lowest SOC reached after Standby interval i so we can distinguish between exporting
+				// net solar surplus added after Standby (states[j+1].soc >= minSOCSinceStandby, which only requires
+				// exportRate >= importRate) versus exporting into the battery cushion that was held at grid-import
+				// expense during Standby (states[j+1].soc < minSOCSinceStandby, which requires wear.exportGatePerKWH).
+				minSOCSinceStandby := states[i+1].soc
+				for j := i + 1; j < len(timeline); j++ {
+					if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
+						break
 					}
-					if marginalExportRate(j)-timeline[i].importRate < minExportDiff {
-						return false, "HoldThenCheaperExport"
+					// Break if the trajectory hits a capacity boundary that decouples earlier and later decisions:
+					// - Lower boundary: hitting the reserve floor (minSOC), or starting a new grid charge (ChargeAny).
+					// - Upper boundary: rooftop solar refilling the battery to full (states[j+1].soc >= almostFullSOC
+					//   with states[j+1].soc > states[j].soc, where states[j+1] is the ending SOC of interval j).
+					//   Requiring states[j+1].soc > states[j].soc ensures we only break when solar actually refills
+					//   the battery to >=98%, not when the battery was already sitting at >=98% in Standby.
+					if states[j].soc <= max(timeline[i].minSOC, timeline[j].minSOC)+1.0 ||
+						(actions[j].batteryMode == types.BatteryModeChargeAny && metrics[j].gridChargeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours) ||
+						(states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC) {
+						break
 					}
-				} else if actions[j].batteryMode == types.BatteryModeLoad &&
-					actions[j].solarMode == types.SolarModeExport &&
-					metrics[j].batSuppliedHomeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours &&
-					metrics[j].solarExportKWH > minSolarGenerationKW*timeline[j].durationHours {
-					minExportDiff := -dominatedPeriodPriceGapDollars
-					if standbyImportedFromGrid && states[j+1].soc < minSOCSinceStandby-socTargetTolerancePct {
-						minExportDiff = wear.solarExportPerKWH - priceEpsilonForEquality
+					if actions[j].batteryMode == types.BatteryModeExport {
+						minExportDiff := -dominatedPeriodPriceGapDollars
+						if standbyImportedFromGrid && states[j+1].soc < minSOCSinceStandby-socTargetTolerancePct {
+							minExportDiff = wear.exportGatePerKWH - priceEpsilonForEquality
+						}
+						if marginalExportRate(j)-timeline[i].importRate < minExportDiff {
+							return false, "HoldThenCheaperExport"
+						}
+					} else if actions[j].batteryMode == types.BatteryModeLoad &&
+						actions[j].solarMode == types.SolarModeExport &&
+						metrics[j].batSuppliedHomeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours &&
+						metrics[j].solarExportKWH > minSolarGenerationKW*timeline[j].durationHours {
+						minExportDiff := -dominatedPeriodPriceGapDollars
+						if standbyImportedFromGrid && states[j+1].soc < minSOCSinceStandby-socTargetTolerancePct {
+							minExportDiff = wear.solarExportPerKWH - priceEpsilonForEquality
+						}
+						if timeline[j].exportRate-timeline[i].importRate < minExportDiff {
+							return false, "HoldThenCheaperExport"
+						}
 					}
-					if timeline[j].exportRate-timeline[i].importRate < minExportDiff {
-						return false, "HoldThenCheaperExport"
+					if states[j+1].soc < minSOCSinceStandby {
+						minSOCSinceStandby = states[j+1].soc
 					}
-				}
-				if states[j+1].soc < minSOCSinceStandby {
-					minSOCSinceStandby = states[j+1].soc
-				}
-				if states[j+1].soc <= max(timeline[i].minSOC, timeline[j].minSOC)+1.0 {
-					break
+					if states[j+1].soc <= max(timeline[i].minSOC, timeline[j].minSOC)+1.0 {
+						break
+					}
 				}
 			}
-		}
 
-		if actions[i].batteryMode == types.BatteryModeExport &&
-			actions[i].reason != types.ActionReasonVPPActive {
-			expRateI := marginalExportRate(i)
-			for j := i + 1; j < len(timeline); j++ {
-				if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
-					break
-				}
-				// Reject exports that leave a subsequent interval below its reserve floor before a profitable
-				// grid-recharge window (exportRate - importRate >= wear.exportGatePerKWH) or full solar refill.
-				if settings.GridChargeBatteries && !initialState.chargingDisabled &&
-					expRateI-timeline[j].importRate >= wear.exportGatePerKWH-priceEpsilonForEquality {
-					break
-				}
-				if timeline[j].minSOC > timeline[i].minSOC && states[j].soc < timeline[j].minSOC-socTargetTolerancePct {
-					return false, "ExportBelowFutureReserve"
-				}
-				if actions[j].batteryMode == types.BatteryModeChargeAny ||
-					(states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC) {
-					break
-				}
-				if actions[j].batteryMode == types.BatteryModeStandby &&
-					states[j].soc > timeline[j].minSOC+1.0 {
-					minExportDiff := -dominatedPeriodPriceGapDollars
-					if metrics[j].gridImportKWH > minSolarGenerationKW*timeline[j].durationHours {
-						minExportDiff = wear.exportGatePerKWH - priceEpsilonForEquality
+			if hasExport && actions[i].batteryMode == types.BatteryModeExport &&
+				actions[i].reason != types.ActionReasonVPPActive {
+				expRateI := marginalExportRate(i)
+				for j := i + 1; j < len(timeline); j++ {
+					if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
+						break
 					}
-					if expRateI-timeline[j].importRate < minExportDiff {
-						return false, "ExportThenCostlierHold"
+					// Reject exports that leave a subsequent interval below its reserve floor before a profitable
+					// grid-recharge window (exportRate - importRate >= wear.exportGatePerKWH) or full solar refill.
+					if settings.GridChargeBatteries && !initialState.chargingDisabled &&
+						expRateI-timeline[j].importRate >= wear.exportGatePerKWH-priceEpsilonForEquality {
+						break
+					}
+					if timeline[j].minSOC > timeline[i].minSOC && states[j].soc < timeline[j].minSOC-socTargetTolerancePct {
+						return false, "ExportBelowFutureReserve"
+					}
+					if actions[j].batteryMode == types.BatteryModeChargeAny ||
+						(states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC) {
+						break
+					}
+					if actions[j].batteryMode == types.BatteryModeStandby &&
+						states[j].soc > timeline[j].minSOC+1.0 {
+						minExportDiff := -dominatedPeriodPriceGapDollars
+						if metrics[j].gridImportKWH > minSolarGenerationKW*timeline[j].durationHours {
+							minExportDiff = wear.exportGatePerKWH - priceEpsilonForEquality
+						}
+						if expRateI-timeline[j].importRate < minExportDiff {
+							return false, "ExportThenCostlierHold"
+						}
 					}
 				}
 			}
@@ -2051,70 +2170,72 @@ func validateTrajectoryStates(
 	// or dumps battery energy to the grid and later charges from the grid before a full solar refill,
 	// the export rate must beat the grid charge rate by at least wear.exportGatePerKWH
 	// (MinBatteryExportDifference when set, otherwise BatteryExportDegradation).
-	hasPriorCharge := false
-	var maxPriorChargeRate float64
-	var preChargeSOC float64
-	for i := range timeline {
-		if actions[i].batteryMode == types.BatteryModeExport &&
-			actions[i].reason != types.ActionReasonVPPActive &&
-			actions[i].reason != types.ActionReasonVPPPrep &&
-			metrics[i].batExportKWH > minSignificantBatteryPowerKW*timeline[i].durationHours &&
-			hasPriorCharge {
-			if timeline[i].batteryExportRate-maxPriorChargeRate < wear.exportGatePerKWH-priceEpsilonForEquality {
-				return false, "UnprofitableGridChargeToExport"
+	if hasExport && hasCharge {
+		hasPriorCharge := false
+		var maxPriorChargeRate float64
+		var preChargeSOC float64
+		for i := range timeline {
+			if actions[i].batteryMode == types.BatteryModeExport &&
+				actions[i].reason != types.ActionReasonVPPActive &&
+				actions[i].reason != types.ActionReasonVPPPrep &&
+				metrics[i].batExportKWH > minSignificantBatteryPowerKW*timeline[i].durationHours &&
+				hasPriorCharge {
+				if timeline[i].batteryExportRate-maxPriorChargeRate < wear.exportGatePerKWH-priceEpsilonForEquality {
+					return false, "UnprofitableGridChargeToExport"
+				}
 			}
-		}
-		if actions[i].batteryMode == types.BatteryModeChargeAny &&
-			actions[i].reason != types.ActionReasonVPPPrep &&
-			actions[i].reason != types.ActionReasonVPPActive &&
-			metrics[i].gridChargeKWH > minSignificantBatteryPowerKW*timeline[i].durationHours {
-			if !hasPriorCharge {
-				hasPriorCharge = true
-				maxPriorChargeRate = timeline[i].importRate
-				preChargeSOC = states[i].soc
-			} else {
-				if timeline[i].importRate > maxPriorChargeRate {
+			if actions[i].batteryMode == types.BatteryModeChargeAny &&
+				actions[i].reason != types.ActionReasonVPPPrep &&
+				actions[i].reason != types.ActionReasonVPPActive &&
+				metrics[i].gridChargeKWH > minSignificantBatteryPowerKW*timeline[i].durationHours {
+				if !hasPriorCharge {
+					hasPriorCharge = true
 					maxPriorChargeRate = timeline[i].importRate
-				}
-				if states[i].soc < preChargeSOC {
 					preChargeSOC = states[i].soc
-				}
-			}
-		} else if hasPriorCharge &&
-			(actions[i].reason == types.ActionReasonVPPPrep ||
-				((actions[i].batteryMode != types.BatteryModeExport || actions[i].reason == types.ActionReasonVPPActive) &&
-					states[i+1].soc < states[i].soc &&
-					states[i+1].soc <= min(preChargeSOC, timeline[i].minSOC)+1.0)) {
-			// Reset on mandatory VPP preparation windows (which decouple prior charges for the required
-			// 100% VPP target) or once household load / active VPP discharge drains the battery back down
-			// to (or below) both preChargeSOC and the period's minSOC floor. Requiring min(preChargeSOC, minSOC)
-			// ensures that neither a temporary elevated minSOC reserve window nor partial daytime/non-mandatory-VPP
-			// discharge down to preChargeSOC (while still sitting above minSOC) prematurely clears hasPriorCharge
-			// while grid-charged energy remains available to export.
-			hasPriorCharge = false
-			maxPriorChargeRate = 0
-			preChargeSOC = 0
-		}
-	}
-	for i := range timeline {
-		if actions[i].batteryMode == types.BatteryModeExport &&
-			actions[i].reason != types.ActionReasonVPPActive &&
-			metrics[i].batExportKWH > minSignificantBatteryPowerKW*timeline[i].durationHours {
-			for j := i + 1; j < len(timeline); j++ {
-				if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
-					break
-				}
-				if actions[j].batteryMode == types.BatteryModeChargeAny &&
-					metrics[j].gridChargeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours {
-					if timeline[i].batteryExportRate-timeline[j].importRate < wear.exportGatePerKWH-priceEpsilonForEquality {
-						return false, "UnprofitableExportToGridCharge"
+				} else {
+					if timeline[i].importRate > maxPriorChargeRate {
+						maxPriorChargeRate = timeline[i].importRate
+					}
+					if states[i].soc < preChargeSOC {
+						preChargeSOC = states[i].soc
 					}
 				}
-				// Once the battery refills to >= almostFullSOC (whether from solar or from a grid charge at j
-				// that already passed the export gate check above), hitting full capacity decouples export i
-				// from any subsequent grid charges after j.
-				if states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC {
-					break
+			} else if hasPriorCharge &&
+				(actions[i].reason == types.ActionReasonVPPPrep ||
+					((actions[i].batteryMode != types.BatteryModeExport || actions[i].reason == types.ActionReasonVPPActive) &&
+						states[i+1].soc < states[i].soc &&
+						states[i+1].soc <= min(preChargeSOC, timeline[i].minSOC)+1.0)) {
+				// Reset on mandatory VPP preparation windows (which decouple prior charges for the required
+				// 100% VPP target) or once household load / active VPP discharge drains the battery back down
+				// to (or below) both preChargeSOC and the period's minSOC floor. Requiring min(preChargeSOC, minSOC)
+				// ensures that neither a temporary elevated minSOC reserve window nor partial daytime/non-mandatory-VPP
+				// discharge down to preChargeSOC (while still sitting above minSOC) prematurely clears hasPriorCharge
+				// while grid-charged energy remains available to export.
+				hasPriorCharge = false
+				maxPriorChargeRate = 0
+				preChargeSOC = 0
+			}
+		}
+		for i := range timeline {
+			if actions[i].batteryMode == types.BatteryModeExport &&
+				actions[i].reason != types.ActionReasonVPPActive &&
+				metrics[i].batExportKWH > minSignificantBatteryPowerKW*timeline[i].durationHours {
+				for j := i + 1; j < len(timeline); j++ {
+					if actions[j].reason == types.ActionReasonVPPPrep || actions[j].reason == types.ActionReasonVPPActive {
+						break
+					}
+					if actions[j].batteryMode == types.BatteryModeChargeAny &&
+						metrics[j].gridChargeKWH > minSignificantBatteryPowerKW*timeline[j].durationHours {
+						if timeline[i].batteryExportRate-timeline[j].importRate < wear.exportGatePerKWH-priceEpsilonForEquality {
+							return false, "UnprofitableExportToGridCharge"
+						}
+					}
+					// Once the battery refills to >= almostFullSOC (whether from solar or from a grid charge at j
+					// that already passed the export gate check above), hitting full capacity decouples export i
+					// from any subsequent grid charges after j.
+					if states[j+1].soc > states[j].soc && states[j+1].soc >= almostFullSOC {
+						break
+					}
 				}
 			}
 		}
@@ -2177,37 +2298,39 @@ func validateTrajectoryStates(
 	// AlwaysChargeBelowThreshold) or a reserve deficit anywhere in the run. This prevents short
 	// isolated pre-heat blocks (e.g., 05:48-06:00 before a multi-hour Standby/Load gap) from gaming
 	// MorningBurstUsedHours without ever delivering battery charge.
-	for i := 0; i < len(timeline); {
-		if actions[i].batteryMode != types.BatteryModeChargeAny {
-			i++
-			continue
-		}
-		runStart := i
-		for i < len(timeline) && actions[i].batteryMode == types.BatteryModeChargeAny {
-			i++
-		}
-		runEnd := i - 1
-		if runEnd >= len(timeline)-1 {
-			continue
-		}
-		if states[runStart].preHeatRemainingHours <= 1e-6 {
-			continue
-		}
-		if states[runEnd+1].soc > states[runStart].soc+socTargetTolerancePct {
-			continue
-		}
-		exempt := false
-		for k := runStart; k <= runEnd; k++ {
-			floorSOC := reserveDeficitFloorSOC(timeline[k].minSOC, initialState.soc, timeline[0].minSOC)
-			if actions[k].reason == types.ActionReasonVPPPrep ||
-				actions[k].reason == types.ActionReasonAlwaysChargeBelowThreshold ||
-				states[k].soc < floorSOC || states[k+1].soc < floorSOC {
-				exempt = true
-				break
+	if hasCharge {
+		for i := 0; i < len(timeline); {
+			if actions[i].batteryMode != types.BatteryModeChargeAny {
+				i++
+				continue
 			}
-		}
-		if !exempt {
-			return false, "AbandonedPurePreHeat"
+			runStart := i
+			for i < len(timeline) && actions[i].batteryMode == types.BatteryModeChargeAny {
+				i++
+			}
+			runEnd := i - 1
+			if runEnd >= len(timeline)-1 {
+				continue
+			}
+			if states[runStart].preHeatRemainingHours <= 1e-6 {
+				continue
+			}
+			if states[runEnd+1].soc > states[runStart].soc+socTargetTolerancePct {
+				continue
+			}
+			exempt := false
+			for k := runStart; k <= runEnd; k++ {
+				floorSOC := reserveDeficitFloorSOC(timeline[k].minSOC, initialState.soc, timeline[0].minSOC)
+				if actions[k].reason == types.ActionReasonVPPPrep ||
+					actions[k].reason == types.ActionReasonAlwaysChargeBelowThreshold ||
+					states[k].soc < floorSOC || states[k+1].soc < floorSOC {
+					exempt = true
+					break
+				}
+			}
+			if !exempt {
+				return false, "AbandonedPurePreHeat"
+			}
 		}
 	}
 
@@ -2503,13 +2626,15 @@ func scoreTrajectoryStates(
 	}
 
 	// Mandatory VPP deadline deficit score
-	chargeEff, _, _ := initial.batteryModel.resolveEfficiencies(roundTripEff)
 	var vppDeficitSOC int
-	for _, vpp := range vppEvents {
-		if vpp.mandatory && settings.GridChargeBatteries && !initial.chargingDisabled {
-			for i := range timeline {
-				if timeline[i].endTime.Equal(vpp.deadline) || (timeline[i].startTime.Before(vpp.deadline) && timeline[i].endTime.After(vpp.deadline)) {
-					vppDeficitSOC += calculateVPPDeficitSOC(initial, states[i+1], vpp.deadline, chargeEff, settings.GridChargeBatteries, timeline)
+	if len(vppEvents) > 0 && settings.GridChargeBatteries && !initial.chargingDisabled {
+		chargeEff, _, _ := initial.batteryModel.resolveEfficiencies(roundTripEff)
+		for _, vpp := range vppEvents {
+			if vpp.mandatory {
+				for i := range timeline {
+					if timeline[i].endTime.Equal(vpp.deadline) || (timeline[i].startTime.Before(vpp.deadline) && timeline[i].endTime.After(vpp.deadline)) {
+						vppDeficitSOC += calculateVPPDeficitSOC(initial, states[i+1], vpp.deadline, chargeEff, settings.GridChargeBatteries, timeline)
+					}
 				}
 			}
 		}
@@ -2643,7 +2768,9 @@ func critiqueBlockPlan(
 	if scratch == nil {
 		scratch = newPlanSearchScratch(len(timeline), len(blocks))
 	}
+	scratch.topSkeletons = scratch.topSkeletons[:0]
 	scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initialState.capacityKWH)
+	scratch.upcomingPeaksCapKWH = initialState.capacityKWH
 	optParams := settings.GetOptimizationParams()
 	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
@@ -2859,6 +2986,7 @@ func critiqueBlockPlan(
 	currentScore := math.MaxFloat64
 	if baseValid {
 		currentScore = baseScore
+		scratch.recordSkeleton(currentChoices, currentScore)
 	}
 
 	// On high-export NEM / Buy-All-Sell-All solar sites where holding non-peak blocks in Standby
@@ -2925,6 +3053,7 @@ func critiqueBlockPlan(
 			}
 			if seedValid {
 				seedScore, _ := scoreTrajectoryStates(seedActs, seedStates, seedMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
+				scratch.recordSkeleton(seedChoices, seedScore)
 				if !baseValid || seedScore <= currentScore-0.001 {
 					copy(currentChoices, seedChoices)
 					scratch.currentStates = append(scratch.currentStates[:0], seedStates...)
@@ -2955,6 +3084,9 @@ func critiqueBlockPlan(
 	//     sit ahead of a materially more expensive block p > k to Standby, preserving finite battery energy
 	//     past intermediate shoulder blocks so it reaches the highest peak.
 	appendInterveningOffPeakHolds := func(tc []blockActionChoice, holdBlockIdx, limitIdx int) {
+		if holdBlockIdx+1 >= limitIdx || tc[holdBlockIdx+1].actionType != blockActionLoad {
+			return
+		}
 		poolStart := scratch.choicePoolUsed
 		tcGate := scratch.cloneChoices(tc)
 		tcAll := scratch.cloneChoices(tc)
@@ -3068,6 +3200,7 @@ func critiqueBlockPlan(
 				}
 				if valid, _ := validateTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, settings, wear, initialState, initialDeficitWait); valid {
 					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
+					scratch.recordSkeleton(trialChoices, score)
 					if score < bestIterScore-planScoreTieEpsilon {
 						bestIterScore = score
 						copy(bestIterChoices, trialChoices)
@@ -3081,6 +3214,7 @@ func critiqueBlockPlan(
 				trialActs, trialStates, trialMetrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initialState, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 				if valid, _ := validateTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, settings, wear, initialState, initialDeficitWait); valid {
 					score, _ := scoreTrajectoryStates(trialActs, trialStates, trialMetrics, timeline, initialState, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
+					scratch.recordSkeleton(trialChoices, score)
 					if score < bestIterScore-planScoreTieEpsilon {
 						bestIterScore = score
 						copy(bestIterChoices, trialChoices)
@@ -3224,138 +3358,162 @@ func critiqueBlockPlan(
 		// 2. Paired-block trials: test coupled block modifications (a < b) that neither block would adopt alone,
 		// such as pre-charging in block a to export in block b, holding in Standby in block a to export or charge
 		// in block b, or splitting a large charge across two cheap blocks (a and b).
+		canGridCharge := settings.GridChargeBatteries && !initialState.chargingDisabled
+		canBatteryExport := settings.ManageTOUSchedules && settings.GridExportBatteries && !settings.UtilityRateOptions.IsFlatNetMetering()
 		for a := 0; a < len(blocks)-1; a++ {
 			for b := a + 1; b < len(blocks); b++ {
 				minSOCA := blocks[a].minSOC
 				minSOCB := blocks[b].minSOC
 				midExportFloorB := math.Round(((minSOCB+100.0)/2.0)/5.0) * 5.0
 				pairedTrials = pairedTrials[:0]
+				if canBatteryExport {
+					if canGridCharge {
+						pairedTrials = append(pairedTrials,
+							// Charge at a + Export at b
+							[2]blockActionChoice{
+								{actionType: blockActionCharge, targetSOC: 100},
+								{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionCharge, targetSOC: 100},
+								{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionCharge, targetSOC: 50},
+								{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionCharge, targetSOC: 50},
+								{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
+							},
+							// Export at a + Charge at b
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
+								{actionType: blockActionCharge, targetSOC: 100},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
+								{actionType: blockActionCharge, targetSOC: 100},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
+								{actionType: blockActionCharge, targetSOC: 50},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
+								{actionType: blockActionCharge, targetSOC: 50},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
+								{actionType: blockActionCharge, targetSOC: minSOCB},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
+								{actionType: blockActionCharge, targetSOC: minSOCB},
+							},
+						)
+					}
+					pairedTrials = append(pairedTrials,
+						// Standby hold at a + Export at b
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
+						},
+					)
+				}
+				if canGridCharge {
+					pairedTrials = append(pairedTrials,
+						// Multi-block charging: Charge at a + Charge at b.
+						// Note on {Charge 100, Charge 75/50}: targetSOC on a block is a ceiling (expandBlockAction clamps
+						// to the maximum SOC physically reachable during the block). When block a is short or inverter-power
+						// limited (e.g. a 1-hour cheapest dynamic block that can only raise SOC from 20% to 40%), setting
+						// targetSOC: 100 at a charges at full power for the entire cheapest hour, and targetSOC: 75/50 at b
+						// finishes the partial charge in the second-cheapest block (or recharges after an intervening Load
+						// block between a and b drained the battery).
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 100},
+							{actionType: blockActionCharge, targetSOC: 100},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 100},
+							{actionType: blockActionCharge, targetSOC: 75},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 50},
+							{actionType: blockActionCharge, targetSOC: 100},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 100},
+							{actionType: blockActionCharge, targetSOC: 50},
+						},
+						// Charge at a + Standby/Load at b
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 100},
+							{actionType: blockActionStandby},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 75},
+							{actionType: blockActionStandby},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 50},
+							{actionType: blockActionStandby},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 100},
+							{actionType: blockActionLoad},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 75},
+							{actionType: blockActionLoad},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: 50},
+							{actionType: blockActionLoad},
+						},
+						// Standby/Load at a + Charge at b (Waiting to charge or shifting charge to cheaper block)
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionCharge, targetSOC: 100},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionCharge, targetSOC: 75},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionCharge, targetSOC: 50},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionLoad},
+							{actionType: blockActionCharge, targetSOC: 100},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionLoad},
+							{actionType: blockActionCharge, targetSOC: 75},
+						},
+						[2]blockActionChoice{
+							{actionType: blockActionLoad},
+							{actionType: blockActionCharge, targetSOC: 50},
+						},
+						// Multi-block reserve recharge: Charge at a + Charge at b
+						[2]blockActionChoice{
+							{actionType: blockActionCharge, targetSOC: minSOCA},
+							{actionType: blockActionCharge, targetSOC: minSOCB},
+						},
+						// Standby hold at a + Reserve recharge at b
+						[2]blockActionChoice{
+							{actionType: blockActionStandby},
+							{actionType: blockActionCharge, targetSOC: minSOCB},
+						},
+					)
+				}
+				// Standby/Load swap between a and b (shifting Standby hold to cheaper block)
 				pairedTrials = append(pairedTrials,
-					// Charge at a + Export at b
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 50},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 50},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
-					},
-					// Export at a + Charge at b
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
-						{actionType: blockActionCharge, targetSOC: 50},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
-						{actionType: blockActionCharge, targetSOC: 50},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: false},
-						{actionType: blockActionCharge, targetSOC: minSOCB},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionExport, targetSOC: minSOCA, useSolarExportPrefix: true},
-						{actionType: blockActionCharge, targetSOC: minSOCB},
-					},
-					// Standby hold at a + Export at b
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: false},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionExport, targetSOC: minSOCB, useSolarExportPrefix: true},
-					},
-					// Multi-block charging: Charge at a + Charge at b.
-					// Note on {Charge 100, Charge 75/50}: targetSOC on a block is a ceiling (expandBlockAction clamps
-					// to the maximum SOC physically reachable during the block). When block a is short or inverter-power
-					// limited (e.g. a 1-hour cheapest dynamic block that can only raise SOC from 20% to 40%), setting
-					// targetSOC: 100 at a charges at full power for the entire cheapest hour, and targetSOC: 75/50 at b
-					// finishes the partial charge in the second-cheapest block (or recharges after an intervening Load
-					// block between a and b drained the battery).
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionCharge, targetSOC: 75},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 50},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionCharge, targetSOC: 50},
-					},
-					// Charge at a + Standby/Load at b
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionStandby},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 75},
-						{actionType: blockActionStandby},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 50},
-						{actionType: blockActionStandby},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 100},
-						{actionType: blockActionLoad},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 75},
-						{actionType: blockActionLoad},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: 50},
-						{actionType: blockActionLoad},
-					},
-					// Standby/Load at a + Charge at b (Waiting to charge or shifting charge to cheaper block)
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionCharge, targetSOC: 75},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionCharge, targetSOC: 50},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionLoad},
-						{actionType: blockActionCharge, targetSOC: 100},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionLoad},
-						{actionType: blockActionCharge, targetSOC: 75},
-					},
-					[2]blockActionChoice{
-						{actionType: blockActionLoad},
-						{actionType: blockActionCharge, targetSOC: 50},
-					},
-					// Standby/Load swap between a and b (shifting Standby hold to cheaper block)
 					[2]blockActionChoice{
 						{actionType: blockActionStandby},
 						{actionType: blockActionLoad},
@@ -3363,16 +3521,6 @@ func critiqueBlockPlan(
 					[2]blockActionChoice{
 						{actionType: blockActionLoad},
 						{actionType: blockActionStandby},
-					},
-					// Multi-block reserve recharge: Charge at a + Charge at b
-					[2]blockActionChoice{
-						{actionType: blockActionCharge, targetSOC: minSOCA},
-						{actionType: blockActionCharge, targetSOC: minSOCB},
-					},
-					// Standby hold at a + Reserve recharge at b
-					[2]blockActionChoice{
-						{actionType: blockActionStandby},
-						{actionType: blockActionCharge, targetSOC: minSOCB},
 					},
 				)
 				// Partial-Load Standby at a + Standby at b: when block a is a pricier multi-interval net-load
@@ -3400,10 +3548,15 @@ func critiqueBlockPlan(
 						})
 					}
 				}
-				// Charge at a + partial-Load Standby at b: when block b is a pricier multi-interval net-load
-				// block (e.g., Off-Peak between Super Off-Peak and On-Peak) that is too large to cover in full
-				// without depleting energy needed for a downstream peak or minSOC step-up, allow Pass 1 to pair
-				// charging to 100% at a with discharging down to a coarse floor in b and holding the rest.
+				stateA := initialState
+				if blocks[a].startIdx < len(currentStates) {
+					stateA = currentStates[blocks[a].startIdx]
+				}
+				// Charge or full Standby at a + partial-Load Standby at b: when block b is a pricier
+				// multi-interval net-load block (e.g., Off-Peak between Super Off-Peak and On-Peak) that
+				// is too large to cover in full without depleting energy needed for a downstream peak or
+				// minSOC step-up, allow Pass 1 to pair charging to 100% or holding in full Standby at a
+				// with discharging down to a coarse floor in b and holding the rest.
 				if blocks[b].avgImportRate > blocks[a].avgImportRate+priceEpsilonForEquality &&
 					blocks[b].netSolarKWH < 0 &&
 					blocks[b].endIdx > blocks[b].startIdx {
@@ -3413,24 +3566,26 @@ func critiqueBlockPlan(
 								{actionType: blockActionCharge, targetSOC: 100},
 								{actionType: blockActionStandby, targetSOC: coarseFloor},
 							})
+							if stateA.soc > coarseFloor+socTargetTolerancePct || blocks[a].netSolarKWH > 0 {
+								pairedTrials = append(pairedTrials, [2]blockActionChoice{
+									{actionType: blockActionStandby},
+									{actionType: blockActionStandby, targetSOC: coarseFloor},
+								})
+							}
 						}
 					}
 				}
-				// Pair Charge(100%) or Standby at a with DirectSolarExport at b when block b has solar and
-				// profitable solar export (including midpoint, standby, exact downstream minSOC step-ups, and
-				// coarse floors so delayed-start solar export can be discovered alongside pre-charging/holding
-				// and fine-tuned in Pass 2).
+				// Pair Charge(100%/50%) or Standby at a with DirectSolarExport at b when block b has solar and
+				// profitable solar export (including minSOCB, midpoint, and exact downstream minSOC step-ups so
+				// delayed-start solar export can be discovered alongside pre-charging/holding and fine-tuned in Pass 2).
 				canDirectSolarExportB := settings.ManageTOUSchedules && settings.GridExportSolar &&
 					!settings.UtilityRateOptions.IsFlatNetMetering() && !blocks[b].buyAllSellAll &&
+					blockHasSolar[b] &&
 					blockHasExportableSolarAbove(blocks[b], timeline, true, blocks[a].minImportRate+priceEpsilonForEquality)
 				if canDirectSolarExportB {
 					addDirectSolarExportPairs := func(floor float64) {
 						addPairedTrial([2]blockActionChoice{
 							{actionType: blockActionCharge, targetSOC: 100},
-							{actionType: blockActionDirectSolarExport, targetSOC: floor},
-						})
-						addPairedTrial([2]blockActionChoice{
-							{actionType: blockActionCharge, targetSOC: 75},
 							{actionType: blockActionDirectSolarExport, targetSOC: floor},
 						})
 						addPairedTrial([2]blockActionChoice{
@@ -3446,20 +3601,9 @@ func critiqueBlockPlan(
 					if midExportFloorB > minSOCB+5.0 && midExportFloorB < 100.0-5.0 {
 						addDirectSolarExportPairs(midExportFloorB)
 					}
-					hasHigherDownstreamFloorB := false
 					for j := b + 1; j < len(blocks); j++ {
-						if blocks[j].minSOC > minSOCB+socTargetTolerancePct {
-							hasHigherDownstreamFloorB = true
-							if blocks[j].minSOC < 100.0-socTargetTolerancePct {
-								addDirectSolarExportPairs(blocks[j].minSOC)
-							}
-						}
-					}
-					if hasHigherDownstreamFloorB {
-						for _, coarseFloor := range []float64{20, 40, 60, 80} {
-							if coarseFloor > minSOCB+5.0 && math.Abs(coarseFloor-midExportFloorB) > 5.0 {
-								addDirectSolarExportPairs(coarseFloor)
-							}
+						if blocks[j].minSOC > minSOCB+socTargetTolerancePct && blocks[j].minSOC < 100.0-socTargetTolerancePct {
+							addDirectSolarExportPairs(blocks[j].minSOC)
 						}
 					}
 				}
@@ -3467,7 +3611,7 @@ func critiqueBlockPlan(
 				// so a mid-peak export at b can preserve half the battery for later peak load. (Export at a +
 				// Charge at b does not need a midpoint trial here because block a already has its starting SOC
 				// and tests midExportFloor in the single-block loop.)
-				if midExportFloorB > minSOCB+5.0 && midExportFloorB < 100.0-5.0 {
+				if canBatteryExport && midExportFloorB > minSOCB+5.0 && midExportFloorB < 100.0-5.0 {
 					pairedTrials = append(pairedTrials,
 						[2]blockActionChoice{
 							{actionType: blockActionCharge, targetSOC: 100},
@@ -3488,10 +3632,6 @@ func critiqueBlockPlan(
 						},
 					)
 				}
-				stateA := initialState
-				if blocks[a].startIdx < len(currentStates) {
-					stateA = currentStates[blocks[a].startIdx]
-				}
 				standbyFloorA := math.Ceil(stateA.soc)
 				if standbyFloorA > minSOCB+socTargetTolerancePct && standbyFloorA < 100.0-socTargetTolerancePct {
 					if canDirectSolarExportB {
@@ -3500,19 +3640,21 @@ func critiqueBlockPlan(
 							{actionType: blockActionDirectSolarExport, targetSOC: standbyFloorA},
 						})
 					}
-					pairedTrials = append(pairedTrials,
-						[2]blockActionChoice{
-							{actionType: blockActionStandby},
-							{actionType: blockActionExport, targetSOC: standbyFloorA, useSolarExportPrefix: false},
-						},
-						[2]blockActionChoice{
-							{actionType: blockActionStandby},
-							{actionType: blockActionExport, targetSOC: standbyFloorA, useSolarExportPrefix: true},
-						},
-					)
+					if canBatteryExport {
+						pairedTrials = append(pairedTrials,
+							[2]blockActionChoice{
+								{actionType: blockActionStandby},
+								{actionType: blockActionExport, targetSOC: standbyFloorA, useSolarExportPrefix: false},
+							},
+							[2]blockActionChoice{
+								{actionType: blockActionStandby},
+								{actionType: blockActionExport, targetSOC: standbyFloorA, useSolarExportPrefix: true},
+							},
+						)
+					}
 				}
 				// in the case of variable SOC, we try a bunch of different SOCs targets for export
-				if len(settings.MinBatterySOCPeriods) > 0 {
+				if canBatteryExport && len(settings.MinBatterySOCPeriods) > 0 {
 					for _, coarseFloor := range []float64{20, 40, 60, 80} {
 						if coarseFloor > minSOCB+5.0 && math.Abs(coarseFloor-midExportFloorB) > 5.0 {
 							pairedTrials = append(pairedTrials,
@@ -3522,14 +3664,6 @@ func critiqueBlockPlan(
 								},
 								[2]blockActionChoice{
 									{actionType: blockActionCharge, targetSOC: 100},
-									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: true},
-								},
-								[2]blockActionChoice{
-									{actionType: blockActionCharge, targetSOC: 50},
-									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: false},
-								},
-								[2]blockActionChoice{
-									{actionType: blockActionCharge, targetSOC: 50},
 									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: true},
 								},
 								[2]blockActionChoice{
@@ -3551,14 +3685,6 @@ func critiqueBlockPlan(
 								[2]blockActionChoice{
 									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: true},
 									{actionType: blockActionCharge, targetSOC: 100},
-								},
-								[2]blockActionChoice{
-									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: false},
-									{actionType: blockActionCharge, targetSOC: 50},
-								},
-								[2]blockActionChoice{
-									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: true},
-									{actionType: blockActionCharge, targetSOC: 50},
 								},
 								[2]blockActionChoice{
 									{actionType: blockActionExport, targetSOC: coarseFloor, useSolarExportPrefix: false},
@@ -3751,7 +3877,8 @@ func coarseSOCGridInto(dst []float64, minSOC, maxSOC float64) []float64 {
 }
 
 // optimizeBlockTargets executes Pass 2 of the solver: it refines the continuous targetSOC on winning
-// Charge blocks and floorSOC on winning Export blocks via a coarse (10%) to fine (2%/5%) search.
+// Charge blocks and floorSOC on winning Export/Standby blocks via a coarse (10%) to fine (2%/5%) search,
+// returning the refined block choices and raw optimized trajectory prior to step-0 finalization.
 func optimizeBlockTargets(
 	ctx context.Context,
 	winningChoices []blockActionChoice,
@@ -3766,11 +3893,14 @@ func optimizeBlockTargets(
 	initialDeficitWait time.Duration,
 	history []types.EnergyStats,
 	scratch *planSearchScratch,
-) *planPath {
+) ([]blockActionChoice, *planPath) {
 	if scratch == nil {
 		scratch = newPlanSearchScratch(len(timeline), len(blocks))
 	}
-	scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initial.capacityKWH)
+	if len(scratch.upcomingHigherPeaks) != len(timeline) || scratch.upcomingPeaksCapKWH != initial.capacityKWH {
+		scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initial.capacityKWH)
+		scratch.upcomingPeaksCapKWH = initial.capacityKWH
+	}
 	optParams := settings.GetOptimizationParams()
 	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
 	wear := getWearRates(settings, optParams)
@@ -3870,7 +4000,11 @@ func optimizeBlockTargets(
 		// Seed bestScore with Pass 1's winning (initialC, initialE) so non-10%-multiple floors
 		// (e.g. an 85% downstream reserve or standbyFloor) can never be overwritten by a worse
 		// coarse-grid candidate.
+		startSOCAtCharge := -1.0
 		if initActs, initStates, initMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); initActs != nil {
+			if chargeBlockIdx < exportBlockIdx && len(initStates) > blocks[chargeBlockIdx].startIdx {
+				startSOCAtCharge = initStates[blocks[chargeBlockIdx].startIdx].soc
+			}
 			if valid, _ := validateTrajectoryStates(initActs, initStates, initMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
 				initScore, _ := scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 				bestScore = initScore
@@ -3884,7 +4018,13 @@ func optimizeBlockTargets(
 		gridE := coarseSOCGridInto(scratch.coarseGridE, minE, maxE)
 		scratch.coarseGridE = gridE
 		for _, C := range gridC {
+			if startSOCAtCharge >= 0 && C > minC && C <= startSOCAtCharge+socTargetTolerancePct {
+				continue
+			}
 			for _, E := range gridE {
+				if bestScore < math.MaxFloat64 && C == initialC && E == initialE {
+					continue
+				}
 				copy(trialChoices, choices)
 				trialChoices[chargeBlockIdx].targetSOC = C
 				trialChoices[exportBlockIdx].targetSOC = E
@@ -3906,10 +4046,23 @@ func optimizeBlockTargets(
 
 		// Fine 2%/5% local refinement around (coarseC, coarseE)
 		coarseC, coarseE := bestC, bestE
+		prevC := math.NaN()
 		for _, dC := range fineOffsets {
+			C := min(maxC, max(minC, coarseC+dC))
+			if C == prevC {
+				continue
+			}
+			prevC = C
+			prevE := math.NaN()
 			for _, dE := range fineOffsets {
-				C := min(maxC, max(minC, coarseC+dC))
 				E := min(100.0, max(minE, coarseE+dE))
+				if E == prevE {
+					continue
+				}
+				prevE = E
+				if bestScore < math.MaxFloat64 && C == coarseC && E == coarseE {
+					continue
+				}
 				copy(trialChoices, choices)
 				trialChoices[chargeBlockIdx].targetSOC = C
 				trialChoices[exportBlockIdx].targetSOC = E
@@ -3957,7 +4110,11 @@ func optimizeBlockTargets(
 				bestScore := math.MaxFloat64
 				initialC := choices[b].targetSOC
 				bestC := initialC
+				startSOCAtCharge := -1.0
 				if initActs, initStates, initMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history); len(initActs) > 0 {
+					if len(initStates) > blocks[b].startIdx {
+						startSOCAtCharge = initStates[blocks[b].startIdx].soc
+					}
 					if valid, _ := validateTrajectoryStates(initActs, initStates, initMetrics, timeline, settings, wear, initial, initialDeficitWait); valid {
 						bestScore, _ = scoreTrajectoryStates(initActs, initStates, initMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 					}
@@ -3997,6 +4154,12 @@ func optimizeBlockTargets(
 				gridC := coarseSOCGridInto(scratch.coarseGridC, minC, maxC)
 				scratch.coarseGridC = gridC
 				for _, C := range gridC {
+					if startSOCAtCharge >= 0 && C > minC && C <= startSOCAtCharge+socTargetTolerancePct {
+						continue
+					}
+					if bestScore < math.MaxFloat64 && C == initialC {
+						continue
+					}
 					copy(trialChoices, choices)
 					trialChoices[b].targetSOC = C
 					acts, states, metrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
@@ -4012,8 +4175,16 @@ func optimizeBlockTargets(
 				}
 				// Fine 2%/5% search around coarseC, preferring lower targetSOC on exact ties.
 				coarseC := bestC
+				prevC := math.NaN()
 				for _, dT := range fineOffsets {
 					C := min(maxC, max(minC, coarseC+dT))
+					if C == prevC {
+						continue
+					}
+					prevC = C
+					if bestScore < math.MaxFloat64 && C == coarseC {
+						continue
+					}
 					copy(trialChoices, choices)
 					trialChoices[b].targetSOC = C
 					acts, states, metrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
@@ -4165,6 +4336,17 @@ func optimizeBlockTargets(
 					}
 				}
 
+				postHorizonMaxImport := postHorizon.maxImportRate()
+				initHitFull := false
+				if choices[b].actionType == blockActionStandby {
+					for k := blocks[b].endIdx + 1; k < len(initActs) && k+1 < len(initStates); k++ {
+						if initActs[k].batteryMode != types.BatteryModeChargeAny && initStates[k+1].soc >= almostFullSOC {
+							initHitFull = true
+							break
+						}
+					}
+				}
+
 				isBetterExportFloor := func(score, E float64, states []planState, metrics []intervalMetrics) (bool, float64) {
 					if choices[b].actionType == blockActionStandby &&
 						(choices[b].targetSOC <= 0 || E < initialE-socTargetTolerancePct) &&
@@ -4177,7 +4359,7 @@ func optimizeBlockTargets(
 						}
 						// Use maxImportRate() rather than knownPostHorizonRate (a 4-hour average) so partial
 						// Standby discharge does not drain SOC needed for a 1-hour post-horizon price spike.
-						if blocks[b].minImportRate < postHorizon.maxImportRate()-priceEpsilonForEquality &&
+						if blocks[b].minImportRate < postHorizonMaxImport-priceEpsilonForEquality &&
 							endDropSOC > socTargetTolerancePct {
 							return false, 0
 						}
@@ -4185,14 +4367,7 @@ func optimizeBlockTargets(
 						// remain unused at the end of the horizon (or be capped at 100% by solar), OR shifts
 						// discharge away from strictly cheaper downstream Load intervals — never stealing
 						// battery discharge from equal-price or more-expensive downstream Load/Export/Charge/SolarExport intervals.
-						hitFull := false
-						for k := blocks[b].endIdx + 1; k < len(initActs) && k+1 < len(initStates); k++ {
-							if initActs[k].batteryMode != types.BatteryModeChargeAny && initStates[k+1].soc >= almostFullSOC {
-								hitFull = true
-								break
-							}
-						}
-						if !hitFull {
+						if !initHitFull {
 							blockDropSOC := initStates[blocks[b].endIdx+1].soc - states[blocks[b].endIdx+1].soc
 							if endDropSOC < blockDropSOC-socTargetTolerancePct {
 								stoleFromSameOrPricier := false
@@ -4252,7 +4427,11 @@ func optimizeBlockTargets(
 
 				gridE := coarseSOCGridInto(scratch.coarseGridE, minE, maxE)
 				scratch.coarseGridE = gridE
+				canSkipInitialE := bestScore < math.MaxFloat64 && (choices[b].actionType != blockActionStandby || choices[b].targetSOC > 0)
 				for _, E := range gridE {
+					if canSkipInitialE && E == initialE {
+						continue
+					}
 					copy(trialChoices, choices)
 					trialChoices[b].targetSOC = E
 					acts, states, metrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
@@ -4269,8 +4448,16 @@ func optimizeBlockTargets(
 				}
 				// Fine 2%/5% search around coarseE, preferring higher floorSOC on exact ties.
 				coarseE := bestE
+				prevE := math.NaN()
 				for _, dF := range fineOffsets {
 					E := min(maxE, max(minE, coarseE+dF))
+					if E == prevE {
+						continue
+					}
+					prevE = E
+					if bestScore < math.MaxFloat64 && E == coarseE {
+						continue
+					}
 					copy(trialChoices, choices)
 					trialChoices[b].targetSOC = E
 					acts, states, metrics := expandAndStepBlockPlanInto(scratch, trialChoices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
@@ -4306,8 +4493,7 @@ func optimizeBlockTargets(
 		}
 	}
 
-	// 3. Final trajectory execution, pre-heat-limited target alignment, step-0 Load<->Standby hysteresis,
-	// and step-0 mode comparison debug log.
+	// 3. Final trajectory execution and pre-heat-limited target alignment.
 	winActs, winStates, winMetrics := expandAndStepBlockPlanInto(scratch, choices, blocks, initial, timeline, vppEvents, settings, currentStatus, lastAction, roundTripEff, history)
 	score, totalPhys := scoreTrajectoryStates(winActs, winStates, winMetrics, timeline, initial, vppEvents, postHorizon, settings, wear, roundTripEff, scratch.upcomingHigherPeaks)
 
@@ -4365,13 +4551,75 @@ func optimizeBlockTargets(
 		}
 	}
 
+	return choices, &planPath{
+		actions:   finalActs,
+		states:    finalStates,
+		metrics:   finalMetrics,
+		timeline:  timeline,
+		vppEvents: vppEvents,
+		totalCost: totalPhys,
+		bestScore: score,
+	}
+}
+
+func finalizeOptimizedPlanPath(
+	ctx context.Context,
+	choices []blockActionChoice,
+	path *planPath,
+	blocks []timelineBlock,
+	timeline []planInterval,
+	initial planState,
+	vppEvents []vppAnchor,
+	postHorizon postHorizonValuation,
+	settings types.Settings,
+	currentStatus types.SystemStatus,
+	lastAction *types.Action,
+	initialDeficitWait time.Duration,
+	history []types.EnergyStats,
+	scratch *planSearchScratch,
+) *planPath {
+	if path == nil {
+		return nil
+	}
+	if scratch == nil {
+		scratch = newPlanSearchScratch(len(timeline), len(blocks))
+	}
+	if len(scratch.upcomingHigherPeaks) != len(timeline) || scratch.upcomingPeaksCapKWH != initial.capacityKWH {
+		scratch.upcomingHigherPeaks = populateUpcomingHigherPeaksInto(scratch.upcomingHigherPeaks[:0], timeline, initial.capacityKWH)
+		scratch.upcomingPeaksCapKWH = initial.capacityKWH
+	}
+	optParams := settings.GetOptimizationParams()
+	roundTripEff := resolveRoundTripEfficiency(optParams.RoundTripEfficiency, currentStatus)
+	wear := getWearRates(settings, optParams)
+	if cap(scratch.baseTrial) < len(choices) {
+		scratch.baseTrial = make([]blockActionChoice, len(choices))
+	}
+	trialChoices := scratch.baseTrial[:len(choices)]
+	finalActs := path.actions
+	finalStates := path.states
+	finalMetrics := path.metrics
+	score := path.bestScore
+	totalPhys := path.totalCost
+
 	// Step-0 Load -> Standby hysteresis: when the previous poll (lastAction) was Load and the
-	// optimizer wants to flip a Standby block (choices[0].actionType == blockActionStandby) to
-	// Standby with the same solar mode, require at least step0LoadToStandbyHysteresisDollars
-	// ($0.0025) of total-horizon score improvement over keeping Load on Block 0 (when Load is
-	// valid). Gating on choices[0].actionType == blockActionStandby ensures hysteresis never
-	// cancels a scheduled blockActionCharge whose WaitingToCharge prefix emits Standby at step 0.
-	if lastAction != nil && len(blocks) > 0 && len(finalActs) > 0 && choices[0].actionType == blockActionStandby {
+	// optimizer wants to flip a pure-Standby Block 0 (either blockActionStandby, or a
+	// blockActionCharge refined down to zero charging intervals) to Standby with the same solar
+	// mode, require at least step0LoadToStandbyHysteresisDollars ($0.0025) of total-horizon score
+	// improvement over keeping Load on Block 0 (when Load is valid). Checking hasChargeInBlock0
+	// ensures hysteresis never cancels a scheduled blockActionCharge whose WaitingToCharge prefix
+	// emits Standby at step 0 before charging later in Block 0.
+	isPureStandbyBlock0 := len(blocks) > 0 && choices[0].actionType == blockActionStandby
+	if len(blocks) > 0 && choices[0].actionType == blockActionCharge && blocks[0].endIdx < len(finalActs) {
+		hasChargeInBlock0 := false
+		for k := blocks[0].startIdx; k <= blocks[0].endIdx; k++ {
+			if finalActs[k].batteryMode == types.BatteryModeChargeAny {
+				hasChargeInBlock0 = true
+				break
+			}
+		}
+		isPureStandbyBlock0 = !hasChargeInBlock0
+	}
+	if lastAction != nil && len(blocks) > 0 && len(finalActs) > 0 && isPureStandbyBlock0 {
 		prevMode := lastAction.BatteryMode
 		currMode := finalActs[0].batteryMode
 		sameSolar := lastAction.SolarMode == finalActs[0].solarMode || lastAction.SolarMode == types.SolarModeNoChange
@@ -4452,15 +4700,9 @@ func optimizeBlockTargets(
 		)
 	}
 
-	return &planPath{
-		actions:   finalActs,
-		states:    finalStates,
-		metrics:   finalMetrics,
-		timeline:  timeline,
-		vppEvents: vppEvents,
-		totalCost: totalPhys,
-		bestScore: score,
-	}
+	path.totalCost = totalPhys
+	path.bestScore = score
+	return path
 }
 
 // searchOptimalPlanBlocks is the two-pass timeline-block-based plan search engine.
@@ -4515,8 +4757,23 @@ func (c *Controller) searchOptimalPlanBlocks(
 	scratch := newPlanSearchScratch(len(timeline), len(blocks))
 
 	// 2. Pass 1: Critique loop
-	winningChoices, _ := critiqueBlockPlan(ctx, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
+	winningChoices, winningScore := critiqueBlockPlan(ctx, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
 
-	// 3. Pass 2: Target SOC line search
-	return optimizeBlockTargets(ctx, winningChoices, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
+	// 3. Pass 2: Target SOC line search across the Pass 1 winner and top distinct runner-up skeletons,
+	// comparing raw optimized scores before applying step-0 Load->Standby hysteresis once on the winner.
+	bestChoices, bestPath := optimizeBlockTargets(ctx, winningChoices, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
+	for _, cand := range scratch.topSkeletons {
+		if sameBlockSkeleton(cand.choices, winningChoices) {
+			continue
+		}
+		if cand.score > winningScore+pass2RunnerUpMaxScoreGapDollars {
+			break
+		}
+		candChoices, candPath := optimizeBlockTargets(ctx, cand.choices, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
+		if candPath != nil && candPath.bestScore < bestPath.bestScore-planScoreTieEpsilon {
+			bestChoices = candChoices
+			bestPath = candPath
+		}
+	}
+	return finalizeOptimizedPlanPath(ctx, bestChoices, bestPath, blocks, timeline, initial, vppEvents, postHorizon, settings, currentStatus, lastAction, initialDeficitWait, history, scratch)
 }
