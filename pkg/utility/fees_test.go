@@ -112,12 +112,12 @@ func TestSiteFees(t *testing.T) {
 	t.Run("GetPeriods excludes unnamed and separate generation or grid additional periods", func(t *testing.T) {
 		s := &SiteFees{
 			periods: []types.UtilityFeesPeriod{
-				{TimePeriod: types.TimePeriod{Name: "On-Peak"}, DollarsPerKWH: 0.20},
-				{TimePeriod: types.TimePeriod{Name: "Off-Peak"}, DollarsPerKWH: 0.10},
+				{Name: "On-Peak", DollarsPerKWH: 0.20},
+				{Name: "Off-Peak", DollarsPerKWH: 0.10},
 				{DollarsPerKWH: 0.08},
-				{TimePeriod: types.TimePeriod{Name: "Solar Export"}, DollarsPerKWH: 0.05, SeparateGenerationCredit: true},
-				{TimePeriod: types.TimePeriod{Name: "Battery Export"}, DollarsPerKWH: 0.06, SeparateBatteryGenerationCredit: true},
-				{TimePeriod: types.TimePeriod{Name: "Grid Fee"}, DollarsPerKWH: 0.02, GridAdditional: true},
+				{Name: "Solar Export", DollarsPerKWH: 0.05, SeparateGenerationCredit: true},
+				{Name: "Battery Export", DollarsPerKWH: 0.06, SeparateBatteryGenerationCredit: true},
+				{Name: "Grid Fee", DollarsPerKWH: 0.02, GridAdditional: true},
 			},
 		}
 		periods, err := s.GetPeriods(ctx)
@@ -132,10 +132,8 @@ func TestSiteFees(t *testing.T) {
 		s := &SiteFees{
 			periods: []types.UtilityFeesPeriod{
 				{
-					TimePeriod: types.TimePeriod{
-						Name:  "On-Peak",
-						Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
-					},
+					Name:          "On-Peak",
+					Hours:         []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}},
 					DollarsPerKWH: 0.25,
 				},
 			},
@@ -148,20 +146,16 @@ func TestSiteFees(t *testing.T) {
 	t.Run("applyFees logic", func(t *testing.T) {
 		periods := []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Hours: []types.UtilityHourPeriod{
-						{HourStart: 14, HourEnd: 18},
-					},
+				Hours: []types.UtilityHourPeriod{
+					{HourStart: 14, HourEnd: 18},
 				},
 				DollarsPerKWH: 0.10,
 				Description:   "Peak Fee",
 			},
 			{
-				TimePeriod: types.TimePeriod{
-					// End is exclusive: summer ends at the start of Sept 1, so Aug 31 is the last covered day.
-					Start: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
-					End:   time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
-				},
+				// End is exclusive: summer ends at the start of Sept 1, so Aug 31 is the last covered day.
+				Start:         time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+				End:           time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC),
 				DollarsPerKWH: 0.05,
 				Description:   "Summer Fee",
 			},
@@ -305,10 +299,8 @@ func TestSiteFees(t *testing.T) {
 			weekdayS := &SiteFees{
 				periods: []types.UtilityFeesPeriod{
 					{
-						TimePeriod: types.TimePeriod{
-							DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							LocationPtr:   ctLocation,
-						},
+						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						LocationPtr:   ctLocation,
 						DollarsPerKWH: 0.05,
 						Description:   "Weekday Fee",
 					},
@@ -332,21 +324,17 @@ func TestSiteFees(t *testing.T) {
 			s := &SiteFees{
 				periods: []types.UtilityFeesPeriod{
 					{
-						TimePeriod: types.TimePeriod{
-							LocationPtr:   ctLocation,
-							DaysOfTheWeek: []time.Weekday{time.Monday, time.Wednesday, time.Friday},
-							Hours: []types.UtilityHourPeriod{
-								{HourStart: 14, HourEnd: 18},
-							},
+						LocationPtr:   ctLocation,
+						DaysOfTheWeek: []time.Weekday{time.Monday, time.Wednesday, time.Friday},
+						Hours: []types.UtilityHourPeriod{
+							{HourStart: 14, HourEnd: 18},
 						},
 						DollarsPerKWH: 0.10,
 						Description:   "MWF Peak",
 					},
 					{
-						TimePeriod: types.TimePeriod{
-							LocationPtr:   ctLocation,
-							DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-						},
+						LocationPtr:   ctLocation,
+						DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
 						DollarsPerKWH: 0.05,
 						Description:   "Weekend Flat Fee",
 					},

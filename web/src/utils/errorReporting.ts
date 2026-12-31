@@ -38,6 +38,15 @@ const EXTENSION_SCHEMES = [
     'webkit-masked-url:',
 ];
 
+const EXACT_NETWORK_DROP_MESSAGES = new Set([
+    'failed to fetch',
+    'load failed',
+    'networkerror',
+    'networkerror when attempting to fetch resource.',
+    'networkerror when attempting to fetch resource',
+    'network request failed',
+]);
+
 let reportedCount = 0;
 const reportedKeys = new Set<string>();
 let cleanupGlobalListeners: (() => void) | null = null;
@@ -51,10 +60,57 @@ function truncate(value: string | undefined, maxLen: number): string | undefined
     return value.length > maxLen ? value.slice(0, maxLen) : value;
 }
 
+export function isChunkLoadError(error: unknown): boolean {
+    if (!error) return false;
+    let message: string;
+    let name = '';
+    if (error instanceof Error) {
+        message = error.message || '';
+        name = error.name || '';
+    } else if (typeof error === 'object') {
+        const maybeErr = error as { name?: unknown; message?: unknown };
+        name = typeof maybeErr.name === 'string' ? maybeErr.name : '';
+        message = typeof maybeErr.message === 'string' ? maybeErr.message : '';
+    } else {
+        message = String(error);
+    }
+    return (
+        name === 'ChunkLoadError' ||
+        /Failed to fetch dynamically imported module/i.test(message) ||
+        /Importing a module script failed/i.test(message) ||
+        /error loading dynamically imported module/i.test(message) ||
+        /Unable to preload CSS/i.test(message) ||
+        /Loading chunk [\w-]+ failed/i.test(message)
+    );
+}
+
+function isBenignNetworkOrAbortError(name: string | undefined, message: string): boolean {
+    const lowerName = (name || '').trim().toLowerCase();
+    const lowerMessage = message.trim().toLowerCase();
+    if (
+        lowerName === 'aborterror' ||
+        lowerMessage === 'aborterror' ||
+        lowerMessage.startsWith('aborterror:')
+    ) {
+        return true;
+    }
+    if (lowerName === 'networkerror') {
+        return true;
+    }
+    const normalizedMsg = lowerMessage.replace(/^typeerror:\s*/, '');
+    return EXACT_NETWORK_DROP_MESSAGES.has(normalizedMsg);
+}
+
 function isBrowserExtensionURL(url: string | undefined): boolean {
     if (!url) return false;
     const lower = url.trim().toLowerCase();
     return EXTENSION_SCHEMES.some((scheme) => lower.startsWith(scheme));
+}
+
+function hasBrowserExtensionInStack(stack: string | undefined): boolean {
+    if (!stack) return false;
+    const lower = stack.toLowerCase();
+    return EXTENSION_SCHEMES.some((scheme) => lower.includes(scheme));
 }
 
 function isCrossOriginFilename(filename: string | undefined): boolean {
@@ -76,6 +132,34 @@ function isCrossOriginFilename(filename: string | undefined): boolean {
     }
 }
 
+function isCrossOriginOnlyStack(stack: string | undefined): boolean {
+    if (!stack || typeof window === 'undefined' || !window.location?.host) {
+        return false;
+    }
+    const matches = stack.match(/https?:\/\/[^\s)'"`<>]+/gi);
+    if (!matches || matches.length === 0) {
+        return false;
+    }
+    let sawHTTPURL = false;
+    const currentHost = window.location.host.toLowerCase();
+    for (const rawMatch of matches) {
+        const cleaned = rawMatch.replace(/(?::\d+){1,2}$/, '').replace(/[.,;]+$/, '');
+        try {
+            const parsed = new URL(cleaned);
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+                continue;
+            }
+            sawHTTPURL = true;
+            if (parsed.host.toLowerCase() === currentHost) {
+                return false;
+            }
+        } catch {
+            // ignore unparseable URL fragments
+        }
+    }
+    return sawHTTPURL;
+}
+
 function shouldIgnoreError(body: JSErrorReportBody): boolean {
     const message = (body.message || '').trim();
     const stack = (body.stack || '').trim();
@@ -94,7 +178,18 @@ function shouldIgnoreError(body: JSErrorReportBody): boolean {
     if (lowerMessage.startsWith('resizeobserver loop')) {
         return true;
     }
-    if (isBrowserExtensionURL(body.filename) || isCrossOriginFilename(body.filename)) {
+    if (isChunkLoadError(body)) {
+        return true;
+    }
+    if (isBenignNetworkOrAbortError(body.name, message)) {
+        return true;
+    }
+    if (
+        isBrowserExtensionURL(body.filename) ||
+        isCrossOriginFilename(body.filename) ||
+        hasBrowserExtensionInStack(stack) ||
+        isCrossOriginOnlyStack(stack)
+    ) {
         return true;
     }
     return false;

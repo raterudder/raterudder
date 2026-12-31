@@ -34,8 +34,7 @@ func isTransientLiveAPIErr(err error) bool {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return true
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) {
+	if _, ok := errors.AsType[net.Error](err); ok {
 		return true
 	}
 	msg := err.Error()
@@ -54,7 +53,7 @@ func retryLiveAPIIntegration[T any](t testing.TB, provider string, fn func() (T,
 
 	var zero T
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		res, err := fn()
 		if err == nil {
 			return res, nil
@@ -316,7 +315,7 @@ func TestListUtilities(t *testing.T) {
 				assert.NotEmpty(t, strings.TrimSpace(parts[colIdx]), "column %q must not be empty for provider %q", colName, providerID)
 			}
 
-			for _, srcFile := range strings.Split(parts[2], ",") {
+			for srcFile := range strings.SplitSeq(parts[2], ",") {
 				cleanFile := strings.Trim(strings.TrimSpace(srcFile), "`")
 				assert.Equal(t, filepath.Base(cleanFile), cleanFile, "Source File %q for provider %q must be a base filename in pkg/utility", cleanFile, providerID)
 				assert.True(t, strings.HasSuffix(cleanFile, ".go") && !strings.HasSuffix(cleanFile, "_test.go"), "Source File %q for provider %q must be a non-test .go file", cleanFile, providerID)
@@ -346,7 +345,7 @@ func TestListUtilities(t *testing.T) {
 				row, ok := documentedRows[u.ID]
 				if assert.True(t, ok, "visible utility %q (%s) must have a row in pkg/utility/TARIFF_AUDIT.md", u.ID, u.Name) {
 					documentedPlans := make(map[string]bool)
-					for _, rawPlan := range strings.Split(row[3], ",") {
+					for rawPlan := range strings.SplitSeq(row[3], ",") {
 						planID := strings.Trim(strings.TrimSpace(rawPlan), "`")
 						if assert.NotEmpty(t, planID, "Rate Plans column for %q in TARIFF_AUDIT.md must not contain an empty plan ID", u.ID) {
 							assert.False(t, documentedPlans[planID], "Rate Plans column for %q in TARIFF_AUDIT.md has duplicate plan ID %q", u.ID, planID)
@@ -1255,7 +1254,7 @@ func TestRatesCoverAllTime(t *testing.T) {
 						continue
 					}
 
-					for hour := 0; hour < 24; hour++ {
+					for hour := range 24 {
 						minutes := []int{0}
 						if hasSubHourly {
 							minutes = []int{0, 15, 30, 45}

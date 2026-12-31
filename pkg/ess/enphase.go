@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -350,16 +351,6 @@ func (e *Enphase) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		return types.SystemStatus{}, err
 	}
 
-	if data.LastReportDate > 0 {
-		lastReportTime := time.Unix(data.LastReportDate, 0)
-		if time.Since(lastReportTime) > 15*time.Minute {
-			log.Ctx(ctx).WarnContext(ctx, "enphase: last report is more than 15 minutes old, power estimation may be inaccurate",
-				slog.Time("lastReportTime", lastReportTime),
-				slog.Duration("age", time.Since(lastReportTime)),
-			)
-		}
-	}
-
 	batteryStatus, err := e.getBatteryStatus(ctx)
 	if err != nil {
 		return types.SystemStatus{}, fmt.Errorf("failed to get enphase battery status: %w", err)
@@ -387,9 +378,20 @@ func (e *Enphase) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		return types.SystemStatus{}, errors.New("enphase today stats missing battery details")
 	}
 
+	lastReportDate := resolveEnphaseLastReportDate(data, &todayStats)
+	if lastReportDate > 0 {
+		lastReportTime := time.Unix(lastReportDate, 0)
+		if time.Since(lastReportTime) > 15*time.Minute {
+			log.Ctx(ctx).WarnContext(ctx, "enphase: last report is more than 15 minutes old, power estimation may be inaccurate",
+				slog.Time("lastReportTime", lastReportTime),
+				slog.Duration("age", time.Since(lastReportTime)),
+			)
+		}
+	}
+
 	currentSOC := todayStats.BatteryDetails.AggregateSOC
 
-	solarKW, gridKW, homeKW, batteryKW := estimateLivePowersKW(ctx, todayStats.Stats, data.LastReportDate, loc)
+	solarKW, gridKW, homeKW, batteryKW := estimateLivePowersKW(ctx, todayStats.Stats, lastReportDate, loc)
 
 	capacityKWH := batteryStatus.MaxCapacity
 	maxPower := batteryStatus.AvailablePower
@@ -1865,7 +1867,7 @@ func buildEnphaseTariffPlan(ctx context.Context, sched *types.TOUSchedule, now t
 			return (ranked[i].r.EndMin - ranked[i].r.StartMin) > (ranked[j].r.EndMin - ranked[j].r.StartMin)
 		})
 		kept := make([]enphaseMinuteRange, enphaseMaxPeakPeriods)
-		for i := 0; i < enphaseMaxPeakPeriods; i++ {
+		for i := range enphaseMaxPeakPeriods {
 			kept[i] = ranked[i].r
 		}
 		for i := enphaseMaxPeakPeriods; i < len(ranked); i++ {
@@ -2101,10 +2103,8 @@ func findEnphaseTariffDaySchedule(section *enphaseTariffSection, now time.Time) 
 		enphaseDay = 7
 	}
 	for i := range selectedSeason.Days {
-		for _, d := range selectedSeason.Days[i].Days {
-			if d == enphaseDay {
-				return &selectedSeason.Days[i]
-			}
+		if slices.Contains(selectedSeason.Days[i].Days, enphaseDay) {
+			return &selectedSeason.Days[i]
 		}
 	}
 	return &selectedSeason.Days[0]
@@ -2761,14 +2761,38 @@ func estimateLivePowersKW(ctx context.Context, stats []enphaseTodayStats, lastRe
 		intervalSecs = 900 // 15 minutes
 	}
 
-	maxLen := max(len(stat.Production), len(stat.Consumption), len(stat.GridImport))
+	maxLen := max(
+		len(stat.Production),
+		len(stat.Consumption),
+		len(stat.GridImport),
+		len(stat.SolarHome),
+		len(stat.SolarBattery),
+		len(stat.SolarGrid),
+		len(stat.GridHome),
+		len(stat.GridBattery),
+		len(stat.BatteryHome),
+		len(stat.BatteryGrid),
+	)
 	if maxLen == 0 {
 		return 0, 0, 0, 0
 	}
 
 	latestIndex := maxLen - 1
-	for latestIndex >= 0 && checkCorruptEnphaseInterval(ctx, stat, latestIndex, loc) {
-		latestIndex--
+	for latestIndex >= 0 {
+		intervalStartTime := stat.StartTime + int64(latestIndex*intervalSecs)
+		isInProgress := lastReportDate > 0 && lastReportDate < intervalStartTime+int64(intervalSecs)
+		// Enphase populates SOC at the start of an in-progress 15-minute bucket before the
+		// first 5-minute energy batch arrives, leaving all energy channels at 0. Step back
+		// to the latest populated interval instead of reporting false 0 kW live powers.
+		if isInProgress && !hasEnphaseEnergyData(stat, latestIndex) {
+			latestIndex--
+			continue
+		}
+		if checkCorruptEnphaseInterval(ctx, stat, latestIndex, loc) {
+			latestIndex--
+			continue
+		}
+		break
 	}
 	if latestIndex < 0 {
 		return 0, 0, 0, 0
@@ -2814,11 +2838,33 @@ func estimateLivePowersKW(ctx context.Context, stats []enphaseTodayStats, lastRe
 	return solarKW, gridKW, homeKW, batteryKW
 }
 
-func hasNegativeEnphaseReading(stat enphaseTodayStats, idx int) bool {
+func hasEnphaseEnergyData(stat enphaseTodayStats, idx int) bool {
 	for _, arr := range [][]float64{
 		stat.Production,
 		stat.Consumption,
-		stat.GridImport,
+		stat.SolarHome,
+		stat.SolarBattery,
+		stat.SolarGrid,
+		stat.GridBattery,
+		stat.GridHome,
+		stat.BatteryHome,
+		stat.BatteryGrid,
+	} {
+		if idx < len(arr) && arr[idx] != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNegativeEnphaseReading(stat enphaseTodayStats, idx int) bool {
+	// Exclude stat.GridImport: Enphase reports grid_import as a signed Watt-seconds (Joules)
+	// value equal to 3600*(solar_home + solar_battery + grid_home + grid_battery - battery_grid),
+	// which is legitimately negative whenever battery_grid exceeds the positive terms (e.g.
+	// minor grid-tie leakage or deliberate battery export at night) and is unused in aggregation.
+	for _, arr := range [][]float64{
+		stat.Production,
+		stat.Consumption,
 		stat.SolarHome,
 		stat.SolarBattery,
 		stat.SolarGrid,
@@ -2949,10 +2995,7 @@ func parseDailyStats(ctx context.Context, stat enphaseTodayStats, dayStart time.
 	startTime := time.Unix(stat.StartTime, 0).In(loc)
 
 	hourlyStatsMap := make(map[time.Time]*types.EnergyStats)
-	maxLen := len(stat.Consumption)
-	if len(stat.GridImport) > maxLen {
-		maxLen = len(stat.GridImport)
-	}
+	maxLen := max(len(stat.GridImport), len(stat.Consumption))
 	if len(stat.Production) > maxLen {
 		maxLen = len(stat.Production)
 	}
@@ -3301,11 +3344,9 @@ func (e *Enphase) getToday(ctx context.Context, date time.Time, includeNow bool)
 	}
 
 	res := copyTodayResponse(rawRes)
-	var lastReportTime time.Time
-	if e.dataCache.LastReportDate > 0 {
-		lastReportTime = time.Unix(e.dataCache.LastReportDate, 0)
-	} else {
-		lastReportTime = time.Now()
+	lastReportTime := time.Now()
+	if ts := resolveEnphaseLastReportDate(e.dataCache, &res); ts > 0 {
+		lastReportTime = time.Unix(ts, 0)
 	}
 	filterFutureIntervals(ctx, &res, lastReportTime, includeNow)
 
@@ -3329,15 +3370,23 @@ func (e *Enphase) getDailyEnergy(ctx context.Context, start, end time.Time) (enp
 		return enphaseTodayResponse{}, err
 	}
 
-	var lastReportTime time.Time
-	if e.dataCache.LastReportDate > 0 {
-		lastReportTime = time.Unix(e.dataCache.LastReportDate, 0)
-	} else {
-		lastReportTime = time.Now()
+	lastReportTime := time.Now()
+	if ts := resolveEnphaseLastReportDate(e.dataCache, &res); ts > 0 {
+		lastReportTime = time.Unix(ts, 0)
 	}
 	filterFutureIntervals(ctx, &res, lastReportTime, false)
 
 	return res, nil
+}
+
+func resolveEnphaseLastReportDate(data enphaseDataResult, today *enphaseTodayResponse) int64 {
+	if today != nil && today.LastReportDate > 0 {
+		return today.LastReportDate
+	}
+	if data.LastReportDate > 0 {
+		return data.LastReportDate
+	}
+	return data.App.EndTime
 }
 
 func copyTodayResponse(res enphaseTodayResponse) enphaseTodayResponse {
@@ -3361,7 +3410,7 @@ func filterFutureIntervals(ctx context.Context, res *enphaseTodayResponse, lastR
 		lastValidSOCIdx := -1
 		maxLen := max(len(stat.Consumption), len(stat.GridImport), len(stat.Production), len(stat.SOC))
 
-		for idx := 0; idx < maxLen; idx++ {
+		for idx := range maxLen {
 			intervalStartTime := stat.StartTime + int64(idx*intervalSecs)
 			if intervalStartTime > lastReportTime.Unix() {
 				break
@@ -3374,6 +3423,7 @@ func filterFutureIntervals(ctx context.Context, res *enphaseTodayResponse, lastR
 				// other reason
 				if (idx < len(stat.GridImport) && stat.GridImport[idx] > 0) ||
 					(idx < len(stat.BatteryHome) && stat.BatteryHome[idx] > 0) ||
+					(idx < len(stat.BatteryGrid) && stat.BatteryGrid[idx] > 0) ||
 					(idx < len(stat.GridHome) && stat.GridHome[idx] > 0) ||
 					(idx < len(stat.GridBattery) && stat.GridBattery[idx] > 0) ||
 					(idx < len(stat.SolarHome) && stat.SolarHome[idx] > 0) ||
@@ -3398,6 +3448,7 @@ func filterFutureIntervals(ctx context.Context, res *enphaseTodayResponse, lastR
 				}
 				hasAnyData := (idx < len(stat.GridImport) && stat.GridImport[idx] > 0) ||
 					(idx < len(stat.BatteryHome) && stat.BatteryHome[idx] > 0) ||
+					(idx < len(stat.BatteryGrid) && stat.BatteryGrid[idx] > 0) ||
 					(idx < len(stat.GridHome) && stat.GridHome[idx] > 0) ||
 					(idx < len(stat.GridBattery) && stat.GridBattery[idx] > 0) ||
 					(idx < len(stat.SolarHome) && stat.SolarHome[idx] > 0) ||
@@ -3538,6 +3589,7 @@ type enphaseDataResult struct {
 type enphaseApp struct {
 	UserID   int           `json:"userId"`
 	Timezone string        `json:"timezone"`
+	EndTime  int64         `json:"endTime"`
 	Tariff   enphaseTariff `json:"tariff"`
 }
 
@@ -3673,6 +3725,7 @@ type enphaseTodayStats struct {
 
 type enphaseTodayResponse struct {
 	StartDate      string              `json:"start_date"`
+	LastReportDate int64               `json:"last_report_date"`
 	Stats          []enphaseTodayStats `json:"stats"`
 	BatteryDetails *struct {
 		AggregateSOC float64 `json:"aggregate_soc"`

@@ -788,7 +788,7 @@ func validatePushSubscriptionEndpoint(rawEndpoint string) (*url.URL, error) {
 	if u.Path == "" || u.Path == "/" {
 		return nil, errors.New("push subscription endpoint must include a non-root path")
 	}
-	for _, seg := range strings.Split(u.EscapedPath(), "/") {
+	for seg := range strings.SplitSeq(u.EscapedPath(), "/") {
 		if seg == "." || seg == ".." {
 			return nil, errors.New("push subscription endpoint must not contain dot path segments")
 		}

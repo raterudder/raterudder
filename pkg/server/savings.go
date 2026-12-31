@@ -162,7 +162,7 @@ func validateSavingsPeriods(periods []savingsPeriod) error {
 	}
 
 	// Require every pair of periods to be either nested within one another or contiguous.
-	for i := 0; i < len(periods); i++ {
+	for i := range periods {
 		for j := i + 1; j < len(periods); j++ {
 			a := periods[i]
 			b := periods[j]
@@ -986,6 +986,8 @@ func (s *Server) getSiteSavingsWithSettings(
 					BatteryToGridKWH:     stat.BatteryToGridKWH * dur,
 					Alarms:               stat.Alarms,
 					HadBatteryHeating:    stat.HadBatteryHeating,
+					HadBatteryUnderTemp:  stat.HadBatteryUnderTemp,
+					PreHeatStallMinutes:  int(math.Round(float64(stat.PreHeatStallMinutes) * dur)),
 					HadVPPActive:         stat.HadVPPActive,
 					HadGridUnavailable:   stat.HadGridUnavailable,
 					HadEmergencyMode:     stat.HadEmergencyMode,

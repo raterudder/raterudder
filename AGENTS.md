@@ -26,6 +26,12 @@
 ---
 
 ## Backend & Go Style
+- **Go 1.27 Idioms**: This repo targets Go 1.27. Prefer modern language and stdlib idioms directly when writing new code:
+  - Set promoted fields of embedded structs directly in struct literals (e.g., `UtilityFeesPeriod{Hours: ...}` instead of nesting `TimePeriod: TimePeriod{Hours: ...}`).
+  - Use `for i := range N`, `any` instead of `interface{}`, and builtin `min`/`max`.
+  - Use `slices` / `maps` helpers (`slices.Contains`, `slices.Sort`, `slices.Backward`, `maps.Copy`); prefer index-based reverse loops when iterating over slices of large structs (e.g., `[]types.Action`) to avoid per-iteration value copies.
+  - Use `strings.SplitSeq` / `strings.Cut`, `wg.Go(...)`, and `errors.AsType[T](err)`.
+  - Use `,omitzero` (not `,omitempty`) on `time.Time` and non-pointer struct JSON tags when zero values should be omitted.
 - **Formatting**: Use standard `go fmt` formatting and standard Go import groupings. Always run `go fmt ./pkg/...` on changed files.
 - **Package Boundaries**: Keep controller logic in `pkg/controller`, and external I/O in `utility`, `ess`, `storage`, or `server`.
 - **APIs**: Prefer `context.Context` as the first argument in public functions and return `(value, error)`.

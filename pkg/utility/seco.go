@@ -223,11 +223,9 @@ func secoPeriods(plan string, opts types.UtilityRateOptions, years []int) []type
 		// Fixed at $0.095/kWh year-round.
 		// Note: Wholesale Power Cost Adjustment (PCA) is currently -$0.003/kWh and is ignored for now since we do not have future PCA rates.
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-				End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-				LocationPtr: etLocation,
-			},
+			Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+			End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+			LocationPtr:              etLocation,
 			DollarsPerKWH:            0.095,
 			SeparateGenerationCredit: true,
 			Description:              "SECO Net Metering Export Credit",

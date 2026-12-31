@@ -24,8 +24,8 @@ const changelogMonths: ChangelogMonth[] = [
             {
                 category: "engine",
                 categoryLabel: "SmartPlan Engine",
-                title: "Temperature-Aware Battery Charge Speeds & Tighter Pre-Peak Planning",
-                description: "RateRudder now learns how fast your battery actually charges in warm and cold weather from historical charges. When freezing temperatures slow down charging or battery heating pauses charging to warm the cells, your plan automatically starts pre-charging earlier so you still enter peak hours ready."
+                title: "Temperature-Aware Charge Speeds & Cold-Weather Pre-Heat Planning",
+                description: "RateRudder now learns how fast your battery actually charges across warm and cold temperatures, as well as how long cold-weather pre-heating stalls take when cells are cold. On freezing nights, your plan proactively schedules overnight charging earlier, while the battery is still warm, or budgets extra pre-heat time so charging finishes inside cheaper off-peak windows and you enter peak hours ready."
             },
             {
                 category: "ux",

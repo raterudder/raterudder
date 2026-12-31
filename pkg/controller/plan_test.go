@@ -511,7 +511,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			[]timelineBlock{block},
 			planState{energyKWH: 10.0, soc: 80.0, capacityKWH: 13.5},
 			nil,
-			0.0,
+			postHorizonValuation{},
 			nem2Settings,
 			types.SystemStatus{},
 			timeline,
@@ -661,7 +661,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 14; d++ {
 			day := runNow.Add(time.Duration(-d*24) * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 9:
@@ -774,7 +774,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 14; d++ {
 			day := runNow.Add(time.Duration(-d*24) * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 7:
@@ -992,7 +992,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		// BuildHourlyEnergyModel must fall back to history so load/solar forecasts do not collapse,
 		// while detectEVChargingWithThresholds must still evaluate against completedHistory only.
 		var forwardHistory []types.EnergyStats
-		for k := 0; k < 24; k++ {
+		for k := range 24 {
 			ts := hourStart.Add(time.Duration(k) * time.Hour)
 			solar := 0.0
 			if ts.Hour() >= 10 && ts.Hour() <= 15 {
@@ -1058,8 +1058,8 @@ func TestBuildPlanningTimeline(t *testing.T) {
 				Latitude:     41.88,
 				Longitude:    -87.63,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: dayH11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayH12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayH11, GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayH12, GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
 				},
 			})
 		}
@@ -1072,8 +1072,8 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			Latitude:     41.88,
 			Longitude:    -87.63,
 			ForecastHours: []types.HourlyWeather{
-				{TSHourStart: h11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
-				{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60}},
+				{TSHourStart: h11, GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60},
+				{TSHourStart: h12, GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 60},
 			},
 			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
@@ -1083,7 +1083,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 
 		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
 		var futurePrices []types.Price
-		for k := 0; k < 12; k++ {
+		for k := range 12 {
 			ts := now.Add(time.Duration(k) * time.Hour)
 			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
 		}
@@ -1190,9 +1190,9 @@ func TestBuildPlanningTimeline(t *testing.T) {
 				Latitude:     41.88,
 				Longitude:    -87.63,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: dayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: dayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: dayMidnight.Add(11 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayMidnight.Add(12 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: dayMidnight.Add(13 * time.Hour), GHI: 650, DNI: 600, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
 				},
 			})
 		}
@@ -1203,9 +1203,9 @@ func TestBuildPlanningTimeline(t *testing.T) {
 			Latitude:     41.88,
 			Longitude:    -87.63,
 			ForecastHours: []types.HourlyWeather{
-				{TSHourStart: todayMidnight.Add(11 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
-				{TSHourStart: todayMidnight.Add(12 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
-				{TSHourStart: todayMidnight.Add(13 * time.Hour), HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: todayMidnight.Add(11 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
+				{TSHourStart: todayMidnight.Add(12 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
+				{TSHourStart: todayMidnight.Add(13 * time.Hour), GHI: 500, DNI: 220, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
 			},
 			ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 				"ncep_nbm_conus": {{GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}, {GHI: 625, DNI: 350, DHI: 275}},
@@ -1214,7 +1214,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		})
 		currentPrice := types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.10}
 		var futurePrices []types.Price
-		for k := 0; k < 6; k++ {
+		for k := range 6 {
 			ts := now.Add(time.Duration(k) * time.Hour)
 			futurePrices = append(futurePrices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.10})
 		}
@@ -1237,7 +1237,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		t0 := time.Date(2026, 8, 15, 9, 0, 0, 0, loc)
 		timeline := []planInterval{{startTime: t0, endTime: t0.Add(time.Hour), durationHours: 1, importRate: 0.10}}
 		var model []TimeProfile
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			unc := 0.0
 			if h >= 10 && h <= 14 {
@@ -1262,13 +1262,13 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 10; d >= 1; d-- {
 			day := now.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(day.Year(), day.Month(), day.Day(), h, 0, 0, 0, loc)
 				hist = append(hist, types.EnergyStats{TSHourStart: ts, TimeLocation: loc.String(), HomeKWH: 2.0, SolarKWH: 3.0})
 			}
 		}
 		var prices []types.Price
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := now.Add(time.Duration(h) * time.Hour)
 			prices = append(prices, types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.15})
 		}
@@ -1309,7 +1309,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		evSettings.EVChargingStandby = true
 		nowPreEV := time.Date(2026, 6, 15, 19, 59, 45, 0, loc)
 		var evPrices []types.Price
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := time.Date(2026, 6, 15, 19+h, 0, 0, 0, loc)
 			rate := 0.10
 			if h == 0 {
@@ -1362,7 +1362,7 @@ func TestBuildPlanningTimeline(t *testing.T) {
 		// 3. 30-minute tariff periods stay intact (not split into 20m + 10m).
 		now30 := time.Date(2026, 12, 7, 7, 0, 0, 0, loc)
 		var halfHourPrices []types.Price
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ts := now30.Add(time.Duration(i) * 30 * time.Minute)
 			halfHourPrices = append(halfHourPrices, types.Price{TSStart: ts, TSEnd: ts.Add(30 * time.Minute), DollarsPerKWH: 0.20})
 		}
@@ -1528,7 +1528,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 		}
 
 		mockModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			mockModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.5}
 		}
 
@@ -1544,7 +1544,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 
 		// When ExpectedHomeLoadKWH is populated, post-horizon valuation (>= 6h ahead) uses it instead of AvgHomeLoadKWH
 		expectedModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			expectedModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.5, ExpectedHomeLoadKWH: 2.25}
 		}
 		phExp := c.buildPostHorizonValuation(timeline, nil, types.Settings{}, types.SystemStatus{}, expectedModel)
@@ -1558,7 +1558,7 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 
 		// Verify net load (AvgHomeLoadKWH - AvgSolarKWH) paired with per-hour futurePrices and sorted by rate descending
 		solarModel := make([]TimeProfile, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			solar := 0.0
 			if h >= 8 && h < 14 {
 				solar = 3.0 // Net solar surplus during 08:00-14:00
@@ -1602,6 +1602,130 @@ func TestBuildPostHorizonValuation(t *testing.T) {
 
 		ph := c.buildPostHorizonValuation(timeline, nil, types.Settings{}, types.SystemStatus{}, nil)
 		assert.Equal(t, 0.0, ph.knownPostHorizonRate, "Negative post-horizon rate must be floored at 0.0")
+	})
+
+	t.Run("PostHorizonSolarSurplus_TracksMinExportRateAndAvoidsVPPLeak", func(t *testing.T) {
+		t.Parallel()
+
+		tEnd := time.Date(2026, 12, 27, 9, 0, 0, 0, chicagoLoc)
+		timeline := []planInterval{
+			{
+				startTime:     tEnd.Add(-time.Hour),
+				endTime:       tEnd,
+				durationHours: 1.0,
+				importRate:    0.1556,
+				exportRate:    2.00, // Simulated VPP override on last timeline interval
+				loadKWH:       1.0,
+				solarKWH:      0.5,
+				price: types.Price{
+					TSStart:                       tEnd.Add(-time.Hour),
+					TSEnd:                         tEnd,
+					DollarsPerKWH:                 0.1556,
+					SeparateGenerationCredit:      true,
+					GenerationCreditDollarsPerKWH: 0.1556,
+				},
+			},
+		}
+		sunnyModel := make([]TimeProfile, 24)
+		for h := range 24 {
+			solar := 0.0
+			if h >= 9 && h <= 13 {
+				solar = 2.5
+			}
+			sunnyModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.0, AvgSolarKWH: solar}
+		}
+
+		// 1. Overlapping futurePrices with varying export rates (including negative export):
+		// tracks the minimum export rate across post-horizon solar-surplus hours.
+		postPrices := []types.Price{
+			{TSStart: tEnd, TSEnd: tEnd.Add(time.Hour), DollarsPerKWH: 0.1556, SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: 0.1556},
+			{TSStart: tEnd.Add(time.Hour), TSEnd: tEnd.Add(2 * time.Hour), DollarsPerKWH: 0.1556, SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: -0.02},
+			{TSStart: tEnd.Add(2 * time.Hour), TSEnd: tEnd.Add(4 * time.Hour), DollarsPerKWH: 0.1556, SeparateGenerationCredit: true, GenerationCreditDollarsPerKWH: 0.2708},
+		}
+		phNeg := c.buildPostHorizonValuation(timeline, postPrices, types.Settings{GridExportSolar: true}, types.SystemStatus{}, sunnyModel)
+		assert.True(t, phNeg.hasPostHorizonSolarSurplus, "sunny post-horizon hours must set hasPostHorizonSolarSurplus")
+		assert.InDelta(t, -0.02, phNeg.postHorizonMinSolarExportRate, 1e-6, "must track minimum export rate including negative rates")
+
+		// 2. When futurePrices is empty, fallback uses lastTL.price.ExportRateDollars ($0.1556), NOT VPP-overridden exportRate ($2.00).
+		phFallback := c.buildPostHorizonValuation(timeline, nil, types.Settings{GridExportSolar: true}, types.SystemStatus{}, sunnyModel)
+		assert.True(t, phFallback.hasPostHorizonSolarSurplus)
+		assert.InDelta(t, 0.1556, phFallback.postHorizonMinSolarExportRate, 1e-6, "fallback must not leak VPP override from timeline.exportRate")
+
+		// 3. Cloudy/dark post-horizon model (solar <= load) must leave hasPostHorizonSolarSurplus false.
+		darkModel := make([]TimeProfile, 24)
+		for h := range 24 {
+			darkModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.0, AvgSolarKWH: 0.5}
+		}
+		phDark := c.buildPostHorizonValuation(timeline, postPrices, types.Settings{GridExportSolar: true}, types.SystemStatus{}, darkModel)
+		assert.False(t, phDark.hasPostHorizonSolarSurplus, "post-horizon without net solar surplus must not set hasPostHorizonSolarSurplus")
+		assert.True(t, phDark.hasPostHorizonSolar, "raw solar generation > 0.05 kW must still set hasPostHorizonSolar for BuyAllSellAll")
+
+		// 4. Single-hour tiny solar blip (60 Wh surplus offset by subsequent dark load so postHorizonSolarSurplusKWH == 0)
+		// must NOT set hasPostHorizonSolarSurplus.
+		blipModel := make([]TimeProfile, 24)
+		for h := range 24 {
+			solar := 0.0
+			if h == 9 {
+				solar = 1.06 // 0.06 kWh blip above 1.0 kWh load, eaten by hours 10-12
+			}
+			blipModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.0, AvgSolarKWH: solar}
+		}
+		phBlip := c.buildPostHorizonValuation(timeline, postPrices, types.Settings{GridExportSolar: true}, types.SystemStatus{}, blipModel)
+		assert.False(t, phBlip.hasPostHorizonSolarSurplus, "tiny 60 Wh blip offset to 0 net surplus must not set hasPostHorizonSolarSurplus")
+		assert.Equal(t, 0.0, phBlip.postHorizonSolarSurplusKWH)
+
+		// 5. Flat NEM ("highest", "lowest", "none") and expired futurePrices filtering:
+		// An expired peak price ($0.99) before timeline[0].startTime must be ignored by allPrices.
+		expiredPeak := types.Price{
+			TSStart:       tEnd.Add(-3 * time.Hour),
+			TSEnd:         tEnd.Add(-2 * time.Hour),
+			DollarsPerKWH: 0.99,
+		}
+		nemPrices := []types.Price{
+			expiredPeak,
+			{TSStart: tEnd, TSEnd: tEnd.Add(2 * time.Hour), DollarsPerKWH: 0.1494},
+			{TSStart: tEnd.Add(2 * time.Hour), TSEnd: tEnd.Add(4 * time.Hour), DollarsPerKWH: 0.2708},
+		}
+		flatNEMHigh := types.Settings{
+			GridExportSolar:              true,
+			UtilityRateOptions:           types.UtilityRateOptions{NetMeteringCredits: true},
+			SolarNetMeteringCreditsValue: "highest",
+		}
+		phNEMHigh := c.buildPostHorizonValuation(timeline, nemPrices, flatNEMHigh, types.SystemStatus{}, sunnyModel)
+		assert.True(t, phNEMHigh.hasPostHorizonSolarSurplus)
+		assert.InDelta(t, 0.2708, phNEMHigh.postHorizonMinSolarExportRate, 1e-6, "highest NEM must exclude expired $0.99 price and use active $0.2708")
+
+		flatNEMLow := flatNEMHigh
+		flatNEMLow.SolarNetMeteringCreditsValue = "lowest"
+		phNEMLow := c.buildPostHorizonValuation(timeline, nemPrices, flatNEMLow, types.SystemStatus{}, sunnyModel)
+		assert.InDelta(t, 0.1494, phNEMLow.postHorizonMinSolarExportRate, 1e-6, "lowest NEM must pick $0.1494")
+
+		flatNEMNone := flatNEMHigh
+		flatNEMNone.SolarNetMeteringCreditsValue = "none"
+		phNEMNone := c.buildPostHorizonValuation(timeline, nemPrices, flatNEMNone, types.SystemStatus{}, sunnyModel)
+		assert.InDelta(t, 0.0, phNEMNone.postHorizonMinSolarExportRate, 1e-6, "none NEM must value export at $0.00")
+
+		// 6. SolarUncertaintyCushionFactor suppresses borderline post-horizon surplus, and nil model leaves both flags false.
+		borderlineModel := make([]TimeProfile, 24)
+		for h := range 24 {
+			borderlineModel[h] = TimeProfile{Hour: h, AvgHomeLoadKWH: 1.0, AvgSolarKWH: 1.4, SolarUncertaintyKWH: 1.0}
+		}
+		phCushioned := c.buildPostHorizonValuation(timeline, postPrices, types.Settings{GridExportSolar: true, OptimizationProfile: "balanced"}, types.SystemStatus{}, borderlineModel)
+		assert.False(t, phCushioned.hasPostHorizonSolarSurplus, "uncertainty cushion (0.5x) must suppress borderline post-horizon surplus")
+
+		phNilModel := c.buildPostHorizonValuation(timeline, postPrices, types.Settings{GridExportSolar: true}, types.SystemStatus{}, nil)
+		assert.False(t, phNilModel.hasPostHorizonSolarSurplus)
+		assert.False(t, phNilModel.hasPostHorizonSolar)
+
+		// 7. futurePrices overlapping timeline[0].startTime (e.g. day-ahead hourly price overridden by active
+		// 5-min real-time nowPrice) must be excluded from allPrices so flat-NEM export valuation matches buildPlanningTimeline.
+		overriddenNowPrice := types.Price{
+			TSStart:       timeline[0].startTime,
+			TSEnd:         timeline[0].endTime,
+			DollarsPerKWH: 0.88,
+		}
+		phOverridden := c.buildPostHorizonValuation(timeline, append([]types.Price{overriddenNowPrice}, nemPrices...), flatNEMHigh, types.SystemStatus{}, sunnyModel)
+		assert.InDelta(t, 0.2708, phOverridden.postHorizonMinSolarExportRate, 1e-6, "overridden futurePrice overlapping now must be excluded from allPrices")
 	})
 }
 
@@ -2756,6 +2880,316 @@ func TestStepPhysics(t *testing.T) {
 		assert.InDelta(t, 15.0, nextSunHeat.energyKWH, 1e-6, "step-0 initialHeating must stall DC solar battery charging too")
 		assert.InDelta(t, 2.0-0.60*stepHrs, metSunHeat.solarExportKWH, 1e-6, "excess solar beyond heater draw exports to grid")
 	})
+
+	t.Run("AnticipatoryColdSoakPreHeatStallAndActiveReset", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 21, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0, // 60 min stall
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:           t0,
+			energyKWH:      12.0,
+			soc:            40.0,
+			capacityKWH:    30.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+			heaterModel:    hm,
+			planStartTime:  t0,
+		}
+		coldSubZero := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.10,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			tempC:         -4.0,
+			hasTemp:       true,
+			tempMin6hC:    -4.0,
+			hasTempMin6h:  true,
+		}
+
+		// 1. While warm (idleColdHours=0), charging immediately flows without pre-heat stall.
+		warmNext, warmMet := stepPhysics(st, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, coldSubZero, settings, 0.90)
+		assert.Greater(t, warmMet.gridChargeKWH, 4.0, "warm battery should charge immediately without pre-heat stall")
+		assert.Zero(t, warmNext.preHeatRemainingHours)
+
+		// 2. Sitting idle in sub-zero (-4°C) for 14 steps (4.67h * 1.25x = 5.83h >= 5.5h) triggers pre-heat stall.
+		soaked := st
+		for i := range 14 {
+			it := coldSubZero
+			it.startTime = t0.Add(time.Duration(i*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			soaked, _ = stepPhysics(soaked, actionCandidate{
+				batteryMode: types.BatteryModeStandby,
+				solarMode:   types.SolarModeAny,
+			}, it, settings, 0.90)
+		}
+		assert.InDelta(t, 1.0, soaked.preHeatRemainingHours, 1e-6, "cold-soaked battery must anticipate 1.0h pre-heat stall")
+
+		// 3. First 3 ChargeAny steps (60 min) are stalled on resistive heating; 4th step charges normally.
+		cur := soaked
+		for i := range 3 {
+			it := coldSubZero
+			it.startTime = t0.Add(time.Duration((14+i)*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			var m intervalMetrics
+			cur, m = stepPhysics(cur, actionCandidate{
+				batteryMode: types.BatteryModeChargeAny,
+				solarMode:   types.SolarModeAny,
+				targetSOC:   100.0,
+			}, it, settings, 0.90)
+			assert.Zero(t, m.gridChargeKWH, "pre-heat stall step %d should deliver 0 DC charge", i)
+			assert.InDelta(t, 0.90*stepHrs, m.gridImportKWH, 1e-6, "pre-heat stall step %d should draw heater power", i)
+		}
+		assert.InDelta(t, 0.0, cur.preHeatRemainingHours, 1e-6)
+
+		it4 := coldSubZero
+		it4.startTime = t0.Add(3 * time.Hour)
+		it4.endTime = it4.startTime.Add(20 * time.Minute)
+		_, m4 := stepPhysics(cur, actionCandidate{
+			batteryMode: types.BatteryModeChargeAny,
+			solarMode:   types.SolarModeAny,
+			targetSOC:   100.0,
+		}, it4, settings, 0.90)
+		assert.Greater(t, m4.gridChargeKWH, 4.0, "step after pre-heat completes should charge at full power")
+
+		// 4. Non-resetting step-0 heating timer: after 20m in prev hour + 20m in current hour = 40m elapsed of 60m stall -> 20m remains.
+		now := t0.Add(20 * time.Minute) // 21:20 (20m into current hour)
+		lastAct := &types.Action{
+			Timestamp:    t0, // 21:00
+			SystemStatus: types.SystemStatus{BatteryHeating: true},
+		}
+		hist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-1 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20},
+		}
+		_, rem := estimateInitialThermalState(now, types.SystemStatus{BatteryHeating: true}, lastAct, hist, nil, hm, -4.0, true)
+		assert.InDelta(t, 1.0/3.0, rem, 0.02, "step-0 active heating should subtract elapsed heating duration without double-counting across hour boundary")
+
+		// 5. Historical per-hour weather cold soak: 5 idle hours at -3°C (5 * 1.25 = 6.25h >= 5.5h) even if current temp is +2°C.
+		histWeather := []types.Weather{{
+			TSDayStart: time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC),
+			ForecastHours: []types.HourlyWeather{
+				{TSHourStart: t0.Add(-5 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-4 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-3 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-2 * time.Hour), TemperatureC: -3.0},
+				{TSHourStart: t0.Add(-1 * time.Hour), TemperatureC: -3.0},
+			},
+		}}
+		coldIdleHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-5 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-4 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-3 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-2 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+			{TSHourStart: t0.Add(-1 * time.Hour), BatteryChargedKWH: 0.1, BatteryUsedKWH: 0.1},
+		}
+		idleH, remCold := estimateInitialThermalState(t0, types.SystemStatus{BatteryCapacityKWH: 30}, nil, coldIdleHist, histWeather, hm, 2.0, true)
+		assert.GreaterOrEqual(t, idleH, 5.5, "5 sub-zero idle hours at 1.25x weight should accumulate 6.25h cold soak")
+		assert.InDelta(t, 0.5, remCold, 1e-6, "cold-soaked battery at +2°C should arm cold-bin pre-heat stall")
+
+		// 6. Just-finished ChargeAny pre-heat (BatteryHeating cleared while BatteryKW < activeThermalKW) must return (0, 0).
+		justFinishedNow := t0.Add(3 * time.Minute) // 21:03
+		justFinishedLastAct := &types.Action{
+			Timestamp:    t0.Add(-19 * time.Minute), // 20:41
+			BatteryMode:  types.BatteryModeChargeAny,
+			SystemStatus: types.SystemStatus{BatteryHeating: true, BatteryKW: -0.87, BatteryCapacityKWH: 30},
+		}
+		idleDone, remDone := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, justFinishedLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.Zero(t, idleDone, "just-finished ChargeAny pre-heat must clear idleColdHours")
+		assert.Zero(t, remDone, "just-finished ChargeAny pre-heat must clear preHeatRemainingHours")
+
+		// 7. Passive Standby, Paused, or DryRun heating in lastAction must NOT clear cold soak when history shows long cold soak.
+		standbyLastAct := *justFinishedLastAct
+		standbyLastAct.BatteryMode = types.BatteryModeStandby
+		idleStandby, remStandby := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &standbyLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idleStandby, 5.5, "Standby heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remStandby, 1e-6)
+
+		pausedLastAct := *justFinishedLastAct
+		pausedLastAct.Paused = true
+		idlePaused, remPaused := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &pausedLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idlePaused, 5.5, "Paused ChargeAny heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remPaused, 1e-6)
+
+		dryRunLastAct := *justFinishedLastAct
+		dryRunLastAct.DryRun = true
+		idleDryRun, remDryRun := estimateInitialThermalState(justFinishedNow, types.SystemStatus{BatteryCapacityKWH: 30, BatteryKW: 0.05}, &dryRunLastAct, coldIdleHist, histWeather, hm, -2.0, true)
+		assert.GreaterOrEqual(t, idleDryRun, 5.5, "DryRun ChargeAny heating in lastAction must not bypass cold-soak check")
+		assert.InDelta(t, 1.0, remDryRun, 1e-6)
+
+		// 8. Active heating at :05 past the hour with just-completed hour unsynced bridges the 1h sync lag without double-counting.
+		unsyncedNow := t0.Add(5 * time.Minute) // 21:05 (hour 20:00-21:00 unsynced, hour 19:00-20:00 synced with 20m stall)
+		unsyncedLastAct := &types.Action{
+			Timestamp:    t0.Add(-15 * time.Minute), // 20:45
+			SystemStatus: types.SystemStatus{BatteryHeating: true},
+		}
+		unsyncedHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-2 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20},
+		}
+		_, remUnsynced := estimateInitialThermalState(unsyncedNow, types.SystemStatus{BatteryHeating: true}, unsyncedLastAct, unsyncedHist, nil, hm, -4.0, true)
+		assert.InDelta(t, 1.0/3.0, remUnsynced, 0.02, "unsynced just-completed hour should bridge 1h lag and credit 20m prior stall + 20m lastAction")
+
+		// 9. Synced non-heating hour at expectedEnd-1h must stop the walk (never bridge over a non-heating hour).
+		nonHeatingGapHist := []types.EnergyStats{
+			{TSHourStart: t0.Add(-2 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+			{TSHourStart: t0.Add(-1 * time.Hour), HadBatteryHeating: false, PreHeatStallMinutes: 0},
+		}
+		_, remNonHeat := estimateInitialThermalState(unsyncedNow, types.SystemStatus{BatteryHeating: true}, unsyncedLastAct, nonHeatingGapHist, nil, hm, -4.0, true)
+		assert.InDelta(t, 2.0/3.0, remNonHeat, 0.02, "synced non-heating hour must stop elapsed walk and only credit 20m from lastAction")
+	})
+
+	t.Run("PreHeat_InitialHeatingStandbyDoesNotZeroOrReEnter", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 4, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0,
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:                  t0,
+			energyKWH:             12.0,
+			soc:                   40.0,
+			capacityKWH:           30.0,
+			maxChargeKW:           15.0,
+			maxDischargeKW:        15.0,
+			heaterModel:           hm,
+			initialHeating:        true,
+			preHeatRemainingHours: 1.0,
+			planStartTime:         t0,
+		}
+		it0 := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.10,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			tempC:         -4.0,
+			hasTemp:       true,
+			tempMin6hC:    -4.0,
+			hasTempMin6h:  true,
+		}
+
+		// Standby during initialHeating should decrement preHeatRemainingHours proportionally (1.0 -> 2/3), NOT zero it.
+		s1, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, it0, settings, 0.90)
+		assert.InDelta(t, 2.0/3.0, s1.preHeatRemainingHours, 1e-6, "Standby with active heater must not zero preHeatRemainingHours")
+
+		// Finish remaining 40m of pre-heat via ChargeAny; initialHeating must be cleared so step 3 charges cleanly.
+		cur := s1
+		for i := 1; i <= 2; i++ {
+			it := it0
+			it.startTime = t0.Add(time.Duration(i*20) * time.Minute)
+			it.endTime = it.startTime.Add(20 * time.Minute)
+			var m intervalMetrics
+			cur, m = stepPhysics(cur, actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0}, it, settings, 0.90)
+			assert.Zero(t, m.gridChargeKWH, "remaining pre-heat step %d must stay stalled", i)
+		}
+		assert.Zero(t, cur.preHeatRemainingHours)
+		assert.False(t, cur.initialHeating, "initialHeating must clear once preHeatRemainingHours finishes")
+		assert.Greater(t, cur.heaterState.MorningBurstUsedHours, 0.0, "early-morning pre-heat must credit MorningBurstUsedHours")
+
+		// Next step at 05:00 must charge immediately without legacy initialHeating re-entry.
+		it3 := it0
+		it3.startTime = t0.Add(time.Hour)
+		it3.endTime = it3.startTime.Add(20 * time.Minute)
+		_, m3 := stepPhysics(cur, actionCandidate{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0}, it3, settings, 0.90)
+		assert.Greater(t, m3.gridChargeKWH, 4.0, "step after pre-heat must charge at full power")
+	})
+
+	t.Run("PreHeat_SolarExportDisabledTinySolarAndWarmThaw", func(t *testing.T) {
+		t0 := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		stepHrs := 1.0 / 3.0
+		hm := BatteryHeaterModel{
+			Detected:                 true,
+			HasHeater:                true,
+			TriggerTempC:             5.0,
+			PeakPowerKW:              0.90,
+			PreHeatStallHours:        1.0,
+			PreHeatStallSubZeroHours: 1.0,
+			PreHeatStallColdHours:    0.5,
+			StallEpisodes:            2,
+			FlaggedHours:             10,
+		}
+		st := planState{
+			time:                  t0,
+			energyKWH:             12.0,
+			soc:                   40.0,
+			capacityKWH:           30.0,
+			maxChargeKW:           15.0,
+			maxDischargeKW:        15.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         3.0,
+			planStartTime:         t0,
+		}
+		coldSunny := planInterval{
+			startTime:     t0,
+			endTime:       t0.Add(20 * time.Minute),
+			durationHours: stepHrs,
+			importRate:    0.15,
+			exportRate:    0.05,
+			minSOC:        20.0,
+			solarKWH:      2.0,
+			loadKWH:       0.5,
+			tempC:         -2.0,
+			hasTemp:       true,
+		}
+
+		// SolarModeExport must NOT trigger solar pre-heat stall.
+		sExp, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeExport}, coldSunny, settings, 0.90)
+		assert.InDelta(t, 1.0, sExp.preHeatRemainingHours, 1e-6, "SolarModeExport must not consume preHeatRemainingHours")
+
+		// BatteryModeExport must NOT trigger solar pre-heat stall.
+		sBatExp, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny}, coldSunny, settings, 0.90)
+		assert.InDelta(t, 1.0, sBatExp.preHeatRemainingHours, 1e-6, "BatteryModeExport must not clear preHeatRemainingHours via discharge")
+
+		// Tiny solar surplus (0.01 kWh = 0.03 kW < minSolarGenerationKW 0.05 kW) must NOT trigger solar pre-heat stall.
+		tinySolar := coldSunny
+		tinySolar.solarKWH = 0.51
+		tinySolar.loadKWH = 0.50
+		sTiny, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, tinySolar, settings, 0.90)
+		assert.InDelta(t, 1.0, sTiny.preHeatRemainingHours, 1e-6, "tiny solar surplus must not trigger pre-heat")
+
+		// Light discharge (1.2 kW < 0.08*30 kW = 2.4 kW) must NOT clear preHeatRemainingHours.
+		lightLoad := coldSunny
+		lightLoad.solarKWH = 0
+		lightLoad.loadKWH = 0.4 // 1.2 kW over 20m
+		sLight, _ := stepPhysics(st, actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}, lightLoad, settings, 0.90)
+		assert.InDelta(t, 1.0, sLight.preHeatRemainingHours, 1e-6, "light discharge must not clear armed preHeatRemainingHours")
+
+		// Warm ambient (>= TriggerTempC) thaws idleColdHours and clears stale preHeatRemainingHours.
+		warmIt := coldSunny
+		warmIt.solarKWH = 0
+		warmIt.loadKWH = 0.2
+		warmIt.tempC = 8.0
+		curWarm := st
+		for range 6 {
+			curWarm, _ = stepPhysics(curWarm, actionCandidate{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny}, warmIt, settings, 0.90)
+		}
+		assert.Less(t, curWarm.idleColdHours, batteryColdSoakThresholdHours, "warm ambient must decay idleColdHours")
+		assert.Zero(t, curWarm.preHeatRemainingHours, "warm ambient thaw must clear stale preHeatRemainingHours")
+	})
 }
 
 // TestCalculateTerminalValuation tests ending battery valuation (replacement cost vs banked credit).
@@ -2925,6 +3359,93 @@ func TestCalculateTerminalValuation(t *testing.T) {
 		deficitKWH := (0.90 - 0.40) * capacityKWH
 		expectedCost := (deficitKWH / math.Sqrt(roundTripEff)) * postHorizon.knownPostHorizonRate
 		assert.InDelta(t, expectedCost, valuation, 1e-4, "ending below scheduled TOU reserve with grid charging enabled must be valued at replacement rate using timeline minSOC")
+	})
+
+	t.Run("ScheduledTOUReserveDeficit_NoGridCharge_UsesBaseReserveNoCliff", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		// Stepped reserve: 15% during On-Peak, 20% overnight, 40% during 14:00-16:00 at horizon end.
+		// With GridChargeBatteries=false, ending at 30% (above baseReserve=15%, below final minSOC=40%)
+		// must NOT incur a $1.00/kWh emergency deficit penalty; instead it must be credited smoothly
+		// above baseReserve=15% via post-horizon slices.
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 20.0, importRate: 0.2847},
+			{startTime: now.Add(2 * time.Hour), endTime: now.Add(3 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+
+		finalState := planState{
+			energyKWH: capacityKWH * 0.30,
+			soc:       30.0,
+		}
+		ph := postHorizonValuation{
+			knownPostHorizonRate: 0.31,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 4.0, importRate: 0.3206},
+			},
+		}
+
+		valuation := calculateTerminalValuation(finalState, ph, noChargeSettings, steppedTimeline, capacityKWH, roundTripEff)
+		// Energy above baseReserve (15%) is 15% of capacityKWH, valued negatively (credit) at Tier 1 slice rate.
+		assert.Less(t, valuation, 0.0, "ending above base reserve with GridChargeBatteries=false must receive banked credit, not a penalty")
+		oneWayEff := math.Sqrt(roundTripEff)
+		expectedCredit := -(capacityKWH * 0.15) * (0.3206 * oneWayEff * terminalTier1DiscountFactor)
+		assert.InDelta(t, expectedCredit, valuation, 1e-4)
+	})
+
+	t.Run("BaseReserveDeficit_NoGridCharge_StillPenalized", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+
+		// Ending at 12% (< baseReserve 15% - 0.75% tolerance) must still incur the emergency deficit penalty.
+		finalState := planState{
+			energyKWH: capacityKWH * 0.12,
+			soc:       12.0,
+		}
+
+		valuation := calculateTerminalValuation(finalState, postHorizon, noChargeSettings, steppedTimeline, capacityKWH, roundTripEff)
+		oneWayEff := math.Sqrt(roundTripEff)
+		deficitKWH := (0.15 - 0.12) * capacityKWH
+		expectedPenalty := (deficitKWH / oneWayEff) * minReserveDeficitPenaltyDollarsPerKWH
+		assert.InDelta(t, expectedPenalty, valuation, 1e-4, "ending below base emergency reserve must still incur the $1.00/kWh deficit penalty")
+	})
+
+	t.Run("ScheduledTOUReserveDeficit_ChargingDisabled_UsesBaseReserve", func(t *testing.T) {
+		t.Parallel()
+
+		now := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		steppedTimeline := []planInterval{
+			{startTime: now, endTime: now.Add(time.Hour), minSOC: 15.0, importRate: 0.3206},
+			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), minSOC: 40.0, importRate: 0.2847},
+		}
+		chargeEnabledSettings := settings
+		chargeEnabledSettings.GridChargeBatteries = true
+		chargeEnabledSettings.MinBatterySOC = 15.0
+
+		finalState := planState{
+			energyKWH:        capacityKWH * 0.30,
+			soc:              30.0,
+			chargingDisabled: true,
+		}
+		ph := postHorizonValuation{
+			knownPostHorizonRate: 0.31,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.3206}},
+		}
+
+		valuation := calculateTerminalValuation(finalState, ph, chargeEnabledSettings, steppedTimeline, capacityKWH, roundTripEff)
+		assert.Less(t, valuation, 0.0, "when chargingDisabled=true, elevated final minSOC must not penalize ending above baseReserve")
 	})
 
 	t.Run("NegativePostHorizonRate_DoesNotPenalizeStoredEnergy", func(t *testing.T) {
@@ -3109,6 +3630,82 @@ func TestCalculateTerminalValuation(t *testing.T) {
 		assert.GreaterOrEqual(t, valHighChgEff, -(6.0*maxSafeGridCharge)-1e-6,
 			"NEM terminal floor with ChargeEff > 1.0 on 34h horizon must never exceed discounted grid-charge cost")
 	})
+
+	t.Run("NEM2_PostHorizonOnlySolarSurplus_AppliesSolarExportFloor", func(t *testing.T) {
+		t.Parallel()
+		targetEnergy := capacityKWH * 0.20
+		nem2Price := types.Price{
+			DollarsPerKWH:                 0.1556,
+			SeparateGenerationCredit:      true,
+			GenerationCreditDollarsPerKWH: 0.1556,
+		}
+		// Cloudy in-horizon timeline with zero solar surplus (solarKWH <= loadKWH).
+		cloudyTL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.1556, exportRate: 0.1556, loadKWH: 1.5, solarKWH: 0.5, minSOC: 20.0},
+		}
+		stateLargeDelta := planState{
+			energyKWH: targetEnergy + 6.0,
+			soc:       ((targetEnergy + 6.0) / capacityKWH) * 100.0,
+		}
+		nem2Settings := settings
+		nem2Settings.GridExportSolar = true
+
+		// Post-horizon sunny 1:1 NEM ($0.1556 export > $0.1556 * 0.90) must activate solarExportFloorRate.
+		postSunnyNEM := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.1556,
+			hasPostHorizonSolarSurplus:    true,
+			postHorizonSlices:             []postHorizonLoadSlice{{loadKWH: 2.0, importRate: 0.1556}},
+		}
+		valPostSunny := calculateTerminalValuation(stateLargeDelta, postSunnyNEM, nem2Settings, cloudyTL, capacityKWH, roundTripEff)
+		expectedFloor := min(0.1556/math.Sqrt(roundTripEff), 0.1556)
+		assert.InDelta(t, -(6.0 * expectedFloor), valPostSunny, 1e-6,
+			"Post-horizon-only NEM solar surplus must activate solarExportFloorRate to prevent horizon-boundary cliffs")
+
+		// Post-horizon sunny NEM 3.0 ($0.02 export << $0.1556 * 0.90) must NOT activate solarExportFloorRate.
+		postSunnyNEM3 := postSunnyNEM
+		postSunnyNEM3.postHorizonMinSolarExportRate = 0.02
+		valPostNEM3 := calculateTerminalValuation(stateLargeDelta, postSunnyNEM3, nem2Settings, cloudyTL, capacityKWH, roundTripEff)
+		assert.Greater(t, valPostNEM3, valPostSunny,
+			"Low-export post-horizon solar surplus (NEM 3.0) must not activate solarExportFloorRate")
+
+		// Learned ChargeEff > 1.0 on a 34h horizon with post-horizon-only solar surplus stays capped below grid-charge cost.
+		cloudy34h := []planInterval{
+			{durationHours: 34.0, price: nem2Price, importRate: 0.40, exportRate: 0.42, loadKWH: 1.5, solarKWH: 0.5, minSOC: 20.0},
+		}
+		stateHighChg := stateLargeDelta
+		stateHighChg.batteryModel = BatteryModel{EffectiveCapacityKWH: capacityKWH, ChargeEff: 1.05, DischargeEff: 0.90}
+		postHigh34 := postHorizonValuation{
+			knownPostHorizonRate:          0.40,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.42,
+			hasPostHorizonSolarSurplus:    true,
+		}
+		val34 := calculateTerminalValuation(stateHighChg, postHigh34, nem2Settings, cloudy34h, capacityKWH, roundTripEff)
+		maxSafeGridCharge := 0.40 * horizonDiscountFactor(34.0) / 1.05
+		assert.GreaterOrEqual(t, val34, -(6.0*maxSafeGridCharge)-1e-6,
+			"Post-horizon-only NEM floor with ChargeEff > 1.0 on 34h horizon must never exceed discounted grid-charge cost")
+
+		// BuyAllSellAll with post-horizon raw solar (even when postHorizonSolarSurplusKWH == 0) values retained DC at replacementRate.
+		basaPrice := types.Price{DollarsPerKWH: 0.1556, BuyAllSellAll: true}
+		darkBasaTL := []planInterval{
+			{durationHours: 1.0, price: basaPrice, importRate: 0.1556, exportRate: 0.1556, loadKWH: 1.0, solarKWH: 0.0, minSOC: 20.0},
+		}
+		postRawSolar := postHorizonValuation{knownPostHorizonRate: 0.1556, hasPostHorizonSolar: true}
+		valBasa := calculateTerminalValuation(stateLargeDelta, postRawSolar, nem2Settings, darkBasaTL, capacityKWH, roundTripEff)
+		assert.InDelta(t, -(6.0 * 0.1556), valBasa, 1e-6,
+			"BuyAllSellAll with post-horizon raw solar must value retained DC energy at replacementRate")
+
+		// Day-1 high-export in-horizon solar ($0.20) + Day-2 low-export post-horizon solar ($0.02, hasPostHorizonSolarSurplus=true):
+		// Terminal valuation must evaluate against post-horizon's $0.02 export rate, not Day-1's $0.20 rate.
+		sunnyDay1TL := []planInterval{
+			{durationHours: 1.0, price: nem2Price, importRate: 0.1556, exportRate: 0.20, loadKWH: 0.5, solarKWH: 3.0, minSOC: 20.0},
+		}
+		valMixedPostLow := calculateTerminalValuation(stateLargeDelta, postSunnyNEM3, nem2Settings, sunnyDay1TL, capacityKWH, roundTripEff)
+		assert.InDelta(t, valPostNEM3, valMixedPostLow, 1e-6,
+			"Terminal valuation must use post-horizon low export rate ($0.02) when post-horizon has real solar surplus")
+	})
 }
 
 // TestFinalizeDecisionAndPlan tests the synthesis of Decision and types.Plan from a winning path.
@@ -3181,7 +3778,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("ConstructsImmediateDecision", func(t *testing.T) {
 		t.Parallel()
 
-		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.SolarModeAny, decision.Action.SolarMode)
@@ -3197,7 +3794,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 	t.Run("PopulatesPlanPeriodSchedule", func(t *testing.T) {
 		t.Parallel()
 
-		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		_, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		require.NotNil(t, plan)
 		require.Len(t, plan.Periods, 2)
 
@@ -3240,7 +3837,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], fractionalStatus, currentPrice, now, types.Settings{}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, standbyPath, timeline[:1], postHorizonValuation{}, fractionalStatus, nil, currentPrice, now, types.Settings{}, nil, nil)
 		assert.Equal(t, 0, decision.Action.ChargeToSOC, "Standby mode must not set ChargeToSOC; target SOC is implied")
 	})
 
@@ -3260,7 +3857,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			metrics: winningPath.metrics[:1],
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], status, currentPrice, now, types.Settings{MinBatterySOC: 20}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, vppPath, timeline[:1], postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{MinBatterySOC: 20}, nil, nil)
 		assert.Equal(t, 5, decision.Action.ChargeToSOC, "Active VPP event with targetSOC=5 must preserve contracted reserve rather than overwriting with minSOC")
 	})
 
@@ -3296,7 +3893,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			totalCost: 0.42,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, _ := finalizeDecisionAndPlan(ctx, fractionalTargetPath, timeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, 65, decision.Action.ChargeToSOC, "Fractional targetSOC (64.2%) must be rounded up via math.Ceil to 65%")
@@ -3338,7 +3935,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, currentPrice, now, types.Settings{}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDischargeAtPeak, decision.Action.Reason, "Step 0 at peak rate ($0.45) must be labeled DischargeAtPeak")
 		assert.Contains(t, decision.Action.Description, "peak rate")
@@ -3382,7 +3979,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, chargePath, chargeTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.BatteryModeStandby, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonWaitingToCharge, decision.Action.Reason, "Standby before scheduled cheaper charge must be labeled WaitingToCharge")
 		assert.Contains(t, decision.Action.Description, "Waiting to charge at")
@@ -3438,7 +4035,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 				{gridImportKWH: 6.0},
 			},
 		}
-		decIntervening, _ := finalizeDecisionAndPlan(ctx, solarExportThenChargePath, solarExportThenChargeTimeline, status, currentPrice, now, types.Settings{
+		decIntervening, _ := finalizeDecisionAndPlan(ctx, solarExportThenChargePath, solarExportThenChargeTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -3482,7 +4079,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decision, plan := finalizeDecisionAndPlan(ctx, reachPath, reachTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonSufficientBatteryTillCharge, decision.Action.Reason, "Discharging when battery easily reaches scheduled charge must be labeled SufficientBatteryTillCharge")
 		assert.Contains(t, decision.Action.Description, "Sufficient battery to reach scheduled charge")
@@ -3532,7 +4129,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 				{gridImportKWH: 7.5},
 			},
 		}
-		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, status, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
+		decStepUp, _ := finalizeDecisionAndPlan(ctx, stepUpReservePath, stepUpReserveTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{GridChargeBatteries: true}, nil, nil)
 		assert.Equal(t, types.ActionReasonSufficientBattery, decStepUp.Action.Reason, "Must not assign SufficientBatteryTillCharge when battery drops below an intermediate interval's higher minSOC")
 	})
 
@@ -3576,7 +4173,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, exportPath, exportTimeline, status, currentPrice, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, exportPath, exportTimeline, postHorizonValuation{}, status, nil, currentPrice, now, types.Settings{
 			GridExportBatteries: true,
 			ManageTOUSchedules:  true,
 		}, nil, nil)
@@ -3624,7 +4221,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, status, types.Price{DollarsPerKWH: 0.55}, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, peakPath, peakTimeline, postHorizonValuation{}, status, nil, types.Price{DollarsPerKWH: 0.55}, now, types.Settings{
 			GridChargeBatteries: true,
 		}, nil, nil)
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
@@ -3675,7 +4272,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, plan := finalizeDecisionAndPlan(ctx, arbPath, arbTimeline, status, types.Price{DollarsPerKWH: 0.10}, now, types.Settings{
+		decision, plan := finalizeDecisionAndPlan(ctx, arbPath, arbTimeline, postHorizonValuation{}, status, nil, types.Price{DollarsPerKWH: 0.10}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -3744,7 +4341,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			BatterySOC:         20.0,
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, reserveStatus, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, history, model)
+		decision, _ := finalizeDecisionAndPlan(ctx, reservePath, reserveTimeline, postHorizonValuation{}, reserveStatus, nil, currentPrice, nowChicago, types.Settings{MinBatterySOC: 20}, history, model)
 
 		assert.Equal(t, types.BatteryModeLoad, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonBatteryAtReserve, decision.Action.Reason)
@@ -3813,7 +4410,7 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, chronoPath, chronoTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
+		decision, _ := finalizeDecisionAndPlan(ctx, chronoPath, chronoTimeline, postHorizonValuation{}, status, nil, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
@@ -3863,13 +4460,95 @@ func TestFinalizeDecisionAndPlan(t *testing.T) {
 			},
 		}
 
-		decision, _ := finalizeDecisionAndPlan(ctx, reserveChargePath, reserveChargeTimeline, status, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
+		decision, _ := finalizeDecisionAndPlan(ctx, reserveChargePath, reserveChargeTimeline, postHorizonValuation{}, status, nil, types.Price{DollarsPerKWH: 0.05}, now, types.Settings{
 			GridChargeBatteries: true,
 			GridExportSolar:     true,
 		}, nil, nil)
 		assert.Equal(t, types.BatteryModeChargeAny, decision.Action.BatteryMode)
 		assert.Equal(t, types.ActionReasonDeficitChargeNow, decision.Action.Reason)
 		assert.Equal(t, "Charging battery to target reserve.", decision.Action.Description)
+	})
+
+	t.Run("ColdBatteryLockoutDescriptionAndGuards", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{startTime: now, endTime: now.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, minSOC: 20.0},
+			{startTime: now.Add(4 * time.Hour), endTime: now.Add(5 * time.Hour), durationHours: 1.0, importRate: 0.14, loadKWH: 2.0, minSOC: 20.0},
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeChargeAny, reason: types.ActionReasonDeficitChargeNow, targetSOC: 62},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny, reason: types.ActionReasonSufficientBattery},
+			},
+			states: []planState{
+				{time: now, soc: 28.7, energyKWH: 15.0 * 0.287},
+				{time: now.Add(20 * time.Minute), soc: 28.7, energyKWH: 15.0 * 0.287},
+				{time: now.Add(5 * time.Hour), soc: 20.0, energyKWH: 15.0 * 0.20},
+			},
+			metrics: []intervalMetrics{{gridImportKWH: 0.2}, {batSuppliedHomeKWH: 1.5}},
+		}
+		coldStatus := types.SystemStatus{
+			BatterySOC:         28.7,
+			BatteryCapacityKWH: 15.0,
+			BatteryKW:          -0.018,
+			BatteryUnderTemp:   true,
+			BatteryHeating:     false,
+		}
+		coldSettings := types.Settings{GridChargeBatteries: true, MinBatterySOC: 20.0}
+
+		// 1. First poll (no prior ChargeAny) -> still says "Pre-heating cold battery before charging."
+		decFirst, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, coldStatus, nil, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decFirst.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 2. Sustained non-heating lockout (20m after prior under-temp ChargeAny with headroom and 0% gain) -> lockout description.
+		prevLockout := &types.Action{
+			Timestamp:   now.Add(-20 * time.Minute),
+			BatteryMode: types.BatteryModeChargeAny,
+			ChargeToSOC: 62,
+			SystemStatus: types.SystemStatus{
+				BatterySOC:         28.7,
+				BatteryCapacityKWH: 15.0,
+				BatteryUnderTemp:   true,
+				BatteryHeating:     false,
+			},
+		}
+		decLockout, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, coldStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decLockout.Action.Description, "Battery too cold to charge; waiting for battery to warm up.")
+
+		// 3. Rapid retry (< 10m) must not misclassify as lockout.
+		prevRecent := *prevLockout
+		prevRecent.Timestamp = now.Add(-5 * time.Minute)
+		decRecent, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, coldStatus, &prevRecent, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decRecent.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 4. Headroom guard: previous poll already at its ChargeToSOC ceiling (28.7% vs 30%) must not misclassify as lockout.
+		prevAtCeiling := *prevLockout
+		prevAtCeiling.ChargeToSOC = 30
+		decCeiling, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, coldStatus, &prevAtCeiling, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decCeiling.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 5. Active heating (BatteryHeating=true) always reports pre-heating.
+		heatingStatus := coldStatus
+		heatingStatus.BatteryHeating = true
+		decHeating, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, heatingStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decHeating.Action.Description, "Pre-heating cold battery before charging.")
+
+		// 6. Dry-run previous action, disabled charging, or saturated grid-import cap must not report lockout.
+		prevDryRun := *prevLockout
+		prevDryRun.DryRun = true
+		decDryRun, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, coldStatus, &prevDryRun, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decDryRun.Action.Description, "Pre-heating cold battery before charging.")
+
+		disabledStatus := coldStatus
+		disabledStatus.BatteryChargingDisabled = true
+		decDisabled, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, disabledStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decDisabled.Action.Description, "Pre-heating cold battery before charging.")
+
+		cappedStatus := coldStatus
+		cappedStatus.MaxGridImportKW = 5.0
+		cappedStatus.HomeKW = 4.8
+		decCapped, _ := finalizeDecisionAndPlan(ctx, path, tl, postHorizonValuation{}, cappedStatus, prevLockout, types.Price{DollarsPerKWH: 0.04}, now, coldSettings, nil, nil)
+		assert.Contains(t, decCapped.Action.Description, "Pre-heating cold battery before charging.")
 	})
 }
 
@@ -4293,7 +4972,7 @@ func TestPlanScenarios(t *testing.T) {
 		}
 
 		var futurePrices []types.Price
-		for h := 0; h < 4; h++ {
+		for h := range 4 {
 			futurePrices = append(futurePrices, types.Price{
 				TSStart:              time.Date(2026, 6, 16, h, 0, 0, 0, chicagoLoc),
 				TSEnd:                time.Date(2026, 6, 16, h+1, 0, 0, 0, chicagoLoc),
@@ -5175,7 +5854,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			day := now.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h < 11 {
 					solar = 4.0
@@ -5244,7 +5923,7 @@ func TestPlanScenarios(t *testing.T) {
 		}
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  now.AddDate(0, 0, -d).Truncate(24 * time.Hour).Add(time.Duration(h) * time.Hour),
 					HomeKWH:      1.5,
@@ -5355,7 +6034,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for week := 1; week <= 4; week++ {
 			dayStart := now.Add(time.Duration(-week*7*24) * time.Hour).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      1.0,
@@ -5550,7 +6229,7 @@ func TestPlanScenarios(t *testing.T) {
 		// Mock 7 days of solar history showing 25 kWh daytime solar
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h <= 16 {
 					solar = 4.0 // ~36 kWh solar per day
@@ -5627,7 +6306,7 @@ func TestPlanScenarios(t *testing.T) {
 
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h <= 15 {
 					solar = 1.0 // Modest 7 kWh/day solar vs ~38 kWh/day load (net deficit)
@@ -5793,7 +6472,7 @@ func TestPlanScenarios(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t1503.Year(), t1503.Month(), t1503.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      hourlyLoad[h],
@@ -5906,7 +6585,7 @@ func TestPlanScenarios(t *testing.T) {
 			var hist []types.EnergyStats
 			for d := 1; d <= 7; d++ {
 				dayStart := time.Date(ref.Year(), ref.Month(), ref.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					hist = append(hist, types.EnergyStats{
 						TSHourStart:  dayStart.Add(time.Duration(h) * time.Hour),
 						HomeKWH:      hourlyLoadKWH,
@@ -6149,7 +6828,7 @@ func TestPlanScenarios(t *testing.T) {
 		var dynHistory []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t0000.Year(), t0000.Month(), t0000.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				load := 0.2
 				if h >= 15 && h < 19 {
 					load = 1.1 // ~4.4 kWh total peak load, requiring ~1 hour of 5 kW pre-charging
@@ -6214,7 +6893,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tStart.Year(), tStart.Month(), tStart.Day(), 0, 0, 0, 0, ctLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 4.0
@@ -6263,7 +6942,7 @@ func TestPlanScenarios(t *testing.T) {
 		baseDay := time.Date(2026, 10, 15, 0, 0, 0, 0, ctLoc)
 		for d := 1; d <= 5; d++ {
 			day := baseDay.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 3.5
@@ -6346,7 +7025,7 @@ func TestPlanScenarios(t *testing.T) {
 		var noSolarHist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := baseDay.AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				noSolarHist = append(noSolarHist, types.EnergyStats{
 					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      0.9,
@@ -6413,7 +7092,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ctLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				if h >= 9 && h < 17 {
 					sol = 3.0
@@ -6501,7 +7180,7 @@ func TestPlanScenarios(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 5; d++ {
 			day := time.Date(tNow.Year(), tNow.Month(), tNow.Day(), 0, 0, 0, 0, ptLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				sol := 0.0
 				switch h {
 				case 9:
@@ -6742,7 +7421,7 @@ func TestPlanScenarios(t *testing.T) {
 			// while keeping 12:00-19:00 home load identical at 0.65 kWh/hr across both histories.
 			altLoad := 0.5 + 0.5*float64(d%6)
 			soc := 90.0
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := day.Add(time.Duration(h) * time.Hour)
 				home := disLoad
 				if h >= 20 {
@@ -6837,7 +7516,7 @@ func TestPlanScenarios(t *testing.T) {
 		for d := 10; d >= 1; d-- {
 			day := now.Truncate(24*time.Hour).AddDate(0, 0, -d)
 			weather = append(weather, makeWeatherDay(day, 1.0))
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := day.Add(time.Duration(h) * time.Hour)
 				es := types.EnergyStats{TSHourStart: ts, HomeKWH: 0.70}
 				if d <= 5 && h == 7 {
@@ -6886,7 +7565,7 @@ func BenchmarkPlan(b *testing.B) {
 	}
 
 	futurePrices := make([]types.Price, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		rate := 0.08
 		if i >= 9 && i <= 12 {
@@ -6936,7 +7615,7 @@ func BenchmarkPlan_FullScenario(b *testing.B) {
 	}
 
 	futurePrices := make([]types.Price, 24)
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		rate := 0.08
 		if i >= 9 && i <= 13 {
@@ -6953,7 +7632,7 @@ func BenchmarkPlan_FullScenario(b *testing.B) {
 	// 24 hours of mock history and weather
 	history := make([]types.EnergyStats, 24)
 	var forecastHours []types.HourlyWeather
-	for i := 0; i < 24; i++ {
+	for i := range 24 {
 		tStep := now.Add(time.Duration(i) * time.Hour)
 		solar := 0.0
 		if i >= 2 && i <= 10 {
@@ -7208,5 +7887,202 @@ func TestInterpolateHorizonLoadKWH(t *testing.T) {
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: -1.0}, 10.0), 1e-9)
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.NaN()}, 10.0), 1e-9)
 		assert.InDelta(t, 1.4, interpolateHorizonLoadKWH(TimeProfile{Hour: 14, AvgHomeLoadKWH: 1.4, ExpectedHomeLoadKWH: math.Inf(1)}, 10.0), 1e-9)
+	})
+}
+
+func TestResolvePlanActionReason(t *testing.T) {
+	base := time.Date(2026, 12, 21, 13, 0, 0, 0, time.UTC)
+
+	t.Run("SufficientBattery_SolarCoveringLoadWithBatteryOnStandby", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.13,
+				loadKWH:       0.12,
+				minSOC:        50,
+			},
+			{
+				startTime:     base.Add(20 * time.Minute),
+				endTime:       base.Add(40 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			},
+			states: []planState{{soc: 78}, {soc: 78}, {soc: 77}},
+			metrics: []intervalMetrics{
+				{batSuppliedHomeKWH: 0},
+				{batSuppliedHomeKWH: 0.2},
+			},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, postHorizonValuation{}, types.Settings{}, defaultRoundTripEfficiency, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Solar covering household load; battery on standby.", desc)
+	})
+
+	t.Run("SufficientBattery_SolarCoveringLoadAndChargingBattery", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.50,
+				loadKWH:       0.12,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 80}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0}},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, postHorizonValuation{}, types.Settings{}, defaultRoundTripEfficiency, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Solar covering household load and charging battery.", desc)
+	})
+
+	t.Run("SufficientBattery_DischargingBatteryWhenNoSolar", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0,
+				loadKWH:       0.30,
+				minSOC:        50,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 76}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.30}},
+		}
+		reason, desc, _ := resolvePlanActionReason(path, 0, timeline, postHorizonValuation{}, types.Settings{}, defaultRoundTripEfficiency, 0.20, 0.20)
+		assert.Equal(t, types.ActionReasonSufficientBattery, reason)
+		assert.Equal(t, "Discharging battery to cover household load.", desc)
+	})
+
+	t.Run("SufficientBattery_DoesNotClaimSolarCoversLoadWhenGridImportingOrBatterySupplying", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.20,
+				solarKWH:      0.06,
+				loadKWH:       0.30,
+				minSOC:        50,
+			},
+		}
+		// Small solar (0.18 kW) + battery supplying 0.24 kWh (0.72 kW) -> battery is discharging
+		batPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 78}, {soc: 77}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.08}}, // 0.24 kW > 0.05 kW
+		}
+		_, descBat, _ := resolvePlanActionReason(batPath, 0, timeline, postHorizonValuation{}, types.Settings{}, defaultRoundTripEfficiency, 0.20, 0.20)
+		assert.Equal(t, "Discharging battery to cover household load.", descBat)
+
+		// Small solar + grid importing -> must not claim solar covers load
+		gridPath := &planPath{
+			actions: []actionCandidate{{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}},
+			states:  []planState{{soc: 51}, {soc: 50}},
+			metrics: []intervalMetrics{{batSuppliedHomeKWH: 0.0, gridImportKWH: 0.24}},
+		}
+		_, descGrid, _ := resolvePlanActionReason(gridPath, 0, timeline, postHorizonValuation{}, types.Settings{}, defaultRoundTripEfficiency, 0.20, 0.20)
+		assert.Equal(t, "Discharging battery to cover household load.", descGrid)
+	})
+
+	t.Run("Standby_PostHorizonSolarSurplusAndNarrowSpread_ReportsHoldSimilarPrice", func(t *testing.T) {
+		timeline := []planInterval{
+			{
+				startTime:     base,
+				endTime:       base.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.1494,
+				exportRate:    0.1556,
+				solarKWH:      0.0,
+				loadKWH:       0.50,
+				minSOC:        15,
+			},
+			{
+				startTime:     base.Add(20 * time.Minute),
+				endTime:       base.Add(40 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.1556,
+				exportRate:    0.1556,
+				solarKWH:      0.20,
+				loadKWH:       0.60,
+				minSOC:        15,
+			},
+		}
+		path := &planPath{
+			actions: []actionCandidate{
+				{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+				{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+			},
+			states:  []planState{{soc: 71}, {soc: 71}, {soc: 71}},
+			metrics: []intervalMetrics{{gridImportKWH: 0.50}, {gridImportKWH: 0.40}},
+		}
+		postSunny := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.1556,
+			hasPostHorizonSolarSurplus:    true,
+		}
+		sett := types.Settings{GridExportSolar: true}
+		reason, _, _ := resolvePlanActionReason(path, 0, timeline, postSunny, sett, 0.90, 0.1556, 0.1494)
+		assert.Equal(t, types.ActionReasonHoldSimilarPrice, reason,
+			"Standby driven by post-horizon NEM solar surplus on a narrow ($0.0062) spread must report HoldSimilarPrice")
+
+		// Narrow spread where peak*RTE > importRate ($0.05 -> $0.075 at 90% RTE: $0.0675 > $0.05) must report DeficitSaveForPeak, NOT HoldSimilarPrice.
+		lowRateTL := []planInterval{
+			{startTime: base, endTime: base.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.05, exportRate: 0.05, loadKWH: 0.50, minSOC: 15},
+			{startTime: base.Add(20 * time.Minute), endTime: base.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.075, exportRate: 0.075, loadKWH: 0.50, minSOC: 15},
+		}
+		postLow := postHorizonValuation{knownPostHorizonRate: 0.05, postHorizonSolarSurplusKWH: 4.0, postHorizonMinSolarExportRate: 0.05, hasPostHorizonSolarSurplus: true}
+		reasonPeak, _, _ := resolvePlanActionReason(path, 0, lowRateTL, postLow, sett, 0.90, 0.075, 0.05)
+		assert.Equal(t, types.ActionReasonDeficitSaveForPeak, reasonPeak,
+			"Narrow spread exceeding RTE loss ($0.05 -> $0.075) must report DeficitSaveForPeak, not HoldSimilarPrice")
+
+		// DC-coupled (96% RTE) on $0.15 -> $0.175 ($0.175*0.96 = $0.168 > $0.15) must report DeficitSaveForPeak.
+		dcTL := []planInterval{
+			{startTime: base, endTime: base.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.15, exportRate: 0.15, loadKWH: 0.50, minSOC: 15},
+			{startTime: base.Add(20 * time.Minute), endTime: base.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.175, exportRate: 0.175, loadKWH: 0.50, minSOC: 15},
+		}
+		reasonDC, _, _ := resolvePlanActionReason(path, 0, dcTL, postSunny, sett, 0.96, 0.175, 0.15)
+		assert.Equal(t, types.ActionReasonDeficitSaveForPeak, reasonDC,
+			"DC-coupled 96% RTE on $0.15 -> $0.175 must report DeficitSaveForPeak")
+
+		// Reserve step-up (state.soc <= next minSOC + 5%) takes precedence over HoldSimilarPrice.
+		stepUpTL := []planInterval{
+			{startTime: base, endTime: base.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1494, exportRate: 0.1556, loadKWH: 0.50, minSOC: 15},
+			{startTime: base.Add(20 * time.Minute), endTime: base.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1556, exportRate: 0.1556, loadKWH: 0.50, minSOC: 70},
+		}
+		reasonStepUp, descStepUp, _ := resolvePlanActionReason(path, 0, stepUpTL, postSunny, sett, 0.90, 0.1556, 0.1494)
+		assert.Equal(t, types.ActionReasonDeficitSaveForPeak, reasonStepUp)
+		assert.Contains(t, descStepUp, "reserve target")
+
+		// Material post-horizon peak ($0.55) must report DeficitSaveForPeak rather than HoldSimilarPrice.
+		postPeak := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.1556,
+			hasPostHorizonSolarSurplus:    true,
+			postHorizonSlices:             []postHorizonLoadSlice{{loadKWH: 1.5, importRate: 0.55}},
+		}
+		reasonPostPeak, _, _ := resolvePlanActionReason(path, 0, timeline, postPeak, sett, 0.90, 0.1556, 0.1494)
+		assert.Equal(t, types.ActionReasonDeficitSaveForPeak, reasonPostPeak,
+			"Standby ahead of a material post-horizon peak ($0.55) must report DeficitSaveForPeak, not HoldSimilarPrice")
 	})
 }

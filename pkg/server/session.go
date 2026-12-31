@@ -105,10 +105,7 @@ func (s *Server) verifySessionToken(tokenStr string) (*SessionData, error) {
 
 // setSessionCookie sets the session_token cookie on the response.
 func (s *Server) setSessionCookie(w http.ResponseWriter, sessionToken string, expires time.Time) {
-	maxAge := int(time.Until(expires).Seconds())
-	if maxAge < 0 {
-		maxAge = 0
-	}
+	maxAge := max(int(time.Until(expires).Seconds()), 0)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionTokenCookie,
 		Value:    sessionToken,

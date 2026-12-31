@@ -19,7 +19,7 @@ func makeSyntheticDischargeBlock(
 ) []types.EnergyStats {
 	out := make([]types.EnergyStats, 0, hours)
 	soc := startSOC
-	for h := 0; h < hours; h++ {
+	for h := range hours {
 		deltaKWH := loadKW/trueDisEff + trueFixedKW
 		endSOC := soc - (deltaKWH/capKWH)*100.0
 		out = append(out, types.EnergyStats{
@@ -41,7 +41,7 @@ func makeSyntheticChargeBlock(
 ) []types.EnergyStats {
 	out := make([]types.EnergyStats, 0, hours)
 	soc := startSOC
-	for h := 0; h < hours; h++ {
+	for h := range hours {
 		deltaKWH := chargeKW * trueChgEff
 		endSOC := soc + (deltaKWH/capKWH)*100.0
 		out = append(out, types.EnergyStats{
@@ -106,7 +106,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Fewer than batteryModelMinSamples (10) blocks
 		var sparse []types.EnergyStats
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			sparse = append(sparse, makeSyntheticDischargeBlock(
 				baseStart.AddDate(0, 0, d).Add(12*time.Hour), 4, 30.0, 90.0, 1.0+0.3*float64(d), 0.85, 0.15,
 			)...)
@@ -130,7 +130,7 @@ func TestLearnBatteryModel(t *testing.T) {
 			trueChgEff  = 0.91
 		)
 		var history []types.EnergyStats
-		for d := 0; d < 24; d++ {
+		for d := range 24 {
 			day := baseStart.AddDate(0, 0, d)
 			// Varied discharge loads (0.5..3.5 kW) so slope and intercept separate cleanly
 			disLoadKW := 0.5 + 0.5*float64(d%7)
@@ -158,7 +158,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		settings := types.Settings{MinBatterySOC: 20.0}
 
 		var history []types.EnergyStats
-		for d := 0; d < 24; d++ {
+		for d := range 24 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 0.4 + 0.25*float64(d%6)
 			history = append(history, makeSyntheticDischargeBlock(
@@ -183,7 +183,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		settings := types.Settings{MinBatterySOC: 20.0}
 
 		var history []types.EnergyStats
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 0.6 + 0.4*float64(d%6)
 			history = append(history, makeSyntheticDischargeBlock(
@@ -218,7 +218,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		settings := types.Settings{MinBatterySOC: 20.0}
 
 		var history []types.EnergyStats
-		for d := 0; d < 20; d++ {
+		for d := range 20 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 0.5 + 0.5*float64(d%6)
 			history = append(history, makeSyntheticDischargeBlock(
@@ -226,7 +226,7 @@ func TestLearnBatteryModel(t *testing.T) {
 			)...)
 		}
 		// Inject 3 unflagged corrupted telemetry blocks (wild SOC jump)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			day := baseStart.AddDate(0, 0, 21+i)
 			history = append(history, makeSyntheticDischargeBlock(
 				day.Add(12*time.Hour), 4, 30.0, 90.0, 1.0, 0.35, 1.5,
@@ -247,7 +247,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		var history []types.EnergyStats
 		// Uncorrelated SOC deltas relative to metered energy -> R² << 0.80
 		effPattern := []float64{0.60, 1.25, 0.72, 1.18, 0.65, 1.22}
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 1.0 + 0.3*float64(d%5)
 			history = append(history, makeSyntheticDischargeBlock(
@@ -266,7 +266,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Synthetic 0.90 kW fixed overhead exceeds 1.5% * 30 kWh = 0.45 kW cap
 		var history []types.EnergyStats
-		for d := 0; d < 20; d++ {
+		for d := range 20 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 0.5 + 0.4*float64(d%6)
 			history = append(history, makeSyntheticDischargeBlock(
@@ -286,7 +286,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		settings := types.Settings{MinBatterySOC: 20.0}
 
 		var history []types.EnergyStats
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			day := baseStart.AddDate(0, 0, d)
 			history = append(history, makeSyntheticDischargeBlock(
 				day.Add(12*time.Hour), 4, 30.0, 90.0, 0.5+0.4*float64(d%6), 0.87, 0.14,
@@ -306,7 +306,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Discharge blocks that touch 35.5% (<= minReserveSOC+1.0 = 36%) must be excluded
 		var history []types.EnergyStats
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			day := baseStart.AddDate(0, 0, d)
 			history = append(history, makeSyntheticDischargeBlock(
 				day.Add(12*time.Hour), 3, 30.0, 42.0, 1.0, 0.85, 0.15,
@@ -323,14 +323,14 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// 18 clean charge blocks (true ChargeEff = 0.90) + 3 corrupted charge outlier blocks.
 		var history []types.EnergyStats
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			day := baseStart.AddDate(0, 0, d)
 			chgKW := 2.0 + 0.8*float64(d%6)
 			history = append(history, makeSyntheticChargeBlock(
 				day.Add(1*time.Hour), 3, 30.0, 25.0, chgKW, 0.90,
 			)...)
 		}
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			day := baseStart.AddDate(0, 0, 20+i)
 			history = append(history, makeSyntheticChargeBlock(
 				day.Add(1*time.Hour), 3, 30.0, 25.0, 3.0, 0.35,
@@ -347,7 +347,7 @@ func TestLearnBatteryModel(t *testing.T) {
 		// Noisy low-R² charge data must fall back to baseline.
 		var noisyChg []types.EnergyStats
 		effPattern := []float64{0.55, 1.30, 0.65, 1.25, 0.60, 1.28}
-		for d := 0; d < 18; d++ {
+		for d := range 18 {
 			day := baseStart.AddDate(0, 0, d)
 			chgKW := 2.0 + 0.5*float64(d%5)
 			noisyChg = append(noisyChg, makeSyntheticChargeBlock(
@@ -360,7 +360,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Charge blocks reaching MaxBatterySOC >= 99.0% must be excluded.
 		var nearFullChg []types.EnergyStats
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			day := baseStart.AddDate(0, 0, d)
 			nearFullChg = append(nearFullChg, makeSyntheticChargeBlock(
 				day.Add(1*time.Hour), 2, 30.0, 96.0, 1.5, 0.85,
@@ -377,7 +377,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Slight negative intercept (-0.12 kW, within [-0.01*30 = -0.30, 0)) must clamp to 0 and re-solve slope.
 		var slightNeg []types.EnergyStats
-		for d := 0; d < 20; d++ {
+		for d := range 20 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 1.0 + 0.5*float64(d%6)
 			slightNeg = append(slightNeg, makeSyntheticDischargeBlock(
@@ -392,7 +392,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// Strongly negative intercept (-0.60 kW < -0.01*30 = -0.30 kW) must reject the fit and fall back to baseline.
 		var strongNeg []types.EnergyStats
-		for d := 0; d < 20; d++ {
+		for d := range 20 {
 			day := baseStart.AddDate(0, 0, d)
 			disLoadKW := 1.5 + 0.5*float64(d%6)
 			strongNeg = append(strongNeg, makeSyntheticDischargeBlock(
@@ -410,7 +410,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// 18 isolated 1-hour discharge records separated by 2-hour gaps -> 0 multi-hour blocks -> baseline.
 		var isolated []types.EnergyStats
-		for i := 0; i < 18; i++ {
+		for i := range 18 {
 			isolated = append(isolated, makeSyntheticDischargeBlock(
 				baseStart.Add(time.Duration(i*3)*time.Hour), 1, 30.0, 90.0, 1.0+0.3*float64(i%5), 0.85, 0.15,
 			)...)
@@ -421,7 +421,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 		// 6 contiguous 10-hour runs split at batteryModelMaxBlockHours (6h + 4h = 2 blocks/run = 12 blocks >= 10).
 		var longRuns []types.EnergyStats
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := baseStart.AddDate(0, 0, d)
 			longRuns = append(longRuns, makeSyntheticDischargeBlock(
 				day.Add(10*time.Hour), 10, 30.0, 95.0, 0.4+0.2*float64(d), 0.88, 0.12,
@@ -435,7 +435,7 @@ func TestLearnBatteryModel(t *testing.T) {
 
 func makeWeatherDay(day time.Time, tempC float64) types.Weather {
 	hrs := make([]types.HourlyWeather, 24)
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		hrs[h] = types.HourlyWeather{
 			TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 			TemperatureC: tempC,
@@ -454,10 +454,10 @@ func TestLearnBatteryHeaterModel(t *testing.T) {
 	t.Run("NoFlaggedHoursAndIndoorColdSiteRemainUndetected", func(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := baseDay.AddDate(0, 0, d)
 			weather = append(weather, makeWeatherDay(day, -3.0))
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				history = append(history, types.EnergyStats{
 					TSHourStart:    day.Add(time.Duration(h) * time.Hour),
 					MinBatterySOC:  60.0,
@@ -571,6 +571,134 @@ func TestLearnBatteryHeaterModel(t *testing.T) {
 		assert.Equal(t, batteryHeaterDefaultTriggerTempC, hmNaN.TriggerTempC)
 		assert.InDelta(t, batteryHeaterPeakPriorCapFrac*30.0, hmNaN.PeakPowerKW, 1e-6)
 	})
+
+	t.Run("LearnsPreHeatStallDurationAndUnderTempDetection", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -3.0),
+			makeWeatherDay(day1, -2.0),
+		}
+		// Site has HadBatteryUnderTemp + two 80-minute direct pre-heat stall episodes spanning 2 hours each.
+		hist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, HadBatteryUnderTemp: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, HadBatteryUnderTemp: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+		}
+		hm := LearnBatteryHeaterModel(ctx, hist, bm30, weather, settings)
+		assert.True(t, hm.Detected)
+		assert.True(t, hm.HasHeater)
+		assert.Equal(t, 2, hm.StallEpisodes)
+		// Two 1.333h sub-zero episodes shrunk toward 0.75h sub-zero prior (weight 1.0): (2*1.333 + 0.75) / 3 ≈ 1.139h.
+		assert.InDelta(t, 1.139, hm.PreHeatStallSubZeroHours, 0.03)
+		assert.Greater(t, hm.EffectivePreHeatStallHours(-3.0, true), 1.0)
+		assert.Zero(t, hm.EffectivePreHeatStallHours(10.0, true), "warm ambient >= TriggerTempC must return 0 stall")
+
+		// Under-temp-only history (no HadBatteryHeating yet) still detects cold exposure without hallucinating a heater draw.
+		underTempOnly := []types.EnergyStats{
+			{TSHourStart: day0.Add(22 * time.Hour), HadBatteryUnderTemp: true},
+			{TSHourStart: day0.Add(23 * time.Hour), HadBatteryUnderTemp: true},
+		}
+		hmUT := LearnBatteryHeaterModel(ctx, underTempOnly, bm30, weather, settings)
+		assert.True(t, hmUT.Detected)
+		assert.False(t, hmUT.HasHeater, "under-temp-only site without HadBatteryHeating must not set HasHeater")
+		assert.Zero(t, hmUT.PeakPowerKW, "under-temp-only site must not hallucinate heater kW draw")
+		assert.Equal(t, 0, hmUT.StallEpisodes)
+		assert.InDelta(t, batteryPreHeatSubZeroFallback, hmUT.EffectivePreHeatStallHours(-2.0, true), 1e-6)
+		assert.InDelta(t, batteryPreHeatStallPriorHours, hmUT.EffectivePreHeatStallHours(1.0, true), 1e-6)
+		assert.Zero(t, hmUT.EffectivePreHeatStallHours(2.0, true), "at/above TriggerTempC (2°C) must return 0")
+	})
+
+	t.Run("PreHeatStallBinsMonotonicAndLegacyFallbackGated", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		day2 := baseDay.AddDate(0, 0, 2)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -5.0),
+			makeWeatherDay(day1, 2.0),
+			makeWeatherDay(day2, 2.0),
+		}
+		// One 80m sub-zero stall and two 20m mild-cold stalls: mild stalls must not shrink the sub-zero bin.
+		hist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+			{TSHourStart: day2.Add(4 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 20, BatteryChargedKWH: 5.0},
+		}
+		hm := LearnBatteryHeaterModel(ctx, hist, bm30, weather, settings)
+		assert.Greater(t, hm.PreHeatStallSubZeroHours, 1.0, "sub-zero stall must stay > 60m despite mild 20m stalls")
+		assert.Less(t, hm.PreHeatStallColdHours, 0.5, "mild-cold stall should shrink below 0.5h prior")
+		assert.GreaterOrEqual(t, hm.PreHeatStallSubZeroHours, hm.PreHeatStallColdHours)
+
+		// Legacy fallback only runs when no modern PreHeatStallMinutes exist, and ignores solar-charged or non-stalled heating hours.
+		legacyHist := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 1.0},                         // stalled (< 0.15*30=4.5 kWh)
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0},                         // grid charge started
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0, SolarToBatteryKWH: 8.0}, // solar-only, not grid charge
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 10.0},
+		}
+		hmLegacy := LearnBatteryHeaterModel(ctx, legacyHist, bm30, weather, settings)
+		assert.Equal(t, 1, hmLegacy.StallEpisodes, "only the genuine stalled-then-grid-charged legacy episode should count")
+	})
+
+	t.Run("FiltersNonHeatingLockoutAndPreservesBoundarySpill", func(t *testing.T) {
+		day0 := baseDay
+		day1 := baseDay.AddDate(0, 0, 1)
+		weather := []types.Weather{
+			makeWeatherDay(day0, -5.0),
+			makeWeatherDay(day1, -4.0),
+		}
+
+		// Multi-hour non-heating lockout (PreHeatStallMinutes=60, HadBatteryHeating=false) running
+		// directly into a morning heating hour (HadBatteryHeating=true, PreHeatStallMinutes=40):
+		// only the heated 40m hour may count, NOT the 180m of preceding non-heating lockout.
+		lockoutIntoMorning := []types.EnergyStats{
+			{TSHourStart: day0.Add(4 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(6 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(7 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: true, PreHeatStallMinutes: 40},
+		}
+		hmFiltered := LearnBatteryHeaterModel(ctx, lockoutIntoMorning, bm30, weather, settings)
+		assert.Equal(t, 1, hmFiltered.StallEpisodes)
+		assert.Less(t, hmFiltered.PreHeatStallSubZeroHours, 1.0, "non-heating lockout hours must not be summed into the morning heater hour")
+
+		// Non-heating lockout rows alone must NOT suppress legacy HadBatteryHeating fallback.
+		lockoutWithLegacy := []types.EnergyStats{
+			{TSHourStart: day0.Add(1 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day0.Add(2 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 60},
+			{TSHourStart: day1.Add(4 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 1.0},
+			{TSHourStart: day1.Add(5 * time.Hour), HadBatteryHeating: true, BatteryChargedKWH: 8.0},
+		}
+		hmLegacyFallback := LearnBatteryHeaterModel(ctx, lockoutWithLegacy, bm30, weather, settings)
+		assert.Equal(t, 1, hmLegacyFallback.StallEpisodes, "discarded non-heating lockout rows must not suppress legacy fallback")
+
+		// Single-poll boundary spill (20m in h21 with HadBatteryHeating=false) immediately followed
+		// by h22 with HadBatteryHeating=true and PreHeatStallMinutes=0 (active charging resumed) must be preserved.
+		boundarySpill := []types.EnergyStats{
+			{TSHourStart: day0.Add(21 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(22 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 0, BatteryChargedKWH: 5.0},
+		}
+		hmBoundary := LearnBatteryHeaterModel(ctx, boundarySpill, bm30, weather, settings)
+		assert.Equal(t, 1, hmBoundary.StallEpisodes, "single-poll boundary spill into a heated hour must be preserved")
+
+		// Non-heating 20m lockout before a passive morning heater hour (0 stall, 0 grid charge) must NOT count.
+		passiveMorning := []types.EnergyStats{
+			{TSHourStart: day0.Add(5 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(6 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 0, BatteryChargedKWH: 0.0},
+		}
+		hmPassive := LearnBatteryHeaterModel(ctx, passiveMorning, bm30, weather, settings)
+		assert.Equal(t, 0, hmPassive.StallEpisodes, "lockout before passive morning heating with no charge/stall must not count")
+
+		// Unheated boundary spill between two heated episodes must not chain them into a single episode.
+		twoEpisodes := []types.EnergyStats{
+			{TSHourStart: day0.Add(1 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+			{TSHourStart: day0.Add(2 * time.Hour), HadBatteryUnderTemp: true, HadBatteryHeating: false, PreHeatStallMinutes: 20},
+			{TSHourStart: day0.Add(3 * time.Hour), HadBatteryHeating: true, PreHeatStallMinutes: 40},
+		}
+		hmTwo := LearnBatteryHeaterModel(ctx, twoEpisodes, bm30, weather, settings)
+		assert.Equal(t, 2, hmTwo.StallEpisodes, "unheated boundary spill must start the second episode, not bridge into the first")
+	})
 }
 
 func TestHeaterPowerKW(t *testing.T) {
@@ -590,7 +718,7 @@ func TestHeaterPowerKW(t *testing.T) {
 
 		// 6 consecutive 20-min steps (07:00..09:00) with initialHeating=true and temp=1°C (< 5°C).
 		// Must consume exactly 0.50h * 0.80 kW = 0.40 kWh total, NOT double-fire a second burst!
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ts := t0.Add(time.Duration(i*20) * time.Minute)
 			var kw float64
 			kw, st = hm.HeaterPowerKW(ts, stepHrs, float64(i)*stepHrs, true, 1.0, true, st)
@@ -666,7 +794,7 @@ func TestLearnBatteryChargeRateModel(t *testing.T) {
 
 	makeWeatherDay := func(day time.Time, tempC float64) types.Weather {
 		hours := make([]types.HourlyWeather, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hours[h] = types.HourlyWeather{
 				TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 				TemperatureC: tempC,
@@ -713,7 +841,7 @@ func TestLearnBatteryChargeRateModel(t *testing.T) {
 		// Nighttime hours 04:00..09:00 are -2°C, then 10:00 warms to +6°C.
 		// Trailing 6h-min at 10:00 is -2°C (bin 0: <0°C), NOT +6°C (bin 2: 5-10°C).
 		hours := make([]types.HourlyWeather, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			temp := 6.0
 			if h < 10 {
 				temp = -2.0
@@ -765,6 +893,7 @@ func TestLearnBatteryChargeRateModel(t *testing.T) {
 			{TSHourStart: baseDay.Add(8 * time.Hour), ObservedGridChargeKW: 1.0, HadEmergencyMode: true},
 			{TSHourStart: baseDay.Add(9 * time.Hour), ObservedGridChargeKW: 1.0, HadVPPActive: true},
 			{TSHourStart: baseDay.Add(10 * time.Hour), ObservedGridChargeKW: 50.0}, // > 2x nameplate spike
+			{TSHourStart: baseDay.Add(11 * time.Hour), ObservedGridChargeKW: 2.0, HadBatteryUnderTemp: true},
 		}
 		m := LearnBatteryChargeRateModel(ctx, hist, w, 16.0, true)
 		assert.False(t, m.Learned, "all dirty/spike samples must be excluded")

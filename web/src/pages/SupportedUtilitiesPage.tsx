@@ -41,6 +41,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         category: 'texas',
         blurb: 'Models Austin Energy Standard Residential tiered rates, the Residential Time-of-Use pilot (Off-Peak 10 PM-7 AM and weekends, Mid-Peak, On-Peak 3-6 PM), and Value of Solar dual-metered credits for Inside and Outside City Limits.'
     },
+    pec: {
+        region: 'Texas (Central Texas)',
+        category: 'texas',
+        blurb: 'Models Pedernales Electric Cooperative (PEC) Interconnect Time-of-Use (DG), Interconnect Flat, Residential Time-of-Use, and Flat schedules across Summer, Shoulder, and Winter windows, including the March 1, 2027 TOU redesign and DG Distribution Charge update.'
+    },
     pg_e: {
         region: 'California',
         category: 'california',
@@ -70,6 +75,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         region: 'CT • MA • NH',
         category: 'realtime',
         blurb: 'Fetches live Eversource CT Rate 7 Variable Peak Pricing (VPP) daily rates, models CT Renewable Energy Solutions (2022-2026) export adjustments, and automatically pre-charges to 100% before ConnectedSolutions VPP events.'
+    },
+    national_grid_ma: {
+        region: 'Massachusetts',
+        category: 'tou',
+        blurb: 'Models National Grid Massachusetts Electric and Nantucket Electric Rate R-1 and Rate R-1 Heat Pump seasonal winter delivery discounts with Basic Service Fixed or Monthly Variable supply and M.D.P.U. No. 1625 Standard (100%) or Market (60%) net metering.'
     },
     duke_carolinas_nc: {
         region: 'North Carolina',
@@ -144,7 +154,7 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
     psegli: {
         region: 'New York (Long Island)',
         category: 'tou',
-        blurb: 'Models all 6 PSEG Long Island Time-of-Day and TOU rates (Rates 190, 191, 192, 193, 194, and 195) to pre-charge during Super Off-Peak overnight windows.'
+        blurb: 'Models PSEG Long Island residential flat rates (Rates 180 and 580) and all 6 Time-of-Day and TOU rates (Rates 190, 191, 192, 193, 194, and 195) with bundled monthly Power Supply and DER charges.'
     },
     bge: {
         region: 'Maryland',
@@ -280,6 +290,11 @@ const UTILITY_METADATA: Record<string, UtilityMetadata> = {
         region: 'Australia (QLD • NSW • VIC • SA)',
         category: 'international',
         blurb: 'Supports AGL Night Saver EV (8c/kWh 12-6 AM), Three for Free (3 hours free midday + 15c/kWh evening FiT), and Battery Rewards (evening peak export credits) across all 10 NEM distributors.'
+    },
+    flowpower: {
+        region: 'Australia (VIC)',
+        category: 'international',
+        blurb: 'Supports Flow Power Victoria plans across CitiPower, United Energy, Powercor, AusNet, and Jemena — including Happy Hour Plus (35c/kWh evening export 5:30-9:30 PM), 4Free (free 11 AM-3 PM import + 17c/kWh evening export), and Flow Home.'
     }
 };
 

@@ -89,7 +89,7 @@ type UserApp struct {
 
 	// Pending OAuth authorization code fields (cleared atomically upon token exchange).
 	PendingCodeHash  string    `json:"pendingCodeHash,omitempty"`
-	PendingExpiresAt time.Time `json:"pendingExpiresAt,omitempty,omitzero"`
+	PendingExpiresAt time.Time `json:"pendingExpiresAt,omitzero"`
 	CodeChallenge    string    `json:"codeChallenge,omitempty"`
 	RedirectURI      string    `json:"redirectURI,omitempty"`
 }
@@ -132,7 +132,7 @@ type User struct {
 	RevokedSessions []RevokedSession   `json:"revokedSessions,omitempty"`
 	Subscriptions   []PushSubscription `json:"subscriptions,omitempty"`
 	Apps            []UserApp          `json:"apps,omitempty"`
-	TSTermsAccepted time.Time          `json:"tsTermsAccepted,omitempty,omitzero"`
+	TSTermsAccepted time.Time          `json:"tsTermsAccepted,omitzero"`
 }
 
 // ActionReason represents the type of action taken by the system.
@@ -179,7 +179,7 @@ type ModesOptions struct {
 // Action represents a control decision made by the system.
 type Action struct {
 	Timestamp               time.Time        `json:"timestamp"`
-	SystemTimestamp         time.Time        `json:"systemTimestamp,omitempty,omitzero"`
+	SystemTimestamp         time.Time        `json:"systemTimestamp,omitzero"`
 	Location                string           `json:"location,omitempty"`
 	BatteryMode             BatteryMode      `json:"batteryMode"`
 	SolarMode               SolarMode        `json:"solarMode"`
@@ -190,15 +190,15 @@ type Action struct {
 	CurrentPrice            *Price           `json:"currentPrice,omitempty"`
 	FuturePrice             *Price           `json:"futurePrice,omitempty"`
 	SystemStatus            SystemStatus     `json:"systemStatus"`
-	HitDeficitAt            time.Time        `json:"deficitAt,omitempty,omitzero"`
-	HitCapacityAt           time.Time        `json:"capacityAt,omitempty,omitzero"`
+	HitDeficitAt            time.Time        `json:"deficitAt,omitzero"`
+	HitCapacityAt           time.Time        `json:"capacityAt,omitzero"`
 	StrategyBenefitDollars  float64          `json:"strategyBenefitDollars,omitempty"`
 	DryRun                  bool             `json:"dryRun,omitempty"`
 	Fault                   bool             `json:"fault,omitempty"`
 	Failed                  bool             `json:"failed,omitempty"`
 	Paused                  bool             `json:"paused,omitempty"`
 	Error                   string           `json:"error,omitempty"`
-	SimulationParams        SimulationParams `json:"simulationParams,omitempty"`
+	SimulationParams        SimulationParams `json:"simulationParams,omitzero"`
 	Plan                    *Plan            `json:"plan,omitempty"`
 	PlanZstd                []byte           `json:"planZstd,omitempty"`
 	RecentHomeUsageKWH      float64          `json:"recentHomeUsageKWH,omitempty"`
@@ -212,9 +212,9 @@ type Action struct {
 	planLocation   *time.Location
 
 	// Deprecated: use HitDeficitAt
-	HitBufferedDeficitAt time.Time `json:"hitBufferedDeficitAt,omitempty,omitzero"`
+	HitBufferedDeficitAt time.Time `json:"hitBufferedDeficitAt,omitzero"`
 	// Deprecated: use HitDeficitAt
-	HitThresholdDeficitAt time.Time `json:"hitThresholdDeficitAt,omitempty,omitzero"`
+	HitThresholdDeficitAt time.Time `json:"hitThresholdDeficitAt,omitzero"`
 	// Deprecated: use BatteryMode
 	TargetBatteryMode BatteryMode `json:"targetBatteryMode,omitempty"`
 	// Deprecated: use SolarMode
@@ -244,6 +244,8 @@ type SimulationParams struct {
 	BatteryHeaterTriggerTempC float64 `json:"batteryHeaterTriggerTempC,omitempty"`
 	// BatteryHeaterPowerKW is the per-site learned full-on resistive battery heater draw (kW).
 	BatteryHeaterPowerKW float64 `json:"batteryHeaterPowerKW,omitempty"`
+	// BatteryPreHeatStallHours is the per-site learned cold-start pre-heat stall duration (hours) before DC charge acceptance.
+	BatteryPreHeatStallHours float64 `json:"batteryPreHeatStallHours,omitempty"`
 	// BatteryChargeRateWarmKW is the per-site learned warm-weather (>=15°C) max charge rate (kW).
 	BatteryChargeRateWarmKW float64 `json:"batteryChargeRateWarmKW,omitempty"`
 	// BatteryChargeRateColdKW is the per-site learned cold-weather (0-5°C) max charge rate (kW).
@@ -278,6 +280,8 @@ type EnergyStats struct {
 	// Miscellaneous
 	Alarms               []SystemAlarm `json:"alarms,omitempty"`
 	HadBatteryHeating    bool          `json:"hadBatteryHeating,omitempty"`
+	HadBatteryUnderTemp  bool          `json:"hadBatteryUnderTemp,omitempty"`
+	PreHeatStallMinutes  int           `json:"preHeatStallMinutes,omitempty"`
 	HadVPPActive         bool          `json:"hadVppActive,omitempty"`
 	HadGridUnavailable   bool          `json:"hadGridUnavailable,omitempty"`
 	HadEmergencyMode     bool          `json:"hadEmergencyMode,omitempty"`
@@ -343,9 +347,10 @@ type SystemStatus struct {
 	VPPKW                   float64       `json:"vppKW,omitempty"`     // Power going to/from the VPP
 	VPPSOC                  float64       `json:"vppSOC,omitempty"`    // Active VPP minimum discharge floor SOC
 	VPPEvents               []VPPEvent    `json:"vppEvents,omitempty"`
-	ManagedTOUMode          bool          `json:"managedTouMode,omitempty"` // True if battery is operating in RateRudder-managed Time-of-Use mode
-	BatteryHeating          bool          `json:"batteryHeating,omitempty"` // True if battery heating blankets are active
-	DCCoupled               bool          `json:"dcCoupled,omitempty"`      // True if solar is DC-coupled directly to the battery inverter (e.g., Powerwall 3)
+	ManagedTOUMode          bool          `json:"managedTouMode,omitempty"`   // True if battery is operating in RateRudder-managed Time-of-Use mode
+	BatteryHeating          bool          `json:"batteryHeating,omitempty"`   // True if battery heating blankets are active
+	BatteryUnderTemp        bool          `json:"batteryUnderTemp,omitempty"` // True if BMS reports under-temperature condition (charge or discharge)
+	DCCoupled               bool          `json:"dcCoupled,omitempty"`        // True if solar is DC-coupled directly to the battery inverter (e.g., Powerwall 3)
 }
 
 // BatteryMode represents the mode of the battery.
@@ -558,7 +563,7 @@ type NotificationLog struct {
 	StatusCode int               `json:"statusCode"`
 	Error      string            `json:"error,omitempty"`
 	Clicked    bool              `json:"clicked,omitempty"`
-	TSClicked  time.Time         `json:"tsClicked,omitempty"`
+	TSClicked  time.Time         `json:"tsClicked,omitzero"`
 	Metadata   map[string]string `json:"metadata,omitempty"`
 }
 
@@ -576,16 +581,19 @@ const (
 	PlanNoteSolarExpectedForPeak PlanNoteKind = "solarExpectedForPeak"
 	PlanNoteSkippedBatteryExport PlanNoteKind = "skippedBatteryExport"
 	PlanNotePartialPeakCharge    PlanNoteKind = "partialPeakCharge"
+	PlanNoteSkippedSolarExport   PlanNoteKind = "skippedSolarExport"
 )
 
 // PlanNoteCause identifies the underlying reason for a PlanNote.
 type PlanNoteCause string
 
 const (
-	PlanNoteCauseEfficiency    PlanNoteCause = "efficiency"
-	PlanNoteCauseWear          PlanNoteCause = "wear"
-	PlanNoteCauseMargin        PlanNoteCause = "margin"
-	PlanNoteCauseNeededForLoad PlanNoteCause = "neededForLoad"
+	PlanNoteCauseEfficiency     PlanNoteCause = "efficiency"
+	PlanNoteCauseWear           PlanNoteCause = "wear"
+	PlanNoteCauseMargin         PlanNoteCause = "margin"
+	PlanNoteCauseNeededForLoad  PlanNoteCause = "neededForLoad"
+	PlanNoteCauseLowSolar       PlanNoteCause = "lowSolar"
+	PlanNoteCauseDeferredExport PlanNoteCause = "deferredExport"
 )
 
 // PlanNote captures a single prioritized, structured plan-level explanation.
@@ -594,8 +602,8 @@ const (
 type PlanNote struct {
 	Kind        PlanNoteKind  `json:"kind"`
 	Cause       PlanNoteCause `json:"cause,omitempty"`
-	WindowStart time.Time     `json:"windowStart,omitempty,omitzero"`
-	WindowEnd   time.Time     `json:"windowEnd,omitempty,omitzero"`
+	WindowStart time.Time     `json:"windowStart,omitzero"`
+	WindowEnd   time.Time     `json:"windowEnd,omitzero"`
 	TargetSOC   int           `json:"targetSoc,omitempty"`
 	Summary     string        `json:"summary,omitempty"`
 	Description string        `json:"description,omitempty"`

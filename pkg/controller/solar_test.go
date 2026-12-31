@@ -368,7 +368,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -417,7 +417,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -465,7 +465,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -513,7 +513,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 22; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -555,7 +555,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 22; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -597,7 +597,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 22; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -662,7 +662,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 9, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 22; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -774,7 +774,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -825,7 +825,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -878,7 +878,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -931,7 +931,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		base := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			day := base.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1004,7 +1004,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		var dupHours []types.HourlyWeather
 		var history []types.EnergyStats
 
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 20; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1056,7 +1056,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		var cleanHistory []types.EnergyStats
 		var messyHistory []types.EnergyStats
 
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 20; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1115,7 +1115,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		var cleanHistory []types.EnergyStats
 		var dupHistory []types.EnergyStats
 
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := base.AddDate(0, 0, d)
 			for h := 13; h <= 22; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1186,7 +1186,7 @@ func TestCalculateWeatherSolar(t *testing.T) {
 		var history []types.EnergyStats
 
 		// 5 prior days (40 daylight hours >= 10) clearly matching South (180°) with eff 0.0080
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseLocal.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1376,7 +1376,7 @@ func TestInterpolateHourlyEfficiencies(t *testing.T) {
 	t.Run("single valid hour circular behavior", func(t *testing.T) {
 		valid := map[int]float64{12: 0.15}
 		res := interpolateHourlyEfficiencies(valid)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			assert.InDelta(t, 0.15, res[h], 0.001)
 		}
 	})
@@ -1407,7 +1407,7 @@ func TestHourlyScaleFactorCalibration(t *testing.T) {
 
 		baseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 		// Create 5 days of data
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseDate.AddDate(0, 0, d)
 			for h := 10; h <= 16; h++ { // Include 16 in forecast
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1463,7 +1463,7 @@ func TestHourlyScaleFactorCalibration(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 
 		baseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseDate.AddDate(0, 0, d)
 			for h := 11; h <= 13; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1521,7 +1521,7 @@ func TestHourlyScaleFactorCalibration(t *testing.T) {
 		baseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 		noisyValues := []float64{15.0, 1.0, 30.0, 0.5, 20.0}
 
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseDate.AddDate(0, 0, d)
 			for h := 10; h <= 15; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1575,7 +1575,7 @@ func TestHourlyScaleFactorCalibration(t *testing.T) {
 
 		baseDate := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseDate.AddDate(0, 0, d)
 			for h := 10; h <= 15; h++ {
 				ts := day.Add(time.Duration(h) * time.Hour)
@@ -1811,11 +1811,11 @@ func TestTemperatureEffects(t *testing.T) {
 			{
 				ForecastHours: []types.HourlyWeather{
 					// Clear, low DHI (30 W/m²), tight model agreement (spread = 10 W/m²) -> ~0 uncertainty
-					{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 800, GTI: 800, DHI: 30, TemperatureC: 25, CloudCoverPercent: 5.0}},
+					{TSHourStart: h12, GHI: 800, GTI: 800, DHI: 30, TemperatureC: 25, CloudCoverPercent: 5.0},
 					// Broken clouds, moderate DHI (175 W/m²), moderate model spread (137.5 W/m²) -> moderate uncertainty
-					{TSHourStart: h13, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 500, GTI: 500, DHI: 175, TemperatureC: 25, CloudCoverPercent: 50.0}},
+					{TSHourStart: h13, GHI: 500, GTI: 500, DHI: 175, TemperatureC: 25, CloudCoverPercent: 50.0},
 					// High scatter DHI (300 W/m²), severe model disagreement (spread = 300 W/m²) -> max uncertainty (35%)
-					{TSHourStart: h14, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 400, GTI: 400, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80.0}},
+					{TSHourStart: h14, GHI: 400, GTI: 400, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80.0},
 				},
 				ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 					"ncep_nbm_conus": {
@@ -1852,7 +1852,7 @@ func TestTemperatureEffects(t *testing.T) {
 		// 4 historical days at hour 12 with identical GTI=300 and CloudCover=80%,
 		// but half are pure overcast (DHI/GHI=1.0 -> higher actual efficiency) and
 		// half are partly cloudy (DHI/GHI=0.25 -> lower actual efficiency).
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := base.AddDate(0, 0, d)
 			h12 := day.Add(12 * time.Hour)
 			var dhi, solar float64
@@ -1867,7 +1867,7 @@ func TestTemperatureEffects(t *testing.T) {
 			weather = append(weather, types.Weather{
 				TSDayStart: day,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 300, GTI: 300, DHI: dhi, TemperatureC: 25, CloudCoverPercent: 80}},
+					{TSHourStart: h12, GHI: 300, GTI: 300, DHI: dhi, TemperatureC: 25, CloudCoverPercent: 80},
 				},
 			})
 		}
@@ -1878,13 +1878,13 @@ func TestTemperatureEffects(t *testing.T) {
 			types.Weather{
 				TSDayStart: base.AddDate(0, 0, 6),
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: targetOvercast, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 300, GTI: 300, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+					{TSHourStart: targetOvercast, GHI: 300, GTI: 300, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
 				},
 			},
 			types.Weather{
 				TSDayStart: base.AddDate(0, 0, 7),
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: targetDirect, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 300, GTI: 300, DHI: 75, TemperatureC: 25, CloudCoverPercent: 80}},
+					{TSHourStart: targetDirect, GHI: 300, GTI: 300, DHI: 75, TemperatureC: 25, CloudCoverPercent: 80},
 				},
 			},
 		)
@@ -1901,14 +1901,12 @@ func TestTemperatureEffects(t *testing.T) {
 		var weather []types.Weather
 		// 6 historical days at hour 12 with identical GTI=400, DHI=200, and total CloudCover=80%,
 		// but alternating between low-stratus (CloudLow=80 -> 5.0 kWh) and high-cloud (CloudHigh=80 -> 3.0 kWh).
-		for d := 0; d < 6; d++ {
+		for d := range 6 {
 			day := base.AddDate(0, 0, d)
 			h12 := day.Add(12 * time.Hour)
 			hw := types.HourlyWeather{
 				TSHourStart: h12,
-				HourlyWeatherMetrics: types.HourlyWeatherMetrics{
-					GHI: 400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80,
-				},
+				GHI:         400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80,
 			}
 			var solar float64
 			if d%2 == 0 {
@@ -1927,13 +1925,13 @@ func TestTemperatureEffects(t *testing.T) {
 			types.Weather{
 				TSDayStart: base.AddDate(0, 0, 6),
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: targetLow, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80, CloudCoverLowPercent: 80}},
+					{TSHourStart: targetLow, GHI: 400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80, CloudCoverLowPercent: 80},
 				},
 			},
 			types.Weather{
 				TSDayStart: base.AddDate(0, 0, 7),
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: targetHigh, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80, CloudCoverHighPercent: 80}},
+					{TSHourStart: targetHigh, GHI: 400, GTI: 400, DHI: 200, TemperatureC: 25, CloudCoverPercent: 80, CloudCoverHighPercent: 80},
 				},
 			},
 		)
@@ -1952,7 +1950,7 @@ func TestTemperatureEffects(t *testing.T) {
 		weather := []types.Weather{
 			{
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 700, GTI: 700, DHI: 40, TemperatureC: 25, CloudCoverPercent: 5}},
+					{TSHourStart: h12, GHI: 700, GTI: 700, DHI: 40, TemperatureC: 25, CloudCoverPercent: 5},
 				},
 				ModelForecasts: map[string][]types.HourlyWeatherMetrics{
 					"ecmwf_ifs025":   {{GHI: 700, DHI: 40, DNI: 660}},
@@ -1979,7 +1977,7 @@ func TestTemperatureEffects(t *testing.T) {
 		var history []types.EnergyStats
 		var weather []types.Weather
 		// 5 prior days: hour 11 is unclipped (GTI=400 -> 4.0 kWh, eff ≈ 0.011), hour 12 is clipped at 5.0 kWh (GTI=900)
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := base.AddDate(0, 0, d)
 			h11 := day.Add(11 * time.Hour)
 			h12 := day.Add(12 * time.Hour)
@@ -1990,8 +1988,8 @@ func TestTemperatureEffects(t *testing.T) {
 			weather = append(weather, types.Weather{
 				TSDayStart: day,
 				ForecastHours: []types.HourlyWeather{
-					{TSHourStart: h11, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 400, GTI: 400, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
-					{TSHourStart: h12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 900, GTI: 900, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20}},
+					{TSHourStart: h11, GHI: 400, GTI: 400, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
+					{TSHourStart: h12, GHI: 900, GTI: 900, DHI: 100, TemperatureC: 25, CloudCoverPercent: 20},
 				},
 			})
 		}
@@ -2000,7 +1998,7 @@ func TestTemperatureEffects(t *testing.T) {
 		weather = append(weather, types.Weather{
 			TSDayStart: targetDay,
 			ForecastHours: []types.HourlyWeather{
-				{TSHourStart: targetH12, HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 950, GTI: 950, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80}},
+				{TSHourStart: targetH12, GHI: 950, GTI: 950, DHI: 300, TemperatureC: 25, CloudCoverPercent: 80},
 			},
 		})
 		results, params := CalculateWeatherSolar(ctx, targetDay, history, weather, loc)
@@ -2021,8 +2019,8 @@ func TestTemperatureEffects(t *testing.T) {
 		assert.Equal(t, 0, similarCount, "0% clear sky must not count as similarCloud for 100% mid-cloud overcast")
 
 		// Diffuse fraction edge cases
-		assert.Equal(t, -1.0, computeDiffuseFraction(types.HourlyWeather{HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 10, DHI: 10}}))
-		assert.Equal(t, 1.0, computeDiffuseFraction(types.HourlyWeather{HourlyWeatherMetrics: types.HourlyWeatherMetrics{GHI: 100, DHI: 130}}))
+		assert.Equal(t, -1.0, computeDiffuseFraction(types.HourlyWeather{GHI: 10, DHI: 10}))
+		assert.Equal(t, 1.0, computeDiffuseFraction(types.HourlyWeather{GHI: 100, DHI: 130}))
 	})
 }
 
@@ -2105,12 +2103,12 @@ func TestCalculateGTI(t *testing.T) {
 		}
 
 		dayStart := time.Date(2024, 6, 21, 0, 0, 0, 0, time.UTC)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			hourStart := dayStart.Add(time.Duration(h) * time.Hour)
 			vecs, hasSun := calculateHourlySlotVectors(hourStart, 41.8781, -87.6298)
 			var slotEl, slotAz [4]float64
 			anyPosAbove := false
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				offset := time.Duration(450+i*900) * time.Second
 				slotEl[i], slotAz[i] = calculateSunPosition(hourStart.Add(offset), 41.8781, -87.6298)
 				if slotEl[i] > 0 {
@@ -2122,7 +2120,7 @@ func TestCalculateGTI(t *testing.T) {
 			for _, tilt := range []float64{0.0, 25.0, 40.0} {
 				for _, arrAz := range []float64{0.0, 90.0, 135.0, 180.0, 225.0, 270.0, -0.3, -0.5, -0.7} {
 					var expectedSum float64
-					for i := 0; i < 4; i++ {
+					for i := range 4 {
 						expectedSum += refGTI(800.0, 110.0, slotEl[i], slotAz[i], tilt, arrAz)
 					}
 					expectedHourly := expectedSum / 4.0
@@ -2189,7 +2187,7 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 	t.Run("no false clipping (bell curve peak)", func(t *testing.T) {
 		history := []types.EnergyStats{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			peaks := []float64{5.0, 5.8, 5.2, 5.5, 6.0}
 			for h := 8; h <= 16; h++ {
@@ -2217,7 +2215,7 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 	t.Run("clipping cap learned from day plateaus", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		// 5 days of history
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2240,7 +2238,7 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 	t.Run("clipping cap learned from 2-hour day plateau", func(t *testing.T) {
 		history := []types.EnergyStats{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 8; h <= 16; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2282,7 +2280,7 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 	t.Run("rejecting false clipping when max is significantly higher", func(t *testing.T) {
 		history := []types.EnergyStats{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2412,9 +2410,9 @@ func TestCalculateSolarClippingCap(t *testing.T) {
 
 		start := time.Date(2024, 6, 1, 0, 0, 0, 0, chiLoc)
 		history := make([]types.EnergyStats, 0, 35*24)
-		for d := 0; d < 35; d++ {
+		for d := range 35 {
 			dayStart := start.AddDate(0, 0, d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				var solar float64
 				switch h {
 				case 11, 12, 13:
@@ -2469,7 +2467,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("ignoring low generation", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2501,7 +2499,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("evaluating scale factors across hours", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 11; h <= 13; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2542,7 +2540,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("rejecting outliers", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 15; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2585,7 +2583,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("ignoring snowy hours", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2621,7 +2619,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("ignoring curtailed hours", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2658,7 +2656,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("linear interpolate hours", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				if h == 12 {
@@ -2702,7 +2700,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("detect shading", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2740,7 +2738,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("detect no shading", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2777,7 +2775,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("rejecting too low hours for scale factors", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				// Only add hour 12 for the first 2 days (count = 2 < 3)
@@ -2828,7 +2826,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("no global clamping on peak hours", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2874,7 +2872,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 	t.Run("retaining low-light morning generation", func(t *testing.T) {
 		history := []types.EnergyStats{}
 		weatherHours := []types.HourlyWeather{}
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 6; h <= 8; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)
@@ -2902,7 +2900,7 @@ func TestCalibrateSolarScaleFactor(t *testing.T) {
 		weatherHours := []types.HourlyWeather{}
 		// Unclipped hours 10, 11, 13, 14 have GTI=500 and Solar=5.0 (eff ~ 0.01)
 		// Hour 12 has GTI=1000 and is clipped at 6.0 (clippingCap = 6.0), so its raw eff would be depressed (~0.0067)
-		for d := 0; d < 5; d++ {
+		for d := range 5 {
 			day := baseTime.AddDate(0, 0, d)
 			for h := 10; h <= 14; h++ {
 				ts := day.Add(time.Duration(h-12) * time.Hour)

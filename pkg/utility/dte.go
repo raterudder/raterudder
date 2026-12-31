@@ -341,11 +341,9 @@ func buildDTEBaseYearPeriods(plan, scheme string, year int, pscrDollarsPerKWH fl
 	case "dte_d1":
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
-					End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
-					LocationPtr: etLocation,
-				},
+				Start:         time.Date(year, time.January, 1, 0, 0, 0, 0, etLocation),
+				End:           time.Date(year+1, time.January, 1, 0, 0, 0, 0, etLocation),
+				LocationPtr:   etLocation,
 				DollarsPerKWH: dteD1Tier1SupplyDollarsPerKWH + flatBaseAdderDollarsPerKWH,
 				Description:   "DTE Rate D1 Tier 1 Energy Charge",
 			},
@@ -381,11 +379,9 @@ func buildDTEGridAdditionalPeriods(plan, scheme string, year int) []types.Utilit
 	if scheme == "rider_16" {
 		return []types.UtilityFeesPeriod{
 			{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: etLocation,
-				},
+				Start:          yearStart,
+				End:            yearEnd,
+				LocationPtr:    etLocation,
 				DollarsPerKWH:  surchargesDollarsPerKWH,
 				GridAdditional: true,
 				Description:    "DTE Power Supply & Delivery Surcharges",
@@ -449,11 +445,9 @@ func buildDTEGridAdditionalPeriods(plan, scheme string, year int) []types.Utilit
 
 	return []types.UtilityFeesPeriod{
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       yearStart,
-				End:         yearEnd,
-				LocationPtr: etLocation,
-			},
+			Start:          yearStart,
+			End:            yearEnd,
+			LocationPtr:    etLocation,
 			DollarsPerKWH:  dteFlatDistributionDollarsPerKWH + surchargesDollarsPerKWH,
 			GridAdditional: true,
 			Description:    "DTE Distribution & Surcharges",

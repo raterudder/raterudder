@@ -91,7 +91,7 @@ type Settings struct {
 	EncryptedCredentials []byte `json:"encryptedCredentials,omitempty"`
 
 	// ESS Authentication Status
-	ESSAuthStatus ESSAuthStatus `json:"essAuthStatus,omitempty"`
+	ESSAuthStatus ESSAuthStatus `json:"essAuthStatus,omitzero"`
 
 	// UpdateGroup controls which group the site gets updated in to spread out updates.
 	UpdateGroup int `json:"updateGroup"`
@@ -134,8 +134,8 @@ type ESSAuthStatus struct {
 	ConsecutiveFailures     int       `json:"consecutiveFailures,omitempty"`
 	ConsecutiveSetFailures  int       `json:"consecutiveSetFailures,omitempty"`
 	ConsecutiveUserFailures int       `json:"consecutiveUserFailures,omitempty"`
-	LastAttempt             time.Time `json:"lastAttempt,omitempty"`
-	LastUserAttempt         time.Time `json:"lastUserAttempt,omitempty"`
+	LastAttempt             time.Time `json:"lastAttempt,omitzero"`
+	LastUserAttempt         time.Time `json:"lastUserAttempt,omitzero"`
 }
 
 // Credentials for external systems
@@ -164,7 +164,7 @@ type TeslaCredentials struct {
 	Region       string    `json:"region,omitempty"`
 	AccessToken  string    `json:"accessToken,omitempty"`
 	RefreshToken string    `json:"refreshToken,omitempty"`
-	Expiry       time.Time `json:"expiry,omitempty"`
+	Expiry       time.Time `json:"expiry,omitzero"`
 	EnergySiteID int64     `json:"energySiteID,omitempty"`
 	SerialNumber string    `json:"serialNumber,omitempty"`
 }

@@ -998,6 +998,31 @@ func getBatteryCount(siteInfo teslaSiteInfoResponse) float64 {
 	if siteInfo.BatteryCount > 0 {
 		return float64(siteInfo.BatteryCount)
 	}
+	validBatteries := 0
+	for _, bat := range siteInfo.Components.Batteries {
+		if strings.ToLower(bat.PartName) == "unknown" || bat.NameplateEnergyWH == 0 || bat.NameplateMaxChargePowerW == 0 || bat.NameplateMaxDischargePowerW == 0 {
+			continue
+		}
+		validBatteries++
+	}
+	if validBatteries > 0 {
+		return float64(validBatteries)
+	}
+	count := float64(len(siteInfo.Components.Gateways))
+	energyWH := siteInfo.NameplateEnergyWH
+	if energyWH <= 0 {
+		for _, gw := range siteInfo.Components.Gateways {
+			energyWH += gw.NameplateEnergyWatts
+		}
+	}
+	if energyWH > 0 {
+		if energyCount := math.Round(energyWH / 13500.0); energyCount > count {
+			count = energyCount
+		}
+	}
+	if count >= 1.0 {
+		return count
+	}
 	return 1.0
 }
 
@@ -1005,11 +1030,14 @@ func isMaxBackupCharging(siteInfo teslaSiteInfoResponse, liveStatus teslaLiveSta
 	if batteryCount <= 0 {
 		batteryCount = 1.0
 	}
-	// In self_consumption mode, grid charge rate is capped at ~1.67 kW (1670 W) per battery.
-	// If the grid-specific charge rate per battery exceeds 2.0 kW (2000 W), this indicates Max Backup or high-rate backup charge mode.
+	// In self_consumption mode, normal grid charge rate is capped at ~1.67 kW (1670 W) per battery.
+	// If the grid-specific charge rate per battery exceeds 2.0 kW (2000 W), this indicates Max Backup,
+	// Powerwall battery calibration, or another hardware-managed high-rate grid charge mode.
+	// Bound by positive GridPowerW so unmetered/third-party solar charging (with GridPowerW <= 0)
+	// cannot falsely trigger Max Backup detection.
 	solarExcessW := math.Max(0, liveStatus.SolarPowerW-liveStatus.LoadPowerW)
 	totalChargePowerW := math.Max(0, -liveStatus.BatteryPowerW)
-	gridChargePowerW := math.Max(0, totalChargePowerW-solarExcessW)
+	gridChargePowerW := math.Min(math.Max(0, totalChargePowerW-solarExcessW), math.Max(0, liveStatus.GridPowerW))
 	gridChargeRatePerBatteryW := gridChargePowerW / batteryCount
 
 	return siteInfo.DefaultRealMode == "self_consumption" &&
@@ -1533,6 +1561,25 @@ func (b *Tesla) SetModes(ctx context.Context, bat types.BatteryMode, sol types.S
 		return b.handleStormMode(ctx, bat, siteInfo)
 	}
 
+	batteryCount := getBatteryCount(siteInfo)
+	if isMaxBackupCharging(siteInfo, liveStatus, batteryCount) {
+		// Leave default_real_mode and backup_reserve_percent untouched during Max Backup or
+		// hardware calibration so we don't fight the Powerwall or break isMaxBackupCharging
+		// detection on the next poll (which relies on default_real_mode == "self_consumption").
+		log.Ctx(ctx).DebugContext(ctx, "tesla max backup or high-rate grid charging active, skipping mode updates",
+			slog.Any("batteryMode", bat),
+			slog.Any("solarMode", sol),
+			slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
+			slog.Float64("solarPowerW", liveStatus.SolarPowerW),
+			slog.Float64("loadPowerW", liveStatus.LoadPowerW),
+			slog.Float64("gridPowerW", liveStatus.GridPowerW),
+			slog.Float64("batteryCount", batteryCount),
+			slog.Float64("batterySOC", liveStatus.PercentageCharged),
+			slog.Float64("configuredReserve", siteInfo.BackupReservePercent),
+		)
+		return false, nil
+	}
+
 	plan, err := b.computeTeslaModeTargets(ctx, bat, sol, opts, siteInfo, liveStatus)
 	if err != nil {
 		return false, err
@@ -1675,7 +1722,7 @@ func computeTeslaChargeTarget(ctx context.Context, opts types.ModesOptions, live
 		targetSOC = opts.ChargeToSOC
 	}
 	socDelta := float64(targetSOC) - liveSOC
-	if socDelta > 10.0 {
+	if socDelta > 5.0 {
 		log.Ctx(ctx).DebugContext(ctx, "using backup mode to reach target SOC",
 			slog.Int("targetSOC", targetSOC),
 			slog.Float64("liveSOC", liveSOC),
@@ -1732,38 +1779,27 @@ func (b *Tesla) applyTeslaAnomalyOverrides(
 		return
 	}
 
-	batteryCount := getBatteryCount(siteInfo)
-	isMaxBackup := isMaxBackupCharging(siteInfo, liveStatus, batteryCount)
-
 	// Detect unexpected grid charging when in load or standby mode.
 	// If the hardware was already configured in self_consumption, SOC is above the configured reserve,
 	// and the battery is unexpectedly charging from the grid, log a warning and force re-posting reserve/mode settings.
+	// High-rate Max Backup / calibration charging is already short-circuited in SetModes before reaching here.
 	unexpectedGridCharge := (bat == types.BatteryModeLoad || bat == types.BatteryModeStandby) &&
 		liveStatus.BatteryPowerW < -100 &&
 		(-liveStatus.BatteryPowerW)-liveStatus.SolarPowerW > 100
 	if unexpectedGridCharge {
-		if isMaxBackup {
-			log.Ctx(ctx).DebugContext(ctx, "tesla max backup or high-rate charge mode detected, suppressing reserve override",
-				slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
-				slog.Float64("batteryCount", batteryCount),
-				slog.Float64("batterySOC", liveStatus.PercentageCharged),
-				slog.Float64("configuredReserve", plan.reserveSOC),
-			)
-		} else {
-			log.Ctx(ctx).WarnContext(ctx, "unexpected battery grid charging detected, force updating backup reserve setting",
-				slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
-				slog.Float64("solarPowerW", liveStatus.SolarPowerW),
-				slog.Float64("gridPowerW", liveStatus.GridPowerW),
-				slog.Float64("batterySOC", liveStatus.PercentageCharged),
-				slog.Float64("configuredReserve", plan.reserveSOC),
-				slog.Float64("targetReserve", plan.newReserveSOC),
-				slog.Any("batteryMode", bat),
-				slog.String("defaultRealMode", siteInfo.DefaultRealMode),
-			)
-			plan.updatedSOC = true
-			if plan.targetMode != "" {
-				plan.updatedMode = true
-			}
+		log.Ctx(ctx).WarnContext(ctx, "unexpected battery grid charging detected, force updating backup reserve setting",
+			slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
+			slog.Float64("solarPowerW", liveStatus.SolarPowerW),
+			slog.Float64("gridPowerW", liveStatus.GridPowerW),
+			slog.Float64("batterySOC", liveStatus.PercentageCharged),
+			slog.Float64("configuredReserve", plan.reserveSOC),
+			slog.Float64("targetReserve", plan.newReserveSOC),
+			slog.Any("batteryMode", bat),
+			slog.String("defaultRealMode", siteInfo.DefaultRealMode),
+		)
+		plan.updatedSOC = true
+		if plan.targetMode != "" {
+			plan.updatedMode = true
 		}
 	}
 
@@ -1777,29 +1813,20 @@ func (b *Tesla) applyTeslaAnomalyOverrides(
 		liveStatus.GridPowerW > 200 &&
 		netUnservedLoadW > 200
 	if unexpectedNonDischarge {
-		if isMaxBackup {
-			log.Ctx(ctx).DebugContext(ctx, "tesla max backup or high-rate charge mode detected, suppressing non-discharge override",
-				slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
-				slog.Float64("batteryCount", batteryCount),
-				slog.Float64("batterySOC", liveStatus.PercentageCharged),
-				slog.Float64("configuredReserve", plan.reserveSOC),
-			)
-		} else {
-			log.Ctx(ctx).WarnContext(ctx, "unexpected battery non-discharge detected when battery should be powering load",
-				slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
-				slog.Float64("solarPowerW", liveStatus.SolarPowerW),
-				slog.Float64("gridPowerW", liveStatus.GridPowerW),
-				slog.Float64("loadPowerW", liveStatus.LoadPowerW),
-				slog.Float64("batterySOC", liveStatus.PercentageCharged),
-				slog.Float64("configuredReserve", plan.reserveSOC),
-				slog.Float64("targetReserve", plan.newReserveSOC),
-				slog.Any("batteryMode", bat),
-				slog.String("defaultRealMode", siteInfo.DefaultRealMode),
-			)
-			plan.updatedSOC = true
-			if plan.targetMode != "" {
-				plan.updatedMode = true
-			}
+		log.Ctx(ctx).WarnContext(ctx, "unexpected battery non-discharge detected when battery should be powering load",
+			slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
+			slog.Float64("solarPowerW", liveStatus.SolarPowerW),
+			slog.Float64("gridPowerW", liveStatus.GridPowerW),
+			slog.Float64("loadPowerW", liveStatus.LoadPowerW),
+			slog.Float64("batterySOC", liveStatus.PercentageCharged),
+			slog.Float64("configuredReserve", plan.reserveSOC),
+			slog.Float64("targetReserve", plan.newReserveSOC),
+			slog.Any("batteryMode", bat),
+			slog.String("defaultRealMode", siteInfo.DefaultRealMode),
+		)
+		plan.updatedSOC = true
+		if plan.targetMode != "" {
+			plan.updatedMode = true
 		}
 	}
 }
@@ -2123,6 +2150,17 @@ func (b *Tesla) verifyBackupReserve(
 			return
 		}
 
+		if liveStatus.StormModeActive || isMaxBackupCharging(siteInfo, liveStatus, getBatteryCount(siteInfo)) {
+			log.Ctx(ctx).DebugContext(ctx, "tesla backup reserve verification: storm mode or max backup active, skipping retry",
+				slog.Bool("stormModeActive", liveStatus.StormModeActive),
+				slog.Float64("batteryPowerW", liveStatus.BatteryPowerW),
+				slog.Float64("batterySOC", liveStatus.PercentageCharged),
+				slog.Float64("expectedReserve", expectedReserve),
+				slog.Float64("actualReserve", siteInfo.BackupReservePercent),
+			)
+			return
+		}
+
 		currentReserve := siteInfo.BackupReservePercent
 		reserveMatches := math.Abs(currentReserve-expectedReserve) <= 1.0
 		refreshed := liveStatusChanged(prevLiveStatus, liveStatus) || reserveMatches
@@ -2441,7 +2479,7 @@ type teslaProduct struct {
 	ResourceType string `json:"resource_type"`
 	GatewayID    string `json:"gateway_id"`
 	// this is sometimes a string and sometimes a number
-	ID interface{} `json:"id"`
+	ID any `json:"id"`
 }
 
 type teslaProductsResponse []teslaProduct

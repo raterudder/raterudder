@@ -50,6 +50,7 @@ export interface SystemStatus {
     vppEvents?: VPPEvent[];
     managedTouMode?: boolean;
     batteryHeating?: boolean;
+    batteryUnderTemp?: boolean;
     dcCoupled?: boolean;
 }
 
@@ -188,13 +189,16 @@ export type PlanNoteKind =
     | 'skippedPeakCharge'
     | 'solarExpectedForPeak'
     | 'skippedBatteryExport'
-    | 'partialPeakCharge';
+    | 'partialPeakCharge'
+    | 'skippedSolarExport';
 
 export type PlanNoteCause =
     | 'efficiency'
     | 'wear'
     | 'margin'
-    | 'neededForLoad';
+    | 'neededForLoad'
+    | 'lowSolar'
+    | 'deferredExport';
 
 export interface PlanNote {
     kind: PlanNoteKind;
@@ -802,6 +806,8 @@ export interface EnergyStats {
     batteryToGridKWH: number;
     alarms?: SystemAlarm[];
     hadBatteryHeating?: boolean;
+    hadBatteryUnderTemp?: boolean;
+    preHeatStallMinutes?: number;
     hadVppActive?: boolean;
     hadGridUnavailable?: boolean;
     hadEmergencyMode?: boolean;

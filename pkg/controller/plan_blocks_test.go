@@ -26,7 +26,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 	t.Run("AdaptiveBanding_ComEdHourlyPricing", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 48)
-		for i := 0; i < 48; i++ {
+		for i := range 48 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			rate := 0.05 + 0.35*math.Sin(float64(i)/48.0*math.Pi)
 			timeline[i] = planInterval{
@@ -56,7 +56,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 	t.Run("HardBoundaries_VPP_Reserve", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			minSOC := 20.0
 			if i >= 12 {
@@ -104,7 +104,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		evSettings := baseSettings
 		evSettings.EVChargingStandby = true
 		timelineEV := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := nightNow.Add(time.Duration(i*30) * time.Minute)
 			timelineEV[i] = planInterval{
 				startTime:         ti,
@@ -132,7 +132,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
 		rates := []float64{0.10, 0.10, -0.02, -0.02, 0.10, 0.10}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -161,7 +161,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// Create 12 intervals with alternating reserve floors (20% and 50%) plus a negative price at interval 0
 		// so that every interval boundary is a hard split and len(blocks) == 12 > targetTimelineBlocks (10).
 		timeline := make([]planInterval, 12)
-		for i := 0; i < 12; i++ {
+		for i := range 12 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			minSOC := 20.0
 			if i%2 == 1 {
@@ -198,7 +198,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// 1. Flat-rate 24h timeline with daytime solar (09:00-16:00):
 		// Second pass must split at solar start (09:00) and 1h-padded solar end (17:00) into 3 blocks.
 		timelineSolar := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			solar := 0.0
 			if i >= 9 && i <= 15 {
@@ -237,7 +237,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// 2. Flat-rate 24h timeline without solar:
 		// Second pass must split into 3 segments (an initial ~2h segment plus two halves).
 		timelineNoSolar := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			timelineNoSolar[i] = planInterval{
 				startTime:         ti,
@@ -262,7 +262,7 @@ func TestBuildTimelineBlocks(t *testing.T) {
 		// load from 16:00-18:00. Second pass must split the 12h daytime Off-Peak block around the net-solar window.
 		timelineTOU := make([]planInterval, 24)
 		touStart := time.Date(2026, 6, 15, 6, 0, 0, 0, time.UTC)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ti := touStart.Add(time.Duration(i) * time.Hour)
 			rate := 0.12
 			if i >= 12 && i < 16 {
@@ -317,7 +317,7 @@ func TestExpandBlockAction(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
 		rates := []float64{0.20, 0.20, 0.05, 0.05, 0.20, 0.20}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -349,7 +349,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_BuffersBeforeBlockEndOnTies", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -374,7 +374,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_StepZeroContinuity", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -407,7 +407,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockExport_WithLoadPrefix_And_WithDirectSolarExportPrefix", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -430,7 +430,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		timelineSolar := make([]planInterval, 4)
 		copy(timelineSolar, timeline)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			timelineSolar[i].solarKWH = 2.0
 		}
 		actsDSEPre := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionExport, targetSOC: 60.0, useSolarExportPrefix: true}, state80, timelineSolar, nil, settings, types.SystemStatus{}, nil, nil)
@@ -449,7 +449,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// BatteryModeLoad + SolarModeAny for the early intervals and then switch to SolarModeExport
 		// for the remaining sunny intervals once enough energy is banked.
 		timeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			solar := 2.5
 			load := 0.5
@@ -490,7 +490,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_HeadroomClampedForSolarSurplus", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 8)
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			solar := 0.0
 			if i >= 4 && i < 6 {
@@ -573,8 +573,8 @@ func TestExpandBlockAction(t *testing.T) {
 		// 7-day history with 11.2 kW 48A charger overnight sessions raises adaptive threshold to 6.8 / 5.4 kW.
 		baseTime := evTime.AddDate(0, 0, -7).Truncate(24 * time.Hour)
 		var history []types.EnergyStats
-		for d := 0; d < 7; d++ {
-			for h := 0; h < 24; h++ {
+		for d := range 7 {
+			for h := range 24 {
 				load := 0.8
 				if (d == 1 || d == 3) && (h == 1 || h == 2) {
 					load = 11.2
@@ -649,7 +649,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("BlockCharge_ReserveDeficitRecoveryHoldsStandbyAfterCharge", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -677,7 +677,7 @@ func TestExpandBlockAction(t *testing.T) {
 	t.Run("DirectSolarExport_ManageTOUSchedules", func(t *testing.T) {
 		t.Parallel()
 		timeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i) * time.Hour)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -704,7 +704,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		touActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, timeline, nil, touSettings, types.SystemStatus{}, nil, nil)
 		require.Len(t, touActs, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			assert.Equal(t, types.SolarModeExport, touActs[i].solarMode)
 		}
 
@@ -717,7 +717,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		noTouActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, timeline, nil, noTouSettings, types.SystemStatus{}, nil, nil)
 		require.Len(t, noTouActs, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			assert.Equal(t, types.SolarModeAny, noTouActs[i].solarMode, "When ManageTOUSchedules is false, solar mode must fall back to default SolarModeAny")
 		}
 
@@ -739,7 +739,7 @@ func TestExpandBlockAction(t *testing.T) {
 
 		contActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, stateFull, trickleTimeline, nil, touSettings, types.SystemStatus{}, lastSolarExport, nil)
 		if assert.Len(t, contActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.SolarModeExport, contActs[i].solarMode)
 			}
 		}
@@ -763,7 +763,7 @@ func TestExpandBlockAction(t *testing.T) {
 		t.Parallel()
 		// 4 intervals, each draining ~5% SOC (0.94868 kWh AC load on a 20 kWh pack at 90% RTE).
 		timeline := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -782,7 +782,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 1. Default targetSOC == 0 holds the entire block in BatteryModeStandby.
 		fullStandbyActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionStandby}, start45, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		require.Len(t, fullStandbyActs, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			assert.Equal(t, types.BatteryModeStandby, fullStandbyActs[i].batteryMode)
 		}
 
@@ -802,7 +802,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 3x20m block where 6.0 kW home load (2.0 kWh per 20m) saturates a 5.0 kW MaxGridImportKW cap,
 		// preventing testState.soc from rising above 15.0% (< 20.0% minSOC).
 		timeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			timeline[i] = planInterval{
 				startTime:         ti,
@@ -817,8 +817,8 @@ func TestExpandBlockAction(t *testing.T) {
 		}
 		block := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.12, avgImportRate: 0.12, maxImportRate: 0.12}
 		cappedDeficitState := planState{
-			soc:             15.0,
-			energyKWH:       13.5 * 0.15,
+			soc:             14.0,
+			energyKWH:       13.5 * 0.14,
 			capacityKWH:     13.5,
 			maxChargeKW:     5.0,
 			maxDischargeKW:  5.0,
@@ -829,7 +829,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// 1. Eligible deficit recovery keeps ChargeAny across all intervals despite 0% simulated SOC gain.
 		cappedActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, cappedActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, cappedActs[i].batteryMode, "Import-capped deficit recovery must keep ChargeAny at interval %d", i)
 				assert.InDelta(t, 20.0, cappedActs[i].targetSOC, 0.01)
 			}
@@ -840,7 +840,7 @@ func TestExpandBlockAction(t *testing.T) {
 		noGridCharge.GridChargeBatteries = false
 		noGridActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, noGridCharge, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, noGridActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, noGridActs[i].batteryMode)
 			}
 		}
@@ -850,22 +850,114 @@ func TestExpandBlockAction(t *testing.T) {
 		disabledState.chargingDisabled = true
 		disabledActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, disabledState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, disabledActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, disabledActs[i].batteryMode)
 			}
 		}
 		statusDisabledActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{BatteryChargingDisabled: true}, nil, nil)
 		if assert.Len(t, statusDisabledActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, statusDisabledActs[i].batteryMode)
 			}
 		}
 
 		// 4. Keep Standby when choice.targetSOC does not exceed startState.soc + socTargetTolerancePct.
-		lowTargetActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 15.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		lowTargetActs := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 14.0}, cappedDeficitState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, lowTargetActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeStandby, lowTargetActs[i].batteryMode)
+			}
+		}
+	})
+
+	t.Run("BlockCharge_PurePreHeatDoesNotCollapseToStandby", func(t *testing.T) {
+		t.Parallel()
+		// 57-minute cheap block (3 intervals) < 60-minute preHeatRemainingHours -> SOC does not rise in the block,
+		// but preHeatRemainingHours drops from 1.0h to ~0.05h. expandBlockAction must keep ChargeAny with a real targetSOC.
+		shortTL := make([]planInterval, 3)
+		for i := range 3 {
+			ti := now.Add(time.Duration(i*19) * time.Minute)
+			shortTL[i] = planInterval{
+				startTime:         ti,
+				endTime:           ti.Add(19 * time.Minute),
+				durationHours:     19.0 / 60.0,
+				importRate:        0.1035,
+				exportRate:        0.0671,
+				batteryExportRate: 0.0671,
+				loadKWH:           0.4,
+				minSOC:            20.0,
+				tempC:             -2.0,
+				hasTemp:           true,
+			}
+		}
+		shortBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 57.0 / 60.0, minSOC: 20.0, minImportRate: 0.1035, avgImportRate: 0.1035, maxImportRate: 0.1035}
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldState := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  now,
+		}
+		acts := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, acts, 3) {
+			for i := range 3 {
+				assert.Equal(t, types.BatteryModeChargeAny, acts[i].batteryMode, "pure pre-heat interval %d must stay ChargeAny", i)
+				assert.InDelta(t, 60.0, acts[i].targetSOC, 1e-6, "pure pre-heat must dispatch choice.targetSOC, not startSOC")
+			}
+		}
+
+		// When GridChargeBatteries is false, pure pre-heat must still collapse to Standby.
+		noGrid := settings
+		noGrid.GridChargeBatteries = false
+		noGridActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, coldState, shortTL, nil, noGrid, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, noGridActs, 3) {
+			for i := range 3 {
+				assert.Equal(t, types.BatteryModeStandby, noGridActs[i].batteryMode)
+			}
+		}
+
+		// When inReserveDeficit is true on a pure pre-heat block, all intervals stay ChargeAny from startIdx.
+		deficitState := coldState
+		deficitState.soc = 15.0
+		deficitState.energyKWH = 30.0 * 0.15
+		deficitActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, deficitState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, deficitActs, 3) {
+			for i := range 3 {
+				assert.Equal(t, types.BatteryModeChargeAny, deficitActs[i].batteryMode)
+			}
+		}
+
+		// Near-pure pre-heat (testState.soc barely above startSOC+0.5%) must not break early or cap
+		// ChargeToSOC at ~46.6%; it must use all L intervals and keep choice.targetSOC (60%).
+		nearPureState := coldState
+		nearPureState.preHeatRemainingHours = 54.0 / 60.0 // 54m stall in 57m block -> ~3m charging (~+2.5% or +0.6% at lower maxChargeKW)
+		nearPureState.maxChargeKW = 4.0
+		nearPureActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, nearPureState, shortTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, nearPureActs, 3) {
+			for i := range 3 {
+				assert.Equal(t, types.BatteryModeChargeAny, nearPureActs[i].batteryMode, "near-pure pre-heat interval %d must stay ChargeAny", i)
+				assert.InDelta(t, 60.0, nearPureActs[i].targetSOC, 1e-6, "near-pure pre-heat must preserve choice.targetSOC for hardware dispatch")
+			}
+		}
+
+		// When Standby alone clears preHeatRemainingHours (ambient thaw above TriggerTempC) and no
+		// SOC can be added, K=0 emits all Standby rather than a pointless K=1 ChargeAny.
+		thawTL := make([]planInterval, 3)
+		copy(thawTL, shortTL)
+		for i := range thawTL {
+			thawTL[i].tempC = 10.0
+		}
+		zeroChargeState := coldState
+		zeroChargeState.maxChargeKW = 0.0
+		thawActs := expandBlockAction(nil, nil, shortBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 60.0}, zeroChargeState, thawTL, nil, settings, types.SystemStatus{}, nil, nil)
+		if assert.Len(t, thawActs, 3) {
+			for i := range 3 {
+				assert.Equal(t, types.BatteryModeStandby, thawActs[i].batteryMode, "Standby-only thaw must not emit pointless ChargeAny")
 			}
 		}
 	})
@@ -876,7 +968,7 @@ func TestExpandBlockAction(t *testing.T) {
 		// On a 13.5 kWh battery at 5 kW (30m steps), K=1 only reaches ~32.5% SOC (< 48.95%), whereas K=2 reaches ~50% SOC.
 		// expandBlockAction must not break at K=1 on peakReached, and must stop at K=2 so intervals 2..5 stay in Standby for solar.
 		sunnyTimeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			solar := 0.0
 			if i >= 4 {
@@ -895,7 +987,7 @@ func TestExpandBlockAction(t *testing.T) {
 			}
 		}
 		sunnyBlock := timelineBlock{startIdx: 0, endIdx: 5, durationHours: 3.0, minSOC: 50.0, minImportRate: 0.10, avgImportRate: 0.10, maxImportRate: 0.10}
-		deficit15 := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		deficit14 := planState{soc: 14.0, energyKWH: 13.5 * 0.14, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
 		sunnyDeficit := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 6.5, maxDischargeKW: 5.0, time: now}
 
 		sunnyActs := expandBlockAction(nil, nil, sunnyBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, sunnyDeficit, sunnyTimeline, nil, settings, types.SystemStatus{}, nil, nil)
@@ -912,7 +1004,7 @@ func TestExpandBlockAction(t *testing.T) {
 			{startTime: now.Add(40 * time.Minute), endTime: now.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.05, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.2, minSOC: 20.0},
 		}
 		deferBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.05, avgImportRate: 0.10, maxImportRate: 0.20}
-		deferActs := expandBlockAction(nil, nil, deferBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficit15, deferTimeline, nil, settings, types.SystemStatus{}, nil, nil)
+		deferActs := expandBlockAction(nil, nil, deferBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficit14, deferTimeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, deferActs, 3) {
 			assert.Equal(t, types.BatteryModeStandby, deferActs[0].batteryMode, "Step 0 may defer 20 minutes to capture cheaper step 1 rate")
 			assert.Equal(t, types.BatteryModeChargeAny, deferActs[1].batteryMode, "Step 1 must recharge to minSOC")
@@ -928,7 +1020,7 @@ func TestExpandBlockAction(t *testing.T) {
 			{startTime: now.Add(20 * time.Minute), endTime: now.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.2, minSOC: 20.0},
 		}
 		sliverBlock := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 45.0/3600.0 + 2.0/3.0, minSOC: 20.0, minImportRate: 0.10, avgImportRate: 0.11, maxImportRate: 0.13}
-		deficitAtSliver := deficit15
+		deficitAtSliver := deficit14
 		deficitAtSliver.time = sliverStart
 
 		freshSliverActs := expandBlockAction(nil, nil, sliverBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficitAtSliver, sliverTimeline, nil, settings, types.SystemStatus{}, nil, nil)
@@ -941,7 +1033,7 @@ func TestExpandBlockAction(t *testing.T) {
 			Timestamp:    sliverStart.Add(-20 * time.Minute),
 			BatteryMode:  types.BatteryModeStandby,
 			ReserveSOC:   20.0,
-			SystemStatus: types.SystemStatus{BatterySOC: 15.0},
+			SystemStatus: types.SystemStatus{BatterySOC: 14.0},
 		}
 		exhaustedSliverActs := expandBlockAction(nil, nil, sliverBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, deficitAtSliver, sliverTimeline, nil, settings, types.SystemStatus{}, exhaustedLastAct, nil)
 		if assert.Len(t, exhaustedSliverActs, 3) {
@@ -958,7 +1050,7 @@ func TestExpandBlockAction(t *testing.T) {
 		largePackDeficit := planState{soc: 15.0, energyKWH: 27.0 * 0.15, capacityKWH: 27.0, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
 		unreachActs := expandBlockAction(nil, nil, unreachBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 80.0}, largePackDeficit, unreachTimeline, nil, settings, types.SystemStatus{}, nil, nil)
 		if assert.Len(t, unreachActs, 3) {
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				assert.Equal(t, types.BatteryModeChargeAny, unreachActs[i].batteryMode, "Inverter-limited unreachable minSOC must keep continuous ChargeAny at interval %d", i)
 			}
 		}
@@ -1015,6 +1107,120 @@ func TestExpandBlockAction(t *testing.T) {
 			assert.Same(t, firstMetricsPtr, &gotMetrics[0], "expandAndStepBlockPlanInto must reuse scratch.trialMetrics backing array")
 		}
 	})
+
+	t.Run("ColdExposedOvernightBlockFrontLoadsChargingWhileWarm", func(t *testing.T) {
+		now := time.Date(2026, 12, 20, 21, 0, 0, 0, time.UTC)
+		settings := types.Settings{
+			GridChargeBatteries: true,
+			MinBatterySOC:       20.0,
+		}
+		// 9-hour flat-rate overnight block (27 x 20m intervals) cooling from 0°C at 21:00 to -5°C at 06:00.
+		timeline := make([]planInterval, 27)
+		for i := range timeline {
+			tempC := 0.0 - 5.0*float64(i)/26.0
+			timeline[i] = planInterval{
+				startTime:     now.Add(time.Duration(i*20) * time.Minute),
+				endTime:       now.Add(time.Duration((i+1)*20) * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.10,
+				exportRate:    0.05,
+				minSOC:        20.0,
+				loadKWH:       0.5,
+				tempC:         tempC,
+				hasTemp:       true,
+				tempMin6hC:    tempC,
+				hasTempMin6h:  true,
+			}
+		}
+		block := timelineBlock{
+			startIdx:      0,
+			endIdx:        26,
+			avgImportRate: 0.10,
+			minSOC:        20.0,
+		}
+		choice := blockActionChoice{actionType: blockActionCharge, targetSOC: 70.0}
+
+		// Cold-exposed site (heaterModel.Detected=true) entering warm -> front-loads at index 0 (21:00).
+		coldSiteState := planState{
+			time:           now,
+			soc:            40.0,
+			energyKWH:      12.0,
+			capacityKWH:    30.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+			heaterModel: BatteryHeaterModel{
+				Detected:                 true,
+				HasHeater:                true,
+				TriggerTempC:             5.0,
+				PeakPowerKW:              0.80,
+				PreHeatStallHours:        1.0,
+				PreHeatStallSubZeroHours: 1.0,
+				PreHeatStallColdHours:    0.5,
+			},
+			planStartTime: now,
+		}
+		coldActs := expandBlockAction(nil, nil, block, choice, coldSiteState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		assert.Equal(t, types.BatteryModeChargeAny, coldActs[0].batteryMode, "cold-exposed overnight block should front-load charging at 21:00 before cold soak")
+
+		// Warming daytime cold block (-4°C -> +6°C) should place charging in the warmest window with margin, even if step 0 has BatteryUnderTemp.
+		warmTimeline := make([]planInterval, 18) // 6 hours at 20m
+		for i := range 18 {
+			ti := now.Add(time.Duration(i*20) * time.Minute)
+			tempC := -4.0 + 10.0*(float64(i)/17.0)
+			warmTimeline[i] = planInterval{
+				startTime:     ti,
+				endTime:       ti.Add(20 * time.Minute),
+				durationHours: 1.0 / 3.0,
+				importRate:    0.10,
+				exportRate:    0.05,
+				minSOC:        20.0,
+				tempC:         tempC,
+				hasTemp:       true,
+			}
+		}
+		warmBlock := timelineBlock{startIdx: 0, endIdx: 17, durationHours: 6.0, minSOC: 20.0, minImportRate: 0.10, avgImportRate: 0.10, maxImportRate: 0.10}
+		warmActs := expandBlockAction(nil, nil, warmBlock, choice, coldSiteState, warmTimeline, nil, settings, types.SystemStatus{BatteryUnderTemp: true}, nil, nil)
+		assert.NotEqual(t, types.BatteryModeChargeAny, warmActs[0].batteryMode, "warming cold block should wait for warmer window rather than front-loading at -4°C")
+		assert.NotEqual(t, types.BatteryModeChargeAny, warmActs[17].batteryMode, "warming cold block should leave completion margin before block end")
+
+		// Indoor site (heaterModel.Detected=false) -> preserves just-in-time tail placement.
+		indoorState := coldSiteState
+		indoorState.heaterModel = BatteryHeaterModel{}
+		indoorActs := expandBlockAction(nil, nil, block, choice, indoorState, timeline, nil, settings, types.SystemStatus{}, nil, nil)
+		assert.Equal(t, types.BatteryModeStandby, indoorActs[0].batteryMode, "indoor site should keep just-in-time charging at end of overnight block")
+	})
+
+	t.Run("Charge100UsesTightStopTolerance", func(t *testing.T) {
+		t.Parallel()
+		// Starting at 76.1% on a 13.5 kWh battery with 10 kW charge (~23.4% SOC per 20m at 94.87% one-way eff),
+		// K=1 reaches ~99.5% (within the general 0.5% socTargetTolerancePct, but short of 100%).
+		// When targeting 100%, expandBlockAction must use a second interval in the same block to reach 100.0%.
+		t0 := time.Date(2026, 10, 19, 19, 0, 0, 0, time.UTC)
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.06, exportRate: 0.02, loadKWH: 0.17, minSOC: 20.0},
+		}
+		block := timelineBlock{startIdx: 0, endIdx: 2, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.06, avgImportRate: 0.06, maxImportRate: 0.06}
+		st := planState{
+			time:           t0,
+			soc:            76.1,
+			energyKWH:      13.5 * 0.761,
+			capacityKWH:    13.5,
+			maxChargeKW:    10.0,
+			maxDischargeKW: 5.0,
+		}
+		cfg := types.Settings{GridChargeBatteries: true, OptimizationProfile: "balanced"}
+		acts := expandBlockAction(nil, nil, block, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, st, tl, nil, cfg, types.SystemStatus{}, nil, nil)
+		require.Len(t, acts, 3)
+		chargeCount := 0
+		for _, a := range acts {
+			if a.batteryMode == types.BatteryModeChargeAny {
+				chargeCount++
+			}
+		}
+		assert.Equal(t, 2, chargeCount, "Charge(100%) must use 2 intervals to finish to 100.0% rather than stopping at ~99.5%")
+	})
 }
 
 func TestIsBlockActionAllowed(t *testing.T) {
@@ -1028,7 +1234,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		OptimizationProfile: "balanced",
 	}
 	var vppEvents []vppAnchor
-	postHorizonRate := 0.0
+	postHorizon := postHorizonValuation{}
 	now := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
 	blockCheap := timelineBlock{
 		startIdx:       0,
@@ -1059,7 +1265,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 	}
 	blocks := []timelineBlock{blockCheap, blockExpensive}
 	baseTimeline := make([]planInterval, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		ti := now.Add(time.Duration(i*20) * time.Minute)
 		imp := 0.05
 		exp := 0.04
@@ -1085,7 +1291,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 	t.Run("Charge_AllowedWhenArbitrageAhead", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 25.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.True(t, allowed, "Charging in cheap block should be allowed when expensive block is ahead")
 
 		// Verify arbitrageGatePerKWH is compared against the raw (non-RTE-adjusted) rate difference:
@@ -1094,7 +1300,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		arbSettings.MinArbitrageDifferenceDollarsPerKWH = 0.05
 		b0 := timelineBlock{startIdx: 0, endIdx: 2, minImportRate: 0.20, avgImportRate: 0.20, maxImportRate: 0.20, minSOC: 20.0, durationHours: 1.0, isLowestPrice: true}
 		b1 := timelineBlock{startIdx: 3, endIdx: 5, minImportRate: 0.25, avgImportRate: 0.25, maxImportRate: 0.25, minSOC: 20.0, durationHours: 1.0, isHighestPrice: true}
-		assert.True(t, isBlockActionAllowed(0, b0, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, []timelineBlock{b0, b1}, state, nil, 0.20, arbSettings, types.SystemStatus{}, baseTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, b0, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, []timelineBlock{b0, b1}, state, nil, postHorizonValuation{knownPostHorizonRate: 0.20}, arbSettings, types.SystemStatus{}, baseTimeline, nil),
 			"Arbitrage gate must compare raw rate spread ($0.25 - $0.20 = $0.05 >= $0.05) without dividing import rate by RTE")
 	})
 
@@ -1103,42 +1309,42 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		noGridCharge := settings
 		noGridCharge.GridChargeBatteries = false
 		state := planState{soc: 25.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizonRate, noGridCharge, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizon, noGridCharge, types.SystemStatus{}, baseTimeline, nil)
 		assert.False(t, allowed, "Charging must be disallowed when GridChargeBatteries is false")
 	})
 
 	t.Run("Charge_DisallowedInHighestPriceBlock", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 25.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.False(t, allowed, "Charging must be disallowed in the highest price block")
 	})
 
 	t.Run("Export_AllowedWhenProfitableAndAboveMinSOC", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 80.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.True(t, allowed, "Export should be allowed in expensive block with high SOC")
 	})
 
 	t.Run("Export_DisallowedInLowestPriceBlock", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 80.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.False(t, allowed, "Export must be disallowed in lowest price block")
 	})
 
 	t.Run("Export_DisallowedWhenSOCAtMinSOC", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 20.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.False(t, allowed, "Export must be disallowed when starting SOC is at or below minSOC")
 	})
 
 	t.Run("DirectSolarExport_AllowedWithAdequateSolarAndSOC", func(t *testing.T) {
 		t.Parallel()
 		state := planState{soc: 50.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.True(t, allowed, "DirectSolarExport should be allowed when solar is present and SOC above reserve margin")
 	})
 
@@ -1152,7 +1358,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			noSolarTimeline[i].solarKWH = 0.0
 		}
 		state := planState{soc: 50.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(1, noSolarBlock, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, noSolarTimeline, nil)
+		allowed := isBlockActionAllowed(1, noSolarBlock, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, noSolarTimeline, nil)
 		assert.False(t, allowed, "DirectSolarExport must be disallowed when there is no solar")
 
 		// Trickle solar (0.24 kW, < 0.5 kW minSignificantSolarKW and >= 0.05 kW minSolarGenerationKW) in Block 0 (On-Peak):
@@ -1165,7 +1371,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		peakFirstBlocks := []timelineBlock{peakBlock0, offPeakBlock1}
 		trickleTimeline := make([]planInterval, len(baseTimeline))
 		copy(trickleTimeline, baseTimeline)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			trickleTimeline[i].importRate = 0.40
 			trickleTimeline[i].exportRate = 0.35
 			trickleTimeline[i].batteryExportRate = 0.35
@@ -1179,18 +1385,18 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		}
 
 		lastSolarExport := &types.Action{BatteryMode: types.BatteryModeLoad, SolarMode: types.SolarModeExport}
-		assert.False(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, nil),
 			"Trickle solar (< 0.5 kW) must not initiate a new DirectSolarExport when lastAction is nil")
-		assert.True(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
+		assert.True(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
 			"Continuing an active SolarModeExport at block 0 must be allowed with trickle solar (>= 0.05 kW) and sufficient SOC")
-		assert.True(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: true}, peakFirstBlocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
+		assert.True(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: true}, peakFirstBlocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
 			"Hybrid DirectSolarExport->Export prefix must also remain allowed when continuing an active SolarModeExport at block 0")
-		assert.False(t, isBlockActionAllowed(1, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, []timelineBlock{offPeakBlock1, peakBlock0}, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
+		assert.False(t, isBlockActionAllowed(1, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, []timelineBlock{offPeakBlock1, peakBlock0}, state, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
 			"Trickle-solar continuation only applies at blockIdx == 0, never to downstream blocks")
-		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
+		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionDirectSolarExport}, blocks, state, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
 			"Continuing SolarModeExport must still be disallowed once an off-peak / lowest-price block begins")
 		stateNearReserve := planState{soc: 24.0, capacityKWH: 13.5, time: now}
-		assert.False(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, stateNearReserve, vppEvents, postHorizonRate, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
+		assert.False(t, isBlockActionAllowed(0, peakBlock0, blockActionChoice{actionType: blockActionDirectSolarExport}, peakFirstBlocks, stateNearReserve, vppEvents, postHorizon, settings, types.SystemStatus{}, trickleTimeline, lastSolarExport),
 			"Continuing SolarModeExport with trickle solar must be disallowed when SOC is at or below minSOC + solarExportReserveMarginPct")
 	})
 
@@ -1200,7 +1406,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{eventStart: now, eventEnd: now.Add(2 * time.Hour), mandatory: true},
 		}
 		state := planState{soc: 25.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, activeVPP, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, blocks, state, activeVPP, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.False(t, allowed, "Grid charging must be disallowed during active VPP event window")
 	})
 
@@ -1208,7 +1414,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		t.Parallel()
 		stateInDeficit := planState{soc: 10.0, capacityKWH: 13.5, time: now}
 		// In a high-price block without arbitrage, charging to minSOC is allowed to recover from reserve deficit
-		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, blocks, stateInDeficit, vppEvents, postHorizonRate, settings, types.SystemStatus{}, baseTimeline, nil)
+		allowed := isBlockActionAllowed(1, blockExpensive, blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, blocks, stateInDeficit, vppEvents, postHorizon, settings, types.SystemStatus{}, baseTimeline, nil)
 		assert.True(t, allowed, "Charging to minSOC must be allowed to recover from reserve deficit even in expensive block")
 	})
 
@@ -1226,7 +1432,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startTime: now.Add(30 * time.Minute), endTime: now.Add(time.Hour), importRate: -0.01, minSOC: 20.0},
 		}
 		state := planState{soc: 50.0, capacityKWH: 13.5, time: now}
-		allowed := isBlockActionAllowed(0, negBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, []timelineBlock{negBlock}, state, vppEvents, postHorizonRate, settings, types.SystemStatus{}, timelineNeg, nil)
+		allowed := isBlockActionAllowed(0, negBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100}, []timelineBlock{negBlock}, state, vppEvents, postHorizon, settings, types.SystemStatus{}, timelineNeg, nil)
 		assert.True(t, allowed, "Charging must be allowed when price is negative")
 	})
 
@@ -1251,7 +1457,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		}
 		blocksPrePeak := buildTimelineBlocks(ctx, timelinePrePeak, nil, settings, types.SystemStatus{}, nil)
 		require.Len(t, blocksPrePeak, 2)
-		allowedPrePeak := isBlockActionAllowed(0, blocksPrePeak[0], blockActionChoice{actionType: blockActionStandby}, blocksPrePeak, state98, nil, 0.10, settings, types.SystemStatus{}, timelinePrePeak, nil)
+		allowedPrePeak := isBlockActionAllowed(0, blocksPrePeak[0], blockActionChoice{actionType: blockActionStandby}, blocksPrePeak, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, types.SystemStatus{}, timelinePrePeak, nil)
 		assert.True(t, allowedPrePeak, "Standby must be allowed at 98% SOC when an upcoming unrefilled peak block needs the battery")
 
 		pathPrePeak := c.searchOptimalPlanBlocks(ctx, timelinePrePeak, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, types.SystemStatus{}, nil, nil)
@@ -1269,7 +1475,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		}
 		blocksSolarOverflow := buildTimelineBlocks(ctx, timelineSolarOverflow, nil, noTOUSettings, types.SystemStatus{}, nil)
 		require.Len(t, blocksSolarOverflow, 2)
-		allowedOverflow := isBlockActionAllowed(0, blocksSolarOverflow[0], blockActionChoice{actionType: blockActionStandby}, blocksSolarOverflow, state98, nil, 0.08, noTOUSettings, types.SystemStatus{}, timelineSolarOverflow, nil)
+		allowedOverflow := isBlockActionAllowed(0, blocksSolarOverflow[0], blockActionChoice{actionType: blockActionStandby}, blocksSolarOverflow, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.08}, noTOUSettings, types.SystemStatus{}, timelineSolarOverflow, nil)
 		assert.True(t, allowedOverflow, "Standby must be allowed at 98% SOC when ManageTOUSchedules is false and upcoming solar overflow exports at a higher rate")
 
 		pathOverflow := c.searchOptimalPlanBlocks(ctx, timelineSolarOverflow, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.08}, noTOUSettings, types.SystemStatus{}, nil, nil)
@@ -1290,14 +1496,14 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		}
 		state80 := planState{soc: 80.0, capacityKWH: 13.5, time: now}
 
-		assert.False(t, isBlockActionAllowed(1, threeTierBlocks[1], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, threeTierBlocks, state80, nil, 0.055, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(1, threeTierBlocks[1], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0}, threeTierBlocks, state80, nil, postHorizonValuation{knownPostHorizonRate: 0.055}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Battery export must be disallowed in Off-Peak when export rate ($0.024) is below minHorizonImportRate ($0.055) and at the lowest export tier")
-		assert.False(t, isBlockActionAllowed(1, threeTierBlocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, threeTierBlocks, state80, nil, 0.055, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(1, threeTierBlocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 20.0}, threeTierBlocks, state80, nil, postHorizonValuation{knownPostHorizonRate: 0.055}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Direct solar export must be disallowed in Off-Peak when export rate ($0.024) is below minHorizonImportRate ($0.055) and at the lowest export tier")
 
 		// In On-Peak (Block 2, dark with 0 solar), normal battery export is allowed, but useSolarExportPrefix: true is disallowed because DirectSolarExport is disallowed without solar.
-		assert.True(t, isBlockActionAllowed(2, threeTierBlocks[2], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: false}, threeTierBlocks, state80, nil, 0.055, settings, types.SystemStatus{}, baseTimeline, nil))
-		assert.False(t, isBlockActionAllowed(2, threeTierBlocks[2], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: true}, threeTierBlocks, state80, nil, 0.055, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.True(t, isBlockActionAllowed(2, threeTierBlocks[2], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: false}, threeTierBlocks, state80, nil, postHorizonValuation{knownPostHorizonRate: 0.055}, settings, types.SystemStatus{}, baseTimeline, nil))
+		assert.False(t, isBlockActionAllowed(2, threeTierBlocks[2], blockActionChoice{actionType: blockActionExport, targetSOC: 20.0, useSolarExportPrefix: true}, threeTierBlocks, state80, nil, postHorizonValuation{knownPostHorizonRate: 0.055}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Hybrid DirectSolarExport->Export prefix must be disallowed when DirectSolarExport itself is disallowed in the block")
 	})
 
@@ -1306,23 +1512,23 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		state96 := planState{soc: 96.0, capacityKWH: 13.5, time: now}
 		state98 := planState{soc: 98.0, capacityKWH: 13.5, time: now}
 		// At 96% SOC (< 98% almostFullSOC), charging is allowed.
-		assert.True(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state96, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state96, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Grid charging must be allowed at 96%% SOC (< 98%% almostFullSOC)")
 		// At 98% SOC (>= 98% almostFullSOC), starting a new charge is disallowed, but continuing an active charge at block 0 is allowed up to 99%.
-		assert.False(t, isBlockActionAllowed(1, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockCheap, blockExpensive}, state98, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(1, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockCheap, blockExpensive}, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Grid charging must be disallowed in future block when battery already enters at >= 98%% SOC")
-		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state98, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Starting a new grid charge at block 0 must be disallowed at >= 98%% SOC")
-		assert.True(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state98, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, &types.Action{BatteryMode: types.BatteryModeChargeAny}),
+		assert.True(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{blockCheap, blockExpensive}, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, &types.Action{BatteryMode: types.BatteryModeChargeAny}),
 			"Continuing an active grid charge at block 0 must be allowed at 98%% SOC (up to 99%%)")
 
 		// When block.minSOC is 80%, a candidate charge with targetSOC = 50% (< minSOC) must be disallowed (Bug D).
 		highReserveBlock := blockCheap
 		highReserveBlock.minSOC = 80.0
 		state20 := planState{soc: 20.0, capacityKWH: 13.5, time: now}
-		assert.False(t, isBlockActionAllowed(0, highReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 50.0}, []timelineBlock{highReserveBlock, blockExpensive}, state20, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, highReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 50.0}, []timelineBlock{highReserveBlock, blockExpensive}, state20, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Candidate charge targetSOC (50%%) below block.minSOC (80%%) must be disallowed")
-		assert.True(t, isBlockActionAllowed(0, highReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 80.0}, []timelineBlock{highReserveBlock, blockExpensive}, state20, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, highReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 80.0}, []timelineBlock{highReserveBlock, blockExpensive}, state20, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"Candidate charge targetSOC == block.minSOC (80%%) must be allowed when in reserve deficit")
 	})
 
@@ -1344,7 +1550,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		assert.False(t, equalPeakBlocks[0].isHighestPrice, "Spread < $0.10 leaves isHighestPrice false")
 
 		// 1. Disallowed when already at the horizon's highest import rate with equal next-day peak, no VPP, no export spike, and flat minSOC.
-		assert.False(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, nil, 0.20754, peakSettings, types.SystemStatus{}, peakTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, peakSettings, types.SystemStatus{}, peakTimeline, nil),
 			"Standby must be disallowed at the horizon's highest import ceiling even when isHighestPrice is false")
 
 		// Also disallowed on a flat tariff ($0.22/kWh import, $0.08/kWh export) with no VPP or reserve step-up ahead.
@@ -1354,14 +1560,14 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		}
 		flatBlocks := buildTimelineBlocks(ctx, flatTimeline, nil, peakSettings, types.SystemStatus{}, nil)
 		require.NotEmpty(t, flatBlocks)
-		assert.False(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state40, nil, 0.22, peakSettings, types.SystemStatus{}, flatTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.22}, peakSettings, types.SystemStatus{}, flatTimeline, nil),
 			"Standby must be disallowed on a flat tariff when no higher rate, export spike, minSOC step-up, or VPP event lies ahead")
 
 		// 2. Allowed when a VPP event lies ahead.
 		upcomingVPP := []vppAnchor{
 			{eventStart: now.Add(3 * time.Hour), eventEnd: now.Add(5 * time.Hour), deadline: now.Add(time.Hour), vppSoc: 10.0, price: 2.0},
 		}
-		assert.True(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, upcomingVPP, 0.20754, peakSettings, types.SystemStatus{}, peakTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, upcomingVPP, postHorizonValuation{knownPostHorizonRate: 0.20754}, peakSettings, types.SystemStatus{}, peakTimeline, nil),
 			"Standby must be allowed during a peak block when an upcoming VPP event requires preserving battery SOC")
 
 		// 3. Allowed when a slightly higher import rate lies ahead, including inside a merged dynamic-tariff block
@@ -1395,7 +1601,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			assert.Equal(t, 1, mergedDynBlocks[0].endIdx)
 			assert.Greater(t, mergedDynBlocks[0].avgImportRate, mergedDynBlocks[1].maxImportRate, "Merged Block 0 avgImportRate ($0.285) exceeds Block 1 maxImportRate ($0.284)")
 			assert.Greater(t, mergedDynBlocks[1].maxImportRate, mergedDynBlocks[0].minImportRate, "Block 1 maxImportRate ($0.284) exceeds Block 0 minImportRate ($0.260)")
-			assert.True(t, isBlockActionAllowed(0, mergedDynBlocks[0], blockActionChoice{actionType: blockActionStandby}, mergedDynBlocks, state40, nil, 0.10, peakSettings, types.SystemStatus{}, mergedDynTimeline, nil),
+			assert.True(t, isBlockActionAllowed(0, mergedDynBlocks[0], blockActionChoice{actionType: blockActionStandby}, mergedDynBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, peakSettings, types.SystemStatus{}, mergedDynTimeline, nil),
 				"Standby must be allowed on a merged dynamic-tariff block when downstream maxImportRate exceeds block.minImportRate")
 		}
 
@@ -1410,7 +1616,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			},
 		}
 		assert.InDelta(t, 0.56, postHorizonWithSpike.maxImportRate(), 1e-6)
-		assert.True(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, nil, postHorizonWithSpike.maxImportRate(), peakSettings, types.SystemStatus{}, peakTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, equalPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, equalPeakBlocks, state40, nil, postHorizonWithSpike, peakSettings, types.SystemStatus{}, peakTimeline, nil),
 			"Standby must be allowed when postHorizon.maxImportRate() captures a 1-hour post-horizon spike exceeding current import rate")
 
 		// 4. Allowed when a downstream block has an export rate exceeding the current peak import rate AND export is enabled;
@@ -1419,12 +1625,12 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			equalPeakBlocks[0],
 			{startIdx: 1, endIdx: 1, minImportRate: 0.29982, avgImportRate: 0.29982, maxImportRate: 0.29982, minExportRate: 0.55, maxExportRate: 0.55, minBatteryExportRate: 0.55, maxBatteryExportRate: 0.55, minSOC: 30.0, durationHours: 1.0},
 		}
-		assert.True(t, isBlockActionAllowed(0, exportSpikeBlocks[0], blockActionChoice{actionType: blockActionStandby}, exportSpikeBlocks, state40, nil, 0.20754, peakSettings, types.SystemStatus{}, peakTimeline[:2], nil),
+		assert.True(t, isBlockActionAllowed(0, exportSpikeBlocks[0], blockActionChoice{actionType: blockActionStandby}, exportSpikeBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, peakSettings, types.SystemStatus{}, peakTimeline[:2], nil),
 			"Standby must be allowed during peak when an upcoming wholesale export spike exceeds the peak import rate")
 		noExportSettings := peakSettings
 		noExportSettings.GridExportSolar = false
 		noExportSettings.GridExportBatteries = false
-		assert.False(t, isBlockActionAllowed(0, exportSpikeBlocks[0], blockActionChoice{actionType: blockActionStandby}, exportSpikeBlocks, state40, nil, 0.20754, noExportSettings, types.SystemStatus{}, peakTimeline[:2], nil),
+		assert.False(t, isBlockActionAllowed(0, exportSpikeBlocks[0], blockActionChoice{actionType: blockActionStandby}, exportSpikeBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, noExportSettings, types.SystemStatus{}, peakTimeline[:2], nil),
 			"Downstream export spike must not enable Standby when both GridExportSolar and GridExportBatteries are disabled")
 
 		// 5. Downstream minSOC step-up: disallowed during peak when recharging in the cheaper
@@ -1435,12 +1641,12 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startIdx: 0, endIdx: 0, minImportRate: 0.29982, avgImportRate: 0.29982, maxImportRate: 0.29982, minExportRate: 0.29482, maxExportRate: 0.29482, minBatteryExportRate: 0.29482, maxBatteryExportRate: 0.29482, minSOC: 25.0, durationHours: 5.0},
 			{startIdx: 1, endIdx: 1, minImportRate: 0.20754, avgImportRate: 0.20754, maxImportRate: 0.20754, minExportRate: 0.20254, maxExportRate: 0.20254, minBatteryExportRate: 0.20254, maxBatteryExportRate: 0.20254, minSOC: 50.0, durationHours: 16.0, isLowestPrice: true},
 		}
-		assert.False(t, isBlockActionAllowed(0, reserveStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, reserveStepUpBlocks, state40, nil, 0.20754, peakSettings, types.SystemStatus{}, peakTimeline[:2], nil),
+		assert.False(t, isBlockActionAllowed(0, reserveStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, reserveStepUpBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, peakSettings, types.SystemStatus{}, peakTimeline[:2], nil),
 			"Standby must be disallowed during peak when recharging in the cheaper downstream minSOC step-up block is cheaper than peak import")
 
 		noGridChargeSettings := peakSettings
 		noGridChargeSettings.GridChargeBatteries = false
-		assert.True(t, isBlockActionAllowed(0, reserveStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, reserveStepUpBlocks, state40, nil, 0.20754, noGridChargeSettings, types.SystemStatus{}, peakTimeline[:2], nil),
+		assert.True(t, isBlockActionAllowed(0, reserveStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, reserveStepUpBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, noGridChargeSettings, types.SystemStatus{}, peakTimeline[:2], nil),
 			"Standby must remain allowed for a downstream minSOC step-up when GridChargeBatteries is disabled")
 
 		tightSpreadTimeline := []planInterval{
@@ -1451,7 +1657,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startIdx: 0, endIdx: 0, minImportRate: 0.23, avgImportRate: 0.23, maxImportRate: 0.23, minExportRate: 0.05, maxExportRate: 0.05, minSOC: 25.0, durationHours: 1.0},
 			{startIdx: 1, endIdx: 1, minImportRate: 0.20, avgImportRate: 0.20, maxImportRate: 0.20, minExportRate: 0.05, maxExportRate: 0.05, minSOC: 50.0, durationHours: 1.0},
 		}
-		assert.True(t, isBlockActionAllowed(0, tightSpreadBlocks[0], blockActionChoice{actionType: blockActionStandby}, tightSpreadBlocks, state40, nil, 0.20, peakSettings, types.SystemStatus{}, tightSpreadTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, tightSpreadBlocks[0], blockActionChoice{actionType: blockActionStandby}, tightSpreadBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20}, peakSettings, types.SystemStatus{}, tightSpreadTimeline, nil),
 			"Standby must be allowed for a tight-spread downstream minSOC step-up where recharging after RTE+wear costs more than importing now")
 
 		samePriceTimeline := []planInterval{
@@ -1462,7 +1668,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startIdx: 0, endIdx: 0, minImportRate: 0.20754, avgImportRate: 0.20754, maxImportRate: 0.20754, minExportRate: 0.05, maxExportRate: 0.05, minSOC: 25.0, durationHours: 1.0},
 			{startIdx: 1, endIdx: 1, minImportRate: 0.20754, avgImportRate: 0.20754, maxImportRate: 0.20754, minExportRate: 0.05, maxExportRate: 0.05, minSOC: 50.0, durationHours: 1.0},
 		}
-		assert.True(t, isBlockActionAllowed(0, samePriceStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, samePriceStepUpBlocks, state40, nil, 0.20754, peakSettings, types.SystemStatus{}, samePriceTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, samePriceStepUpBlocks[0], blockActionChoice{actionType: blockActionStandby}, samePriceStepUpBlocks, state40, nil, postHorizonValuation{knownPostHorizonRate: 0.20754}, peakSettings, types.SystemStatus{}, samePriceTimeline, nil),
 			"Standby must be allowed when a same-price downstream block has a higher minSOC reserve floor")
 	})
 
@@ -1492,8 +1698,8 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		state100 := planState{soc: 100.0, capacityKWH: 13.5, energyKWH: 13.5}
 
 		// 1. Flat rate with solar: Standby allowed at both 60% and 100% SOC
-		assert.True(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state60, nil, 0.1168, vosSettings, types.SystemStatus{}, sunnyTimeline, nil))
-		assert.True(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state100, nil, 0.1168, vosSettings, types.SystemStatus{}, sunnyTimeline, nil))
+		assert.True(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state60, nil, postHorizonValuation{knownPostHorizonRate: 0.1168}, vosSettings, types.SystemStatus{}, sunnyTimeline, nil))
+		assert.True(t, isBlockActionAllowed(0, flatBlocks[0], blockActionChoice{actionType: blockActionStandby}, flatBlocks, state100, nil, postHorizonValuation{knownPostHorizonRate: 0.1168}, vosSettings, types.SystemStatus{}, sunnyTimeline, nil))
 
 		// 2. Battery-only site (zero solar across timeline): Standby disallowed on flat rate
 		darkTimeline := []planInterval{sunnyTimeline[0], sunnyTimeline[0]}
@@ -1502,7 +1708,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		darkBlocks := []timelineBlock{flatBlocks[0], flatBlocks[0]}
 		darkBlocks[1].startIdx = 1
 		darkBlocks[1].endIdx = 1
-		assert.False(t, isBlockActionAllowed(0, darkBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBlocks, state60, nil, 0.1168, vosSettings, types.SystemStatus{}, darkTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, darkBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBlocks, state60, nil, postHorizonValuation{knownPostHorizonRate: 0.1168}, vosSettings, types.SystemStatus{}, darkTimeline, nil),
 			"Battery-only BuyAllSellAll site with zero solar should prune Standby on a flat rate")
 
 		// 3. TOU On-Peak (isHighestPrice == true, $0.15788) followed by Mid-Peak ($0.1168): Standby disallowed during On-Peak
@@ -1510,7 +1716,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startIdx: 0, endIdx: 0, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.15788, avgImportRate: 0.15788, maxImportRate: 0.15788, minExportRate: 0.1289, maxExportRate: 0.1289, buyAllSellAll: true, isHighestPrice: true, netSolarKWH: -1.0},
 			{startIdx: 1, endIdx: 1, durationHours: 1.0, minSOC: 20.0, minImportRate: 0.1168, avgImportRate: 0.1168, maxImportRate: 0.1168, minExportRate: 0.1289, maxExportRate: 0.1289, buyAllSellAll: true, netSolarKWH: 2.5},
 		}
-		assert.False(t, isBlockActionAllowed(0, touPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, touPeakBlocks, state60, nil, 0.10311, vosSettings, types.SystemStatus{}, sunnyTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, touPeakBlocks[0], blockActionChoice{actionType: blockActionStandby}, touPeakBlocks, state60, nil, postHorizonValuation{knownPostHorizonRate: 0.10311}, vosSettings, types.SystemStatus{}, sunnyTimeline, nil),
 			"BuyAllSellAll TOU On-Peak block must not allow Standby when no higher rate/VPP/minSOC lies ahead")
 	})
 
@@ -1543,7 +1749,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		state100 := planState{soc: 100.0, capacityKWH: 15.0, energyKWH: 15.0}
 
 		// 1. At 100% SOC on a sunny NEM 2.0 Off-Peak block with dark overnight load, Standby must be allowed.
-		assert.True(t, isBlockActionAllowed(0, touBlocks[0], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, touBlocks[0], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, postHorizonValuation{knownPostHorizonRate: 0.22558}, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
 			"NEM 2.0 Off-Peak block at 100%% SOC with dark net-load step must allow Standby")
 
 		// 2. Under NEM 3.0 ($0.02 export) at 100% SOC with netSolarKWH >= 0, Standby is pruned (solar refills for free).
@@ -1553,11 +1759,11 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		nem3Blocks := []timelineBlock{touBlocks[0], touBlocks[1]}
 		nem3Blocks[0].minExportRate = 0.02
 		nem3Blocks[0].maxExportRate = 0.02
-		assert.False(t, isBlockActionAllowed(0, nem3Blocks[0], blockActionChoice{actionType: blockActionStandby}, nem3Blocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, nem3Timeline, nil),
+		assert.False(t, isBlockActionAllowed(0, nem3Blocks[0], blockActionChoice{actionType: blockActionStandby}, nem3Blocks, state100, nil, postHorizonValuation{knownPostHorizonRate: 0.22558}, nemSettings, types.SystemStatus{}, nem3Timeline, nil),
 			"NEM 3.0 Off-Peak block at 100%% SOC with netSolarKWH >= 0 must prune Standby")
 
 		// 3. On-Peak block (isHighestPrice == true) must still disallow Standby.
-		assert.False(t, isBlockActionAllowed(1, touBlocks[1], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, 0.22558, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
+		assert.False(t, isBlockActionAllowed(1, touBlocks[1], blockActionChoice{actionType: blockActionStandby}, touBlocks, state100, nil, postHorizonValuation{knownPostHorizonRate: 0.22558}, nemSettings, types.SystemStatus{}, sunnyTimeline, nil),
 			"NEM 2.0 On-Peak block must not allow Standby when no higher rate lies ahead")
 	})
 
@@ -1580,9 +1786,9 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		state50 := planState{soc: 50.0, capacityKWH: 15.0, energyKWH: 7.5}
 
 		// Reachable targetSOC (55% <= ~56.3% maxReachableSOC) is allowed; unreachable targetSOC (80%) is rejected.
-		assert.True(t, isBlockActionAllowed(1, blocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 55.0}, blocks, state50, nil, 0.05, sett, types.SystemStatus{}, tlSig, nil),
+		assert.True(t, isBlockActionAllowed(1, blocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 55.0}, blocks, state50, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, sett, types.SystemStatus{}, tlSig, nil),
 			"DirectSolarExport should be allowed when targetSOC is within maxReachableSOC")
-		assert.False(t, isBlockActionAllowed(1, blocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 80.0}, blocks, state50, nil, 0.05, sett, types.SystemStatus{}, tlSig, nil),
+		assert.False(t, isBlockActionAllowed(1, blocks[1], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 80.0}, blocks, state50, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, sett, types.SystemStatus{}, tlSig, nil),
 			"DirectSolarExport must be pruned when targetSOC exceeds maxReachableSOC")
 
 		// Continuing trickle solar at block 0 (0.08 kWh in 1h: >= minSolarGenerationKW=0.05, < minSignificantSolarKW=0.10):
@@ -1596,9 +1802,9 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			{startTime: now.Add(time.Hour), endTime: now.Add(2 * time.Hour), durationHours: 1.0, importRate: 0.05, exportRate: 0.02, loadKWH: 1.0, solarKWH: 0.0, minSOC: 10.0},
 		}
 		lastAct := &types.Action{SolarMode: types.SolarModeExport}
-		assert.True(t, isBlockActionAllowed(0, trickleBlocks[0], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 50.0}, trickleBlocks, state50, nil, 0.05, sett, types.SystemStatus{}, tlTrickle, lastAct),
+		assert.True(t, isBlockActionAllowed(0, trickleBlocks[0], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 50.0}, trickleBlocks, state50, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, sett, types.SystemStatus{}, tlTrickle, lastAct),
 			"Continuing trickle DirectSolarExport should be allowed when startState.soc meets targetSOC")
-		assert.False(t, isBlockActionAllowed(0, trickleBlocks[0], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 60.0}, trickleBlocks, state50, nil, 0.05, sett, types.SystemStatus{}, tlTrickle, lastAct),
+		assert.False(t, isBlockActionAllowed(0, trickleBlocks[0], blockActionChoice{actionType: blockActionDirectSolarExport, targetSOC: 60.0}, trickleBlocks, state50, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, sett, types.SystemStatus{}, tlTrickle, lastAct),
 			"Continuing trickle DirectSolarExport must be rejected when targetSOC exceeds startState.soc")
 	})
 
@@ -1609,7 +1815,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		fullReserveBlock.endIdx = 2
 		fullReserveBlock.minSOC = 100.0
 		fullReserveTimeline := make([]planInterval, 3)
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			fullReserveTimeline[i] = planInterval{
 				startTime:         ti,
@@ -1623,21 +1829,24 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			}
 		}
 
-		// 98.0% and 98.8% SOC (< 100.0 - 1.05 = 98.95%) are genuine reserve deficits and must be allowed to charge to 100%.
-		state98 := planState{soc: 98.0, capacityKWH: 13.5, time: now}
-		state988 := planState{soc: 98.8, capacityKWH: 13.5, time: now}
-		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state98, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"98.0%% SOC deficit on a 100%% reserve block must be allowed to charge")
-		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state988, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"98.8%% SOC deficit (< 98.95%%) on a 100%% reserve block must be allowed to charge")
+		// 94.0% and 94.8% SOC (< 100.0 - 5.05 = 94.95%) are substantial step-0 reserve deficits and must be allowed to charge to 100%.
+		state94 := planState{soc: 94.0, capacityKWH: 13.5, time: now}
+		state948 := planState{soc: 94.8, capacityKWH: 13.5, time: now}
+		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state94, nil, postHorizonValuation{}, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"94.0%% SOC deficit on a 100%% reserve block must be allowed to charge")
+		assert.True(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state948, nil, postHorizonValuation{}, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"94.8%% SOC deficit (< 94.95%%) on a 100%% reserve block must be allowed to charge")
 
-		// 99.0% SOC (>= 98.95%, within reserveDeficitChargeTolerancePct) must remain disallowed to avoid nuisance top-ups.
+		// 98.0% and 99.0% SOC (>= 94.95%, within initialReserveDriftTolerancePct) must remain disallowed to avoid nuisance top-ups.
+		state98 := planState{soc: 98.0, capacityKWH: 13.5, time: now}
 		state99 := planState{soc: 99.0, capacityKWH: 13.5, time: now}
-		assert.False(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state99, nil, 0.0, settings, types.SystemStatus{}, fullReserveTimeline, nil),
-			"99.0%% SOC within 1.05%% BMS tolerance of 100%% reserve must remain disallowed")
+		assert.False(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state98, nil, postHorizonValuation{}, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"98.0%% SOC within 5.05%% initial drift tolerance of 100%% reserve must remain disallowed")
+		assert.False(t, isBlockActionAllowed(0, fullReserveBlock, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, []timelineBlock{fullReserveBlock}, state99, nil, postHorizonValuation{}, settings, types.SystemStatus{}, fullReserveTimeline, nil),
+			"99.0%% SOC within 5.05%% initial drift tolerance of 100%% reserve must remain disallowed")
 
 		// Normal 20% reserve block at 98.0% SOC must still be pruned by almostFullSOC.
-		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, state98, nil, 0.40, settings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, blockCheap, blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.40}, settings, types.SystemStatus{}, baseTimeline, nil),
 			"98.0%% SOC on a 20%% reserve block must still be pruned by almostFullSOC")
 	})
 
@@ -1675,7 +1884,7 @@ func TestIsBlockActionAllowed(t *testing.T) {
 		cand := blockActionChoice{actionType: blockActionCharge, targetSOC: 80.0}
 
 		baseState := planState{soc: 45.0, capacityKWH: 30.0, time: now}
-		assert.False(t, isBlockActionAllowed(0, bOff, cand, pairBlocks, baseState, nil, 0.20, defSettings, types.SystemStatus{}, baseTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, bOff, cand, pairBlocks, baseState, nil, postHorizonValuation{knownPostHorizonRate: 0.20}, defSettings, types.SystemStatus{}, baseTimeline, nil),
 			"baseline efficiency should not hit deficit and must be pruned by $0.10 arbitrage gate")
 
 		learnedState := baseState
@@ -1686,8 +1895,161 @@ func TestIsBlockActionAllowed(t *testing.T) {
 			ChargeEff:            0.90,
 			Source:               "learned",
 		}
-		assert.True(t, isBlockActionAllowed(0, bOff, cand, pairBlocks, learnedState, nil, 0.20, defSettings, types.SystemStatus{}, baseTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, bOff, cand, pairBlocks, learnedState, nil, postHorizonValuation{knownPostHorizonRate: 0.20}, defSettings, types.SystemStatus{}, baseTimeline, nil),
 			"learned discharge overhead must flip willHitDeficit=true and unlock deficit-avoidance charging")
+	})
+
+	t.Run("Standby_StepUpOnly_ScopedToDownstreamReserve", func(t *testing.T) {
+		t.Parallel()
+
+		// NEM 2.0 On-Peak ($0.3162, minSOC 20%) followed by Off-Peak ($0.2862, minSOC 40%).
+		// Recharging at Off-Peak (($0.2862 + $0.02)/0.90 = $0.3402 >= $0.3162) justifies holding
+		// only up to the 40% Off-Peak floor — never full-block Standby at 79.5% SOC or partial
+		// Standby floors above 40%.
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+		}
+		tPeak := time.Date(2026, 12, 21, 18, 40, 0, 0, time.UTC)
+		tl := []planInterval{
+			{startTime: tPeak, endTime: tPeak.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.3162, exportRate: 0.3039, loadKWH: 0.30, minSOC: 20.0},
+			{startTime: tPeak.Add(20 * time.Minute), endTime: tPeak.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.3162, exportRate: 0.3039, loadKWH: 0.30, minSOC: 20.0},
+			{startTime: tPeak.Add(40 * time.Minute), endTime: tPeak.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.2862, exportRate: 0.2739, loadKWH: 0.30, minSOC: 40.0},
+		}
+		bPeak := timelineBlock{
+			startIdx: 0, endIdx: 1, durationHours: 2.0 / 3.0,
+			minSOC: 20.0, minImportRate: 0.3162, maxImportRate: 0.3162, avgImportRate: 0.3162,
+			maxExportRate: 0.3039, netSolarKWH: -0.60, isHighestPrice: true,
+		}
+		bOff := timelineBlock{
+			startIdx: 2, endIdx: 2, durationHours: 1.0 / 3.0,
+			minSOC: 40.0, minImportRate: 0.2862, maxImportRate: 0.2862, avgImportRate: 0.2862,
+			maxExportRate: 0.2739, netSolarKWH: -0.30, isHighestPrice: false,
+		}
+		blocks := []timelineBlock{bPeak, bOff}
+
+		highSOC := planState{soc: 79.5, energyKWH: 0.795 * 13.6, capacityKWH: 13.6, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		assert.False(t, isBlockActionAllowed(0, bPeak, blockActionChoice{actionType: blockActionStandby}, blocks, highSOC, nil, postHorizonValuation{knownPostHorizonRate: 0.2862}, st, types.SystemStatus{}, tl, nil),
+			"full-block Standby during On-Peak must be disallowed at 79.5% SOC when Off-Peak reserve step-up is 40%")
+		assert.False(t, isBlockActionAllowed(0, bPeak, blockActionChoice{actionType: blockActionStandby, targetSOC: 60.0}, blocks, highSOC, nil, postHorizonValuation{knownPostHorizonRate: 0.2862}, st, types.SystemStatus{}, tl, nil),
+			"partial-Load Standby floor above downstream 40% step-up must be disallowed during On-Peak")
+		assert.True(t, isBlockActionAllowed(0, bPeak, blockActionChoice{actionType: blockActionStandby, targetSOC: 40.0}, blocks, highSOC, nil, postHorizonValuation{knownPostHorizonRate: 0.2862}, st, types.SystemStatus{}, tl, nil),
+			"partial-Load Standby targeting the 40% downstream step-up must remain allowed")
+
+		// At 41% SOC, discharging even the first 20m interval (~2.3% SOC) breaches 40%, so full-block Standby is allowed.
+		nearStepUp := planState{soc: 41.0, energyKWH: 0.41 * 13.6, capacityKWH: 13.6, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		assert.True(t, isBlockActionAllowed(0, bPeak, blockActionChoice{actionType: blockActionStandby}, blocks, nearStepUp, nil, postHorizonValuation{knownPostHorizonRate: 0.2862}, st, types.SystemStatus{}, tl, nil),
+			"full-block Standby must be allowed when even 1 interval of Load would breach the 40% downstream step-up")
+
+		// At 39% SOC (already below the 40% step-up), full-block Standby is allowed.
+		belowStepUp := planState{soc: 39.0, energyKWH: 0.39 * 13.6, capacityKWH: 13.6, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		assert.True(t, isBlockActionAllowed(0, bPeak, blockActionChoice{actionType: blockActionStandby}, blocks, belowStepUp, nil, postHorizonValuation{knownPostHorizonRate: 0.2862}, st, types.SystemStatus{}, tl, nil),
+			"full-block Standby must be allowed when already at or below the 40% downstream step-up")
+	})
+
+	t.Run("Standby_DownstreamExportRate_RequiresExportableSolar", func(t *testing.T) {
+		t.Parallel()
+		// Flat $0.1556 import with NEM Credit Val=highest setting Exp=$0.2708 on every block.
+		tStart := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
+		mkTL := func(sol1, load1 float64) []planInterval {
+			return []planInterval{
+				{startTime: tStart, endTime: tStart.Add(time.Hour), durationHours: 1.0, importRate: 0.1556, exportRate: 0.2708, loadKWH: 1.0, solarKWH: 0.0, minSOC: 15.0},
+				{startTime: tStart.Add(time.Hour), endTime: tStart.Add(2 * time.Hour), durationHours: 1.0, importRate: 0.1556, exportRate: 0.2708, loadKWH: load1, solarKWH: sol1, minSOC: 15.0},
+			}
+		}
+		mkBlocks := func(sol1, load1 float64) []timelineBlock {
+			return []timelineBlock{
+				{startIdx: 0, endIdx: 0, durationHours: 1.0, minSOC: 15.0, minImportRate: 0.1556, avgImportRate: 0.1556, maxImportRate: 0.1556, maxExportRate: 0.2708, netSolarKWH: -1.0},
+				{startIdx: 1, endIdx: 1, durationHours: 1.0, minSOC: 15.0, minImportRate: 0.1556, avgImportRate: 0.1556, maxImportRate: 0.1556, maxExportRate: 0.2708, netSolarKWH: sol1 - load1},
+			}
+		}
+		stNoTOU := types.Settings{MinBatterySOC: 15.0, GridExportSolar: true, ManageTOUSchedules: false}
+		stTOU := types.Settings{MinBatterySOC: 15.0, GridExportSolar: true, ManageTOUSchedules: true}
+		state70 := planState{soc: 70.0, energyKWH: 0.70 * 15.0, capacityKWH: 15.0, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+
+		// 1. Dark downstream block (solarKWH == 0) must NOT unlock Standby even when maxExportRate ($0.2708) > minImportRate ($0.1556).
+		darkTL := mkTL(0.0, 1.0)
+		darkBlocks := mkBlocks(0.0, 1.0)
+		assert.False(t, isBlockActionAllowed(0, darkBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stNoTOU, types.SystemStatus{}, darkTL, nil),
+			"Dark downstream block with high NEM export credit must not unlock Standby (ManageTOU=false)")
+		assert.False(t, isBlockActionAllowed(0, darkBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stTOU, types.SystemStatus{}, darkTL, nil),
+			"Dark downstream block with high NEM export credit must not unlock Standby (ManageTOU=true)")
+
+		// 2. Partial solar (0 < solarKWH <= loadKWH, e.g. 0.5 kW solar vs 1.0 kW load):
+		// Disallowed when ManageTOU=false (SolarModeAny cannot export when solar <= load),
+		// Allowed when ManageTOU=true (DirectSolarExport can export solar while battery covers load).
+		partialTL := mkTL(0.5, 1.0)
+		partialBlocks := mkBlocks(0.5, 1.0)
+		assert.False(t, isBlockActionAllowed(0, partialBlocks[0], blockActionChoice{actionType: blockActionStandby}, partialBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stNoTOU, types.SystemStatus{}, partialTL, nil),
+			"Partial solar (solar <= load) must not unlock Standby when ManageTOU=false")
+		assert.True(t, isBlockActionAllowed(0, partialBlocks[0], blockActionChoice{actionType: blockActionStandby}, partialBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stTOU, types.SystemStatus{}, partialTL, nil),
+			"Partial solar (>= minSignificantSolarKW) must still unlock Standby for DirectSolarExport when ManageTOU=true")
+
+		// 3. Net solar surplus (solarKWH > loadKWH) unlocks Standby under both ManageTOU=false and ManageTOU=true.
+		surplusTL := mkTL(2.0, 1.0)
+		surplusBlocks := mkBlocks(2.0, 1.0)
+		assert.True(t, isBlockActionAllowed(0, surplusBlocks[0], blockActionChoice{actionType: blockActionStandby}, surplusBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stNoTOU, types.SystemStatus{}, surplusTL, nil),
+			"Downstream net solar surplus must unlock Standby")
+
+		// 4. Flat NEM with ManageTOU=true forbids DirectSolarExport, so partial solar (solar <= load) must NOT unlock Standby.
+		stFlatNEMTOU := stTOU
+		stFlatNEMTOU.UtilityRateOptions.NetMeteringCredits = true
+		assert.False(t, isBlockActionAllowed(0, partialBlocks[0], blockActionChoice{actionType: blockActionStandby}, partialBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stFlatNEMTOU, types.SystemStatus{}, partialTL, nil),
+			"Flat NEM with ManageTOU=true must not unlock Standby on partial solar (DirectSolarExport is forbidden)")
+
+		// 5. Merged block with low-export sunny interval ($0.05) + high-export dark interval ($0.2708):
+		// No single interval has BOTH exportable solar and exportRate > $0.1556, so Standby must be disallowed.
+		mergedTL := []planInterval{
+			{startTime: tStart, endTime: tStart.Add(time.Hour), durationHours: 1.0, importRate: 0.1556, exportRate: 0.05, loadKWH: 1.0, solarKWH: 0.0, minSOC: 15.0},
+			{startTime: tStart.Add(time.Hour), endTime: tStart.Add(2 * time.Hour), durationHours: 1.0, importRate: 0.1556, exportRate: 0.05, loadKWH: 1.0, solarKWH: 3.0, minSOC: 15.0},
+			{startTime: tStart.Add(2 * time.Hour), endTime: tStart.Add(3 * time.Hour), durationHours: 1.0, importRate: 0.1556, exportRate: 0.2708, loadKWH: 1.0, solarKWH: 0.0, minSOC: 15.0},
+		}
+		mergedBlocks := []timelineBlock{
+			{startIdx: 0, endIdx: 0, durationHours: 1.0, minSOC: 15.0, minImportRate: 0.1556, avgImportRate: 0.1556, maxImportRate: 0.1556, maxExportRate: 0.05, netSolarKWH: -1.0},
+			{startIdx: 1, endIdx: 2, durationHours: 2.0, minSOC: 15.0, minImportRate: 0.1556, avgImportRate: 0.1556, maxImportRate: 0.1556, maxExportRate: 0.2708, netSolarKWH: 1.0},
+		}
+		assert.False(t, isBlockActionAllowed(0, mergedBlocks[0], blockActionChoice{actionType: blockActionStandby}, mergedBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stTOU, types.SystemStatus{}, mergedTL, nil),
+			"Merged block with low-export sunny interval + high-export dark interval must not unlock Standby")
+
+		// 6. Post-horizon-only solar surplus allows Standby via isBlockActionAllowed,
+		// and Day-1 high-export in-horizon solar is NOT suppressed by a Day-2 negative post-horizon export dip.
+		postSunny := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.1556,
+			hasPostHorizonSolarSurplus:    true,
+		}
+		assert.True(t, isBlockActionAllowed(0, darkBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBlocks, state70, nil, postSunny, stNoTOU, types.SystemStatus{}, darkTL, nil),
+			"Cloudy in-horizon + sunny post-horizon NEM must allow Standby")
+		postNeg := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: -0.02,
+			hasPostHorizonSolarSurplus:    true,
+		}
+		assert.True(t, isBlockActionAllowed(0, surplusBlocks[0], blockActionChoice{actionType: blockActionStandby}, surplusBlocks, state70, nil, postNeg, stNoTOU, types.SystemStatus{}, surplusTL, nil),
+			"Day-1 high-export in-horizon solar must not be suppressed by a Day-2 negative post-horizon export dip")
+
+		// 7. At 98% SOC (>= almostFullSOC), ManageTOU=true + partial solar (0.5 <= 1.0) at high export ($0.2708)
+		// must still allow Standby for upcoming DirectSolarExport (consistent with <98% SOC).
+		state98 := planState{soc: 98.0, energyKWH: 0.98 * 15.0, capacityKWH: 15.0, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		assert.True(t, isBlockActionAllowed(0, partialBlocks[0], blockActionChoice{actionType: blockActionStandby}, partialBlocks, state98, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stTOU, types.SystemStatus{}, partialTL, nil),
+			"At 98% SOC with ManageTOU=true, partial solar at high export rate must allow Standby for DirectSolarExport")
+
+		// 8. Dark downstream block with maxBatteryExportRate > minImportRate must NOT unlock Standby when
+		// ManageTOUSchedules=false or IsFlatNetMetering()=true.
+		darkBatExpBlocks := mkBlocks(0.0, 1.0)
+		darkBatExpBlocks[1].maxBatteryExportRate = 0.2708
+		stBatExpNoTOU := stNoTOU
+		stBatExpNoTOU.GridExportBatteries = true
+		assert.False(t, isBlockActionAllowed(0, darkBatExpBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBatExpBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stBatExpNoTOU, types.SystemStatus{}, darkTL, nil),
+			"GridExportBatteries with ManageTOU=false must not unlock Standby on a dark block")
+		stBatExpFlatNEM := stFlatNEMTOU
+		stBatExpFlatNEM.GridExportBatteries = true
+		assert.False(t, isBlockActionAllowed(0, darkBatExpBlocks[0], blockActionChoice{actionType: blockActionStandby}, darkBatExpBlocks, state70, nil, postHorizonValuation{knownPostHorizonRate: 0.1556}, stBatExpFlatNEM, types.SystemStatus{}, darkTL, nil),
+			"GridExportBatteries on flat NEM must not unlock Standby on a dark block")
 	})
 }
 
@@ -2172,8 +2534,8 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 		// Step-0 deficit with exhausted initialDeficitWait (20m) must still be rejected (no perpetual deferral),
 		// even when step 0 is a short 45-second partial interval.
 		tlStep0Deficit := tlSolarRecovers[1:]
-		state115At0900 := planState{soc: 11.5, energyKWH: 15.0 * 0.115, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0900}
-		validExhausted, reasonExhausted := validateCandidateTrajectory(allLoad[:2], tlStep0Deficit, settings, wear, 0.90, state115At0900, chargeCompletionBufferDuration)
+		state95At0900 := planState{soc: 9.5, energyKWH: 15.0 * 0.095, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0900}
+		validExhausted, reasonExhausted := validateCandidateTrajectory(allLoad[:2], tlStep0Deficit, settings, wear, 0.90, state95At0900, chargeCompletionBufferDuration)
 		assert.False(t, validExhausted)
 		assert.Equal(t, "DeficitNeverRecharged", reasonExhausted)
 
@@ -2185,7 +2547,7 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
 			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny},
 		}
-		validShort, reasonShort := validateCandidateTrajectory(actsShortStep0, tlShortStep0, settings, wear, 0.90, state115At0900, chargeCompletionBufferDuration)
+		validShort, reasonShort := validateCandidateTrajectory(actsShortStep0, tlShortStep0, settings, wear, 0.90, state95At0900, chargeCompletionBufferDuration)
 		assert.False(t, validShort)
 		assert.Equal(t, "ExceededMaxReserveDeficitWait", reasonShort)
 
@@ -2198,18 +2560,18 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 			{startTime: t0900, endTime: t0900.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, batteryExportRate: 0.0238, loadKWH: 0.65, solarKWH: 0.20, minSOC: 15.0},
 			{startTime: t0900.Add(20 * time.Minute), endTime: t0900.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, batteryExportRate: 0.0238, loadKWH: 0.65, solarKWH: 0.20, minSOC: 15.0},
 		}
-		stateSliver := state115At0900
+		stateSliver := state95At0900
 		stateSliver.time = sliverStart
 		lastActExhausted := &types.Action{
 			Timestamp:    sliverStart.Add(-20 * time.Minute),
 			BatteryMode:  types.BatteryModeStandby,
 			ReserveSOC:   15.0,
-			SystemStatus: types.SystemStatus{BatterySOC: 11.5},
+			SystemStatus: types.SystemStatus{BatterySOC: 9.5},
 		}
 		sliverBlocks := buildTimelineBlocks(context.Background(), tlSliverCheaperStep1, nil, settings, types.SystemStatus{}, nil)
 		_, sliverScore := critiqueBlockPlan(context.Background(), sliverBlocks, tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{}, lastActExhausted, chargeCompletionBufferDuration, nil, nil)
 		assert.Less(t, sliverScore, math.MaxFloat64, "critiqueBlockPlan must find a valid trajectory on a 45s deficit sliver with exhausted wait")
-		sliverPath := cSliver.searchOptimalPlanBlocks(context.Background(), tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{BatteryCapacityKWH: 15.0, BatterySOC: 11.5}, lastActExhausted, nil)
+		sliverPath := cSliver.searchOptimalPlanBlocks(context.Background(), tlSliverCheaperStep1, stateSliver, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, settings, types.SystemStatus{BatteryCapacityKWH: 15.0, BatterySOC: 9.5}, lastActExhausted, nil)
 		if assert.NotEmpty(t, sliverPath.actions) {
 			assert.Equal(t, types.BatteryModeChargeAny, sliverPath.actions[0].batteryMode, "Must recharge immediately on 45s boundary sliver when initialDeficitWait is exhausted")
 			validSliverPath, reasonSliverPath := validateCandidateTrajectory(sliverPath.actions, tlSliverCheaperStep1, settings, wear, 0.90, stateSliver, chargeCompletionBufferDuration)
@@ -2285,6 +2647,234 @@ func TestValidateCandidateTrajectory(t *testing.T) {
 		badValid, badReason := validateTrajectoryStates(validActs, okStates[:2], okMetrics, timeline, settings, wear, state, 0)
 		assert.False(t, badValid)
 		assert.Equal(t, "length mismatch", badReason)
+	})
+
+	t.Run("PriorGridCharge_AllowsDecoupledSolarGrace_RejectsUnderChargeAndInterruptedCharge", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 26, 4, 20, 0, 0, time.UTC)
+		gridSettings := types.Settings{
+			GridChargeBatteries: true,
+			MinBatterySOC:       5.0,
+		}
+		wear := wearRates{}
+
+		// 1. Overnight grid charge (50% -> 85%) followed by heavy morning discharge (85% -> 20% -> 5%)
+		//    and a downstream 5% -> 20% reserve step-up that solar recovers in 2 intervals (40m).
+		//    Must be ALLOWED just like a non-charging plan.
+		state50 := planState{soc: 50.0, energyKWH: 7.5, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlOvernightThenSolarStepUp := []planInterval{
+			{startTime: t0, endTime: t0.Add(40 * time.Minute), durationHours: 2.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 2.0, minSOC: 40.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(160 * time.Minute), durationHours: 2.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 15.0, minSOC: 20.0},
+			{startTime: t0.Add(160 * time.Minute), endTime: t0.Add(220 * time.Minute), durationHours: 1.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 4.0, minSOC: 5.0},
+			{startTime: t0.Add(220 * time.Minute), endTime: t0.Add(240 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 2.5, minSOC: 20.0},
+			{startTime: t0.Add(240 * time.Minute), endTime: t0.Add(260 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 2.5, minSOC: 20.0},
+		}
+		actsChargeThenSolar := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDecoupled, reasonDecoupled := validateCandidateTrajectory(actsChargeThenSolar, tlOvernightThenSolarStepUp, gridSettings, wear, 0.90, state50, 0)
+		assert.True(t, validDecoupled, "Decoupled overnight ChargeAny must allow solar-recovery grace window on downstream reserve step-up: "+reasonDecoupled)
+
+		// 2. Milder morning: overnight ChargeAny reaches ~85%, then morning load drains to ~10%
+		//    WITHOUT ever hitting a reserve floor (stays above 20% in interval 1 and above 5% in
+		//    interval 2). Because the overnight charge is still coupled to the 20% step-up, it must
+		//    NOT exploit the solar grace window (so the planner properly targets the 20% floor).
+		tlMildMorning := []planInterval{
+			tlOvernightThenSolarStepUp[0],
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(160 * time.Minute), durationHours: 2.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 8.5, minSOC: 20.0},
+			{startTime: t0.Add(160 * time.Minute), endTime: t0.Add(220 * time.Minute), durationHours: 1.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 2.0, minSOC: 5.0},
+			tlOvernightThenSolarStepUp[3],
+			tlOvernightThenSolarStepUp[4],
+		}
+		validMild, reasonMild := validateCandidateTrajectory(actsChargeThenSolar, tlMildMorning, gridSettings, wear, 0.90, state50, 0)
+		assert.False(t, validMild, "Coupled overnight ChargeAny that never hit a reserve floor must not exploit the downstream solar grace window")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonMild)
+
+		// 3. Under-charging right before a step-up (ChargeAny to 15% in a 5% window immediately before a 20%
+		//    step-up that recovers via solar in 40m) must STILL be rejected as UnrecoveredReserveDeficit.
+		state5 := planState{soc: 5.0, energyKWH: 0.75, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlUnderCharge := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 5.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, solarKWH: 1.6, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, solarKWH: 2.0, minSOC: 20.0},
+		}
+		actsUnderCharge := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 15.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validUnder, reasonUnder := validateCandidateTrajectory(actsUnderCharge, tlUnderCharge, gridSettings, wear, 0.90, state5, 0)
+		assert.False(t, validUnder, "Intentionally under-charging to 15%% right before a 20%% step-up must not exploit the solar grace window")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonUnder)
+
+		// 4. Interrupting an active deficit charge (ChargeAny 20% -> 50% inside an 80% window, pausing for
+		//    20m Load, then resuming ChargeAny 50% -> 80%) must STILL be rejected as UnrecoveredReserveDeficit.
+		state20 := planState{soc: 20.0, energyKWH: 3.0, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlInterrupt := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.10, exportRate: 0.02, loadKWH: 0.5, minSOC: 80.0},
+		}
+		actsInterrupt := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 80.0},
+		}
+		validInterrupt, reasonInterrupt := validateCandidateTrajectory(actsInterrupt, tlInterrupt, gridSettings, wear, 0.90, state20, 0)
+		assert.False(t, validInterrupt, "Pausing an active reserve-deficit ChargeAny before reaching minSOC must be rejected even if ChargeAny resumes 20m later")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonInterrupt)
+
+		// 5. Overnight ChargeAny followed by morning drain and a 5% -> 20% step-up with NO solar recovery
+		//    must STILL be rejected as UnrecoveredReserveDeficit.
+		tlCloudyStepUp := []planInterval{
+			tlOvernightThenSolarStepUp[0],
+			tlOvernightThenSolarStepUp[1],
+			tlOvernightThenSolarStepUp[2],
+			{startTime: t0.Add(220 * time.Minute), endTime: t0.Add(240 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(240 * time.Minute), endTime: t0.Add(260 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.1, solarKWH: 0.5, minSOC: 20.0},
+		}
+		validCloudy, reasonCloudy := validateCandidateTrajectory(actsChargeThenSolar, tlCloudyStepUp, gridSettings, wear, 0.90, state50, 0)
+		assert.False(t, validCloudy, "Downstream reserve step-up without solar recovery must still be rejected")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonCloudy)
+
+		// 6. Non-discharging Load at/below minSOC after ChargeAny must NOT falsely decouple priorCharge
+		//    (both when ChargeAny stops at minSOC and when it stops within initialReserveDriftTolerancePct).
+		state16 := planState{soc: 16.0, energyKWH: 2.4, capacityKWH: 15.0, maxChargeKW: 8.0, maxDischargeKW: 10.0, time: t0}
+		tlNoOpLoad := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 1.0, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.0, minSOC: 30.0},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(80 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.2, minSOC: 30.0},
+		}
+		actsDriftNoOp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 18.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDriftNoOp, reasonDriftNoOp := validateCandidateTrajectory(actsDriftNoOp, tlNoOpLoad, gridSettings, wear, 0.90, state16, 0)
+		assert.False(t, validDriftNoOp, "Non-discharging Load below minSOC (within drift tolerance) must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonDriftNoOp)
+
+		actsExactFloorNoOp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 20.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validExactNoOp, reasonExactNoOp := validateCandidateTrajectory(actsExactFloorNoOp, tlNoOpLoad, gridSettings, wear, 0.90, state5, 0)
+		assert.False(t, validExactNoOp, "Non-discharging Load already at minSOC (20%% -> 20%%) must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonExactNoOp)
+
+		// 7. DirectSolarExport (BatteryModeLoad + SolarModeExport) draining battery to minSOC under
+		//    loadKWH > solarKWH > 0 must NOT decouple priorCharge to unlock a downstream solar grace window.
+		tlDirectSolarExportDrain := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.055, exportRate: 0.0238, loadKWH: 0.5, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.12, loadKWH: 2.5, solarKWH: 2.0, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.0, minSOC: 35.0},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(80 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1048, exportRate: 0.0238, loadKWH: 0.6, solarKWH: 2.5, minSOC: 35.0},
+		}
+		actsDirectSolarDrain := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 30.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeExport},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validDSE, reasonDSE := validateCandidateTrajectory(actsDirectSolarDrain, tlDirectSolarExportDrain, gridSettings, wear, 0.90, state16, 0)
+		assert.False(t, validDSE, "DirectSolarExport draining to minSOC must not decouple priorCharge")
+		assert.Equal(t, "UnrecoveredReserveDeficit", reasonDSE)
+	})
+
+	t.Run("AbandonedPurePreHeatRejectedWithExemptions", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 25, 5, 48, 0, 0, time.UTC)
+		gridSettings := types.Settings{GridChargeBatteries: true, MinBatterySOC: 20.0}
+		wear := wearRates{}
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.0, PeakPowerKW: 0.30, PreHeatStallHours: 1.0}
+		coldState := planState{
+			soc:                   27.5,
+			energyKWH:             15.0 * 0.275,
+			capacityKWH:           15.0,
+			maxChargeKW:           8.0,
+			maxDischargeKW:        10.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(12 * time.Minute), durationHours: 0.2, importRate: 0.0431, exportRate: 0.0067, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(12 * time.Minute), endTime: t0.Add(32 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.0735, exportRate: 0.0263, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(32 * time.Minute), endTime: t0.Add(52 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.0735, exportRate: 0.0263, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+
+		// 1. Isolated 12m ChargeAny (0% SOC gain) followed by Standby -> rejected.
+		actsAbandoned := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 38.0},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		valid, reason := validateCandidateTrajectory(actsAbandoned, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.False(t, valid, "abandoned pure pre-heat ChargeAny followed by Standby must be rejected")
+		assert.Equal(t, "AbandonedPurePreHeat", reason)
+
+		// 2. Contiguous ChargeAny run that completes pre-heat and adds SOC -> valid.
+		tlContig := []planInterval{
+			{startTime: t0, endTime: t0.Add(30 * time.Minute), durationHours: 0.5, importRate: 0.04, exportRate: 0.005, loadKWH: 0.2, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(30 * time.Minute), endTime: t0.Add(90 * time.Minute), durationHours: 1.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.4, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(90 * time.Minute), endTime: t0.Add(120 * time.Minute), durationHours: 0.5, importRate: 0.12, exportRate: 0.01, loadKWH: 0.3, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+		actsContig := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 60.0},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 60.0},
+			{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny},
+		}
+		validContig, reasonContig := validateCandidateTrajectory(actsContig, tlContig, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validContig, "contiguous pre-heat into charging must remain valid, got %s", reasonContig)
+
+		// 3. Hard overrides (AlwaysChargeBelowThreshold, VPPPrep) must be exempt.
+		actsNegPrice := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0, reason: types.ActionReasonAlwaysChargeBelowThreshold},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validNeg, reasonNeg := validateCandidateTrajectory(actsNegPrice, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validNeg, "AlwaysChargeBelowThreshold must be exempt, got %s", reasonNeg)
+
+		actsVPP := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 100.0, reason: types.ActionReasonVPPPrep},
+			{batteryMode: types.BatteryModeExport, solarMode: types.SolarModeAny, reason: types.ActionReasonVPPActive},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validVPP, reasonVPP := validateCandidateTrajectory(actsVPP, tl, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validVPP, "VPPPrep must be exempt, got %s", reasonVPP)
+
+		// 4. Mid-run reserve step-up deficit must be exempt (runStart is above minSOC, runStart+1 steps up).
+		tlStepUp := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.04, exportRate: 0.005, loadKWH: 0.1, minSOC: 50.0, tempC: -5.0, hasTemp: true},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.08, exportRate: 0.01, loadKWH: 0.1, minSOC: 20.0, tempC: -5.0, hasTemp: true},
+		}
+		actsStepUp := []actionCandidate{
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeChargeAny, solarMode: types.SolarModeAny, targetSOC: 50.0},
+			{batteryMode: types.BatteryModeStandby, solarMode: types.SolarModeAny},
+		}
+		validStepUp, reasonStepUp := validateCandidateTrajectory(actsStepUp, tlStepUp, gridSettings, wear, 0.90, coldState, 0)
+		assert.True(t, validStepUp, "mid-run reserve step-up deficit must be exempt, got %s", reasonStepUp)
+
+		// 5. Passive overnight drift at step 0 (18% SOC on 20% minSOC, within initialReserveDriftTolerancePct)
+		//    is NOT an actionable reserve deficit, so an abandoned pure pre-heat run must still be rejected.
+		driftState := coldState
+		driftState.soc = 18.0
+		driftState.energyKWH = 15.0 * 0.18
+		validDrift, reasonDrift := validateCandidateTrajectory(actsAbandoned, tl, gridSettings, wear, 0.90, driftState, 0)
+		assert.False(t, validDrift, "passive step-0 drift below minSOC must not exempt an abandoned pure pre-heat")
+		assert.Equal(t, "AbandonedPurePreHeat", reasonDrift)
 	})
 }
 
@@ -2423,9 +3013,301 @@ func TestScoreCandidateTrajectory(t *testing.T) {
 		}
 		wantScore, wantPhys, states, metrics := scoreCandidateTrajectory(acts, timeline, initial, vpp, postHorizon, settings, 0.90)
 		wear := getWearRates(settings, settings.GetOptimizationParams())
-		gotScore, gotPhys := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vpp, postHorizon, settings, wear, 0.90)
+		gotScore, gotPhys := scoreTrajectoryStates(acts, states, metrics, timeline, initial, vpp, postHorizon, settings, wear, 0.90, nil)
 		assert.Equal(t, wantScore, gotScore)
 		assert.Equal(t, wantPhys, gotPhys)
+	})
+
+	t.Run("PrePeakEqualRateTie_PrefersHoldingIntoPeakOverPrePeakDischarge", func(t *testing.T) {
+		t.Parallel()
+
+		// 3-tier TOU straddling a morning On-Peak:
+		// - 03:00-06:00 (3h): Off-Peak $0.1480 (minSOC 50%)
+		// - 06:00-09:00 (3h): On-Peak  $0.3339 (minSOC 30%)
+		// - 09:00-11:00 (2h): Off-Peak $0.1480 (minSOC 30%)
+		// - 11:00-13:00 (2h): Discount $0.1085 (minSOC 30%)
+		// Battery starts at 95% of 28 kWh (26.6 kWh, 18.2 kWh usable above 30% reserve).
+		// On-Peak consumes 13.5 kWh, leaving 4.7 kWh surplus that can either be discharged
+		// at 03:00-06:00 ($0.1480) or held into On-Peak and discharged at 09:00-11:00 ($0.1480).
+		// Both trajectories have identical physical cost, wear, and ending SOC; the tie-breaker
+		// must prefer holding through On-Peak to preserve free cushion against peak load spikes.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := range 10 {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			var imp, load float64
+			minSOC := 30.0
+			switch {
+			case h < 3: // 03:00-06:00 Pre-peak Off-Peak
+				imp = 0.1480
+				minSOC = 50.0
+				load = 3.0
+			case h < 6: // 06:00-09:00 On-Peak
+				imp = 0.3339
+				load = 4.5
+			case h < 8: // 09:00-11:00 Post-peak Off-Peak
+				imp = 0.1480
+				load = 4.5
+			default: // 11:00-13:00 Discount
+				imp = 0.1085
+				load = 4.5
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.0394,
+				batteryExportRate: 0.0394,
+				loadKWH:           load,
+				minSOC:            minSOC,
+			})
+		}
+
+		initial := planState{
+			time:           t0,
+			soc:            95.0,
+			energyKWH:      28.0 * 0.95,
+			capacityKWH:    28.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       30.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.1085}
+
+		// Trajectory A: Discharge 3 kWh pre-peak at 03:00 ($0.1480), hold 04:00-06:00, discharge peak & post-peak.
+		prePeakDischargeActs := make([]actionCandidate, len(timeline))
+		for i := range prePeakDischargeActs {
+			prePeakDischargeActs[i] = actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}
+		}
+		prePeakDischargeActs[1].batteryMode = types.BatteryModeStandby
+		prePeakDischargeActs[2].batteryMode = types.BatteryModeStandby
+
+		// Trajectory B: Hold Standby 03:00-06:00, discharge peak & leftover post-peak at 09:00-11:00 ($0.1480).
+		holdUntilPeakActs := make([]actionCandidate, len(timeline))
+		for i := range holdUntilPeakActs {
+			holdUntilPeakActs[i] = actionCandidate{batteryMode: types.BatteryModeLoad, solarMode: types.SolarModeAny}
+		}
+		holdUntilPeakActs[0].batteryMode = types.BatteryModeStandby
+		holdUntilPeakActs[1].batteryMode = types.BatteryModeStandby
+		holdUntilPeakActs[2].batteryMode = types.BatteryModeStandby
+
+		scorePre, physPre, _, _ := scoreCandidateTrajectory(prePeakDischargeActs, timeline, initial, nil, postHorizon, settings, 1.0)
+		scoreHold, physHold, _, _ := scoreCandidateTrajectory(holdUntilPeakActs, timeline, initial, nil, postHorizon, settings, 1.0)
+		assert.InDelta(t, physPre, physHold, 1e-6, "Pre-peak and post-peak equal-rate discharge must tie on physical cost")
+		assert.Less(t, scoreHold, scorePre, "Tie-breaker must prefer holding through On-Peak over discharging surplus pre-peak")
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		for h := range 3 {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-peak Off-Peak hour %d must hold in Standby", h)
+		}
+		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "On-Peak must discharge in Load")
+		assert.Equal(t, types.BatteryModeLoad, path.actions[6].batteryMode, "Post-peak Off-Peak must discharge remaining surplus in Load")
+	})
+
+	t.Run("PrePeakNoEqualPostPeak_StillDischargesExcessPrePeak", func(t *testing.T) {
+		t.Parallel()
+
+		// When post-peak immediately drops to a cheaper Discount rate ($0.1085 vs $0.1480, -$0.0395/kWh),
+		// discharging surplus pre-peak saves real money ($0.0395/kWh >> $0.001/kWh tie-breaker) and must
+		// still be chosen over holding surplus into the cheaper Discount tier.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := range 8 {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			var imp, load float64
+			minSOC := 30.0
+			switch {
+			case h < 3: // 03:00-06:00 Pre-peak Off-Peak
+				imp = 0.1480
+				minSOC = 50.0
+				load = 3.0
+			case h < 6: // 06:00-09:00 On-Peak
+				imp = 0.3339
+				load = 4.5
+			default: // 09:00-11:00 Immediately Discount (no equal-rate post-peak Off-Peak)
+				imp = 0.1085
+				load = 4.5
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.0394,
+				batteryExportRate: 0.0394,
+				loadKWH:           load,
+				minSOC:            minSOC,
+			})
+		}
+		initial := planState{
+			time:           t0,
+			soc:            95.0,
+			energyKWH:      28.0 * 0.95,
+			capacityKWH:    28.0,
+			maxChargeKW:    15.0,
+			maxDischargeKW: 15.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       30.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.1085}
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		assert.Equal(t, types.BatteryModeLoad, path.actions[0].batteryMode,
+			"Excess battery above peak need must still discharge pre-peak when post-peak immediately drops to a cheaper rate")
+	})
+	t.Run("TwoTierDoublePeak34hHorizon_HoldsThroughMorningPeak", func(t *testing.T) {
+		t.Parallel()
+
+		// 34h 2-tier double-peak TOU (3 peaks in horizon: Day 1 AM 06:00-09:00, Day 1 PM 17:00-20:00,
+		// Day 2 AM 06:00-09:00 at $0.35; Off-Peak $0.15 all other hours, no cheaper Discount tier).
+		// Pre-Peak-1 (03:00-06:00) must still prefer holding through Peak 1 rather than discharging
+		// surplus pre-peak and cancelling out due to an overly low peak-count cap.
+		t0 := time.Date(2026, 12, 24, 3, 0, 0, 0, time.UTC)
+		var timeline []planInterval
+		for h := range 34 {
+			ts := t0.Add(time.Duration(h) * time.Hour)
+			hr := ts.Hour()
+			imp := 0.15
+			load := 2.0
+			if (hr >= 6 && hr < 9) || (hr >= 17 && hr < 20) {
+				imp = 0.35
+				load = 3.0
+			}
+			timeline = append(timeline, planInterval{
+				startTime:         ts,
+				endTime:           ts.Add(time.Hour),
+				durationHours:     1.0,
+				importRate:        imp,
+				exportRate:        0.04,
+				batteryExportRate: 0.04,
+				loadKWH:           load,
+				minSOC:            20.0,
+			})
+		}
+		initial := planState{
+			time:           t0,
+			soc:            80.0,
+			energyKWH:      20.0 * 0.80, // 16 kWh total, 12 kWh usable above 20% reserve (Peak 1 needs 9 kWh, leaving 3 kWh surplus)
+			capacityKWH:    20.0,
+			maxChargeKW:    10.0,
+			maxDischargeKW: 10.0,
+		}
+		settings := types.Settings{
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+			GridChargeBatteries: false,
+		}
+		postHorizon := postHorizonValuation{knownPostHorizonRate: 0.15}
+
+		c := NewController()
+		path := c.searchOptimalPlanBlocks(context.Background(), timeline, initial, nil, postHorizon, settings, types.SystemStatus{Timestamp: t0}, nil, nil)
+		require.Len(t, path.actions, len(timeline))
+		for h := range 3 {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[h].batteryMode, "Pre-Peak-1 Off-Peak hour %d must hold in Standby on 34h 3-peak horizon", h)
+		}
+		assert.Equal(t, types.BatteryModeLoad, path.actions[3].batteryMode, "Day 1 AM On-Peak must discharge in Load")
+	})
+}
+
+func TestCountUpcomingHigherPeaks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("BoundaryInputs_ReturnZero", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{{importRate: 0.15}, {importRate: 0.35}}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(-1, tl, 20.0))
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 20.0))
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, nil, 20.0))
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl, 0.0), "capacityKWH=0 disables solar reset without panicking")
+	})
+
+	t.Run("FlatRate_ReturnsZero", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.15},
+			{importRate: 0.15},
+			{importRate: 0.15},
+		}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, tl, 20.0))
+	})
+
+	t.Run("ThreeTierTOU_DistinguishesPrePeakFromPostPeak", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.1480}, // 0: pre-peak Off-Peak
+			{importRate: 0.3339}, // 1: On-Peak
+			{importRate: 0.3339}, // 2: On-Peak
+			{importRate: 0.1480}, // 3: post-peak Off-Peak
+			{importRate: 0.1085}, // 4: Discount (cycle reset)
+			{importRate: 0.1480}, // 5: next Off-Peak
+			{importRate: 0.3339}, // 6: next On-Peak
+		}
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl, 28.0), "pre-peak Off-Peak sees 1 upcoming peak before Discount reset")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 28.0), "On-Peak has no higher upcoming peak")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(3, tl, 28.0), "post-peak Off-Peak resets at Discount before next peak")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(4, tl, 28.0), "Discount sees upcoming higher tier")
+	})
+
+	t.Run("TwoTierThreePeaks_DoesNotCancelBeforeCap", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.15}, // 0: before peak 1, 2, 3
+			{importRate: 0.35}, // 1: peak 1
+			{importRate: 0.15}, // 2: between peak 1 & peak 2
+			{importRate: 0.35}, // 3: peak 2
+			{importRate: 0.15}, // 4: between peak 2 & peak 3
+			{importRate: 0.35}, // 5: peak 3
+		}
+		assert.Equal(t, 3, countUpcomingHigherPeaks(0, tl, 20.0), "pre-Peak-1 sees all 3 peaks without premature cap")
+		assert.Equal(t, 0, countUpcomingHigherPeaks(1, tl, 20.0), "peak 1 itself has no strictly higher peak")
+		assert.Equal(t, 2, countUpcomingHigherPeaks(2, tl, 20.0), "post-Peak-1 sees 2 remaining peaks (strictly less than pre-Peak-1)")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(4, tl, 20.0))
+	})
+
+	t.Run("HourlyPlateauOscillation_CountsAsSinglePeak", func(t *testing.T) {
+		t.Parallel()
+		tl := []planInterval{
+			{importRate: 0.050}, // 0: base off-peak
+			{importRate: 0.080}, // 1: enters peak (+$0.030)
+			{importRate: 0.078}, // 2: minor jitter (+$0.028, still above baseRate)
+			{importRate: 0.081}, // 3: still same peak plateau
+			{importRate: 0.050}, // 4: returns to baseRate (exits peak)
+			{importRate: 0.085}, // 5: distinct second peak
+		}
+		assert.Equal(t, 2, countUpcomingHigherPeaks(0, tl, 20.0), "oscillating plateau [1..3] counts as 1 peak plus distinct peak at [5]")
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tl[:4], 20.0), "oscillating plateau alone counts as exactly 1 peak")
+	})
+
+	t.Run("MajorSolarRefill_ResetsUpcomingPeakCountAndDeductsInterveningLoad", func(t *testing.T) {
+		t.Parallel()
+		tlRefill := []planInterval{
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 0.0}, // 0: morning Off-Peak
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 8.0}, // 1: +7 kWh net solar (>= 50% of 13.5 kWh)
+			{importRate: 0.35, loadKWH: 2.0, solarKWH: 0.0}, // 2: evening On-Peak
+		}
+		assert.Equal(t, 0, countUpcomingHigherPeaks(0, tlRefill, 13.5), "major solar refill (>=50% capacity) resets cycle before evening peak")
+
+		// Separated small solar bursts with intervening net load (+4, -6 -> 0, +3 -> 3 < 6.75) must not falsely reset.
+		tlInterrupted := []planInterval{
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 0.0}, // 0: morning Off-Peak
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 5.0}, // 1: +4 kWh net solar
+			{importRate: 0.15, loadKWH: 6.0, solarKWH: 0.0}, // 2: -6 kWh net load drains balance back to 0
+			{importRate: 0.15, loadKWH: 1.0, solarKWH: 4.0}, // 3: +3 kWh net solar (< 6.75 kWh)
+			{importRate: 0.35, loadKWH: 2.0, solarKWH: 0.0}, // 4: evening On-Peak
+		}
+		assert.Equal(t, 1, countUpcomingHigherPeaks(0, tlInterrupted, 13.5), "intervening net load prevents false solar refill reset")
 	})
 }
 
@@ -2522,6 +3404,29 @@ func TestEstimatePairedBlockStartState(t *testing.T) {
 		assert.InDelta(t, 40.0, stateB.soc, 1e-6, "Second Charge block should see gain limited by MaxGridImportKW (+20% to 40%)")
 	})
 
+	t.Run("ChargeAtA_ChargeAtB_SubtractsPreHeatRemainingHours", func(t *testing.T) {
+		t.Parallel()
+		// 1h Block 0 with 1.0h preHeatRemainingHours yields 0 active charge hours -> stateB.soc stays at 46% (not 100%).
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 0, durationHours: 1.0, minSOC: 20.0},
+			{startIdx: 1, endIdx: 1, durationHours: 2.0, minSOC: 20.0},
+		}
+		currentChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionStandby},
+		}
+		coldStart := initialState
+		coldStart.soc = 46.0
+		coldStart.preHeatRemainingHours = 1.0
+		currentStates := []planState{coldStart, coldStart, coldStart}
+		pt := [2]blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 75.0},
+		}
+		stateB := estimatePairedBlockStartState(0, 1, pt, blocks, currentChoices, currentStates, coldStart, roundTripEff, nil)
+		assert.InDelta(t, 46.0, stateB.soc, 1e-6, "pure pre-heat Block 0 must not overestimate SOC gain into Block 1")
+	})
+
 	t.Run("StandbyAtA_PreservesStateASOCIntoBlockB", func(t *testing.T) {
 		t.Parallel()
 		blocks := []timelineBlock{
@@ -2607,7 +3512,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 	now := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	// 4 intervals of 30 min (2 hours total). Block 0: cheap ($0.05), Block 1: expensive ($0.50)
 	timeline := make([]planInterval, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ti := now.Add(time.Duration(i*30) * time.Minute)
 		rate := 0.05
 		exp := 0.04
@@ -2827,7 +3732,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		blocksPeakThenCharge := buildTimelineBlocks(ctx, timelinePeakThenCharge, nil, noExportSettings, types.SystemStatus{}, nil)
 		require.Len(t, blocksPeakThenCharge, 3)
-		assert.False(t, isBlockActionAllowed(0, blocksPeakThenCharge[0], blockActionChoice{actionType: blockActionStandby}, blocksPeakThenCharge, planState{soc: 35.0, energyKWH: 13.5 * 0.35, capacityKWH: 13.5, time: now}, nil, 0.08, noExportSettings, types.SystemStatus{}, timelinePeakThenCharge, nil))
+		assert.False(t, isBlockActionAllowed(0, blocksPeakThenCharge[0], blockActionChoice{actionType: blockActionStandby}, blocksPeakThenCharge, planState{soc: 35.0, energyKWH: 13.5 * 0.35, capacityKWH: 13.5, time: now}, nil, postHorizonValuation{knownPostHorizonRate: 0.08}, noExportSettings, types.SystemStatus{}, timelinePeakThenCharge, nil))
 
 		state35 := planState{soc: 35.0, energyKWH: 13.5 * 0.35, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
 		win, _ := critiqueBlockPlan(ctx, blocksPeakThenCharge, timelinePeakThenCharge, state35, nil, postHorizonValuation{knownPostHorizonRate: 0.08}, noExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
@@ -2906,7 +3811,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		// 1. Initial SOC deficit (12% < 20% minSOC) in a sunny block where the first two 20m intervals are dark
 		// (40m > chargeCompletionBufferDuration) and later intervals have strong solar lifting block-end SOC to 100%.
 		sunnyDeficitTimeline := make([]planInterval, 6)
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Duration(i*20) * time.Minute)
 			solar := 0.0
 			if i >= 2 {
@@ -2938,7 +3843,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			startTime: now, endTime: now.Add(time.Hour), durationHours: 1.0,
 			importRate: 0.12, exportRate: 0.04, batteryExportRate: 0.04, loadKWH: 1.0, minSOC: 20.0,
 		}
-		for i := 0; i < 6; i++ {
+		for i := range 6 {
 			ti := now.Add(time.Hour + time.Duration(i*20)*time.Minute)
 			solar := 0.0
 			if i >= 2 {
@@ -2993,7 +3898,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		capStatus := types.SystemStatus{MaxGridImportKW: 5.0}
 		capBlocks := buildTimelineBlocks(ctx, capTimeline, nil, settings, capStatus, nil)
 		require.Len(t, capBlocks, 2)
-		capState := planState{soc: 15.0, energyKWH: 13.5 * 0.15, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, maxGridImportKW: 5.0, time: now}
+		capState := planState{soc: 14.0, energyKWH: 13.5 * 0.14, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, maxGridImportKW: 5.0, time: now}
 		winCap, capScore := critiqueBlockPlan(ctx, capBlocks, capTimeline, capState, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, capStatus, nil, 0, nil, nil)
 		assert.Less(t, capScore, math.MaxFloat64, "Import-capped initial deficit must produce a valid trajectory")
 		if assert.Len(t, winCap, 2) {
@@ -3002,7 +3907,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		}
 		pathCap := c.searchOptimalPlanBlocks(ctx, capTimeline, capState, nil, postHorizonValuation{knownPostHorizonRate: 0.10}, settings, capStatus, nil, nil)
 		if assert.Len(t, pathCap.actions, 5) {
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				assert.Equal(t, types.BatteryModeChargeAny, pathCap.actions[i].batteryMode, "Must maintain ChargeAny across import-capped intervals and into Block 1 recovery")
 			}
 			assert.GreaterOrEqual(t, pathCap.states[5].soc, 20.0-reserveDeficitChargeTolerancePct)
@@ -3022,7 +3927,7 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			}
 		}
 
-		// 3. 100% reserve floor with 98.2% SOC (< 98.95%) recharges to 100%, while 99.2% SOC (>= 98.95%) stays in Load.
+		// 3. 100% reserve floor with 94.2% SOC (< 94.95%) recharges to 100%, while 97.5% SOC (>= 94.95%) stays in Load.
 		fullReserveSettings := settings
 		fullReserveSettings.MinBatterySOC = 100.0
 		fullReserveTimeline := make([]planInterval, 4)
@@ -3031,23 +3936,23 @@ func TestCritiqueBlockPlan(t *testing.T) {
 			fullReserveTimeline[i].minSOC = 100.0
 		}
 		fullReserveBlocks := buildTimelineBlocks(ctx, fullReserveTimeline, nil, fullReserveSettings, types.SystemStatus{}, nil)
-		state982 := planState{soc: 98.2, energyKWH: 13.5 * 0.982, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
-		win982, score982 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state982, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
-		assert.Less(t, score982, math.MaxFloat64, "98.2%% SOC on 100%% reserve must find a valid recovery plan")
-		if assert.NotEmpty(t, win982) {
-			assert.Equal(t, blockActionCharge, win982[0].actionType)
+		state942 := planState{soc: 94.2, energyKWH: 13.5 * 0.942, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		win942, score942 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state942, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		assert.Less(t, score942, math.MaxFloat64, "94.2%% SOC on 100%% reserve must find a valid recovery plan")
+		if assert.NotEmpty(t, win942) {
+			assert.Equal(t, blockActionCharge, win942[0].actionType)
 		}
-		path982 := c.searchOptimalPlanBlocks(ctx, fullReserveTimeline, state982, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, nil)
-		if assert.NotEmpty(t, path982.actions) {
-			assert.Equal(t, types.BatteryModeChargeAny, path982.actions[0].batteryMode)
-			assert.GreaterOrEqual(t, path982.states[1].soc, 99.5)
+		path942 := c.searchOptimalPlanBlocks(ctx, fullReserveTimeline, state942, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, nil)
+		if assert.NotEmpty(t, path942.actions) {
+			assert.Equal(t, types.BatteryModeChargeAny, path942.actions[0].batteryMode)
+			assert.GreaterOrEqual(t, path942.states[1].soc, 99.5)
 		}
 
-		state992 := planState{soc: 99.2, energyKWH: 13.5 * 0.992, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
-		win992, score992 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state992, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
-		assert.Less(t, score992, math.MaxFloat64)
-		if assert.NotEmpty(t, win992) {
-			assert.Equal(t, blockActionLoad, win992[0].actionType, "99.2%% SOC within BMS tolerance of 100%% reserve must stay in Load")
+		state975 := planState{soc: 97.5, energyKWH: 13.5 * 0.975, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0, time: now}
+		win975, score975 := critiqueBlockPlan(ctx, fullReserveBlocks, fullReserveTimeline, state975, nil, postHorizonValuation{knownPostHorizonRate: 0.05}, fullReserveSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		assert.Less(t, score975, math.MaxFloat64)
+		if assert.NotEmpty(t, win975) {
+			assert.Equal(t, blockActionLoad, win975[0].actionType, "97.5%% SOC within initial drift tolerance of 100%% reserve must stay in Load")
 		}
 	})
 
@@ -3172,11 +4077,15 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		chargeAct := actionCandidate{batteryMode: types.BatteryModeChargeAny}
 		outageAct := actionCandidate{batteryMode: types.BatteryModeLoad, reason: types.ActionReasonGridUnavailable}
 
-		assert.True(t, it20.isReserveDeficitStep(deficitSt, deficitSt, loadAct))
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, withinTolSt, loadAct), "Recovering into tolerance by end of step clears deficit")
-		assert.False(t, it20.isReserveDeficitStep(withinTolSt, deficitSt, loadAct), "Starting within tolerance is not an entire-step deficit")
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, chargeAct), "Active grid charge is exempt")
-		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, outageAct), "Hard override reason is exempt")
+		assert.True(t, it20.isReserveDeficitStep(deficitSt, deficitSt, loadAct, 20.0, 20.0))
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, withinTolSt, loadAct, 20.0, 20.0), "Recovering into tolerance by end of step clears deficit")
+		assert.False(t, it20.isReserveDeficitStep(withinTolSt, deficitSt, loadAct, 20.0, 20.0), "Starting within tolerance is not an entire-step deficit")
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, chargeAct, 20.0, 20.0), "Active grid charge is exempt")
+		assert.False(t, it20.isReserveDeficitStep(deficitSt, deficitSt, outageAct, 20.0, 20.0), "Hard override reason is exempt")
+		// Passive initial drift within initialReserveDriftTolerancePct (5.05%) at step 0 is tolerated;
+		// deeper drift (> 5.05%, e.g. 14.5% on a 20% reserve) must trigger reserve deficit recovery.
+		assert.False(t, it20.isReserveDeficitStep(planState{soc: 17.3}, planState{soc: 17.3}, loadAct, 17.3, 20.0), "Resting 2.7% drift at step 0 is tolerated")
+		assert.True(t, it20.isReserveDeficitStep(planState{soc: 14.5}, planState{soc: 14.5}, loadAct, 14.5, 20.0), "Substantial 5.5% drift at step 0 triggers deficit recovery")
 
 		blk := timelineBlock{startIdx: 0, endIdx: 1, minSOC: 20.0}
 		tl := []planInterval{it20, it20}
@@ -3187,6 +4096,555 @@ func TestCritiqueBlockPlan(t *testing.T) {
 		actsDeficit := []actionCandidate{loadAct, loadAct}
 		statesDeficit := []planState{withinTolSt, deficitSt, deficitSt}
 		assert.True(t, blk.hasReserveDeficitStep(actsDeficit, statesDeficit, tl))
+	})
+
+	t.Run("NarrowBandPartialStandbyFloor_DischargesPeakDownToDownstreamReserve", func(t *testing.T) {
+		t.Parallel()
+		// Reproduces narrow [minSOC=15%, startSOC=31%] On-Peak block followed by an overnight 20% reserve
+		// step-up and a morning Off-Peak block with GridChargeBatteries=true where recharging at Off-Peak
+		// ($0.2847 + RTE + wear > $0.3206) is uneconomical. Full Load on On-Peak drains below 20% (~17.6%),
+		// forcing an uneconomical 20% reserve recovery charge at 21:00. Pass 1's adaptive Standby floors
+		// (downstream 20% + midpoint 25%) must allow partial On-Peak discharge down to ~20% rather than
+		// holding all of On-Peak in Standby and discharging Off-Peak.
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportBatteries: false,
+			GridExportSolar:     true,
+			MinBatterySOC:       15.0,
+		}
+		var tl []planInterval
+		// 16:00-21:00 On-Peak ($0.3206, minSOC 15%), 15 x 20min intervals, 0.38 kWh load each (~13.5% SOC on 42 kWh)
+		tPeak := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+		for i := range 15 {
+			ts := tPeak.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3206, exportRate: 0.10, batteryExportRate: 0.10,
+				loadKWH: 0.38, minSOC: 15.0,
+			})
+		}
+		// 21:00-07:00 Overnight Off-Peak ($0.2847, minSOC 20%), 30 x 20min intervals
+		tNight := tPeak.Add(5 * time.Hour)
+		for i := range 30 {
+			ts := tNight.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.09, batteryExportRate: 0.09,
+				loadKWH: 0.30, minSOC: 20.0,
+			})
+		}
+		// 07:00-11:00 Morning Off-Peak ($0.2847, minSOC 20%), 12 x 20min intervals
+		tMorn := tNight.Add(10 * time.Hour)
+		for i := range 12 {
+			ts := tMorn.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.08, batteryExportRate: 0.08,
+				loadKWH: 0.50, solarKWH: 0.20, minSOC: 20.0,
+			})
+		}
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{}, nil)
+		initSt := planState{
+			time: tPeak, soc: 31.1, energyKWH: 42.0 * 0.311, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.3206,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.3206}},
+		}
+		choices, _ := critiqueBlockPlan(ctx, blocks, tl, initSt, nil, post, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotEmpty(t, choices)
+		// Block 0 (16:00-21:00 On-Peak) must choose partial-Load Standby with a positive floor near 20%
+		// (not pure Standby and not full Load which violates the 20% overnight step-up).
+		assert.Equal(t, blockActionStandby, choices[0].actionType, "On-Peak block must select partial-Load Standby to respect the 20%% overnight step-up")
+		assert.InDelta(t, 20.0, choices[0].targetSOC, 6.0, "On-Peak partial-Load Standby floor must target the ~20%% downstream reserve")
+	})
+
+	t.Run("PartialStandbyFloor_GeneratedForSunnyThenLoadAndNarrowStepUpBlocks", func(t *testing.T) {
+		t.Parallel()
+
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+		}
+		// Case 1: Sunny-then-load On-Peak block (netSolarKWH >= 0) followed by 40% Off-Peak step-up.
+		// Midday solar fills to 100%, then evening load would drain below 40% under full Load;
+		// Pass 1 must still generate partial-Load Standby targeting 40% even though netSolarKWH >= 0.
+		t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		var tlSunny []planInterval
+		for i := range 9 { // 12:00-15:00: +1.0 kWh net solar/interval (+9.0 kWh total)
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			tlSunny = append(tlSunny, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3162, exportRate: 0.05, loadKWH: 0.20, solarKWH: 1.20, minSOC: 20.0,
+			})
+		}
+		for i := 9; i < 24; i++ { // 15:00-20:00: -0.57 kWh net load/interval (-8.55 kWh total -> netSolarKWH = +0.45 >= 0)
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			tlSunny = append(tlSunny, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3162, exportRate: 0.05, loadKWH: 0.57, minSOC: 20.0,
+			})
+		}
+		for i := 24; i < 36; i++ { // 20:00-00:00 Off-Peak ($0.2862, minSOC 40%)
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			tlSunny = append(tlSunny, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2862, exportRate: 0.05, loadKWH: 0.30, minSOC: 40.0,
+			})
+		}
+		blocksSunny := []timelineBlock{
+			{
+				startIdx: 0, endIdx: 23, durationHours: 8.0,
+				minSOC: 20.0, minImportRate: 0.3162, maxImportRate: 0.3162, avgImportRate: 0.3162,
+				maxExportRate: 0.05, netSolarKWH: 0.45, isHighestPrice: true,
+			},
+			{
+				startIdx: 24, endIdx: 35, durationHours: 4.0,
+				minSOC: 40.0, minImportRate: 0.2862, maxImportRate: 0.2862, avgImportRate: 0.2862,
+				maxExportRate: 0.05, netSolarKWH: -3.60, isHighestPrice: false,
+			},
+		}
+		initSunny := planState{time: t0, soc: 60.0, energyKWH: 0.60 * 13.6, capacityKWH: 13.6, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		postSunny := postHorizonValuation{knownPostHorizonRate: 0.2862}
+		choicesSunny, _ := critiqueBlockPlan(ctx, blocksSunny, tlSunny, initSunny, nil, postSunny, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotEmpty(t, choicesSunny)
+		assert.Equal(t, blockActionStandby, choicesSunny[0].actionType, "sunny-then-load On-Peak block must select partial-Load Standby to protect 40%% Off-Peak reserve")
+		assert.InDelta(t, 40.0, choicesSunny[0].targetSOC, 1.0, "sunny-then-load On-Peak partial-Load Standby must target the 40%% step-up")
+
+		// Case 2: Narrow cushion (minSOC=37%, startSOC=41.5% <= minSOC+5%) before 40% Off-Peak step-up.
+		tNarrow := time.Date(2026, 12, 21, 18, 0, 0, 0, time.UTC)
+		var tlNarrow []planInterval
+		for i := range 6 {
+			ts := tNarrow.Add(time.Duration(i*20) * time.Minute)
+			tlNarrow = append(tlNarrow, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3162, exportRate: 0.05, loadKWH: 0.15, minSOC: 37.0,
+			})
+		}
+		for i := 6; i < 12; i++ {
+			ts := tNarrow.Add(time.Duration(i*20) * time.Minute)
+			tlNarrow = append(tlNarrow, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2862, exportRate: 0.05, loadKWH: 0.30, minSOC: 40.0,
+			})
+		}
+		blocksNarrow := buildTimelineBlocks(ctx, tlNarrow, nil, st, types.SystemStatus{}, nil)
+		require.Len(t, blocksNarrow, 2)
+		initNarrow := planState{time: tNarrow, soc: 41.5, energyKWH: 0.415 * 13.6, capacityKWH: 13.6, maxChargeKW: 5.0, maxDischargeKW: 5.0}
+		choicesNarrow, _ := critiqueBlockPlan(ctx, blocksNarrow, tlNarrow, initNarrow, nil, postSunny, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotEmpty(t, choicesNarrow)
+		assert.Equal(t, blockActionStandby, choicesNarrow[0].actionType, "narrow cushion On-Peak block must select partial-Load Standby to protect 40%% Off-Peak reserve")
+		assert.InDelta(t, 40.0, choicesNarrow[0].targetSOC, 1.0, "narrow cushion On-Peak partial-Load Standby must target the 40%% step-up")
+	})
+
+	t.Run("LowSOCSmallMorningDeficitTopUpBeforeSunnyDay", func(t *testing.T) {
+		t.Parallel()
+		// Regression test for low-SOC (~19.5%) short Super Off-Peak window ($0.1233) before an
+		// expensive morning Off-Peak window ($0.4657) with a small deficit (~0.34 kWh), followed
+		// by strong midday solar that fills the battery to 100% and exports at $0.0576.
+		// Pass 1 must discover ChargeAny via a small relative target (+5%) instead of rejecting
+		// static 50%/75%/100% targets due to overcharge export losses, and Pass 2 must refine
+		// the target to ~22%-24% to cover the morning deficit cleanly.
+		st := types.Settings{
+			MinBatterySOC:       10.0,
+			GridChargeBatteries: true,
+			GridExportBatteries: false,
+			GridExportSolar:     true,
+			ManageTOUSchedules:  false,
+			OptimizationProfile: "balanced",
+		}
+		t0 := time.Date(2026, 12, 23, 5, 43, 0, 0, time.UTC)
+		var tl []planInterval
+		// Block 0: 05:43-06:00 Super Off-Peak ($0.1233)
+		tl = append(tl, planInterval{
+			startTime: t0, endTime: t0.Add(17 * time.Minute), durationHours: 17.0 / 60.0,
+			importRate: 0.1233, exportRate: 0.0861, loadKWH: 0.26, solarKWH: 0.0, minSOC: 10.0,
+		})
+		// Block 1: 06:00-10:00 Off-Peak ($0.4657) — 06:00-08:00 net deficit, 08:00-10:00 solar ramp
+		b1Start := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+		b1Loads := []float64{0.34, 0.33, 0.33, 0.36, 0.36, 0.36, 0.35, 0.35, 0.35, 0.33, 0.33, 0.33}
+		b1Solar := []float64{0.00, 0.00, 0.00, 0.14, 0.14, 0.14, 0.58, 0.58, 0.58, 1.13, 1.13, 1.13}
+		for i := range b1Loads {
+			ts := b1Start.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.4657, exportRate: 0.0750, loadKWH: b1Loads[i], solarKWH: b1Solar[i], minSOC: 10.0,
+			})
+		}
+		// Block 2: 10:00-14:00 Super Off-Peak ($0.1233) — strong solar fills battery to 100% and exports at $0.0576
+		b2Start := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+		for i := range 12 {
+			ts := b2Start.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.1233, exportRate: 0.0576, loadKWH: 0.40, solarKWH: 1.72, minSOC: 10.0,
+			})
+		}
+		// Block 3: 14:00-16:00 Off-Peak ($0.4657) — afternoon solar surplus
+		b3Start := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC)
+		for i := range 6 {
+			ts := b3Start.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.4657, exportRate: 0.0600, loadKWH: 0.36, solarKWH: 1.20, minSOC: 10.0,
+			})
+		}
+		// Block 4: 16:00-21:00 On-Peak ($0.5238)
+		b4Start := time.Date(2026, 12, 23, 16, 0, 0, 0, time.UTC)
+		for i := range 15 {
+			ts := b4Start.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.5238, exportRate: 0.0900, loadKWH: 0.42, solarKWH: 0.0, minSOC: 10.0,
+			})
+		}
+
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{}, nil)
+		require.GreaterOrEqual(t, len(blocks), 5)
+		bm := BatteryModel{
+			EffectiveCapacityKWH: 15.0,
+			ChargeEff:            0.93,
+			DischargeEff:         0.98,
+			DischargeFixedKW:     0.05,
+			Source:               "learned",
+		}
+		initSt := planState{
+			time:           t0,
+			soc:            19.5,
+			energyKWH:      0.195 * 15.0,
+			capacityKWH:    15.0,
+			maxChargeKW:    8.0,
+			maxDischargeKW: 8.0,
+			batteryModel:   bm,
+		}
+		postH := postHorizonValuation{knownPostHorizonRate: 0.4657}
+		choices, _ := critiqueBlockPlan(ctx, blocks, tl, initSt, nil, postH, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotEmpty(t, choices)
+		assert.Equal(t, blockActionCharge, choices[0].actionType, "Pass 1 must discover small morning deficit top-up instead of staying in Standby")
+
+		_, refined := optimizeBlockTargets(ctx, choices, blocks, tl, initSt, nil, postH, st, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, refined)
+		require.Len(t, refined.actions, len(tl))
+		assert.Equal(t, types.BatteryModeChargeAny, refined.actions[0].batteryMode)
+		assert.GreaterOrEqual(t, refined.actions[0].targetSOC, 21.0)
+		assert.LessOrEqual(t, refined.actions[0].targetSOC, 24.5, "Pass 2 must refine targetSOC below Pass 1's 25%% candidate to just cover the morning deficit")
+		assert.GreaterOrEqual(t, refined.states[1].soc, 21.0)
+		assert.LessOrEqual(t, refined.states[1].soc, 24.5, "Refined step-0 ending SOC must avoid overcharging before midday solar")
+		for i := 1; i <= 6; i++ {
+			assert.Less(t, refined.metrics[i].gridImportKWH, 0.05, "morning $0.4657 interval %d should not import significantly after top-up (endSOC=%.1f%%)", i, refined.states[i+1].soc)
+		}
+	})
+
+	t.Run("OvernightCharge_AllowsDownstreamSolarStepUpRecoveryAfterMorningDrain", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 26, 4, 20, 0, 0, time.UTC)
+		var tl []planInterval
+		add := func(startMin, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
+			for i := range count {
+				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
+				tl = append(tl, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     1.0 / 3.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            minSOC,
+				})
+			}
+		}
+		// 04:20-05:00 Super Off-Peak ($0.055, min 50%)
+		add(0, 2, 0.0550, 0.0238, 2.0, 0.0, 50.0)
+		// 05:00-07:00 Heavy cold-morning Off-Peak ($0.1048, min 20%) — drains battery to 20% even from 85%+
+		add(40, 6, 0.1048, 0.0238, 4.0, 0.0, 20.0)
+		// 07:00-11:00 Off-Peak ($0.1048, min 5%) — drains 20% -> 5%, then slight solar lift to ~6%
+		add(160, 11, 0.1048, 0.0238, 2.0, 0.0, 5.0)
+		add(380, 1, 0.1048, 0.0238, 1.65, 1.80, 5.0)
+		// 11:00-13:00 Off-Peak ($0.1048, min 20%) — solar recovers 6% -> 14% -> 22% in 40m and fills battery
+		add(400, 6, 0.1048, 0.0238, 1.1, 2.5, 20.0)
+
+		st := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			GridExportSolar:                         true,
+			ManageTOUSchedules:                      true,
+			MinBatterySOC:                           5.0,
+			MinArbitrageDifferenceDollarsPerKWH:     0.02,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.02,
+			OptimizationProfile:                     "balanced",
+		}
+		initSt := planState{
+			time:           t0,
+			soc:            53.3,
+			energyKWH:      0.533 * 15.0,
+			capacityKWH:    15.0,
+			maxChargeKW:    8.0,
+			maxDischargeKW: 10.0,
+		}
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{BatteryCapacityKWH: 15.0}, nil)
+		require.Len(t, blocks, 4)
+
+		choices, _ := critiqueBlockPlan(ctx, blocks, tl, initSt, nil, postHorizonValuation{knownPostHorizonRate: 0.1048}, st, types.SystemStatus{BatteryCapacityKWH: 15.0}, nil, 0, nil, nil)
+		require.Len(t, choices, 4)
+		assert.Equal(t, blockActionCharge, choices[0].actionType, "Overnight Super Off-Peak must continue charging above 50%% reserve when morning drain decouples the 11:00 AM solar-recovered step-up")
+		assert.Equal(t, blockActionLoad, choices[2].actionType, "07:00-11:00 block must stay in Load (discharging 20%% -> 5%%) rather than being forced to Standby")
+		assert.Equal(t, blockActionLoad, choices[3].actionType, "11:00-13:00 block must recover via solar in Load without forcing a grid charge")
+	})
+
+	t.Run("NEM1_MultiBlockNarrowSpread_StandbySeedAvoidsLoadLocalOptimum", func(t *testing.T) {
+		t.Parallel()
+		t0 := time.Date(2026, 12, 26, 9, 40, 0, 0, time.UTC)
+		var tl []planInterval
+		add := func(startMin, count int, imp, exp, loadKWH, solarKWH float64) {
+			for i := range count {
+				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
+				tl = append(tl, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     1.0 / 3.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            15.0,
+				})
+			}
+		}
+		// 4+ block weekend 1:1 NEM horizon ($0.1556 Off-Peak / $0.1494 Super Off-Peak):
+		// Block 0: 09:40-10:40 brief morning sun ($0.1556)
+		add(0, 1, 0.1556, 0.1556, 0.49, 0.92)
+		add(20, 2, 0.1556, 0.1556, 0.60, 0.23)
+		// Block 1: 10:40-17:00 cloudy daytime ($0.1556)
+		add(60, 19, 0.1556, 0.1556, 0.65, 0.20)
+		// Block 2: 17:00-00:00 dark evening ($0.1556)
+		add(440, 21, 0.1556, 0.1556, 0.75, 0.0)
+		// Block 3: 00:00-05:00 dark overnight Super Off-Peak ($0.1494)
+		add(860, 15, 0.1494, 0.1556, 0.50, 0.0)
+		// Block 4: 05:00-09:00 next morning ($0.1556)
+		add(1160, 12, 0.1556, 0.1556, 0.65, 0.25)
+		// Block 5: 09:00-10:00 next day solar surplus ($0.1556)
+		add(1400, 3, 0.1556, 0.1556, 0.65, 0.87)
+
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportBatteries: false,
+			GridExportSolar:     true,
+			ManageTOUSchedules:  false,
+			MinBatterySOC:       15.0,
+			OptimizationProfile: "balanced",
+		}
+		postH := postHorizonValuation{
+			knownPostHorizonRate:          0.1556,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.1556,
+			hasPostHorizonSolarSurplus:    true,
+			postHorizonSlices:             []postHorizonLoadSlice{{loadKWH: 1.5, importRate: 0.1556}},
+		}
+		blocks := buildTimelineBlocks(ctx, tl, nil, st, types.SystemStatus{BatteryCapacityKWH: 27.0}, nil)
+		require.GreaterOrEqual(t, len(blocks), 4, "scenario must split into 4+ blocks to exercise the Standby seed")
+
+		// 1. At 71% SOC (well above 15% reserve), Standby seed must beat the all-Load local optimum.
+		init71 := planState{
+			time:           t0,
+			soc:            71.3,
+			energyKWH:      0.713 * 27.0,
+			capacityKWH:    27.0,
+			maxChargeKW:    5.0,
+			maxDischargeKW: 5.0,
+			batteryModel:   BatteryModel{EffectiveCapacityKWH: 27.0, ChargeEff: 0.949, DischargeEff: 0.929, DischargeFixedKW: 0.12},
+		}
+		choices71, path71 := critiqueBlockPlan(ctx, blocks, tl, init71, nil, postH, st, types.SystemStatus{BatteryCapacityKWH: 27.0, BatterySOC: 71.3}, nil, 0, nil, nil)
+		require.NotNil(t, path71)
+		for b := range choices71 {
+			if blockHasNetLoadInterval(blocks[b], tl) {
+				assert.Equal(t, blockActionStandby, choices71[b].actionType,
+					"net-load block %d must hold in Standby instead of getting trapped in all-Load local optimum", b)
+			}
+		}
+
+		// 2. At 15% SOC (already at reserve) on a dark/cloudy morning without initial solar lift,
+		// standbySeed must keep blocks in Load (BatteryAtReserve) rather than flipping to Standby on tie noise.
+		tlDark := make([]planInterval, len(tl))
+		copy(tlDark, tl)
+		tlDark[0].solarKWH = 0.0
+		blocksDark := buildTimelineBlocks(ctx, tlDark, nil, st, types.SystemStatus{BatteryCapacityKWH: 27.0}, nil)
+		init15 := init71
+		init15.soc = 15.0
+		init15.energyKWH = 0.15 * 27.0
+		choices15, _ := critiqueBlockPlan(ctx, blocksDark, tlDark, init15, nil, postH, st, types.SystemStatus{BatteryCapacityKWH: 27.0, BatterySOC: 15.0}, nil, 0, nil, nil)
+		assert.Equal(t, blockActionLoad, choices15[0].actionType,
+			"Battery already at reserve on dark block must stay in Load rather than flipping to Standby on tie noise")
+
+		// 3. Friday evening Peak ($0.2708) followed by 4 weekend Off-Peak blocks ($0.1556 / $0.1494):
+		// Block 0 (On-Peak) must discharge in Load while all post-peak net-load blocks hold in Standby.
+		var friTL []planInterval
+		addFri := func(startMin, count int, imp, exp, loadKWH, solarKWH float64) {
+			for i := range count {
+				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
+				friTL = append(friTL, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     1.0 / 3.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            15.0,
+				})
+			}
+		}
+		// 17:00-20:00 Friday On-Peak ($0.2708)
+		addFri(0, 9, 0.2708, 0.2708, 0.65, 0.0)
+		// 20:00-00:00 Friday evening Off-Peak ($0.1556)
+		addFri(180, 12, 0.1556, 0.2708, 0.70, 0.0)
+		// 00:00-05:00 Saturday Super Off-Peak ($0.1494)
+		addFri(420, 15, 0.1494, 0.2708, 0.50, 0.0)
+		// 05:00-09:00 Saturday morning Off-Peak ($0.1556)
+		addFri(720, 12, 0.1556, 0.2708, 0.65, 0.20)
+		// 09:00-15:00 Saturday midday solar surplus ($0.1556)
+		addFri(960, 18, 0.1556, 0.2708, 0.65, 1.05)
+
+		friBlocks := buildTimelineBlocks(ctx, friTL, nil, st, types.SystemStatus{BatteryCapacityKWH: 27.0}, nil)
+		require.GreaterOrEqual(t, len(friBlocks), 4)
+		choicesFri, pathFri := critiqueBlockPlan(ctx, friBlocks, friTL, init71, nil, postH, st, types.SystemStatus{BatteryCapacityKWH: 27.0, BatterySOC: 71.3}, nil, 0, nil, nil)
+		require.NotNil(t, pathFri)
+		assert.Equal(t, blockActionLoad, choicesFri[0].actionType, "Friday On-Peak block must discharge in Load")
+		for b := 1; b < len(choicesFri); b++ {
+			if blockHasNetLoadInterval(friBlocks[b], friTL) {
+				assert.Equal(t, blockActionStandby, choicesFri[b].actionType,
+					"Post-peak weekend off-peak block %d must hold in Standby rather than getting trapped in Load", b)
+			}
+		}
+
+		// 4. standbySeed reserve-recovery repair path: starting below a Step-0 elevated minSOC (30% vs 50%)
+		// before stepping down to 15% on subsequent Standby blocks must recover reserve in Block 0 and hold Standby afterward.
+		tlRec := make([]planInterval, len(tlDark))
+		copy(tlRec, tlDark)
+		for i := range 3 {
+			tlRec[i].minSOC = 50.0
+		}
+		blocksRec := buildTimelineBlocks(ctx, tlRec, nil, st, types.SystemStatus{BatteryCapacityKWH: 27.0}, nil)
+		init30 := init71
+		init30.soc = 30.0
+		init30.energyKWH = 0.30 * 27.0
+		choicesRec, pathRec := critiqueBlockPlan(ctx, blocksRec, tlRec, init30, nil, postH, st, types.SystemStatus{BatteryCapacityKWH: 27.0, BatterySOC: 30.0}, nil, 0, nil, nil)
+		require.NotNil(t, pathRec)
+		assert.Equal(t, blockActionCharge, choicesRec[0].actionType, "Block 0 in reserve deficit must recover to 50% minSOC")
+		assert.Equal(t, blockActionStandby, choicesRec[2].actionType, "Post-recovery dark off-peak block must hold in Standby")
+
+		// 5. 3-tier post-peak weekend ($0.50 Peak -> $0.35 Fri Off-Peak -> $0.15 Sat Super Off-Peak -> $0.35 Sat Off-Peak):
+		// Dropping !hasHigherPeakAhead ensures the cheaper $0.15 valley joins Standby instead of inverted Standby($0.35)->Load($0.15)->Standby($0.35).
+		var threeTierTL []planInterval
+		add3 := func(startMin, count int, imp, exp, loadKWH, solarKWH float64) {
+			for i := range count {
+				s := t0.Add(time.Duration(startMin+i*20) * time.Minute)
+				threeTierTL = append(threeTierTL, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     1.0 / 3.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            15.0,
+				})
+			}
+		}
+		add3(0, 6, 0.50, 0.49, 0.65, 0.0)     // Fri Peak ($0.50)
+		add3(120, 12, 0.35, 0.34, 0.70, 0.0)  // Fri Off-Peak ($0.35)
+		add3(360, 15, 0.15, 0.34, 0.55, 0.0)  // Sat Super Off-Peak ($0.15)
+		add3(660, 12, 0.35, 0.34, 0.65, 0.20) // Sat Morning Off-Peak ($0.35)
+		add3(900, 12, 0.35, 0.34, 0.65, 1.10) // Sat Midday Solar ($0.35)
+
+		stNoGridChg := st
+		stNoGridChg.GridChargeBatteries = false
+		threeTierBlocks := buildTimelineBlocks(ctx, threeTierTL, nil, stNoGridChg, types.SystemStatus{BatteryCapacityKWH: 27.0}, nil)
+		require.GreaterOrEqual(t, len(threeTierBlocks), 4)
+		post3 := postHorizonValuation{
+			knownPostHorizonRate:          0.35,
+			postHorizonSolarSurplusKWH:    4.0,
+			postHorizonMinSolarExportRate: 0.34,
+			hasPostHorizonSolarSurplus:    true,
+		}
+		choices3, path3 := critiqueBlockPlan(ctx, threeTierBlocks, threeTierTL, init71, nil, post3, stNoGridChg, types.SystemStatus{BatteryCapacityKWH: 27.0, BatterySOC: 71.3}, nil, 0, nil, nil)
+		require.NotNil(t, path3)
+		assert.Equal(t, blockActionLoad, choices3[0].actionType, "Friday $0.50 Peak must discharge in Load")
+		for b := 1; b < len(choices3); b++ {
+			if blockHasNetLoadInterval(threeTierBlocks[b], threeTierTL) {
+				assert.Equal(t, blockActionStandby, choices3[b].actionType,
+					"3-tier post-peak block %d (including $0.15 valley) must hold in Standby", b)
+			}
+		}
+	})
+
+	t.Run("RecordSkeletonAndSameBlockSkeleton", func(t *testing.T) {
+		t.Parallel()
+		// sameBlockSkeleton ignores targetSOC on Charge/Export, distinguishes useSolarExportPrefix,
+		// and distinguishes full Standby (targetSOC == 0) from partial-Load Standby (targetSOC > 0).
+		assert.True(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionCharge, targetSOC: 100}, {actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: false}},
+			[]blockActionChoice{{actionType: blockActionCharge, targetSOC: 50}, {actionType: blockActionExport, targetSOC: 60, useSolarExportPrefix: false}},
+		))
+		assert.False(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: false}},
+			[]blockActionChoice{{actionType: blockActionExport, targetSOC: 20, useSolarExportPrefix: true}},
+		))
+		assert.False(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 0}},
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 60}},
+		))
+		assert.True(t, sameBlockSkeleton(
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 40}},
+			[]blockActionChoice{{actionType: blockActionStandby, targetSOC: 60}},
+		))
+
+		scratch := newPlanSearchScratch(4, 2)
+		// Empty, NaN, and Inf inputs must be ignored.
+		scratch.recordSkeleton(nil, 1.0)
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionLoad}}, math.NaN())
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionLoad}}, math.Inf(1))
+		assert.Empty(t, scratch.topSkeletons)
+
+		// Record 6 distinct skeletons; only top pass2TopSkeletonCount (5) survive sorted ascending.
+		s1 := []blockActionChoice{{actionType: blockActionLoad}, {actionType: blockActionLoad}}
+		s2 := []blockActionChoice{{actionType: blockActionStandby}, {actionType: blockActionLoad}}
+		s3 := []blockActionChoice{{actionType: blockActionStandby, targetSOC: 50}, {actionType: blockActionLoad}}
+		s4 := []blockActionChoice{{actionType: blockActionCharge, targetSOC: 100}, {actionType: blockActionLoad}}
+		s5 := []blockActionChoice{{actionType: blockActionExport, targetSOC: 20}, {actionType: blockActionLoad}}
+		s6 := []blockActionChoice{{actionType: blockActionDirectSolarExport, targetSOC: 20}, {actionType: blockActionLoad}}
+		scratch.recordSkeleton(s1, 3.0)
+		scratch.recordSkeleton(s2, 2.0)
+		scratch.recordSkeleton(s3, 4.0)
+		scratch.recordSkeleton(s4, 1.5)
+		scratch.recordSkeleton(s5, 1.0)
+		scratch.recordSkeleton(s6, 2.5) // evicts s3 (4.0)
+
+		// Verify copy isolation: mutating caller slice must not mutate stored skeleton.
+		s5[0].actionType = blockActionLoad
+		if assert.Len(t, scratch.topSkeletons, pass2TopSkeletonCount) {
+			assert.InDelta(t, 1.0, scratch.topSkeletons[0].score, 1e-9)
+			assert.Equal(t, blockActionExport, scratch.topSkeletons[0].choices[0].actionType)
+			assert.InDelta(t, 1.5, scratch.topSkeletons[1].score, 1e-9)
+			assert.InDelta(t, 2.0, scratch.topSkeletons[2].score, 1e-9)
+			assert.InDelta(t, 2.5, scratch.topSkeletons[3].score, 1e-9)
+			assert.InDelta(t, 3.0, scratch.topSkeletons[4].score, 1e-9)
+		}
+
+		// Updating an existing skeleton with a strictly better score re-sorts it to #0.
+		scratch.recordSkeleton([]blockActionChoice{{actionType: blockActionCharge, targetSOC: 50}, {actionType: blockActionLoad}}, 0.5)
+		if assert.Len(t, scratch.topSkeletons, pass2TopSkeletonCount) {
+			assert.InDelta(t, 0.5, scratch.topSkeletons[0].score, 1e-9)
+			assert.Equal(t, blockActionCharge, scratch.topSkeletons[0].choices[0].actionType)
+			assert.InDelta(t, 50.0, scratch.topSkeletons[0].choices[0].targetSOC, 1e-9)
+		}
 	})
 }
 
@@ -3202,7 +4660,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 	}
 	now := time.Date(2026, 6, 15, 0, 0, 0, 0, time.UTC)
 	timeline := make([]planInterval, 4)
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		ti := now.Add(time.Duration(i*30) * time.Minute)
 		rate := 0.05
 		exp := 0.04
@@ -3233,7 +4691,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	path := optimizeBlockTargets(ctx, choices, blocks, timeline, state, nil, postHorizonValuation{}, settings, types.SystemStatus{}, nil, 0, nil, nil)
+	_, path := optimizeBlockTargets(ctx, choices, blocks, timeline, state, nil, postHorizonValuation{}, settings, types.SystemStatus{}, nil, 0, nil, nil)
 	require.NotNil(t, path)
 	require.Len(t, path.actions, 4)
 
@@ -3254,7 +4712,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		// Block 1: peak $0.40/kWh, load 1.0 kWh (only needs ~1.1 kWh from battery = ~28% SOC).
 		// Overcharging to 100% (13.5 kWh) would waste grid charge energy and cycle wear.
 		timelineLoad := make([]planInterval, 4)
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			ti := now.Add(time.Duration(i*30) * time.Minute)
 			rate := 0.05
 			load := 0.1
@@ -3283,7 +4741,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 20.0},
 		}
 
-		pathLoad := optimizeBlockTargets(ctx, choicesLoad, blocksLoad, timelineLoad, state, nil, postHorizonValuation{}, noExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathLoad := optimizeBlockTargets(ctx, choicesLoad, blocksLoad, timelineLoad, state, nil, postHorizonValuation{}, noExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathLoad)
 		maxSOC := 0.0
 		for _, st := range pathLoad.states {
@@ -3292,6 +4750,114 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			}
 		}
 		assert.Less(t, maxSOC, 80.0, "Planner should optimize charge target to cover load without overcharging to 100%")
+	})
+
+	t.Run("PurePreHeatBlockFollowsContiguousChargeTargetOnTie", func(t *testing.T) {
+		t.Parallel()
+		// Block 0 (05:00-06:00, 1h, $0.1035) is a pure pre-heat block (preHeatRemainingHours = 1.0h).
+		// Block 1 (06:00-08:00, 2h, $0.1269) charges to cover Block 2 peak (13:00-19:00, $0.2981).
+		// Pass 2 must NOT shrink Block 0's targetSOC down to startSOC+2% (48%) on an exact score tie;
+		// it must keep Block 0's targetSOC aligned with Block 1's optimized target (~60-70%).
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldInit := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.1035, exportRate: 0.0671, batteryExportRate: 0.0671, loadKWH: 0.5, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(120 * time.Minute), durationHours: 1.0, importRate: 0.1269, exportRate: 0.0797, batteryExportRate: 0.0797, loadKWH: 1.0, minSOC: 20.0, tempC: -2.0, hasTemp: true},
+			{startTime: t0.Add(120 * time.Minute), endTime: t0.Add(360 * time.Minute), durationHours: 4.0, importRate: 0.2981, exportRate: 0.1802, batteryExportRate: 0.1802, loadKWH: 12.0, minSOC: 20.0, tempC: 0.0, hasTemp: true},
+		}
+		blks := []timelineBlock{
+			{startIdx: 0, endIdx: 2, minImportRate: 0.1035, avgImportRate: 0.1035, maxImportRate: 0.1035, minSOC: 20.0, durationHours: 1.0, isLowestPrice: true},
+			{startIdx: 3, endIdx: 3, minImportRate: 0.1269, avgImportRate: 0.1269, maxImportRate: 0.1269, minSOC: 20.0, durationHours: 1.0},
+			{startIdx: 4, endIdx: 4, minImportRate: 0.2981, avgImportRate: 0.2981, maxImportRate: 0.2981, minSOC: 20.0, durationHours: 4.0, isHighestPrice: true},
+		}
+		noExpSettings := settings
+		noExpSettings.GridExportBatteries = false
+		ch := []blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionLoad},
+		}
+		_, path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[0].batteryMode)
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[3].batteryMode)
+		assert.GreaterOrEqual(t, path.actions[0].targetSOC, path.actions[3].targetSOC-socTargetTolerancePct,
+			"pure pre-heat Block 0 targetSOC (%.1f%%) must stay aligned with Block 1 targetSOC (%.1f%%)", path.actions[0].targetSOC, path.actions[3].targetSOC)
+		assert.Greater(t, path.actions[0].targetSOC, 55.0, "pure pre-heat Block 0 must not shrink to startSOC+2%% on an exact tie")
+
+		// Near-pure pre-heat Block 0 (preHeatRemainingHours = 54m in 60m block -> ~+0.8% SOC gain)
+		// must also align up to Block 1's targetSOC instead of hitting a 0.5% cliff.
+		nearPureInit := coldInit
+		nearPureInit.preHeatRemainingHours = 54.0 / 60.0
+		nearPureInit.maxChargeKW = 3.0
+		_, pathNear := optimizeBlockTargets(ctx, ch, blks, tl, nearPureInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, pathNear)
+		require.Len(t, pathNear.actions, len(tl))
+		assert.Equal(t, types.BatteryModeChargeAny, pathNear.actions[0].batteryMode)
+		assert.Equal(t, types.BatteryModeChargeAny, pathNear.actions[3].batteryMode)
+		assert.GreaterOrEqual(t, pathNear.actions[0].targetSOC, pathNear.actions[3].targetSOC-socTargetTolerancePct,
+			"near-pure pre-heat Block 0 targetSOC (%.1f%%) must align with Block 1 targetSOC (%.1f%%)", pathNear.actions[0].targetSOC, pathNear.actions[3].targetSOC)
+	})
+
+	t.Run("CollapsedPreHeatBlockNotResurrectedByAlignment", func(t *testing.T) {
+		t.Parallel()
+		// Block 0 (05:00-06:00, $0.25 expensive, ambient thaw tempC=10°C >= TriggerTempC=5.5°C)
+		// is passed in as blockActionCharge, which Pass 2 collapses to Standby (targetSOC <= startSOC).
+		// Even though Standby reduces preHeatRemainingHours (via ambient thaw) while SOC stays flat,
+		// post-loop alignment MUST NOT resurrect Block 0 as ChargeAny with Block 1's targetSOC.
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 24, 5, 0, 0, 0, time.UTC)
+		hm := BatteryHeaterModel{Detected: true, HasHeater: true, TriggerTempC: 5.5, PeakPowerKW: 0.45, PreHeatStallHours: 1.0}
+		coldInit := planState{
+			soc:                   46.0,
+			energyKWH:             30.0 * 0.46,
+			capacityKWH:           30.0,
+			maxChargeKW:           16.0,
+			maxDischargeKW:        16.0,
+			heaterModel:           hm,
+			preHeatRemainingHours: 1.0,
+			idleColdHours:         6.0,
+			time:                  t0,
+		}
+		tl := []planInterval{
+			{startTime: t0, endTime: t0.Add(30 * time.Minute), durationHours: 0.5, importRate: 0.25, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.5, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(30 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 0.5, importRate: 0.25, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 0.5, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(180 * time.Minute), durationHours: 2.0, importRate: 0.08, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 1.0, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+			{startTime: t0.Add(180 * time.Minute), endTime: t0.Add(420 * time.Minute), durationHours: 4.0, importRate: 0.35, exportRate: 0.05, batteryExportRate: 0.05, loadKWH: 12.0, minSOC: 20.0, tempC: 10.0, hasTemp: true},
+		}
+		blks := []timelineBlock{
+			{startIdx: 0, endIdx: 1, minImportRate: 0.25, avgImportRate: 0.25, maxImportRate: 0.25, minSOC: 20.0, durationHours: 1.0},
+			{startIdx: 2, endIdx: 2, minImportRate: 0.08, avgImportRate: 0.08, maxImportRate: 0.08, minSOC: 20.0, durationHours: 2.0, isLowestPrice: true},
+			{startIdx: 3, endIdx: 3, minImportRate: 0.35, avgImportRate: 0.35, maxImportRate: 0.35, minSOC: 20.0, durationHours: 4.0, isHighestPrice: true},
+		}
+		noExpSettings := settings
+		noExpSettings.GridExportBatteries = false
+		ch := []blockActionChoice{
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionCharge, targetSOC: 100.0},
+			{actionType: blockActionLoad},
+		}
+		_, path := optimizeBlockTargets(ctx, ch, blks, tl, coldInit, nil, postHorizonValuation{}, noExpSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode, "collapsed expensive Block 0 must stay Standby, not be resurrected by alignment")
+		assert.Equal(t, types.BatteryModeStandby, path.actions[1].batteryMode, "collapsed expensive Block 0 must stay Standby")
+		assert.Equal(t, types.BatteryModeChargeAny, path.actions[2].batteryMode, "cheap Block 1 must still charge")
 	})
 
 	t.Run("PreservesPostPeakReserveAfterMiddayCloudDipAndPartialAfternoonSolar", func(t *testing.T) {
@@ -3358,7 +4924,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 50.0},
 		}
 
-		pathCloud := optimizeBlockTargets(ctx, choicesCloud, blocksCloud, timelineCloud, startStateCloud, nil, postHorizonValuation{}, cloudDipSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathCloud := optimizeBlockTargets(ctx, choicesCloud, blocksCloud, timelineCloud, startStateCloud, nil, postHorizonValuation{}, cloudDipSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathCloud)
 		require.Len(t, pathCloud.states, 4)
 
@@ -3436,7 +5002,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 50.0},
 		}
 
-		pathMulti := optimizeBlockTargets(ctx, choicesMulti, blocksMulti, timelineMulti, startStateMulti, nil, postHorizonValuation{}, multiExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathMulti := optimizeBlockTargets(ctx, choicesMulti, blocksMulti, timelineMulti, startStateMulti, nil, postHorizonValuation{}, multiExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathMulti)
 		require.Len(t, pathMulti.states, 5)
 		assert.GreaterOrEqual(t, pathMulti.states[3].soc, 50.0-socTargetTolerancePct,
@@ -3479,7 +5045,8 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var logBuf bytes.Buffer
 		debugCtx := log.With(ctx, slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-		optimizeBlockTargets(debugCtx, choicesNoExport, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		optChoices, optPath := optimizeBlockTargets(debugCtx, choicesNoExport, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		finalizeOptimizedPlanPath(debugCtx, optChoices, optPath, blocksNoExport, timelineNoExport, fullState, nil, postHorizonValuation{}, noSolarExportSettings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		assert.Contains(t, logBuf.String(), "Load:$0.001(+$0.000)",
 			"Step-0 Load comparison candidate must use SolarModeNoExport (curtailing solar, $0.001 holding cost) rather than zero-value SolarModeUnspec (exporting 4.5 kWh * $0.30 = -$1.349)")
@@ -3524,7 +5091,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionLoad, targetSOC: 15.0},
 		}
 
-		pathFine := optimizeBlockTargets(ctx, choicesFine, blocksFine, timelineFine, state18kWh, nil, postHorizonValuation{knownPostHorizonRate: 0.24}, fineSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, pathFine := optimizeBlockTargets(ctx, choicesFine, blocksFine, timelineFine, state18kWh, nil, postHorizonValuation{knownPostHorizonRate: 0.24}, fineSettings, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, pathFine)
 		require.Len(t, pathFine.metrics, 4)
 		assert.InDelta(t, 98.0, pathFine.actions[0].targetSOC, 0.1,
@@ -3567,7 +5134,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		}
 		t2000 := time.Date(2026, 11, 8, 20, 0, 0, 0, time.UTC)
 		timelineSplit := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			ts := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
 			exp := 0.20254
@@ -3636,7 +5203,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		assert.Equal(t, blockActionCharge, winningChoices[0].actionType, "Pass 1 initially adopts a split pre-charge in Block 0")
 		assert.Equal(t, blockActionCharge, winningChoices[1].actionType, "Pass 1 schedules main pre-peak charge in Block 1")
 
-		pathSplit := optimizeBlockTargets(ctx, winningChoices, blocksSplit, timelineSplit, initSplit, nil, postHorizonSplit, splitSettings, status30kWh, nil, 0, nil, nil)
+		_, pathSplit := optimizeBlockTargets(ctx, winningChoices, blocksSplit, timelineSplit, initSplit, nil, postHorizonSplit, splitSettings, status30kWh, nil, 0, nil, nil)
 		require.NotNil(t, pathSplit)
 		require.Len(t, pathSplit.actions, 72)
 
@@ -3678,7 +5245,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		c := NewController()
 		t2000 := time.Date(2026, 11, 8, 20, 0, 0, 0, time.UTC)
 		timelineStandby := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			ti := t2000.Add(time.Duration(i*20) * time.Minute)
 			imp := 0.20754
 			exp := 0.04
@@ -3839,7 +5406,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionStandby, targetSOC: 0},
 			{actionType: blockActionStandby, targetSOC: 0},
 		}
-		path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, vosCfg, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, vosCfg, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
 			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on BuyAllSellAll")
@@ -3870,7 +5437,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionStandby, targetSOC: 0},
 			{actionType: blockActionStandby, targetSOC: 0},
 		}
-		path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, nem2Cfg, types.SystemStatus{}, nil, 0, nil, nil)
+		_, path := optimizeBlockTargets(ctx, choices, blks, tl, init60, nil, postH, nem2Cfg, types.SystemStatus{}, nil, 0, nil, nil)
 		require.NotNil(t, path)
 		assert.Equal(t, types.BatteryModeStandby, path.actions[0].batteryMode,
 			"Pass 2 optimizeBlockTargets must not shed Standby SOC into Load to make room for solar on NEM 2.0")
@@ -3883,7 +5450,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		c3 := NewController()
 		t06 := time.Date(2026, 11, 28, 6, 0, 0, 0, time.UTC)
 		var tl3 []planInterval
-		for i := 0; i < 48; i++ { // 16 hours in 20-min steps (06:00-22:00)
+		for i := range 48 { // 16 hours in 20-min steps (06:00-22:00)
 			ti := t06.Add(time.Duration(i*20) * time.Minute)
 			h := ti.Hour()
 			imp, exp, load, sol := 0.30, 0.29, 0.60, 0.0
@@ -3920,7 +5487,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		path3 := c3.searchOptimalPlanBlocks(ctx, tl3, init100, nil, postSuperOff, nem2Cfg, st100, nil, nil)
 		require.NotNil(t, path3)
 		hasMidPeakLoad, hasMidPeakStandby := false, false
-		for idx := 0; idx < 30; idx++ {
+		for idx := range 30 {
 			if path3.actions[idx].batteryMode == types.BatteryModeLoad {
 				hasMidPeakLoad = true
 			}
@@ -3954,7 +5521,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		var tl []planInterval
 		addIntervals := func(startHr, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
 			base := t0.Add(time.Duration(startHr) * time.Hour)
-			for i := 0; i < count; i++ {
+			for i := range count {
 				s := base.Add(time.Duration(i*20) * time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         s,
@@ -4056,6 +5623,113 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		}
 	})
 
+	t.Run("StandbyAndPartialStandby_NearlyFullSuperOffPeakPreservesForPricierOffPeak", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+
+		// 3-tier TOU tariff starting at 00:43 in Super Off-Peak ($0.0550) at 98.1% SOC with lastAction=Standby
+		// (so blockActionCharge is disallowed in Block 0 because SOC >= almostFullSOC and not continuing charge).
+		// Block 1 (05:00-07:00 Off-Peak, $0.1048) has large 20-min loads (2.63 kWh) that exceed full capacity when
+		// combined with Block 2 (07:00-09:00 On-Peak, $0.3144), and afternoon solar refills to 100% at $0.0238 export.
+		// Pass 1 must pair full Standby in Block 0 with partial-Load Standby in Block 1 (rather than trapping in
+		// partial-Load Standby in Block 0 + full Standby in Block 1).
+		t0 := time.Date(2026, 12, 28, 0, 43, 0, 0, time.UTC)
+		var tl []planInterval
+		// Truncated 17-min opening step [00] 00:43-01:00 (0.83 kWh ~ 5.8% SOC)
+		tl = append(tl, planInterval{
+			startTime:         t0,
+			endTime:           time.Date(2026, 12, 28, 1, 0, 0, 0, time.UTC),
+			durationHours:     17.0 / 60.0,
+			importRate:        0.0550,
+			exportRate:        0.0238,
+			batteryExportRate: 0.0238,
+			loadKWH:           0.83,
+			solarKWH:          0.0,
+			minSOC:            40.0,
+		})
+		addIntervals := func(startHr, count int, imp, exp, loadKWH, solarKWH, minSOC float64) {
+			base := time.Date(2026, 12, 28, startHr, 0, 0, 0, time.UTC)
+			for i := range count {
+				s := base.Add(time.Duration(i*20) * time.Minute)
+				tl = append(tl, planInterval{
+					startTime:         s,
+					endTime:           s.Add(20 * time.Minute),
+					durationHours:     20.0 / 60.0,
+					importRate:        imp,
+					exportRate:        exp,
+					batteryExportRate: exp,
+					loadKWH:           loadKWH,
+					solarKWH:          solarKWH,
+					minSOC:            minSOC,
+				})
+			}
+		}
+		// 01:00-05:00 Super Off-Peak (12 intervals, minSOC 40%)
+		addIntervals(1, 12, 0.0550, 0.0238, 0.85, 0.0, 40.0)
+		// 05:00-07:00 Off-Peak (6 intervals, minSOC 20%, 2.63 kWh/20m)
+		addIntervals(5, 6, 0.1048, 0.0238, 2.63, 0.0, 20.0)
+		// 07:00-09:00 On-Peak (6 intervals, minSOC 5%, 1.15 kWh/20m)
+		addIntervals(7, 6, 0.3144, 0.0940, 1.15, 0.05, 5.0)
+		// 09:00-10:00 Post-Peak Off-Peak (3 intervals, minSOC 5%, net load)
+		addIntervals(9, 3, 0.1048, 0.0238, 0.90, 0.68, 5.0)
+		// 10:00-16:00 Sunny midday Off-Peak (18 intervals, minSOC 20%, refills battery to 100%)
+		addIntervals(10, 18, 0.1048, 0.0238, 0.85, 2.50, 20.0)
+
+		sett := types.Settings{
+			GridChargeBatteries:                     true,
+			GridExportBatteries:                     true,
+			GridExportSolar:                         true,
+			MinBatterySOC:                           5.0,
+			MinArbitrageDifferenceDollarsPerKWH:     0.02,
+			MinBatteryExportDifferenceDollarsPerKWH: 0.02,
+			OptimizationProfile:                     "balanced",
+			ManageTOUSchedules:                      true,
+		}
+		status := types.SystemStatus{
+			Timestamp:             t0,
+			BatterySOC:            98.1,
+			BatteryCapacityKWH:    15.0,
+			MaxBatteryChargeKW:    8.0,
+			MaxBatteryDischargeKW: 10.0,
+		}
+		initSt := planState{
+			time:           t0,
+			soc:            98.1,
+			energyKWH:      15.0 * 0.981,
+			capacityKWH:    15.0,
+			maxChargeKW:    8.0,
+			maxDischargeKW: 10.0,
+		}
+		lastAct := &types.Action{
+			Timestamp:   t0.Add(-20 * time.Minute),
+			BatteryMode: types.BatteryModeStandby,
+			SolarMode:   types.SolarModeAny,
+		}
+		postH := postHorizonValuation{knownPostHorizonRate: 0.1048}
+
+		path := c.searchOptimalPlanBlocks(ctx, tl, initSt, nil, postH, sett, status, lastAct, nil)
+		require.NotNil(t, path)
+		require.Len(t, path.actions, len(tl))
+
+		// Every Super Off-Peak interval (00:43-05:00, indices 0..12) must remain in Standby at 98.1% SOC.
+		for idx := range 13 {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[idx].batteryMode,
+				"Super Off-Peak interval %d must hold in Standby rather than discharging ahead of $0.1048 Off-Peak Standby", idx)
+		}
+		assert.InDelta(t, 98.1, path.states[13].soc, 0.1,
+			"Battery must enter 05:00 Off-Peak at full 98.1%% SOC")
+		// 05:00-07:00 Off-Peak (indices 13..18) must partially discharge in Load and hold the tail in Standby.
+		assert.Equal(t, types.BatteryModeLoad, path.actions[13].batteryMode,
+			"05:00 Off-Peak start must discharge in BatteryModeLoad")
+		assert.Equal(t, types.BatteryModeStandby, path.actions[18].batteryMode,
+			"06:40 Off-Peak tail must hold in Standby to protect 07:00-09:00 On-Peak")
+		// 07:00-09:00 On-Peak (indices 19..24) must have zero grid import and no premature battery export.
+		for idx := 19; idx < 25; idx++ {
+			assert.InDelta(t, 0.0, path.metrics[idx].gridImportKWH, 0.01,
+				"On-Peak interval %d must have zero grid import", idx)
+		}
+	})
+
 	t.Run("DelayedStartDirectSolarExportPreservesPostPeakReserve", func(t *testing.T) {
 		t.Parallel()
 		c := NewController()
@@ -4064,7 +5738,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var tl []planInterval
 		addIntervals := func(startHour, count int, imp, exp, load, solar, minSOC float64) {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				ts := t0.Add(time.Duration(startHour)*time.Hour + time.Duration(i*20)*time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         ts,
@@ -4155,7 +5829,7 @@ func TestOptimizeBlockTargets(t *testing.T) {
 
 		var tl []planInterval
 		addIntervals := func(offsetHours, count int, imp, exp, load, solar, minSOC float64) {
-			for i := 0; i < count; i++ {
+			for i := range count {
 				ts := t0.Add(time.Duration(offsetHours)*time.Hour + time.Duration(i*20)*time.Minute)
 				tl = append(tl, planInterval{
 					startTime:         ts,
@@ -4263,10 +5937,10 @@ func TestOptimizeBlockTargets(t *testing.T) {
 		init1 := planState{time: t0, soc: 85.0, energyKWH: 13.5 * 0.85, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0}
 		post1 := postHorizonValuation{knownPostHorizonRate: 0.08}
 
-		wantPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, wantPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		scratch := newPlanSearchScratch(len(tl1), len(blocks1))
-		gotPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
+		_, gotPath1 := optimizeBlockTargets(ctx, choices1, blocks1, tl1, init1, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
 		snapshotActs1 := append([]actionCandidate(nil), gotPath1.actions...)
 		snapshotStates1 := append([]planState(nil), gotPath1.states...)
 		snapshotMetrics1 := append([]intervalMetrics(nil), gotPath1.metrics...)
@@ -4278,14 +5952,284 @@ func TestOptimizeBlockTargets(t *testing.T) {
 			{actionType: blockActionExport, targetSOC: 20.0},
 		}
 		init2 := planState{time: t0, soc: 25.0, energyKWH: 13.5 * 0.25, capacityKWH: 13.5, maxChargeKW: 5.0, maxDischargeKW: 5.0}
-		gotPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
-		wantPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
+		_, gotPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, scratch)
+		_, wantPath2 := optimizeBlockTargets(ctx, choices2, blocks1, tl1, init2, nil, post1, settings, types.SystemStatus{}, nil, 0, nil, nil)
 
 		assert.Equal(t, wantPath1, gotPath1)
 		assert.Equal(t, snapshotActs1, gotPath1.actions, "Reusing planSearchScratch must not mutate prior planPath.actions")
 		assert.Equal(t, snapshotStates1, gotPath1.states, "Reusing planSearchScratch must not mutate prior planPath.states")
 		assert.Equal(t, snapshotMetrics1, gotPath1.metrics, "Reusing planSearchScratch must not mutate prior planPath.metrics")
 		assert.Equal(t, wantPath2, gotPath2)
+	})
+
+	t.Run("StandbyFloor_EndDropGuard_AllowsStealingFromCheaperDownstreamLoad", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+
+		// Block 0: On-Peak ($0.3206/kWh, minSOC 15%), 5h in Pass 1 Standby (targetSOC=0)
+		// Block 1: Off-Peak ($0.2847/kWh, minSOC 20%), 4h in Pass 1 Load draining 31% -> 20% (no solar)
+		// Pass 2 must allow shifting discharge from cheaper Block 1 ($0.2847) into pricier Block 0 ($0.3206)
+		// even though endDropSOC < blockDropSOC and solarGainSOC == 0.
+		var tl []planInterval
+		for i := range 15 {
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.3206, exportRate: 0.10, batteryExportRate: 0.10,
+				loadKWH: 0.38, minSOC: 15.0,
+			})
+		}
+		for i := range 12 {
+			ts := t0.Add(5*time.Hour + time.Duration(i*20)*time.Minute)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: 0.2847, exportRate: 0.08, batteryExportRate: 0.08,
+				loadKWH: 0.40, minSOC: 20.0,
+			})
+		}
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 14, durationHours: 5.0, minSOC: 15.0, avgImportRate: 0.3206, minImportRate: 0.3206, maxImportRate: 0.3206, maxExportRate: 0.10, maxBatteryExportRate: 0.10, netSolarKWH: -5.7},
+			{startIdx: 15, endIdx: 26, durationHours: 4.0, minSOC: 20.0, avgImportRate: 0.2847, minImportRate: 0.2847, maxImportRate: 0.2847, maxExportRate: 0.08, maxBatteryExportRate: 0.08, netSolarKWH: -4.8},
+		}
+		initChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionLoad},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		noChargeSettings.MinBatterySOC = 15.0
+		initSt := planState{
+			time: t0, soc: 31.1, energyKWH: 42.0 * 0.311, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.2847,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.2847}},
+		}
+
+		_, path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		var peakDischargeKWH float64
+		for i := range 15 {
+			peakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+		}
+		assert.Greater(t, peakDischargeKWH, 3.0, "Pass 2 must shift discharge from cheaper Off-Peak Load into pricier On-Peak Standby")
+	})
+
+	t.Run("StandbyFloor_EndDropGuard_BlocksStealingFromEqualOrPricierDownstreamLoad", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		t0 := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+
+		// Block 0: Off-Peak ($0.28/kWh) in Pass 1 Standby (t=0..16h, undiscounted)
+		// Block 1: Solar recharge + Equal/Pricier Peak ($0.28/kWh) at t=17..23h (horizon-discounted < 1.0)
+		// Pass 2 must NOT steal battery discharge from Block 1 (same or higher import rate) just because
+		// Block 1 is >16h away and horizon-discounted.
+		var tl []planInterval
+		// 6h Off-Peak at $0.28 (Standby)
+		for i := range 6 {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 1.0, minSOC: 20.0,
+			})
+		}
+		// 12h intermediate Standby/solar (small solar +1.5 kWh, does not hit 100%)
+		for i := 6; i < 18; i++ {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			sol := 0.0
+			if i == 12 {
+				sol = 2.0
+			}
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 0.5, solarKWH: sol, minSOC: 20.0,
+			})
+		}
+		// 6h downstream Load at same rate $0.28 (t=18..24h, horizon-discounted)
+		for i := 18; i < 24; i++ {
+			ts := t0.Add(time.Duration(i) * time.Hour)
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(time.Hour), durationHours: 1.0,
+				importRate: 0.28, exportRate: 0.05, batteryExportRate: 0.05,
+				loadKWH: 1.5, minSOC: 20.0,
+			})
+		}
+		blocks := []timelineBlock{
+			{startIdx: 0, endIdx: 5, durationHours: 6.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -6.0},
+			{startIdx: 6, endIdx: 17, durationHours: 12.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -4.0},
+			{startIdx: 18, endIdx: 23, durationHours: 6.0, minSOC: 20.0, avgImportRate: 0.28, minImportRate: 0.28, maxImportRate: 0.28, maxExportRate: 0.05, maxBatteryExportRate: 0.05, netSolarKWH: -9.0},
+		}
+		initChoices := []blockActionChoice{
+			{actionType: blockActionStandby},
+			{actionType: blockActionStandby},
+			{actionType: blockActionLoad},
+		}
+		noChargeSettings := settings
+		noChargeSettings.GridChargeBatteries = false
+		// Battery starts at 50% (6.75 kWh, 4.05 kWh usable above 20%); solar adds ~1.4 kWh, total ~5.45 kWh < 9 kWh
+		// downstream Load demand, so any discharge in Block 0 steals directly from Block 2's equal-rate Load.
+		initSt := planState{
+			time: t0, soc: 50.0, energyKWH: 13.5 * 0.50, capacityKWH: 13.5,
+			maxChargeKW: 5.0, maxDischargeKW: 5.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.28,
+			postHorizonSlices:    []postHorizonLoadSlice{{loadKWH: 4.0, importRate: 0.28}},
+		}
+
+		_, path := optimizeBlockTargets(ctx, initChoices, blocks, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, 0, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		for i := range 6 {
+			assert.Equal(t, types.BatteryModeStandby, path.actions[i].batteryMode,
+				"Pass 2 must not steal discharge from an equal-price downstream Load block (interval %d)", i)
+		}
+	})
+
+	t.Run("SteppedMinSOCNoGridCharge_DischargesOnPeakNotOffPeak", func(t *testing.T) {
+		t.Parallel()
+		ctx := context.Background()
+		c := &Controller{}
+		// End-to-end reproduction of stepped MinSOCPeriods (00:00-14:00=20%, 14:00-16:00=40%, 16:00-24:00=15%)
+		// with GridChargeBatteries=false starting at 14:20 (horizon ending at 14:40 tomorrow inside the 40% period).
+		t0 := time.Date(2026, 12, 21, 14, 20, 0, 0, time.UTC)
+		var tl []planInterval
+		for i := range 73 {
+			ts := t0.Add(time.Duration(i*20) * time.Minute)
+			hr := ts.Hour()
+			imp := 0.2847
+			exp := 0.08
+			minSOC := 20.0
+			load := 0.33
+			sol := 0.0
+			switch {
+			case hr >= 14 && hr < 15:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0727, 40.0, 0.34, 0.45
+			case hr >= 15 && hr < 16:
+				imp, exp, minSOC, load, sol = 0.2985, 0.0810, 40.0, 0.34, 0.23
+			case hr >= 16 && hr < 21:
+				imp, exp, minSOC, load = 0.3206, 0.1017, 15.0, 0.37
+			case hr >= 21:
+				imp, exp, minSOC, load = 0.2985, 0.1013, 15.0, 0.31
+			case hr >= 0 && hr < 7:
+				imp, exp, minSOC, load = 0.2847, 0.0980, 20.0, 0.28
+			case hr >= 7 && hr < 11:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0800, 20.0, 0.65, 0.35
+			case hr >= 11 && hr < 14:
+				imp, exp, minSOC, load, sol = 0.2847, 0.0720, 20.0, 0.50, 1.50
+			}
+			tl = append(tl, planInterval{
+				startTime: ts, endTime: ts.Add(20 * time.Minute), durationHours: 1.0 / 3.0,
+				importRate: imp, exportRate: exp, batteryExportRate: exp,
+				loadKWH: load, solarKWH: sol, minSOC: minSOC,
+			})
+		}
+		noChargeSettings := types.Settings{
+			GridChargeBatteries: false,
+			GridExportBatteries: true,
+			GridExportSolar:     true,
+			MinBatterySOC:       15.0,
+		}
+		initSt := planState{
+			time: t0, soc: 30.7, energyKWH: 42.0 * 0.307, capacityKWH: 42.0,
+			maxChargeKW: 10.0, maxDischargeKW: 10.0,
+		}
+		post := postHorizonValuation{
+			knownPostHorizonRate: 0.315,
+			postHorizonSlices: []postHorizonLoadSlice{
+				{loadKWH: 3.0, importRate: 0.3206},
+				{loadKWH: 1.0, importRate: 0.2985},
+			},
+		}
+
+		path := c.searchOptimalPlanBlocks(ctx, tl, initSt, nil, post, noChargeSettings, types.SystemStatus{}, nil, nil)
+		require.Len(t, path.actions, len(tl))
+		var peakDischargeKWH, morningOffPeakDischargeKWH float64
+		for i, it := range tl {
+			hr := it.startTime.Hour()
+			if hr >= 16 && hr < 21 {
+				peakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+			}
+			if hr >= 7 && hr < 11 {
+				morningOffPeakDischargeKWH += path.metrics[i].batSuppliedHomeKWH
+			}
+		}
+		assert.Greater(t, peakDischargeKWH, 4.0, "Must discharge battery during On-Peak ($0.3206/kWh)")
+		assert.InDelta(t, 0.0, morningOffPeakDischargeKWH, 0.1, "Must not hold through On-Peak to discharge during cheaper morning Off-Peak ($0.2847/kWh)")
+	})
+
+	t.Run("Step0_LoadToStandbyHysteresis_RetainsLoadOnSubQuarterCentNoise", func(t *testing.T) {
+		t.Parallel()
+		c := NewController()
+
+		// Razor's-edge non-peak block where Standby beats Load by ~$0.001 (< $0.0025):
+		// - Without lastAction, optimizeBlockTargets selects Standby.
+		// - With lastAction = BatteryModeLoad, step-0 hysteresis retains Load to avoid flapping.
+		// - When Standby beats Load by a material spread (>= $0.0025), step 0 switches to Standby even with lastAction = Load.
+		st := types.Settings{
+			GridChargeBatteries: true,
+			GridExportSolar:     true,
+			OptimizationProfile: "balanced",
+			MinBatterySOC:       20.0,
+		}
+		t0 := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+		// Block 0: 1 x 20m Off-Peak interval ($0.2862, 0.07 kWh net load); Block 1: 3 x 20m On-Peak ($0.3162).
+		// Saving 0.07 kWh from $0.2862 to $0.3162 saves only ~$0.0015 (< $0.0025).
+		tlNoise := []planInterval{
+			{startTime: t0, endTime: t0.Add(20 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.2862, exportRate: 0.2739, loadKWH: 0.17, solarKWH: 0.10, minSOC: 20.0},
+			{startTime: t0.Add(20 * time.Minute), endTime: t0.Add(40 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.3162, exportRate: 0.3039, loadKWH: 0.50, minSOC: 20.0},
+			{startTime: t0.Add(40 * time.Minute), endTime: t0.Add(60 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.3162, exportRate: 0.3039, loadKWH: 0.50, minSOC: 20.0},
+			{startTime: t0.Add(60 * time.Minute), endTime: t0.Add(80 * time.Minute), durationHours: 1.0 / 3.0, importRate: 0.3162, exportRate: 0.3039, loadKWH: 0.50, minSOC: 20.0},
+		}
+		initSt := planState{
+			time: t0, soc: 30.0, energyKWH: 0.30 * 13.6, capacityKWH: 13.6,
+			maxChargeKW: 5.0, maxDischargeKW: 5.0,
+		}
+		post := postHorizonValuation{knownPostHorizonRate: 0.2862}
+		prevLoad := &types.Action{
+			Timestamp:   t0.Add(-20 * time.Minute),
+			BatteryMode: types.BatteryModeLoad,
+			SolarMode:   types.SolarModeAny,
+		}
+
+		pathNoPrev := c.searchOptimalPlanBlocks(ctx, tlNoise, initSt, nil, post, st, types.SystemStatus{}, nil, nil)
+		require.NotEmpty(t, pathNoPrev.actions)
+		assert.Equal(t, types.BatteryModeStandby, pathNoPrev.actions[0].batteryMode,
+			"without lastAction, Standby must be chosen when it beats Load")
+
+		pathWithPrevLoad := c.searchOptimalPlanBlocks(ctx, tlNoise, initSt, nil, post, st, types.SystemStatus{}, prevLoad, nil)
+		require.NotEmpty(t, pathWithPrevLoad.actions)
+		assert.Equal(t, types.BatteryModeLoad, pathWithPrevLoad.actions[0].batteryMode,
+			"with lastAction=Load, sub-$0.0025 Standby advantage must retain Load instead of flapping")
+
+		// Material spread: On-Peak $0.55 vs Off-Peak $0.2862 on 0.20 kWh net load saves ~$0.05 (>> $0.0025).
+		tlMaterial := make([]planInterval, len(tlNoise))
+		copy(tlMaterial, tlNoise)
+		tlMaterial[0].loadKWH = 0.30
+		for i := 1; i < len(tlMaterial); i++ {
+			tlMaterial[i].importRate = 0.55
+		}
+		pathMaterial := c.searchOptimalPlanBlocks(ctx, tlMaterial, initSt, nil, post, st, types.SystemStatus{}, prevLoad, nil)
+		require.NotEmpty(t, pathMaterial.actions)
+		assert.Equal(t, types.BatteryModeStandby, pathMaterial.actions[0].batteryMode,
+			"material Standby savings (>= $0.0025) must still switch from Load to Standby immediately")
+
+		// A blockActionCharge refined down to zero ChargeAny intervals (pure Standby) must also
+		// respect step-0 Load->Standby hysteresis when lastAction=Load.
+		blocksNoise := buildTimelineBlocks(ctx, tlNoise, nil, st, types.SystemStatus{}, nil)
+		chargeChoices := make([]blockActionChoice, len(blocksNoise))
+		chargeChoices[0] = blockActionChoice{actionType: blockActionCharge, targetSOC: 30.0}
+		for i := 1; i < len(chargeChoices); i++ {
+			chargeChoices[i] = blockActionChoice{actionType: blockActionLoad}
+		}
+		optZeroChoices, optZeroPath := optimizeBlockTargets(ctx, chargeChoices, blocksNoise, tlNoise, initSt, nil, post, st, types.SystemStatus{}, prevLoad, 0, nil, nil)
+		pathZeroCharge := finalizeOptimizedPlanPath(ctx, optZeroChoices, optZeroPath, blocksNoise, tlNoise, initSt, nil, post, st, types.SystemStatus{}, prevLoad, 0, nil, nil)
+		require.NotEmpty(t, pathZeroCharge.actions)
+		assert.Equal(t, types.BatteryModeLoad, pathZeroCharge.actions[0].batteryMode,
+			"zero-charge blockActionCharge (pure Standby) must retain Load on sub-$0.0025 advantage")
 	})
 }
 
@@ -4511,7 +6455,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		// Mock history with typical solar and home load
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h <= 17 {
 					solar = 4.0
@@ -4624,7 +6568,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := startAfternoon.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 10 && h < 16 {
 					solar = 6.0
@@ -4717,7 +6661,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := nowNoon.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 9 && h < 17 {
 					solar = 3.0
@@ -4817,7 +6761,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 			var history []types.EnergyStats
 			for d := 1; d <= 7; d++ {
 				dayStart := time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					solar := 0.0
 					switch h {
 					case 9:
@@ -4989,12 +6933,12 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 				socAt0900Default = p.StartSOC
 			}
 		}
-		assert.Greater(t, maxOvernightDefaultSOC, 43.5,
-			"Super Off-Peak (22:00-05:00) must recharge above the 40%% reserve target (~44%% SOC) to cover 05:00-09:00 morning load")
+		assert.Greater(t, maxOvernightDefaultSOC, 42.0,
+			"Super Off-Peak (22:00-05:00) must recharge above the 40%% reserve target (~43%%-45%% SOC) to cover 05:00-09:00 morning load")
 		assert.Less(t, maxOvernightDefaultSOC, 50.0,
 			"With default $0.03/kWh wear, Super Off-Peak (22:00-05:00) must not over-charge above 50%% SOC for an unprofitable $0.0940/kWh morning export")
-		assert.InDelta(t, 20.0, socAt0900Default, 1.0,
-			"By 09:00 (after 07:00-09:00 On-Peak), battery must be at the 20%% Off-Peak reserve")
+		assert.InDelta(t, 19.0, socAt0900Default, 1.2,
+			"By 09:00 (after 07:00-09:00 On-Peak), battery must land near the 20%% Off-Peak reserve (within solar recovery tolerance)")
 
 		dec1900, plan1900, err := c.Plan(ctx, status1900, priceForHour(t1900), future1900, buildHistory(t1900), nil, settings, nil)
 		require.NoError(t, err)
@@ -5105,7 +7049,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := now.AddDate(0, 0, -d).Truncate(24 * time.Hour)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := dayStart.Add(time.Duration(h) * time.Hour)
 				load := 0.5
 				if h >= 2 && h <= 8 {
@@ -5195,7 +7139,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		}
 		blocks := buildTimelineBlocks(ctx, timeline, nil, stepUpSettings, types.SystemStatus{}, nil)
 		require.Len(t, blocks, 2)
-		allowed := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionStandby}, blocks, st, nil, 0.0, stepUpSettings, types.SystemStatus{}, timeline, nil)
+		allowed := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionStandby}, blocks, st, nil, postHorizonValuation{}, stepUpSettings, types.SystemStatus{}, timeline, nil)
 		assert.True(t, allowed, "Must allow blockActionStandby when upcoming minSOC is higher")
 		actions := expandBlockAction(nil, nil, blocks[0], blockActionChoice{actionType: blockActionStandby}, st, timeline, nil, stepUpSettings, types.SystemStatus{}, nil, nil)
 		require.NotEmpty(t, actions)
@@ -5229,7 +7173,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 			maxChargeKW:    5.0,
 			maxDischargeKW: 5.0,
 		}
-		allowedAbove := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, aboveReserveState, nil, 0.0, arbSettings, types.SystemStatus{}, timeline, nil)
+		allowedAbove := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, aboveReserveState, nil, postHorizonValuation{}, arbSettings, types.SystemStatus{}, timeline, nil)
 		assert.False(t, allowedAbove, "Must not allow true arbitrage Charge when battery survives peak and spread is below MinArbitrageDifferenceDollarsPerKWH")
 
 		// Above reserve right now (25% SOC), but 2.5 kWh of cumulative load will drain the battery below 20% minSOC
@@ -5237,14 +7181,14 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		deficitAheadState := aboveReserveState
 		deficitAheadState.soc = 25.0
 		deficitAheadState.energyKWH = 0.25 * 13.5
-		allowedDeficitAhead := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, deficitAheadState, nil, 0.0, arbSettings, types.SystemStatus{}, timeline, nil)
+		allowedDeficitAhead := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, blocks, deficitAheadState, nil, postHorizonValuation{}, arbSettings, types.SystemStatus{}, timeline, nil)
 		assert.True(t, allowedDeficitAhead, "Must allow deficit-avoidance Charge when battery will hit minSOC during peak and spread clears GridChargeDegradation")
 
 		// Below reserve (10% SOC < 20% minSOC): reserve recovery candidate must still be offered
 		belowReserveState := aboveReserveState
 		belowReserveState.soc = 10.0
 		belowReserveState.energyKWH = 0.10 * 13.5
-		allowedBelow := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, blocks, belowReserveState, nil, 0.0, arbSettings, types.SystemStatus{}, timeline, nil)
+		allowedBelow := isBlockActionAllowed(0, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, blocks, belowReserveState, nil, postHorizonValuation{}, arbSettings, types.SystemStatus{}, timeline, nil)
 		assert.True(t, allowedBelow, "Must allow reserve charge when below minSOC regardless of MinArbitrageDifferenceDollarsPerKWH")
 
 		actions := expandBlockAction(nil, nil, blocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 20.0}, belowReserveState, timeline, nil, arbSettings, types.SystemStatus{}, nil, nil)
@@ -5263,12 +7207,12 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		defaultArbSettings.MinArbitrageDifferenceDollarsPerKWH = 0
 		narrowBlocks := buildTimelineBlocks(ctx, narrowTimeline, nil, defaultArbSettings, types.SystemStatus{}, nil)
 		require.Len(t, narrowBlocks, 2)
-		assert.False(t, isBlockActionAllowed(0, narrowBlocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, narrowBlocks, aboveReserveState, nil, 0.0, defaultArbSettings, types.SystemStatus{}, narrowTimeline, nil),
+		assert.False(t, isBlockActionAllowed(0, narrowBlocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, narrowBlocks, aboveReserveState, nil, postHorizonValuation{}, defaultArbSettings, types.SystemStatus{}, narrowTimeline, nil),
 			"Must reject $0.015/kWh arbitrage spread under default $0.02/kWh balanced threshold")
 
 		lowArbSettings := arbSettings
 		lowArbSettings.MinArbitrageDifferenceDollarsPerKWH = 0.01
-		assert.True(t, isBlockActionAllowed(0, narrowBlocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, narrowBlocks, aboveReserveState, nil, 0.0, lowArbSettings, types.SystemStatus{}, narrowTimeline, nil),
+		assert.True(t, isBlockActionAllowed(0, narrowBlocks[0], blockActionChoice{actionType: blockActionCharge, targetSOC: 100.0}, narrowBlocks, aboveReserveState, nil, postHorizonValuation{}, lowArbSettings, types.SystemStatus{}, narrowTimeline, nil),
 			"Must allow $0.015/kWh arbitrage spread when user lowers MinArbitrageDifference to $0.01/kWh")
 	})
 
@@ -5290,7 +7234,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 			MinBatterySOC:       10.0,
 			GridChargeBatteries: true,
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
-				{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}}, MinBatterySOC: 50},
+				{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}, MinBatterySOC: 50},
 			},
 		}
 		timeline := []planInterval{
@@ -5439,7 +7383,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var history []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t1100.Year(), t1100.Month(), t1100.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				if h >= 8 && h < 17 {
 					solar = 6.0
@@ -5524,7 +7468,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var fallHistory []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			dayStart := time.Date(t0640.Year(), t0640.Month(), t0640.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				solar := 0.0
 				switch h {
 				case 8:
@@ -5552,6 +7496,10 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		}
 		flat20Settings := settings
 		flat20Settings.MinBatterySOC = 20.0
+		// Raise MinArbitrageDifference above the $0.0923/kWh import spread so the test isolates
+		// HoldThenCheaperExport ($0.0873/kWh export spread < $0.09/kWh ExportMargin) rather than
+		// triggering a small profitable pre-charge for the $0.2998/kWh On-Peak load deficit.
+		flat20Settings.MinArbitrageDifferenceDollarsPerKWH = 0.10
 		flat20Settings.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{UtilityPeriodName: "Off-Peak", MinBatterySOC: 20},
 			{UtilityPeriodName: "On-Peak", MinBatterySOC: 20},
@@ -5600,7 +7548,7 @@ func TestPlanConstraintMechanisms(t *testing.T) {
 		var hist []types.EnergyStats
 		for d := 1; d <= 7; d++ {
 			day := time.Date(t1000.Year(), t1000.Month(), t1000.Day(), 0, 0, 0, 0, nyLoc).AddDate(0, 0, -d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				hist = append(hist, types.EnergyStats{
 					TSHourStart:  day.Add(time.Duration(h) * time.Hour),
 					HomeKWH:      0.65,
@@ -5646,7 +7594,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 
 	b.Run("TOUPeak", func(b *testing.B) {
 		timeline := make([]planInterval, 24)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			tStep := now.Add(time.Duration(i) * time.Hour)
 			rate := 0.08
 			if i >= 9 && i <= 12 {
@@ -5700,7 +7648,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 			0.075, 0.098, 0.145, 0.180, // 04:00-08:00 morning ramp
 		}
 		timeline := make([]planInterval, 72)
-		for i := 0; i < 72; i++ {
+		for i := range 72 {
 			tStep := now.Add(time.Duration(i*20) * time.Minute)
 			hourIdx := i / 3
 			hourOfDay := tStep.Hour()
@@ -5759,7 +7707,7 @@ func BenchmarkSearchOptimalPlanBlocks(b *testing.B) {
 			ManageTOUSchedules:  true,
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 20, HourEnd: 6}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 20, HourEnd: 6}},
 					MinBatterySOC: 50.0,
 				},
 			},

@@ -224,7 +224,7 @@ func (f *FirestoreProvider) getDocWithRetry(ctx context.Context, docRef *firesto
 	const maxAttempts = 3
 	backoff := 50 * time.Millisecond
 
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, defaultAttemptTimeout)
 		doc, err := docRef.Get(attemptCtx)
 		attemptTimedOut := isAttemptTimeout(ctx, attemptCtx, err)
@@ -285,7 +285,7 @@ func (f *FirestoreProvider) queryFirstDocWithRetry(
 		}
 	}()
 
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		attemptCtx, attemptCancel := context.WithTimeout(ctx, f.streamAttemptTimeout())
 		var iter docIterator
 		if f.queryDocumentsFn != nil {
@@ -348,7 +348,7 @@ func (f *FirestoreProvider) queryDocsWithRetry(
 		}
 	}()
 
-	for totalAttempt := 0; totalAttempt < maxStreamTotalAttempts; totalAttempt++ {
+	for totalAttempt := range maxStreamTotalAttempts {
 		if !opts.ResumeWithCursor && opts.Reset != nil {
 			opts.Reset()
 		}
@@ -458,7 +458,7 @@ func (f *FirestoreProvider) readModifyWriteDoc(
 	const maxBackoff = 500 * time.Millisecond
 
 	var lastErr error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
+	for attempt := range maxAttempts {
 		doc, err := f.getDocWithRetry(ctx, docRef)
 		if err != nil {
 			if status.Code(err) == codes.NotFound {

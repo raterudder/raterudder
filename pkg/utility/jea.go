@@ -13,6 +13,7 @@ package utility
 // - Modeling Notes: Models Rate R Tier 1 residential volumetric energy + monthly fuel charge and Rate GST on-peak/off-peak base + TOU fuel charges (flat monthly fuel prior to Nov 2026; $0.05310/$0.04828/kWh TOU fuel from Nov 2026 carried forward until superseded); fixed monthly Basic Monthly Charges excluded; Net Energy Metering ("net") is 1:1 kWh netting and Distributed Generation ("dg") credits exported energy at the levelized monthly fuel rate on both Rate R and Rate GST.
 
 import (
+	"slices"
 	"time"
 
 	"github.com/raterudder/raterudder/pkg/types"
@@ -123,8 +124,7 @@ func getJEABaseRates(year int, month time.Month) jeaBaseRates {
 	chosen := jeaBaseRateSchedules[0].rates
 	// start at the end because the latest ones are at the bottom and find the newest rates
 	// that have an effective date <= target month
-	for i := len(jeaBaseRateSchedules) - 1; i >= 0; i-- {
-		schedule := jeaBaseRateSchedules[i]
+	for _, schedule := range slices.Backward(jeaBaseRateSchedules) {
 		if !target.Before(schedule.effectiveDate) && schedule.effectiveDate.After(effDate) {
 			chosen = schedule.rates
 			effDate = schedule.effectiveDate

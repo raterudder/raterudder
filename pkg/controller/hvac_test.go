@@ -49,7 +49,7 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		startDate := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0
 			load := 1.0
@@ -57,7 +57,7 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 				tempC = 9.5
 				load = 1.2
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.UTC()] = tempC
 				history = append(history, types.EnergyStats{TSHourStart: ts, HomeKWH: load})
@@ -78,10 +78,10 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
 		evDays := map[int]bool{3: true, 11: true, 13: true, 15: true}
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.UTC()] = tempC
 				load := 0.8
@@ -104,10 +104,10 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
 		evDays := map[int]bool{7: true, 9: true, 11: true, 13: true, 15: true}
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.UTC()] = tempC
 				load := 0.8 + 0.025*max(0.0, 10.0-tempC)
@@ -133,10 +133,10 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		startLocal := time.Date(2026, 11, 4, 0, 0, 0, 0, nyLoc)
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayLocal := startLocal.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				localTS := time.Date(dayLocal.Year(), dayLocal.Month(), dayLocal.Day(), h, 0, 0, 0, nyLoc)
 				utcTS := localTS.UTC()
 				weatherByHour[utcTS] = tempC
@@ -165,10 +165,10 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		var history []types.EnergyStats
 		weatherByHour := make(map[time.Time]float64)
 		evDays := map[int]bool{7: true, 9: true, 11: true, 13: true, 15: true}
-		for d := 0; d < 16; d++ {
+		for d := range 16 {
 			dayTime := startDate.AddDate(0, 0, d)
 			tempC := 16.0 - float64(d)
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				weatherByHour[ts.UTC()] = tempC
 				load := 0.8 + 0.025*max(0.0, 10.0-tempC)
@@ -194,11 +194,11 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		var summerHist []types.EnergyStats
 		summerWeather := make(map[time.Time]float64)
 		ignoredSummer := make(map[dayHourKey]bool)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startSummer.AddDate(0, 0, d)
 			dateStr := dayTime.Format("2006-01-02")
 			tempC := 19.0 + float64(d)*1.2 // 19.0C .. 34.6C
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				summerWeather[ts.UTC()] = tempC
 				load := 1.0
@@ -226,11 +226,11 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		var winterHist []types.EnergyStats
 		winterWeather := make(map[time.Time]float64)
 		ignoredWinter := make(map[dayHourKey]bool)
-		for d := 0; d < 14; d++ {
+		for d := range 14 {
 			dayTime := startWinter.AddDate(0, 0, d)
 			dateStr := dayTime.Format("2006-01-02")
 			tempC := 15.0 - float64(d) // 15C .. 2C
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				winterWeather[ts.UTC()] = tempC
 				load := 0.5 + 0.055*max(0.0, coldHeatingBaseTempC-tempC) // max ~0.94 kW (< 1.2 kW)
@@ -250,7 +250,7 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 		// heatingWindowDetected must stay false even when active median >= 1.2 kWh.
 		var mildGateHist []types.EnergyStats
 		mildGateWeather := make(map[time.Time]float64)
-		for d := 0; d < 10; d++ {
+		for d := range 10 {
 			dayTime := startWinter.AddDate(0, 0, d)
 			var tempC, load float64
 			if d < 4 {
@@ -262,7 +262,7 @@ func TestDetectWeatherHVACSensitivity(t *testing.T) {
 				tempC = 8.0 - float64(d-4)*2.0
 				load = 1.2 + 0.08*max(0.0, coldHeatingBaseTempC-tempC)
 			}
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				ts := time.Date(dayTime.Year(), dayTime.Month(), dayTime.Day(), h, 0, 0, 0, time.UTC)
 				mildGateWeather[ts.UTC()] = tempC
 				mildGateHist = append(mildGateHist, types.EnergyStats{TSHourStart: ts, HomeKWH: load})

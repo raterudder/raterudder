@@ -215,7 +215,7 @@ func TestFirestoreProvider(t *testing.T) {
 		t.Run("UpsertMultipleBatches", func(t *testing.T) {
 
 			var batchPrices []types.Price
-			for i := 0; i < 5; i++ {
+			for i := range 5 {
 				batchPrices = append(batchPrices, types.Price{
 					TSStart:       now.Add(time.Duration(i+1) * time.Hour),
 					DollarsPerKWH: float64(i) * 0.1,
@@ -227,7 +227,7 @@ func TestFirestoreProvider(t *testing.T) {
 			res, err := f.GetPriceHistory(ctx, "test-site", now.Add(1*time.Hour), now.Add(6*time.Hour))
 			require.NoError(t, err)
 			assert.Len(t, res, 5)
-			for i := 0; i < 5; i++ {
+			for i := range 5 {
 				assert.Equal(t, float64(i)*0.1, res[i].DollarsPerKWH)
 			}
 		})
@@ -617,7 +617,7 @@ func TestFirestoreProvider(t *testing.T) {
 			res, err := f.GetEnergyHistory(ctx, "test-site", now.Add(24*time.Hour), now.Add(6*24*time.Hour))
 			if assert.NoError(t, err) {
 				assert.Len(t, res, 5)
-				for i := 0; i < 5; i++ {
+				for i := range 5 {
 					assert.Equal(t, float64(i+1)*1.0, res[i].Hourly[0].SolarKWH)
 				}
 			}
@@ -710,7 +710,7 @@ func TestFirestoreProvider(t *testing.T) {
 			// 2026-11-01 is a 25-hour Fall-Back DST day in America/New_York (00:00 EDT to 00:00 EST next day).
 			dstMidnight := time.Date(2026, 11, 1, 0, 0, 0, 0, locNY)
 			var hourly []types.EnergyStats
-			for h := 0; h < 25; h++ {
+			for h := range 25 {
 				// Simulate FranklinWH's 1-hour gap across the repeated 01:00 hour (h == 2, i.e., 01:00 EST skipped between 01:00 EDT and 02:00 EST)
 				if h == 2 {
 					continue
@@ -853,7 +853,7 @@ func TestFirestoreProvider(t *testing.T) {
 			const joiners = 8
 			var wg sync.WaitGroup
 			errs := make([]error, joiners)
-			for i := 0; i < joiners; i++ {
+			for i := range joiners {
 				wg.Add(1)
 				go func(idx int) {
 					defer wg.Done()
@@ -877,7 +877,7 @@ func TestFirestoreProvider(t *testing.T) {
 					gotUsers[i] = p.UserID
 				}
 				assert.Contains(t, gotUsers, "owner@test.com")
-				for i := 0; i < joiners; i++ {
+				for i := range joiners {
 					assert.Contains(t, gotUsers, fmt.Sprintf("joiner-%d@test.com", i))
 				}
 			}
@@ -1309,7 +1309,7 @@ func TestFirestoreProvider(t *testing.T) {
 			end := localStart.Add(48 * time.Hour).Add(6 * time.Hour).UTC()
 
 			// generate 3 days
-			for i := 0; i < 3; i++ {
+			for i := range 3 {
 				day := start.Add(time.Duration(i*24) * time.Hour)
 				weathers = append(weathers, types.Weather{
 					TSDayStart:   day,
@@ -1556,22 +1556,18 @@ func TestFirestoreProvider(t *testing.T) {
 		utilityID := "comed"
 		now := time.Now().Truncate(time.Hour).UTC()
 		p1 := types.PriceState{
-			Price: types.Price{
-				TSStart:       now,
-				DollarsPerKWH: 0.10,
-				Provider:      "comed_besh",
-			},
-			Confirmed: true,
-			TSUpdated: now,
+			TSStart:       now,
+			DollarsPerKWH: 0.10,
+			Provider:      "comed_besh",
+			Confirmed:     true,
+			TSUpdated:     now,
 		}
 		p2 := types.PriceState{
-			Price: types.Price{
-				TSStart:       now.Add(time.Hour),
-				DollarsPerKWH: 0.12,
-				Provider:      "comed_besh",
-			},
-			Confirmed: false,
-			TSUpdated: now,
+			TSStart:       now.Add(time.Hour),
+			DollarsPerKWH: 0.12,
+			Provider:      "comed_besh",
+			Confirmed:     false,
+			TSUpdated:     now,
 		}
 
 		require.NoError(t, f.UpsertUtilityPrices(ctx, utilityID, []types.PriceState{p1, p2}, 0))
@@ -1599,11 +1595,11 @@ func TestFirestoreProvider(t *testing.T) {
 			tSep := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 
 			pAug := types.PriceState{
-				Price:     types.Price{TSStart: tAug, DollarsPerKWH: 0.05, Provider: "util"},
+				TSStart: tAug, DollarsPerKWH: 0.05, Provider: "util",
 				Confirmed: true,
 			}
 			pSep := types.PriceState{
-				Price:     types.Price{TSStart: tSep, DollarsPerKWH: 0.08, Provider: "util"},
+				TSStart: tSep, DollarsPerKWH: 0.08, Provider: "util",
 				Confirmed: false,
 			}
 
@@ -1625,14 +1621,14 @@ func TestFirestoreProvider(t *testing.T) {
 			tHour := time.Date(2026, 9, 15, 14, 0, 0, 0, time.UTC)
 
 			pInitial := types.PriceState{
-				Price:     types.Price{TSStart: tHour, DollarsPerKWH: 0.04, Provider: "util"},
+				TSStart: tHour, DollarsPerKWH: 0.04, Provider: "util",
 				Confirmed: false,
 			}
 			require.NoError(t, f.UpsertUtilityPrices(ctx, uID, []types.PriceState{pInitial}, 0))
 
 			// Update same hour with confirmed true and final price
 			pFinal := types.PriceState{
-				Price:     types.Price{TSStart: tHour, DollarsPerKWH: 0.045, Provider: "util"},
+				TSStart: tHour, DollarsPerKWH: 0.045, Provider: "util",
 				Confirmed: true,
 			}
 			require.NoError(t, f.UpsertUtilityPrices(ctx, uID, []types.PriceState{pFinal}, 0))
@@ -1649,7 +1645,7 @@ func TestFirestoreProvider(t *testing.T) {
 			tValid := time.Date(2026, 6, 10, 12, 0, 0, 0, time.UTC)
 			require.NoError(t, f.UpsertUtilityPrices(ctx, uID, []types.PriceState{
 				{
-					Price:     types.Price{TSStart: tValid, DollarsPerKWH: 0.14, Provider: "util"},
+					TSStart: tValid, DollarsPerKWH: 0.14, Provider: "util",
 					Confirmed: true,
 				},
 			}, 0))
@@ -2277,7 +2273,7 @@ func TestFirestoreProvider(t *testing.T) {
 				Sites: []types.UserSite{{ID: siteID, Name: "My Site"}},
 			}))
 
-			for i := 0; i < MaxUserPushSubscriptions; i++ {
+			for i := range MaxUserPushSubscriptions {
 				ep := fmt.Sprintf("https://fcm.googleapis.com/fcm/send/cap-sub-%d", i)
 				require.NoError(t, f.AddUserPushSubscription(ctx, capUserID, types.PushSubscription{
 					Endpoint:  ep,
@@ -2823,7 +2819,7 @@ func TestFirestoreProvider(t *testing.T) {
 		}
 
 		// Cap at maxRevokedSessions (50)
-		for i := 0; i < 55; i++ {
+		for i := range 55 {
 			require.NoError(t, f.RevokeUserSession(ctx, userID, types.RevokedSession{
 				Nonce:     fmt.Sprintf("cap-nonce-%d", i),
 				TSExpires: now.Add(time.Duration(10+i) * time.Hour),

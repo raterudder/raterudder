@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1203,6 +1205,76 @@ func TestRun(t *testing.T) {
 		require.NoError(t, <-runErr)
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("EnforcesMaxHeaderBytes", func(t *testing.T) {
+		mockS := &mockStorage{}
+		now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+		mockS.On("GetFeatureConfig", mock.Anything, "production").Return(feats.Config{}, now, nil).Once()
+		mockS.On("Ping", mock.Anything).Return(nil).Once()
+
+		srv := &Server{
+			utilities:          utility.NewMap(mockS),
+			ess:                ess.NewMap(),
+			storage:            mockS,
+			controller:         controller.NewController(),
+			listenAddr:         "127.0.0.1:0",
+			release:            "production",
+			generalRateLimit:   rate.Inf,
+			generalBurst:       30,
+			sensitiveRateLimit: rate.Inf,
+			sensitiveBurst:     5,
+			nowFunc:            func() time.Time { return now },
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		runErr := make(chan error, 1)
+		go func() {
+			runErr <- srv.Run(ctx)
+		}()
+
+		require.Eventually(t, func() bool {
+			return srv.boundAddr() != ""
+		}, 2*time.Second, 5*time.Millisecond)
+
+		assert.Equal(t, maxHTTPHeaderBytes, srv.httpServer.MaxHeaderBytes)
+
+		tr := &http.Transport{DisableKeepAlives: true}
+		defer tr.CloseIdleConnections()
+		client := &http.Client{
+			Timeout:   2 * time.Second,
+			Transport: tr,
+		}
+
+		// Normal request succeeds
+		okResp, err := client.Get("http://" + srv.boundAddr() + "/healthz")
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, okResp.Body)
+		_ = okResp.Body.Close()
+		assert.Equal(t, http.StatusOK, okResp.StatusCode)
+
+		// Oversized header (> 64 KiB + 4 KiB Go slop) is rejected with 431.
+		// Use a raw TCP connection so write-side EPIPE/ECONNRESET when the server
+		// closes the socket after writing 431 does not cause http.Client.Do to fail.
+		conn, err := net.DialTimeout("tcp", srv.boundAddr(), 2*time.Second)
+		require.NoError(t, err)
+		defer func() { _ = conn.Close() }()
+		require.NoError(t, conn.SetDeadline(time.Now().Add(2*time.Second)))
+
+		rawReq := "GET /healthz HTTP/1.1\r\nHost: " + srv.boundAddr() + "\r\nX-Oversized: " + strings.Repeat("a", maxHTTPHeaderBytes+8*1024) + "\r\n\r\n"
+		_, _ = io.WriteString(conn, rawReq)
+
+		largeResp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, largeResp.Body)
+		_ = largeResp.Body.Close()
+		assert.Equal(t, http.StatusRequestHeaderFieldsTooLarge, largeResp.StatusCode)
+
+		cancel()
+		require.NoError(t, <-runErr)
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestIsMultiSiteAdmin(t *testing.T) {
@@ -1816,6 +1888,73 @@ func TestCrossOriginProtectionMiddleware(t *testing.T) {
 		assert.Empty(t, decodeLogLines(t, logBuf))
 		mockS.AssertExpectations(t)
 	})
+
+	t.Run("CrossSiteW3CReportsJSONOnReportBrowserDoesNotLogError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		payload := `[{"age": 1, "body": {"blockedURL": "https://raterudder.example.com/blocked", "documentURL": "https://raterudder.example.com/dashboard", "effectiveDirective": "frame-ancestors"}, "type": "csp-violation", "url": "https://raterudder.example.com/dashboard", "user_agent": "Mozilla/5.0"}]`
+		var logBuf bytes.Buffer
+		logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		req := httptest.NewRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(payload))
+		req = req.WithContext(log.With(req.Context(), logger))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://thirdparty.example")
+		req.Header.Set("Content-Type", "application/reports+json; charset=utf-8")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		records := decodeLogLines(t, &logBuf)
+		if assert.Len(t, records, 1) {
+			assert.Equal(t, "WARN", records[0]["level"])
+			assert.Equal(t, "CSP Violation", records[0]["msg"])
+		}
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("CrossSiteCSPReportOnReportBrowserDoesNotLogError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		req, logBuf := newRecordedRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(`[]`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://thirdparty.example")
+		req.Header.Set("Content-Type", "application/csp-report")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		assert.Empty(t, decodeLogLines(t, logBuf))
+		mockS.AssertExpectations(t)
+	})
+
+	t.Run("CrossSiteJSONOnReportBrowserStillLogsCrossOriginError", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestServer(mockS)
+		handler := srv.setupHandler()
+
+		req, logBuf := newRecordedRequest(http.MethodPost, "https://raterudder.example.com/api/report/browser", bytes.NewBufferString(`[]`))
+		req.Header.Set("Sec-Fetch-Site", "cross-site")
+		req.Header.Set("Origin", "https://attacker.example")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+
+		handler.ServeHTTP(w, req)
+
+		assert.Equal(t, http.StatusNoContent, w.Code)
+		records := decodeLogLines(t, logBuf)
+		if assert.Len(t, records, 1) {
+			assert.Equal(t, "ERROR", records[0]["level"])
+			assert.Equal(t, "cross-origin request would be blocked", records[0]["msg"])
+			assert.Equal(t, "/api/report/browser", records[0]["path"])
+		}
+		mockS.AssertExpectations(t)
+	})
 }
 
 func TestTraceResponseHeaderMiddleware(t *testing.T) {
@@ -1869,5 +2008,79 @@ func TestTraceResponseHeaderMiddleware(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Empty(t, w.Header().Get("X-Trace-Id"))
+	})
+}
+
+func TestParseBareMediaType(t *testing.T) {
+	t.Run("ValidBareType", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidWithParameters", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json; charset=utf-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidFormEncodedWithCharset", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/x-www-form-urlencoded; charset=utf-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/x-www-form-urlencoded", mt)
+	})
+
+	t.Run("CaseInsensitiveAndWhitespaceTrimmed", func(t *testing.T) {
+		mt, err := parseBareMediaType(" \t Application/JSON \t ; charset=UTF-8")
+		require.NoError(t, err)
+		assert.Equal(t, "application/json", mt)
+	})
+
+	t.Run("ValidVendorStructuredSubtype", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/vnd.api+json; version=1")
+		require.NoError(t, err)
+		assert.Equal(t, "application/vnd.api+json", mt)
+	})
+
+	t.Run("RejectsEmpty", func(t *testing.T) {
+		mt, err := parseBareMediaType("")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsMissingSlash", func(t *testing.T) {
+		mt, err := parseBareMediaType("application")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsEmptySubtype", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsEmptyType", func(t *testing.T) {
+		mt, err := parseBareMediaType("/json")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsExtraSlash", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json/extra")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsInternalWhitespace", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/ json")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
+	})
+
+	t.Run("RejectsInvalidTokenChars", func(t *testing.T) {
+		mt, err := parseBareMediaType("application/json\r\n")
+		assert.ErrorIs(t, err, errInvalidMediaType)
+		assert.Empty(t, mt)
 	})
 }

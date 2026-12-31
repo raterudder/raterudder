@@ -19,6 +19,7 @@ package utility
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -3021,11 +3022,8 @@ func getSCENBTExportRate(t time.Time, applicationYear string) float64 {
 	if !isWeekend {
 		holidays := getSCEHolidays(year)
 		dateStr := t.Format("2006-01-02")
-		for _, h := range holidays {
-			if h == dateStr {
-				isWeekend = true
-				break
-			}
+		if slices.Contains(holidays, dateStr) {
+			isWeekend = true
 		}
 	}
 
@@ -3302,29 +3300,23 @@ func scePeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 	oct2026Start := time.Date(2026, time.October, 1, 0, 0, 0, 0, ptLocation)
 	periods = append(periods,
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				End:         jun2026Start,
-				LocationPtr: ptLocation,
-			},
+			End:            jun2026Start,
+			LocationPtr:    ptLocation,
 			DollarsPerKWH:  sceNBCJan2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "SCE Non-Bypassable Charges (Advice 5725-E)",
 		},
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       jun2026Start,
-				End:         oct2026Start,
-				LocationPtr: ptLocation,
-			},
+			Start:          jun2026Start,
+			End:            oct2026Start,
+			LocationPtr:    ptLocation,
 			DollarsPerKWH:  sceNBCJun2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "SCE Non-Bypassable Charges (Advice 5829-E)",
 		},
 		types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       oct2026Start,
-				LocationPtr: ptLocation,
-			},
+			Start:          oct2026Start,
+			LocationPtr:    ptLocation,
 			DollarsPerKWH:  sceNBCOct2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "SCE Non-Bypassable Charges (Advice 5897-E)",
@@ -3349,15 +3341,13 @@ func scePeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					weekdayDollarsPerKWH := sceNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekdayKey) + accPlusDollarsPerKWH
 
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      ptLocation,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: true,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         true,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekdayDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SCE NBT Weekday Export Credit (Hour %d)", hour),
@@ -3368,13 +3358,11 @@ func scePeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					weekendDollarsPerKWH := sceNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekendKey) + accPlusDollarsPerKWH
 
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:         startMonth,
-							End:           endMonth,
-							LocationPtr:   ptLocation,
-							DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-							Hours:         []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Saturday, time.Sunday},
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SCE NBT Weekend Export Credit (Hour %d)", hour),
@@ -3382,15 +3370,13 @@ func scePeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 
 					// 3. Holiday period (restrict to weekdays Monday-Friday)
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      ptLocation,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: false,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              ptLocation,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         false,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH, // Holidays use weekend rates
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("SCE NBT Holiday Export Credit (Hour %d)", hour),

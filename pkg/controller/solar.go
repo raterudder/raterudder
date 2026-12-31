@@ -453,7 +453,7 @@ func calculateHourlySlotVectors(hourStart time.Time, lat, lon float64) ([4]solar
 	const rad = math.Pi / 180.0
 	var vecs [4]solarSlotVec
 	var hasSun bool
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		offset := time.Duration(450+i*900) * time.Second
 		el, az := calculateSunPosition(hourStart.Add(offset), lat, lon)
 		if el > 0 {
@@ -482,7 +482,7 @@ func calculateHourlyGTIFromVec(dni, dhi float64, sunVec [4]solarSlotVec, arrayTi
 		eastFraction := -arrayAzimuth
 		westFraction := 1.0 - eastFraction
 		var sumEast, sumWest float64
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			v := sunVec[i]
 			if v.sinEl <= 0 {
 				continue
@@ -503,7 +503,7 @@ func calculateHourlyGTIFromVec(dni, dhi float64, sunVec [4]solarSlotVec, arrayTi
 	nz := cosTilt
 
 	var sum float64
-	for i := 0; i < 4; i++ {
+	for i := range 4 {
 		v := sunVec[i]
 		if v.sinEl <= 0 {
 			continue
@@ -791,7 +791,7 @@ func calibrateFromHistoricalCache(
 	var validEffs [24]float64
 	var validMask [24]bool
 	var validHoursCount int
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		acc := efficienciesByHourOfDay[h]
 		if acc.count < 3 {
 			continue
@@ -808,7 +808,7 @@ func calibrateFromHistoricalCache(
 	var hourScaleFactors []hourScaleFactorLog
 	if validHoursCount > 0 {
 		hourScaleFactors = make([]hourScaleFactorLog, 0, validHoursCount)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			if validMask[h] {
 				hourScaleFactors = append(hourScaleFactors, hourScaleFactorLog{
 					HourOfDay:  h,
@@ -825,7 +825,7 @@ func calibrateFromHistoricalCache(
 	if validHoursCount >= 4 {
 		rawHourlyEffs = interpolateHourlyEfficienciesArray(validEffs, validMask)
 	} else {
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			rawHourlyEffs[h] = staticEff
 		}
 	}
@@ -833,7 +833,7 @@ func calibrateFromHistoricalCache(
 	// 4. Adaptive Shading Regularization (Shrinkage)
 	var daylightRatiosBuf [24]float64
 	daylightRatios := daylightRatiosBuf[:0]
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if daylightHours[h] {
 			val := rawHourlyEffs[h]
 			if val > 0 && staticEff > 0 {
@@ -875,7 +875,7 @@ func calibrateFromHistoricalCache(
 		}
 	}
 
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		val := rawHourlyEffs[h]
 		if val == 0 {
 			val = staticEff
@@ -1022,7 +1022,7 @@ func (s *unconstrainedEffScratch) reset() {
 	}
 	s.allUnconstrain = s.buf[:0:s.totalCap]
 	offset := s.totalCap
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		c := s.countsByHour[h]
 		if c > 0 {
 			s.byHour[h] = s.buf[offset : offset : offset+c]
@@ -1089,7 +1089,7 @@ func populateHistoricalCache(
 	}
 
 	var refEffByHour [24]float64
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if len(scratch.byHour[h]) >= 3 {
 			slices.Sort(scratch.byHour[h])
 			refEffByHour[h] = scratch.byHour[h][len(scratch.byHour[h])/2]
@@ -1232,7 +1232,7 @@ func CalculateWeatherSolar(
 			iw.sunVec, hasSun = calculateHourlySlotVectors(hourStart, locInfo.Latitude, locInfo.Longitude)
 			if hasSun {
 				var sumHoriz float64
-				for k := 0; k < 4; k++ {
+				for k := range 4 {
 					if iw.sunVec[k].sinEl > 0 {
 						sumHoriz += iw.dni*iw.sunVec[k].sinEl + iw.dhi
 					}
@@ -1401,7 +1401,7 @@ func CalculateWeatherSolar(
 	// same localHour (no day-wide fallback) because horizontal efficiency on a tilted East/West roof
 	// varies naturally by time of day.
 	var refHorizEffByHour [24]float64
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if len(unconstrainedScratch.byHour[h]) >= 2 {
 			slices.Sort(unconstrainedScratch.byHour[h])
 			refHorizEffByHour[h] = unconstrainedScratch.byHour[h][len(unconstrainedScratch.byHour[h])/2]
@@ -1458,7 +1458,7 @@ func CalculateWeatherSolar(
 		// back toward StaticEff so all candidates are evaluated with the same maximum flexibility.
 		if calib.RegularizationWeight > maxWeight && calib.RegularizationWeight > 0 {
 			ratio := maxWeight / calib.RegularizationWeight
-			for h := 0; h < 24; h++ {
+			for h := range 24 {
 				effs[h] = ratio*effs[h] + (1.0-ratio)*calib.StaticEff
 			}
 		}
@@ -1531,7 +1531,7 @@ func CalculateWeatherSolar(
 				iw := &indexedWeather[idx]
 				diffuse := iw.dhi * skyView
 				var sum float64
-				for k := 0; k < 4; k++ {
+				for k := range 4 {
 					v := iw.sunVec[k]
 					if v.sinEl <= 0 {
 						continue
@@ -1873,7 +1873,7 @@ func CalculateWeatherSolar(
 			bucketCounts[finalCache[i].hourOfDay]++
 		}
 		offset := 0
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			if bucketCounts[h] > 0 {
 				buckets[h] = bucketBacking[offset : offset : offset+bucketCounts[h]]
 				offset += bucketCounts[h]
@@ -2002,7 +2002,7 @@ func CalculateWeatherSolar(
 func interpolateHourlyEfficienciesArray(validEffs [24]float64, validMask [24]bool) [24]float64 {
 	var result [24]float64
 	hasAny := false
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if validMask[h] {
 			hasAny = true
 			break
@@ -2012,7 +2012,7 @@ func interpolateHourlyEfficienciesArray(validEffs [24]float64, validMask [24]boo
 		return result
 	}
 
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if validMask[h] {
 			result[h] = validEffs[h]
 			continue
@@ -2191,7 +2191,7 @@ func buildHistoricalCache(
 			sortedTS = append(sortedTS, ts)
 		}
 	}
-	sort.Slice(sortedTS, func(i, j int) bool { return sortedTS[i] < sortedTS[j] })
+	slices.Sort(sortedTS)
 
 	allCache := make([]historicalHourCache, 0, len(sortedTS))
 	var unconstrainedEffsByHour [24][]float64
@@ -2272,7 +2272,7 @@ func buildHistoricalCache(
 	// Heavy overcast hours (cloudCover >= dcCurtailmentOvercastCloudPercent with gti < dcCurtailmentHighGTI)
 	// are not flagged so genuine overcast telemetry is preserved.
 	var refEffByHour [24]float64
-	for h := 0; h < 24; h++ {
+	for h := range 24 {
 		if len(unconstrainedEffsByHour[h]) >= 3 {
 			slices.Sort(unconstrainedEffsByHour[h])
 			refEffByHour[h] = unconstrainedEffsByHour[h][len(unconstrainedEffsByHour[h])/2]

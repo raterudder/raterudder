@@ -1836,4 +1836,61 @@ func TestHandleOAuthToken(t *testing.T) {
 		assert.Equal(t, http.StatusMethodNotAllowed, wGet.Code)
 		assert.Equal(t, "POST, OPTIONS", wGet.Header().Get("Allow"))
 	})
+
+	t.Run("ContentTypeParsing", func(t *testing.T) {
+		mockS := &mockStorage{}
+		srv := newTestAppsServer(mockS, now)
+		handler := srv.setupHandler()
+
+		t.Run("AcceptsJSONWithCharset", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(`{"grant_type":"invalid"}`))
+			req.Header.Set("Content-Type", "application/json; charset=utf-8")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("AcceptsCaseInsensitiveJSON", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(`{"grant_type":"invalid"}`))
+			req.Header.Set("Content-Type", "Application/JSON")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("AcceptsFormEncodedWithCharset", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("EmptyContentTypeFallsThroughToFormParsing", func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), "unsupported_grant_type")
+		})
+
+		t.Run("RejectsMalformedAndUnsupportedContentType", func(t *testing.T) {
+			reqMalformed := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			reqMalformed.Header.Set("Content-Type", "not-a-media-type")
+			wMalformed := httptest.NewRecorder()
+			handler.ServeHTTP(wMalformed, reqMalformed)
+			assert.Equal(t, http.StatusBadRequest, wMalformed.Code)
+			assert.Contains(t, wMalformed.Body.String(), "unsupported Content-Type")
+
+			reqPlain := httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader("grant_type=invalid"))
+			reqPlain.Header.Set("Content-Type", "text/plain; charset=utf-8")
+			wPlain := httptest.NewRecorder()
+			handler.ServeHTTP(wPlain, reqPlain)
+			assert.Equal(t, http.StatusBadRequest, wPlain.Code)
+			assert.Contains(t, wPlain.Body.String(), "unsupported Content-Type")
+		})
+	})
 }

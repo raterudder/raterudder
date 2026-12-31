@@ -438,10 +438,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 1. Failures = 0, should succeed
 		s0 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 0,
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 0,
 			},
 		}
 		_, _, err := srv.getESSSystem(ctx, "site1", s0, creds)
@@ -449,11 +447,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 2. Failures = 1, should succeed immediately
 		s1 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 1,
-					LastAttempt:         testTime,
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 1,
+				LastAttempt:         testTime,
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s1, creds)
@@ -461,11 +457,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 3. Failures = 2, wait 30m. If last attempt was 20m ago, should fail (exceeds 20m poll cadence).
 		s2 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 2,
-					LastAttempt:         testTime.Add(-20 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 2,
+				LastAttempt:         testTime.Add(-20 * time.Minute),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s2, creds)
@@ -473,11 +467,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 4. Failures = 2, wait 30m. If last attempt was 31m ago, should succeed.
 		s2_expired := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 2,
-					LastAttempt:         testTime.Add(-31 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 2,
+				LastAttempt:         testTime.Add(-31 * time.Minute),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s2_expired, creds)
@@ -485,11 +477,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 5. Failures = 5, backoff should be 45m. If last attempt was 20m ago, should fail.
 		s5 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 5,
-					LastAttempt:         testTime.Add(-20 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 5,
+				LastAttempt:         testTime.Add(-20 * time.Minute),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s5, creds)
@@ -497,11 +487,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 6. Failures = 5, backoff should be 45m. If last attempt was 46m ago, should succeed.
 		s5_expired := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 5,
-					LastAttempt:         testTime.Add(-46 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 5,
+				LastAttempt:         testTime.Add(-46 * time.Minute),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s5_expired, creds)
@@ -541,10 +529,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 		creds := types.Credentials{}
 
 		s0 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 0,
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 0,
 			},
 			version: 1,
 		}
@@ -658,8 +644,8 @@ func TestHandleUpdateSettings(t *testing.T) {
 		}, 1, testTime, nil).Once()
 
 		_, outSV, err := srv.getESSSystem(context.Background(), "site1", settingsWithVersion{
-			Settings: types.Settings{ESS: "tesla"},
-			version:  1,
+			ESS:     "tesla",
+			version: 1,
 		}, types.Credentials{Tesla: &types.TeslaCredentials{AccessToken: "old-access"}})
 		require.ErrorContains(t, err, "validation failed")
 
@@ -691,11 +677,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 		creds := types.Credentials{}
 
 		s0 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 40,
-					LastAttempt:         testTime.Add(-1 * time.Hour),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 40,
+				LastAttempt:         testTime.Add(-1 * time.Hour),
 			},
 			version: 1,
 		}
@@ -727,11 +711,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 1. Failures = 10, backoff should be 1 hour. If last attempt was 45 mins ago, should fail.
 		s10 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 10,
-					LastAttempt:         testTime.Add(-45 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 10,
+				LastAttempt:         testTime.Add(-45 * time.Minute),
 			},
 		}
 		_, _, err := srv.getESSSystem(ctx, "site1", s10, creds)
@@ -740,11 +722,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 2. Failures = 15, backoff should be 2 hours. If last attempt was 90 mins ago, should fail.
 		s15 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 15,
-					LastAttempt:         testTime.Add(-90 * time.Minute),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 15,
+				LastAttempt:         testTime.Add(-90 * time.Minute),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s15, creds)
@@ -753,11 +733,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 		// 3. Failures = 30, backoff should be 12 hours. If last attempt was 10 hours ago, should fail.
 		s30 := settingsWithVersion{
-			Settings: types.Settings{
-				ESSAuthStatus: types.ESSAuthStatus{
-					ConsecutiveFailures: 30,
-					LastAttempt:         testTime.Add(-10 * time.Hour),
-				},
+			ESSAuthStatus: types.ESSAuthStatus{
+				ConsecutiveFailures: 30,
+				LastAttempt:         testTime.Add(-10 * time.Hour),
 			},
 		}
 		_, _, err = srv.getESSSystem(ctx, "site1", s30, creds)
@@ -823,7 +801,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sUncovered := base
 		sUncovered.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}},
 				MinBatterySOC: 20.0,
 			},
 		}
@@ -839,11 +817,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sOverlap := base
 		sOverlap.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}},
 				MinBatterySOC: 20.0,
 			},
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}},
 				MinBatterySOC: 40.0,
 			},
 		}
@@ -859,7 +837,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sPeriodNeg := base
 		sPeriodNeg.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 				MinBatterySOC: -10.0,
 			},
 		}
@@ -893,7 +871,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		s24h := base
 		s24h.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 				MinBatterySOC: 20.0,
 			},
 		}
@@ -908,7 +886,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sPeriodHigh := base
 		sPeriodHigh.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 				MinBatterySOC: 110.0,
 			},
 		}
@@ -924,7 +902,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sNonZeroMin := base
 		sNonZeroMin.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 15, HourEnd: 24, MinuteEnd: 0}}},
+				Hours:         []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 15, HourEnd: 24, MinuteEnd: 0}},
 				MinBatterySOC: 20.0,
 			},
 		}
@@ -940,7 +918,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		sNoHours := base
 		sNoHours.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
 			{
-				TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{}},
+				Hours:         []types.UtilityHourPeriod{},
 				MinBatterySOC: 20.0,
 			},
 		}
@@ -1047,13 +1025,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				MinBatterySOC:            80,
-				DryRun:                   true,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-				ESS:                      "mock",
-			},
+			MinBatterySOC:            80,
+			DryRun:                   true,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
+			ESS:                      "mock",
 			Credentials: &types.Credentials{
 				Mock: &types.MockCredentials{Strategy: "foo"},
 			},
@@ -1091,6 +1067,7 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockES.On("GetEnergyHistory", mock.Anything, mock.Anything, mock.Anything).Return(energyHistories, nil)
 
 		mockS.On("GetLatestEnergyHistoryTime", mock.Anything, mock.Anything).Return(time.Time{}, 0, nil)
+		mockS.On("GetActionHistory", mock.Anything, types.SiteIDNone, mock.Anything, mock.Anything).Return([]types.Action{}, nil).Maybe()
 		mockS.On("UpsertEnergyHistories", mock.Anything, types.SiteIDNone, energyHistories, types.CurrentEnergyStatsVersion).Return(nil)
 
 		// Mock the storage calls during history summary backfill
@@ -1137,13 +1114,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				MinBatterySOC:            80,
-				DryRun:                   true,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-				ESS:                      "mock",
-			},
+			MinBatterySOC:            80,
+			DryRun:                   true,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
+			ESS:                      "mock",
 		}
 		b, err := json.Marshal(s)
 		require.NoError(t, err)
@@ -1188,13 +1163,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				MinBatterySOC:            80,
-				DryRun:                   true,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-				ESS:                      "mock",
-			},
+			MinBatterySOC:            80,
+			DryRun:                   true,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
+			ESS:                      "mock",
 		}
 		b, err := json.Marshal(s)
 		require.NoError(t, err)
@@ -1256,14 +1229,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "mock",
-				CustomGridSettings:       false,
-				GridExportSolar:          false,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "mock",
+			CustomGridSettings:       false,
+			GridExportSolar:          false,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Mock: &types.MockCredentials{Strategy: "simple"},
 			},
@@ -1326,14 +1297,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "franklin",
-				CustomGridSettings:       false,
-				ManageTOUSchedules:       false,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "franklin",
+			CustomGridSettings:       false,
+			ManageTOUSchedules:       false,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Franklin: &types.FranklinCredentials{Username: "user@example.com", Password: "pw"},
 			},
@@ -1397,14 +1366,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "enphase",
-				CustomGridSettings:       false,
-				ManageTOUSchedules:       false,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "enphase",
+			CustomGridSettings:       false,
+			ManageTOUSchedules:       false,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Enphase: &types.EnphaseCredentials{Username: "user@example.com", Password: "pw"},
 			},
@@ -1469,14 +1436,12 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "enphase",
-				CustomGridSettings:       false,
-				ManageTOUSchedules:       false,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "enphase",
+			CustomGridSettings:       false,
+			ManageTOUSchedules:       false,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Enphase: &types.EnphaseCredentials{Username: "user@example.com", Password: "pw"},
 			},
@@ -1540,16 +1505,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "mock",
-				CustomGridSettings:       true,
-				GridChargeBatteries:      false,
-				GridExportSolar:          true,
-				GridExportBatteries:      false,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "mock",
+			CustomGridSettings:       true,
+			GridChargeBatteries:      false,
+			GridExportSolar:          true,
+			GridExportBatteries:      false,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Mock: &types.MockCredentials{Strategy: "simple"},
 			},
@@ -1613,15 +1576,13 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "mock",
-				GridChargeBatteries:      false,
-				GridExportSolar:          true,
-				GridExportBatteries:      true,
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3.0,
-				SolarBellCurveMultiplier: 1.0,
-			},
+			ESS:                      "mock",
+			GridChargeBatteries:      false,
+			GridExportSolar:          true,
+			GridExportBatteries:      true,
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3.0,
+			SolarBellCurveMultiplier: 1.0,
 			Credentials: &types.Credentials{
 				Mock: &types.MockCredentials{Strategy: "simple"},
 			},
@@ -2572,12 +2533,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "mock",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-			},
+			ESS:                      "mock",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
 			Credentials: &types.Credentials{
 				Mock: &types.MockCredentials{
 					Strategy: "foo",
@@ -3567,13 +3526,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "enphase",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "enphase",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Enphase: &types.EnphaseCredentials{
 					Username: "owner@example.com",
@@ -3626,13 +3583,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "enphase",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "enphase",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Enphase: &types.EnphaseCredentials{
 					Username: "owner@example.com",
@@ -3720,13 +3675,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "franklin",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "franklin",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username:  "owner@example.com",
@@ -3810,13 +3763,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "tesla",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "tesla",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Tesla: &types.TeslaCredentials{
 					AuthCode: "expired-oauth-code",
@@ -3867,13 +3818,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "tesla",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "tesla",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Tesla: &types.TeslaCredentials{
 					AuthCode: "fresh-oauth-code",
@@ -3915,13 +3864,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "tesla",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "tesla",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Tesla: &types.TeslaCredentials{},
 			},
@@ -3974,12 +3921,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "enphase",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-			},
+			ESS:                      "enphase",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
 			Credentials: &types.Credentials{
 				Enphase: &types.EnphaseCredentials{
 					Username: "owner@example.com",
@@ -4022,12 +3967,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "tesla",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-			},
+			ESS:                      "tesla",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
 			Credentials: &types.Credentials{
 				Tesla: &types.TeslaCredentials{
 					AuthCode: "oauth-code",
@@ -4367,12 +4310,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 		mockS.On("UpdateHistorySummary", mock.Anything, "site-switch", mock.Anything, mock.Anything).Return(types.HistorySummary{}, nil).Maybe()
 
 		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			_, _, gErr := srv.getESSSystem(context.Background(), "site-switch", svTesla, credsTesla)
 			assert.NoError(t, gErr)
-		}()
+		})
 
 		<-authStarted
 		essMap.SetSystem("site-switch", mockFranklin)
@@ -4380,13 +4321,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "franklin",
-				MinBatterySOC:            25,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "franklin",
+			MinBatterySOC:            25,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username: "owner@example.com",
@@ -4512,16 +4451,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials,omitempty"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "tesla",
-				UtilityProvider:          "mock",
-				MinBatterySOC:            35,
-				PostalCode:               "60601",
-				CountryCode:              "US",
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "tesla",
+			UtilityProvider:          "mock",
+			MinBatterySOC:            35,
+			PostalCode:               "60601",
+			CountryCode:              "US",
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 		})
 		require.NoError(t, err)
 
@@ -4591,12 +4528,10 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                "franklin",
-				UtilityProvider:    "comed",
-				UtilityRate:        "comed_bes",
-				SolarTrendRatioMax: 1.5,
-			},
+			ESS:                "franklin",
+			UtilityProvider:    "comed",
+			UtilityRate:        "comed_bes",
+			SolarTrendRatioMax: 1.5,
 			Credentials: &types.Credentials{
 				Franklin: &types.FranklinCredentials{Username: "u", Password: "p"},
 			},
@@ -4825,13 +4760,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 				types.Settings
 				Credentials *types.Credentials `json:"credentials"`
 			}{
-				Settings: types.Settings{
-					ESS:                      "tesla",
-					MinBatterySOC:            20,
-					SolarTrendRatioMax:       3,
-					SolarBellCurveMultiplier: 1,
-					CustomGridSettings:       true,
-				},
+				ESS:                      "tesla",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
 				Credentials: &types.Credentials{
 					Tesla: &types.TeslaCredentials{
 						Region:       "NA",
@@ -4884,13 +4817,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 				types.Settings
 				Credentials *types.Credentials `json:"credentials"`
 			}{
-				Settings: types.Settings{
-					ESS:                      "franklin",
-					MinBatterySOC:            20,
-					SolarTrendRatioMax:       3,
-					SolarBellCurveMultiplier: 1,
-					CustomGridSettings:       true,
-				},
+				ESS:                      "franklin",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
 				Credentials: &types.Credentials{
 					Franklin: &types.FranklinCredentials{
 						Username:    "owner@example.com",
@@ -4992,16 +4923,14 @@ func TestHandleUpdateSettings(t *testing.T) {
 			types.Settings
 			Credentials *types.Credentials `json:"credentials"`
 		}{
-			Settings: types.Settings{
-				ESS:                      "franklin",
-				UtilityProvider:          "mock",
-				CountryCode:              "US",
-				PostalCode:               "90210",
-				MinBatterySOC:            20,
-				SolarTrendRatioMax:       3,
-				SolarBellCurveMultiplier: 1,
-				CustomGridSettings:       true,
-			},
+			ESS:                      "franklin",
+			UtilityProvider:          "mock",
+			CountryCode:              "US",
+			PostalCode:               "90210",
+			MinBatterySOC:            20,
+			SolarTrendRatioMax:       3,
+			SolarBellCurveMultiplier: 1,
+			CustomGridSettings:       true,
 			Credentials: &types.Credentials{
 				Franklin: &types.FranklinCredentials{
 					Username: "u@example.com",
@@ -5283,11 +5212,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 			var wg sync.WaitGroup
 			var bgErr error
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				_, _, bgErr = srv.getESSSystem(context.Background(), "site-franklin-supersede", svBg, credsBg)
-			}()
+			})
 
 			<-authStarted
 			essMap.SetSystem("site-franklin-supersede", mockAdminFranklin)
@@ -5295,13 +5222,11 @@ func TestHandleUpdateSettings(t *testing.T) {
 				types.Settings
 				Credentials *types.Credentials `json:"credentials"`
 			}{
-				Settings: types.Settings{
-					ESS:                      "franklin",
-					MinBatterySOC:            20,
-					SolarTrendRatioMax:       3,
-					SolarBellCurveMultiplier: 1,
-					CustomGridSettings:       true,
-				},
+				ESS:                      "franklin",
+				MinBatterySOC:            20,
+				SolarTrendRatioMax:       3,
+				SolarBellCurveMultiplier: 1,
+				CustomGridSettings:       true,
 				Credentials: &types.Credentials{
 					Franklin: &types.FranklinCredentials{
 						Username: "owner@example.com",
@@ -5418,11 +5343,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 					var wg sync.WaitGroup
 					var bgErr error
-					wg.Add(1)
-					go func() {
-						defer wg.Done()
+					wg.Go(func() {
 						_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
-					}()
+					})
 
 					<-authStarted
 					essMap.SetSystem(siteID, mockStageEnphase)
@@ -5559,11 +5482,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 				var wg sync.WaitGroup
 				var bgErr error
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
-				}()
+				})
 
 				<-authStarted
 				encAdmin, err := srv.encryptCredentials(context.Background(), siteID, types.Credentials{
@@ -5728,11 +5649,9 @@ func TestHandleUpdateSettings(t *testing.T) {
 
 				var wg sync.WaitGroup
 				var bgErr error
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					_, _, bgErr = srv.getESSSystem(context.Background(), siteID, svBg, credsBg)
-				}()
+				})
 
 				<-authStarted
 				// Concurrently run handleESSStage for Enphase Stage 0 while active ESS remains "tesla"
@@ -6784,11 +6703,11 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 			MinBatterySOC: 10.0,
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}},
 					MinBatterySOC: 50.0,
 				},
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}},
 					MinBatterySOC: 20.0,
 				},
 			},
@@ -6802,7 +6721,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 					MinBatterySOC: -5.0,
 				},
 			},
@@ -6815,7 +6734,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 					MinBatterySOC: 105.0,
 				},
 			},
@@ -6828,7 +6747,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 15, HourEnd: 24, MinuteEnd: 0}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 15, HourEnd: 24, MinuteEnd: 0}},
 					MinBatterySOC: 20.0,
 				},
 			},
@@ -6841,7 +6760,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 0, HourEnd: 24, MinuteEnd: 30}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, MinuteStart: 0, HourEnd: 24, MinuteEnd: 30}},
 					MinBatterySOC: 20.0,
 				},
 			},
@@ -6854,7 +6773,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{}},
+					Hours:         []types.UtilityHourPeriod{},
 					MinBatterySOC: 20.0,
 				},
 			},
@@ -6867,7 +6786,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}},
 					MinBatterySOC: 20.0,
 				},
 			},
@@ -6880,11 +6799,11 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 		s := types.Settings{
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}},
 					MinBatterySOC: 20.0,
 				},
 				{
-					TimePeriod:    types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}}},
+					Hours:         []types.UtilityHourPeriod{{HourStart: 12, HourEnd: 24}},
 					MinBatterySOC: 40.0,
 				},
 			},
@@ -6943,7 +6862,7 @@ func TestValidateAndCalculateMinBatterySOCPeriods(t *testing.T) {
 			UtilityRate:     "pg_e_e_tou_c",
 			MinBatterySOCPeriods: []types.MinBatterySOCPeriod{
 				{UtilityPeriodName: "Peak", MinBatterySOC: 50.0},
-				{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}}, MinBatterySOC: 20.0},
+				{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}, MinBatterySOC: 20.0},
 			},
 		}
 		_, err := sTest.validateAndCalculateMinBatterySOCPeriods(ctx, "site1", s, nil)

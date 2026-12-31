@@ -3311,9 +3311,7 @@ func pgEPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 
 	// Add Non-Bypassable Charges (NBCs) unconditionally for all PG&E rates as GridUse fee.
 	periods = append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			LocationPtr: ptLocation,
-		},
+		LocationPtr:    ptLocation,
 		DollarsPerKWH:  pgeNBC,
 		GridAdditional: true,
 		Description:    "PG&E Non-Bypassable Charges",
@@ -3336,15 +3334,13 @@ func pgEPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					weekdayDollarsPerKWH := pgeNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekdayKey) + accPlusDollarsPerKWH
 
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      locPtr,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: true,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              locPtr,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         true,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekdayDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("PG&E NBT Weekday Export Credit (Hour %d)", hour),
@@ -3355,13 +3351,11 @@ func pgEPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 					weekendDollarsPerKWH := pgeNBTBaseDollarsPerKWH(year, options.ApplicationYear, weekendKey) + accPlusDollarsPerKWH
 
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:         startMonth,
-							End:           endMonth,
-							LocationPtr:   locPtr,
-							DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-							Hours:         []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              locPtr,
+						DaysOfTheWeek:            []time.Weekday{time.Saturday, time.Sunday},
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("PG&E NBT Weekend Export Credit (Hour %d)", hour),
@@ -3369,15 +3363,13 @@ func pgEPeriods(plan string, options types.UtilityRateOptions, years []int) []ty
 
 					// 3. Holiday period (restrict to weekdays Monday-Friday)
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:            startMonth,
-							End:              endMonth,
-							LocationPtr:      locPtr,
-							DaysOfTheWeek:    []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-							SpecificDates:    holidays,
-							SpecificDatesNot: false,
-							Hours:            []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
-						},
+						Start:                    startMonth,
+						End:                      endMonth,
+						LocationPtr:              locPtr,
+						DaysOfTheWeek:            []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+						SpecificDates:            holidays,
+						SpecificDatesNot:         false,
+						Hours:                    []types.UtilityHourPeriod{{HourStart: hour, HourEnd: hour + 1}},
 						DollarsPerKWH:            weekendDollarsPerKWH, // Holidays use weekend rates
 						SeparateGenerationCredit: true,
 						Description:              fmt.Sprintf("PG&E NBT Holiday Export Credit (Hour %d)", hour),

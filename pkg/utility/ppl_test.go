@@ -182,23 +182,34 @@ func TestPPLPeriods(t *testing.T) {
 			assert.InDelta(t, 0.19254, pNovEnd.DollarsPerKWH, 1e-6)
 		})
 
-		t.Run("December 2026 through 2027 Supplement 5 GSC-1 and Supplement 6 TSC", func(t *testing.T) {
-			pDec, err := u.priceForTime(time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation))
+		t.Run("December 2026 Supplement 5 GSC-1 and Supplement 6 TSC", func(t *testing.T) {
+			pDecStart, err := u.priceForTime(time.Date(2026, time.December, 1, 0, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.20603, pDec.DollarsPerKWH, 1e-6)
-			assert.False(t, pDec.SeparateGenerationCredit)
+			assert.InDelta(t, 0.20603, pDecStart.DollarsPerKWH, 1e-6)
+			assert.False(t, pDecStart.SeparateGenerationCredit)
+
+			pDecEnd, err := u.priceForTime(time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.20603, pDecEnd.DollarsPerKWH, 1e-6)
+		})
+
+		t.Run("2027 Supplement 7 SDER and Supplement 8 USR Distribution Step", func(t *testing.T) {
+			pJanStart, err := u.priceForTime(time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.21381, pJanStart.DollarsPerKWH, 1e-6)
+			assert.False(t, pJanStart.SeparateGenerationCredit)
 
 			pSpring2027, err := u.priceForTime(time.Date(2027, time.March, 15, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.20603, pSpring2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.21381, pSpring2027.DollarsPerKWH, 1e-6)
 
 			pSummer2027, err := u.priceForTime(time.Date(2027, time.July, 15, 15, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.20603, pSummer2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.21381, pSummer2027.DollarsPerKWH, 1e-6)
 
 			pDec2027, err := u.priceForTime(time.Date(2027, time.December, 31, 23, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.20603, pDec2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.21381, pDec2027.DollarsPerKWH, 1e-6)
 		})
 	})
 
@@ -326,48 +337,62 @@ func TestPPLPeriods(t *testing.T) {
 			require.NoError(t, err)
 			assert.InDelta(t, 0.19611, pXmasDay.DollarsPerKWH, 1e-6)
 
-			// Wednesday, Mar 17, 2027: 17:00 On-Peak ($0.22003), 14:00 Off-Peak ($0.19611)
+			// Jan 1, 2027 midnight boundary: Dec 31 23:00 stays $0.19611, Jan 1 00:00 steps to $0.20389
+			pDecEnd, err := u.priceForTime(time.Date(2026, time.December, 31, 23, 0, 0, 0, etLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.19611, pDecEnd.DollarsPerKWH, 1e-6)
+
+			pJanStart, err := u.priceForTime(time.Date(2027, time.January, 1, 0, 0, 0, 0, etLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.20389, pJanStart.DollarsPerKWH, 1e-6)
+
+			// New Year's Day (Friday, Jan 1, 2027 at 17:00) is a PPL TOU holiday -> Off-Peak ($0.20389)
+			pNewYears2027, err := u.priceForTime(time.Date(2027, time.January, 1, 17, 0, 0, 0, etLocation))
+			require.NoError(t, err)
+			assert.InDelta(t, 0.20389, pNewYears2027.DollarsPerKWH, 1e-6)
+
+			// Wednesday, Mar 17, 2027: 17:00 On-Peak ($0.22781), 14:00 Off-Peak ($0.20389)
 			pMarPeak, err := u.priceForTime(time.Date(2027, time.March, 17, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.22003, pMarPeak.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.22781, pMarPeak.DollarsPerKWH, 1e-6)
 
 			pMarOff, err := u.priceForTime(time.Date(2027, time.March, 17, 14, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19611, pMarOff.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20389, pMarOff.DollarsPerKWH, 1e-6)
 		})
 
 		t.Run("June to November 2027 Summer TOU and December 2027 Holiday Shifts", func(t *testing.T) {
-			// Wednesday, Jul 14, 2027: 15:00 On-Peak ($0.24686), 19:00 Off-Peak ($0.19284)
+			// Wednesday, Jul 14, 2027: 15:00 On-Peak ($0.25464), 19:00 Off-Peak ($0.20062)
 			pSumPeak, err := u.priceForTime(time.Date(2027, time.July, 14, 15, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.24686, pSumPeak.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.25464, pSumPeak.DollarsPerKWH, 1e-6)
 
 			pSumOff, err := u.priceForTime(time.Date(2027, time.July, 14, 19, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19284, pSumOff.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20062, pSumOff.DollarsPerKWH, 1e-6)
 
-			// Observed Independence Day (Monday, Jul 5, 2027 at 15:00) -> Off-Peak ($0.19284)
+			// Observed Independence Day (Monday, Jul 5, 2027 at 15:00) -> Off-Peak ($0.20062)
 			pJul5, err := u.priceForTime(time.Date(2027, time.July, 5, 15, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19284, pJul5.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20062, pJul5.DollarsPerKWH, 1e-6)
 
-			// December 2027: regular Tuesday Dec 14 at 17:00 is On-Peak ($0.22003)
+			// December 2027: regular Tuesday Dec 14 at 17:00 is On-Peak ($0.22781)
 			pDec2027Peak, err := u.priceForTime(time.Date(2027, time.December, 14, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.22003, pDec2027Peak.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.22781, pDec2027Peak.DollarsPerKWH, 1e-6)
 
-			// Friday Dec 24 (Christmas Eve), Monday Dec 27 (Christmas Day observed), and Friday Dec 31 (2028 New Year's Day observed) -> Off-Peak ($0.19611)
+			// Friday Dec 24 (Christmas Eve), Monday Dec 27 (Christmas Day observed), and Friday Dec 31 (2028 New Year's Day observed) -> Off-Peak ($0.20389)
 			pEve2027, err := u.priceForTime(time.Date(2027, time.December, 24, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19611, pEve2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20389, pEve2027.DollarsPerKWH, 1e-6)
 
 			pXmasObs2027, err := u.priceForTime(time.Date(2027, time.December, 27, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19611, pXmasObs2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20389, pXmasObs2027.DollarsPerKWH, 1e-6)
 
 			pNYObs2027, err := u.priceForTime(time.Date(2027, time.December, 31, 17, 0, 0, 0, etLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.19611, pNYObs2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.20389, pNYObs2027.DollarsPerKWH, 1e-6)
 		})
 
 		t.Run("DST Transitions and Forward Continuity", func(t *testing.T) {

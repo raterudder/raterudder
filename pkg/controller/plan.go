@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -55,6 +56,28 @@ const (
 	//  3. Just-in-time charging across equal-rate off-peak blocks: When multiple off-peak blocks share the
 	//     same import rate, charging in the later block keeps stored energy lower during earlier hours.
 	batteryHoldingCostPerHourPerKWH = 0.0001
+
+	// prePeakDischargeTieBreakDollarsPerKWH ($0.001/kWh per upcoming peak, or 0.1¢/kWh) is a
+	// minute tie-breaking penalty applied per kWh of battery home discharge (batSuppliedHomeKWH)
+	// during pre-peak intervals that precede one or more materially higher-priced import peaks
+	// (with no intervening cheaper rate or major solar refill).
+	//
+	// When a pre-peak off-peak interval and a post-peak off-peak interval share the same import
+	// rate R (e.g., $0.148/kWh at 03:00-06:00 and 09:00-11:00 straddling a $0.334/kWh 06:00-09:00
+	// On-Peak), discharging surplus battery before peak vs. holding in Standby through peak and
+	// discharging any leftover after peak has identical physical cost, wear, and terminal valuation.
+	// Without this tie-breaker, batteryHoldingCostPerHourPerKWH ($0.0001/kWh-hr) breaks that $0.00
+	// tie in favor of discharging before peak, stripping away free cushion against peak load/solar
+	// spikes.
+	//
+	// At $0.001/kWh per upcoming peak (= 10h * batteryHoldingCostPerHourPerKWH per peak), the +1
+	// peak differential cleanly prefers holding surplus energy across an imminent peak (within ~10h
+	// of post-peak discharge), while letting normal holding preference win for distant >10h
+	// pre-solar morning intervals and remaining orders of magnitude smaller than real tariff spreads
+	// (>= $0.03/kWh), battery wear ($0.01-$0.03/kWh), and the 5% terminal discount (~$0.01/kWh).
+	// Because it applies only to batSuppliedHomeKWH, it never induces unprofitable grid charging.
+	prePeakDischargeTieBreakDollarsPerKWH = 0.001
+	maxUpcomingHigherPeaksCount           = 4
 
 	// minSignificantSolarKW is the threshold (in kW) above which solar production is considered
 	// materially significant for battery charging or daytime export arbitrage. This filters out dawn/dusk sensor noise,
@@ -115,6 +138,11 @@ const (
 	// postHorizonLoadForecastHours (4 hours) is the lookahead window used to calculate typical
 	// household consumption immediately following the planning horizon for terminal battery valuation.
 	postHorizonLoadForecastHours = 4
+
+	// minPostHorizonSolarSurplusKWH (0.5 kWh) is the minimum cumulative gross AC solar surplus across
+	// the 4-hour post-horizon window required before post-horizon solar can activate NEM solar-export
+	// floor valuation, preventing a tiny single-hour cloudy blip from locking the entire battery.
+	minPostHorizonSolarSurplusKWH = 0.5
 
 	// defaultPostHorizonLoadKWH (6.0 kWh) is the fallback post-horizon household load requirement
 	// used when hourly energy forecast models are unavailable (e.g. unit tests or sparse history),
@@ -234,21 +262,23 @@ type planInterval struct {
 
 // planState tracks the physical battery state at a point in time during forward simulation.
 type planState struct {
-	time             time.Time
-	energyKWH        float64
-	soc              float64
-	capacityKWH      float64
-	maxChargeKW      float64
-	maxDischargeKW   float64
-	maxGridImportKW  float64
-	maxGridExportKW  float64
-	chargingDisabled bool
-	batteryModel     BatteryModel
-	heaterModel      BatteryHeaterModel
-	chargeRateModel  BatteryChargeRateModel
-	heaterState      BatteryHeaterState
-	planStartTime    time.Time
-	initialHeating   bool
+	time                  time.Time
+	energyKWH             float64
+	soc                   float64
+	capacityKWH           float64
+	maxChargeKW           float64
+	maxDischargeKW        float64
+	maxGridImportKW       float64
+	maxGridExportKW       float64
+	chargingDisabled      bool
+	batteryModel          BatteryModel
+	heaterModel           BatteryHeaterModel
+	chargeRateModel       BatteryChargeRateModel
+	heaterState           BatteryHeaterState
+	planStartTime         time.Time
+	initialHeating        bool
+	idleColdHours         float64
+	preHeatRemainingHours float64
 }
 
 // actionCandidate represents a permissible control action pair for an interval.
@@ -347,9 +377,12 @@ type postHorizonLoadSlice struct {
 // postHorizonValuation holds the forecasted electricity rates, net load slices, and solar surplus
 // immediately following the planning horizon for terminal battery valuation.
 type postHorizonValuation struct {
-	knownPostHorizonRate       float64 // Blended replacement rate across the post-horizon window ($/kWh)
-	postHorizonSolarSurplusKWH float64 // Forecasted net DC solar surplus across the post-horizon window (kWh)
-	postHorizonSlices          []postHorizonLoadSlice
+	knownPostHorizonRate          float64 // Blended replacement rate across the post-horizon window ($/kWh)
+	postHorizonSolarSurplusKWH    float64 // Forecasted net DC solar surplus across the post-horizon window (kWh)
+	postHorizonMinSolarExportRate float64 // Lowest solar export rate ($/kWh) across post-horizon solar-surplus hours
+	hasPostHorizonSolarSurplus    bool    // True when post-horizon has meaningful net solar surplus (>= minSignificantSolarKW gross and >0 net)
+	hasPostHorizonSolar           bool    // True when at least one post-horizon hour has meaningful raw solar generation (> minSolarGenerationKW)
+	postHorizonSlices             []postHorizonLoadSlice
 }
 
 // maxImportRate returns the highest post-horizon import rate across both the blended
@@ -522,6 +555,15 @@ func (c *Controller) Plan(
 	}
 	vppEvents = filterVPPAnchorsToTimeline(vppEvents, timeline)
 	postHorizon := c.buildPostHorizonValuation(timeline, futurePrices, settings, currentStatus, model)
+	log.Ctx(ctx).DebugContext(ctx, "post-horizon valuation built",
+		slog.Float64("knownPostHorizonRateDollars", postHorizon.knownPostHorizonRate),
+		slog.Float64("maxPostHorizonRateDollars", postHorizon.maxImportRate()),
+		slog.Float64("postHorizonSolarSurplusKWH", postHorizon.postHorizonSolarSurplusKWH),
+		slog.Bool("hasPostHorizonSolarSurplus", postHorizon.hasPostHorizonSolarSurplus),
+		slog.Float64("postHorizonMinSolarExportRateDollars", postHorizon.postHorizonMinSolarExportRate),
+		slog.Bool("hasPostHorizonSolar", postHorizon.hasPostHorizonSolar),
+		slog.Int("postHorizonSliceCount", len(postHorizon.postHorizonSlices)),
+	)
 
 	// 4. Initial battery state & per-site learned battery conversion and heater models
 	completedHistory := FilterCompletedHourlyStats(history, now)
@@ -535,6 +577,7 @@ func (c *Controller) Plan(
 	if heaterModel.Detected {
 		simParams.BatteryHeaterTriggerTempC = heaterModel.TriggerTempC
 		simParams.BatteryHeaterPowerKW = heaterModel.PeakPowerKW
+		simParams.BatteryPreHeatStallHours = heaterModel.PreHeatStallHours
 	}
 	capKWH := currentStatus.BatteryCapacityKWH
 	maxChargeKW := resolveBatteryPowerKW(currentStatus.MaxBatteryChargeKW, capKWH)
@@ -544,29 +587,40 @@ func (c *Controller) Plan(
 		simParams.BatteryChargeRateWarmKW = chargeRateModel.WarmBaseKW
 		simParams.BatteryChargeRateColdKW = chargeRateModel.BinsKW[1]
 	}
+	var step0TempC float64
+	var step0HasTemp bool
+	if len(timeline) > 0 {
+		step0TempC = timeline[0].tempC
+		step0HasTemp = timeline[0].hasTemp
+	}
+	initIdleColdHours, initPreHeatRemHours := estimateInitialThermalState(
+		now, currentStatus, lastAction, completedHistory, weather, heaterModel, step0TempC, step0HasTemp,
+	)
 	initialEnergy := capKWH * (currentStatus.BatterySOC / 100.0)
 	initialState := planState{
-		time:             now,
-		energyKWH:        initialEnergy,
-		soc:              currentStatus.BatterySOC,
-		capacityKWH:      capKWH,
-		maxChargeKW:      maxChargeKW,
-		maxDischargeKW:   maxDischargeKW,
-		maxGridImportKW:  resolveGridLimitKW(currentStatus.MaxGridImportKW),
-		maxGridExportKW:  resolveGridLimitKW(currentStatus.MaxGridExportKW),
-		chargingDisabled: currentStatus.BatteryChargingDisabled,
-		batteryModel:     batteryModel,
-		heaterModel:      heaterModel,
-		chargeRateModel:  chargeRateModel,
-		planStartTime:    now,
-		initialHeating:   currentStatus.BatteryHeating,
+		time:                  now,
+		energyKWH:             initialEnergy,
+		soc:                   currentStatus.BatterySOC,
+		capacityKWH:           capKWH,
+		maxChargeKW:           maxChargeKW,
+		maxDischargeKW:        maxDischargeKW,
+		maxGridImportKW:       resolveGridLimitKW(currentStatus.MaxGridImportKW),
+		maxGridExportKW:       resolveGridLimitKW(currentStatus.MaxGridExportKW),
+		chargingDisabled:      currentStatus.BatteryChargingDisabled,
+		batteryModel:          batteryModel,
+		heaterModel:           heaterModel,
+		chargeRateModel:       chargeRateModel,
+		planStartTime:         now,
+		initialHeating:        currentStatus.BatteryHeating,
+		idleColdHours:         initIdleColdHours,
+		preHeatRemainingHours: initPreHeatRemHours,
 	}
 
 	// 5. Perform the two-pass regime block plan search across the timeline
 	winningPath := c.searchOptimalPlanBlocks(ctx, timeline, initialState, vppEvents, postHorizon, settings, currentStatus, lastAction, completedHistory)
 
 	// 6. Finalize output: extract immediate Decision for hardware dispatch and full Plan for UI
-	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, currentStatus, currentPrice, now, settings, history, model)
+	decision, plan := finalizeDecisionAndPlan(ctx, winningPath, timeline, postHorizon, currentStatus, lastAction, currentPrice, now, settings, history, model)
 	decision.SimulationParams = simParams
 	decision.Action.SimulationParams = simParams
 
@@ -1340,14 +1394,45 @@ func (c *Controller) buildPostHorizonValuation(
 			break
 		}
 	}
+	timelineStart := timeline[0].startTime
+	nowPrice := timeline[0].price
+	hasActiveNowPrice := nowPrice.TSEnd.After(timelineStart)
+	allPrices := make([]types.Price, 0, len(futurePrices)+len(timeline))
+	var prevPriceStart time.Time
+	for i := range timeline {
+		p := timeline[i].price
+		if !p.TSEnd.IsZero() && (prevPriceStart.IsZero() || !p.TSStart.Equal(prevPriceStart)) {
+			allPrices = append(allPrices, p)
+			prevPriceStart = p.TSStart
+		}
+	}
+	for _, fp := range futurePrices {
+		if !fp.TSEnd.After(timelineStart) {
+			continue
+		}
+		if hasActiveNowPrice && (fp.Contains(timelineStart) || (!nowPrice.TSStart.IsZero() && fp.TSStart.Equal(nowPrice.TSStart))) {
+			continue
+		}
+		allPrices = append(allPrices, fp)
+	}
+
+	lastTL := timeline[len(timeline)-1]
+	lastHourExportRate := lastTL.exportRate
+	if !lastTL.price.TSEnd.IsZero() {
+		lastHourExportRate = lastTL.price.ExportRateDollars(settings, allPrices)
+	}
+
 	var postHorizonSolarSurplusKWH float64
+	var grossPostHorizonSolarSurplusKWH float64
+	var minSurplusExportRate float64
+	sawSurplusHour := false
 	lastHourRate := postHorizon.knownPostHorizonRate
 	defaultHourlyLoadKWH := defaultPostHorizonLoadKWH / float64(postHorizonLoadForecastHours)
-	for h := 0; h < postHorizonLoadForecastHours; h++ {
+	for h := range postHorizonLoadForecastHours {
 		tStart := horizonEnd.Add(time.Duration(h) * time.Hour)
 		tEnd := tStart.Add(time.Hour)
 
-		var weightedSum, overlapHrs float64
+		var weightedSum, weightedExportSum, overlapHrs float64
 		for _, p := range futurePrices {
 			if p.TSEnd.After(tStart) && p.TSStart.Before(tEnd) {
 				oStart := p.TSStart
@@ -1361,14 +1446,18 @@ func (c *Controller) buildPostHorizonValuation(
 				dur := oEnd.Sub(oStart).Hours()
 				if dur > 0 {
 					weightedSum += dur * p.ImportRateDollars()
+					weightedExportSum += dur * p.ExportRateDollars(settings, allPrices)
 					overlapHrs += dur
 				}
 			}
 		}
 		hourRate := lastHourRate
+		hourExportRate := lastHourExportRate
 		if overlapHrs > 0 {
 			hourRate = max(0.0, weightedSum/overlapHrs)
 			lastHourRate = hourRate
+			hourExportRate = weightedExportSum / overlapHrs
+			lastHourExportRate = hourExportRate
 		}
 
 		prof := findTimeProfile(model, tStart)
@@ -1377,6 +1466,16 @@ func (c *Controller) buildPostHorizonValuation(
 			homeLoadKWH = interpolateHorizonLoadKWH(prof, tStart.Sub(timeline[0].startTime).Hours())
 		}
 		postHorizonSolarKWH := max(0.0, prof.AvgSolarKWH-postHorizonCushionFactor*prof.SolarUncertaintyKWH)
+		if postHorizonSolarKWH > minSolarGenerationKW*1.0 {
+			postHorizon.hasPostHorizonSolar = true
+		}
+		if postHorizonSolarKWH > homeLoadKWH+minSolarGenerationKW*1.0 {
+			grossPostHorizonSolarSurplusKWH += postHorizonSolarKWH - homeLoadKWH
+			if !sawSurplusHour || hourExportRate < minSurplusExportRate {
+				minSurplusExportRate = hourExportRate
+			}
+			sawSurplusHour = true
+		}
 		netLoadKWH := homeLoadKWH - postHorizonSolarKWH
 		if netLoadKWH <= 0 {
 			// Convert AC surplus solar into stored DC battery energy via one-way charging efficiency
@@ -1397,6 +1496,10 @@ func (c *Controller) buildPostHorizonValuation(
 		}
 	}
 	postHorizon.postHorizonSolarSurplusKWH = postHorizonSolarSurplusKWH
+	if sawSurplusHour && grossPostHorizonSolarSurplusKWH >= minPostHorizonSolarSurplusKWH && postHorizonSolarSurplusKWH > 0 {
+		postHorizon.hasPostHorizonSolarSurplus = true
+		postHorizon.postHorizonMinSolarExportRate = minSurplusExportRate
+	}
 	// Sort slices from highest to lowest rate so banked battery energy is valued against the most
 	// expensive post-horizon hours first (preserving strict concavity of terminal valuation).
 	sort.SliceStable(postHorizon.postHorizonSlices, func(i, j int) bool {
@@ -1474,12 +1577,59 @@ func stepPhysics(
 	maxGridImportKW := resolveGridLimitKW(state.maxGridImportKW)
 	maxGridExportKW := resolveGridLimitKW(state.maxGridExportKW)
 
-	// Active BMS heating at step 0 stalls DC battery charging (both solar and grid) during the
-	// warmup burst while still allowing the resistive heater blanket to draw power.
+	// Pre-heat stall modeling:
+	// 1. Anticipatory / tracked stall (state.preHeatRemainingHours > 0) applies whenever actual
+	//    charging is attempted on a cold-soaked or under-temperature battery (with positive charge
+	//    headroom and charging enabled), consuming heater energy before DC charge current flows.
+	// 2. Legacy step-0 fallback when a unit test sets initialHeating=true directly with
+	//    preHeatRemainingHours=0.
 	activeChargeHours := dHours
-	isInitialHeatingStall := state.initialHeating && !state.planStartTime.IsZero() &&
-		elapsedHours >= 0 && elapsedHours < batteryHeaterBurstHours
-	if isInitialHeatingStall {
+	nextPreHeatRem := state.preHeatRemainingHours
+	nextInitialHeating := state.initialHeating
+	isInitialHeatingStall := false
+	if state.preHeatRemainingHours > 0 && !state.chargingDisabled {
+		wantsGridCharge := false
+		if action.batteryMode == types.BatteryModeChargeAny {
+			targetLimitKWH := capacityKWH
+			if action.targetSOC > 0 && action.targetSOC < 100 {
+				targetLimitKWH = capacityKWH * action.targetSOC / 100.0
+			}
+			wantsGridCharge = state.energyKWH < targetLimitKWH-1e-6
+		}
+		wantsSolarCharge := action.batteryMode != types.BatteryModeExport &&
+			action.solarMode != types.SolarModeExport &&
+			state.energyKWH < capacityKWH-1e-6 &&
+			(interval.solarKWH-interval.loadKWH) >= minSolarGenerationKW*dHours
+		if wantsGridCharge || wantsSolarCharge {
+			isInitialHeatingStall = true
+			remHeatHours := min(dHours, state.preHeatRemainingHours)
+			activeChargeHours = max(0.0, dHours-remHeatHours)
+			nextPreHeatRem = max(0.0, state.preHeatRemainingHours-remHeatHours)
+			if state.heaterModel.Detected && state.heaterModel.PeakPowerKW > 0 {
+				minPreHeatKWH := state.heaterModel.PeakPowerKW * remHeatHours
+				if heaterEnergyKWH < minPreHeatKWH {
+					heaterEnergyKWH = minPreHeatKWH
+				}
+			}
+			// Credit overnight/early-morning pre-heating toward the morning warmup burst so
+			// HeaterPowerKW does not fire a duplicate 30m burst right after pre-heating finishes.
+			h := interval.startTime.Hour()
+			if h >= batteryHeaterMorningStartHour-2 && h < batteryHeaterMorningEndHour {
+				dayKey := interval.startTime.Year()*1000 + interval.startTime.YearDay()
+				if nextHeaterState.MorningBurstDay != dayKey {
+					nextHeaterState.MorningBurstDay = dayKey
+					nextHeaterState.MorningBurstUsedHours = 0
+				}
+				nextHeaterState.MorningBurstUsedHours = min(batteryHeaterBurstHours, nextHeaterState.MorningBurstUsedHours+remHeatHours)
+			}
+			if nextPreHeatRem <= 1e-9 {
+				nextPreHeatRem = 0
+				nextInitialHeating = false
+			}
+		}
+	} else if state.initialHeating && state.preHeatRemainingHours == 0 && !state.planStartTime.IsZero() &&
+		elapsedHours >= 0 && elapsedHours < batteryHeaterBurstHours {
+		isInitialHeatingStall = true
 		remHeatHours := min(dHours, batteryHeaterBurstHours-elapsedHours)
 		activeChargeHours = max(0.0, dHours-remHeatHours)
 	}
@@ -1685,25 +1835,244 @@ func stepPhysics(
 		solarCurtailedKW:         solarCurtailedKWH / dHours,
 	}
 
+	// Update thermal soak state for subsequent intervals:
+	// - Active high-rate charging/discharging (>= 0.08C, min 1.0 kW) keeps warm cells warm.
+	//   Only active charging or completed resistive heating clears an already-armed pre-heat stall;
+	//   discharge alone cannot erase an existing BMS charge-under-temperature lockout.
+	// - Resistive heater activity decrements preHeatRemainingHours proportionally rather than zeroing it.
+	// - Warm ambient (>= TriggerTempC) gradually decays idle cold soak and clears stale stalls.
+	// - Sitting idle in cold ambient (< TriggerTempC) accumulates cold soak until pre-heat is armed.
+	nextIdleColdHours := state.idleColdHours
+	activeThermalKW := batteryThermalActiveThresholdKW(capacityKWH)
+	avgChargeKW := (gridChargeKWH + max(0.0, solarToBatKWH-heaterFromSolarKWH)) / dHours
+	avgDischargeKW := (batSuppliedHomeKWH + batExportKWH) / dHours
+	if avgChargeKW >= activeThermalKW {
+		nextIdleColdHours = 0
+		nextPreHeatRem = 0
+		nextInitialHeating = false
+	} else if avgDischargeKW >= activeThermalKW {
+		nextIdleColdHours = 0
+	} else if isInitialHeatingStall {
+		if state.preHeatRemainingHours > 0 && nextPreHeatRem <= 1e-9 {
+			nextIdleColdHours = 0
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		} else if state.preHeatRemainingHours == 0 && elapsedHours+dHours >= batteryHeaterBurstHours-1e-9 {
+			nextIdleColdHours = 0
+			nextInitialHeating = false
+		}
+	} else if heaterEnergyKWH > 0 && state.heaterModel.PeakPowerKW > 0 {
+		// Passive/morning resistive heater burst warms the pack proportionally to its active duration.
+		heaterActiveHours := min(dHours, heaterEnergyKWH/state.heaterModel.PeakPowerKW)
+		nextPreHeatRem = max(0.0, nextPreHeatRem-heaterActiveHours)
+		if state.preHeatRemainingHours > 0 && nextPreHeatRem <= 1e-9 {
+			nextIdleColdHours = 0
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		}
+	} else if interval.hasTemp && state.heaterModel.Detected && interval.tempC >= state.heaterModel.TriggerTempC {
+		// Ambient warming above TriggerTempC gradually thaws idle cold soak.
+		nextIdleColdHours = max(0.0, state.idleColdHours-dHours)
+		if nextIdleColdHours < batteryColdSoakThresholdHours || interval.tempC >= state.heaterModel.TriggerTempC+3.0 {
+			nextPreHeatRem = 0
+			nextInitialHeating = false
+		}
+	} else if state.heaterModel.Detected && interval.hasTemp && interval.tempC < state.heaterModel.TriggerTempC {
+		soakMult := 1.0
+		if interval.tempC < 0 {
+			soakMult = batteryColdSoakSubZeroMult
+		}
+		nextIdleColdHours = min(2.0*batteryColdSoakThresholdHours, state.idleColdHours+dHours*soakMult)
+		if nextIdleColdHours >= batteryColdSoakThresholdHours {
+			targetStall := state.heaterModel.EffectivePreHeatStallHours(interval.tempC, interval.hasTemp)
+			if targetStall > nextPreHeatRem {
+				nextPreHeatRem = targetStall
+			}
+		}
+	}
+
 	newState := planState{
-		time:             interval.endTime,
-		energyKWH:        newEnergy,
-		soc:              endingSOC,
-		capacityKWH:      capacityKWH,
-		maxChargeKW:      nameplateMaxChargeKW,
-		maxDischargeKW:   maxDischargeKW,
-		maxGridImportKW:  maxGridImportKW,
-		maxGridExportKW:  maxGridExportKW,
-		chargingDisabled: state.chargingDisabled,
-		batteryModel:     state.batteryModel,
-		heaterModel:      state.heaterModel,
-		chargeRateModel:  state.chargeRateModel,
-		heaterState:      nextHeaterState,
-		planStartTime:    state.planStartTime,
-		initialHeating:   state.initialHeating,
+		time:                  interval.endTime,
+		energyKWH:             newEnergy,
+		soc:                   endingSOC,
+		capacityKWH:           capacityKWH,
+		maxChargeKW:           nameplateMaxChargeKW,
+		maxDischargeKW:        maxDischargeKW,
+		maxGridImportKW:       maxGridImportKW,
+		maxGridExportKW:       maxGridExportKW,
+		chargingDisabled:      state.chargingDisabled,
+		batteryModel:          state.batteryModel,
+		heaterModel:           state.heaterModel,
+		chargeRateModel:       state.chargeRateModel,
+		heaterState:           nextHeaterState,
+		planStartTime:         state.planStartTime,
+		initialHeating:        nextInitialHeating,
+		idleColdHours:         nextIdleColdHours,
+		preHeatRemainingHours: nextPreHeatRem,
 	}
 
 	return newState, metrics
+}
+
+// estimateInitialThermalState derives step-0 idle cold soak and remaining pre-heat stall duration
+// from real-time BMS telemetry (BatteryHeating, BatteryUnderTemp), lastAction, weather, and recent history.
+func estimateInitialThermalState(
+	now time.Time,
+	status types.SystemStatus,
+	lastAction *types.Action,
+	completedHistory []types.EnergyStats,
+	weather []types.Weather,
+	heaterModel BatteryHeaterModel,
+	step0TempC float64,
+	step0HasTemp bool,
+) (idleColdHours, preHeatRemainingHours float64) {
+	learnedStall := heaterModel.EffectivePreHeatStallHours(step0TempC, step0HasTemp)
+	if learnedStall <= 0 && (status.BatteryHeating || status.BatteryUnderTemp) {
+		if step0HasTemp && !math.IsNaN(step0TempC) && !math.IsInf(step0TempC, 0) && step0TempC < 0 {
+			learnedStall = batteryPreHeatSubZeroFallback
+		} else {
+			learnedStall = batteryPreHeatStallPriorHours
+		}
+	}
+
+	// Build a chronological slice of recent completed hours within the last 12 hours so overnight
+	// cold soaks above batteryColdSoakThresholdHours (5.5h) are captured.
+	cutoff := now.Add(-12 * time.Hour)
+	recent := make([]types.EnergyStats, 0, 12)
+	for _, h := range completedHistory {
+		if !h.TSHourStart.Before(cutoff) && h.TSHourStart.Before(now) {
+			recent = append(recent, h)
+		}
+	}
+	sort.Slice(recent, func(i, j int) bool {
+		return recent[i].TSHourStart.Before(recent[j].TSHourStart)
+	})
+
+	if status.BatteryHeating {
+		// Estimate already-elapsed heating time without double-counting across hour boundaries.
+		var elapsed float64
+		var latestCountedHourEnd time.Time
+		expectedEnd := now.Truncate(time.Hour)
+		for _, h := range slices.Backward(recent) {
+			hEnd := h.TSHourStart.Add(time.Hour)
+			if hEnd.After(expectedEnd.Add(time.Minute)) {
+				continue
+			}
+			if expectedEnd.Sub(hEnd) > time.Minute {
+				// Tolerate a single unsynced just-completed hour at :01–:30 past the hour when
+				// lastAction was actively heating, without bridging interior gaps earlier in the night.
+				if latestCountedHourEnd.IsZero() &&
+					now.Sub(expectedEnd) <= 30*time.Minute &&
+					lastAction != nil && lastAction.SystemStatus.BatteryHeating &&
+					expectedEnd.Sub(hEnd) <= time.Hour+time.Minute {
+					expectedEnd = hEnd
+				} else {
+					break
+				}
+			}
+			if h.PreHeatStallMinutes > 0 {
+				elapsed += float64(h.PreHeatStallMinutes) / 60.0
+			} else if h.HadBatteryHeating {
+				elapsed += 0.33
+			} else {
+				break
+			}
+			if latestCountedHourEnd.IsZero() {
+				latestCountedHourEnd = hEnd
+			}
+			expectedEnd = h.TSHourStart
+		}
+		if lastAction != nil && lastAction.SystemStatus.BatteryHeating {
+			effStart := lastAction.Timestamp
+			if !latestCountedHourEnd.IsZero() && effStart.Before(latestCountedHourEnd) {
+				effStart = latestCountedHourEnd
+			}
+			dt := now.Sub(effStart).Hours()
+			if dt > 0 && dt <= 0.6 {
+				elapsed += dt
+			}
+		}
+		// Always leave at least 10 minutes while BMS actively reports heating.
+		return batteryColdSoakThresholdHours, max(1.0/6.0, learnedStall-elapsed)
+	}
+
+	if status.BatteryUnderTemp {
+		return batteryColdSoakThresholdHours, learnedStall
+	}
+
+	if !heaterModel.Detected || !step0HasTemp || step0TempC >= heaterModel.TriggerTempC {
+		return 0, 0
+	}
+
+	// Battery is in cold ambient without an active heating/under-temp flag yet.
+	// Estimate recent idle cold soak using actual per-hour historical temperatures and capacity-scaled
+	// thermal activity thresholds.
+	activeThermalKW := batteryThermalActiveThresholdKW(status.BatteryCapacityKWH)
+	if math.Abs(status.BatteryKW) >= activeThermalKW {
+		return 0, 0
+	}
+	if lastAction != nil && now.Sub(lastAction.Timestamp) <= 30*time.Minute &&
+		(math.Abs(lastAction.SystemStatus.BatteryKW) >= activeThermalKW ||
+			(lastAction.SystemStatus.BatteryHeating && lastAction.BatteryMode == types.BatteryModeChargeAny &&
+				!lastAction.Paused && !lastAction.DryRun)) {
+		return 0, 0
+	}
+
+	tempByHour := make(map[int64]float64, len(weather)*24)
+	for _, w := range weather {
+		for _, hw := range w.ForecastHours {
+			if !math.IsNaN(hw.TemperatureC) && !math.IsInf(hw.TemperatureC, 0) {
+				tempByHour[hw.TSHourStart.Truncate(time.Hour).UTC().Unix()] = hw.TemperatureC
+			}
+		}
+	}
+
+	var idleH float64
+	// Include elapsed idle time in the current partial hour (up to 1h).
+	partialH := now.Sub(now.Truncate(time.Hour)).Hours()
+	if partialH > 0 && partialH <= 1.0 {
+		mult := 1.0
+		if step0TempC < 0 {
+			mult = batteryColdSoakSubZeroMult
+		}
+		idleH += partialH * mult
+	}
+
+	expectedEnd := now.Truncate(time.Hour)
+	for _, h := range slices.Backward(recent) {
+		hEnd := h.TSHourStart.Add(time.Hour)
+		if hEnd.After(expectedEnd.Add(time.Minute)) {
+			continue
+		}
+		if expectedEnd.Sub(hEnd) > time.Minute {
+			break
+		}
+		if h.HadBatteryHeating {
+			break
+		}
+		totalActivityKWH := h.BatteryUsedKWH + h.BatteryChargedKWH + h.SolarToBatteryKWH
+		if totalActivityKWH >= activeThermalKW {
+			break
+		}
+		hTemp, hasHTemp := tempByHour[h.TSHourStart.Truncate(time.Hour).UTC().Unix()]
+		if !hasHTemp {
+			hTemp = step0TempC
+		}
+		if hTemp >= heaterModel.TriggerTempC {
+			break
+		}
+		mult := 1.0
+		if hTemp < 0 {
+			mult = batteryColdSoakSubZeroMult
+		}
+		idleH += mult
+		expectedEnd = h.TSHourStart
+	}
+	idleH = min(2.0*batteryColdSoakThresholdHours, idleH)
+	if idleH >= batteryColdSoakThresholdHours {
+		return idleH, learnedStall
+	}
+	return idleH, 0
 }
 
 // calculateVPPDeficitSOC calculates the SOC deficit score (in integer percentage points of shortfall)
@@ -1803,7 +2172,7 @@ func stepWearCostDollars(
 // stepPenaltyCost calculates the minute time-preference holding tie-breaker ($) for a single interval
 // transition (nextState.energyKWH * durationHours * batteryHoldingCostPerHourPerKWH).
 //
-// Why this single tie-breaking penalty is still necessary alongside physical grid cost, wear, and terminal
+// Why this holding tie-breaking penalty is still necessary alongside physical grid cost, wear, and terminal
 // valuation: without a small per-kWh-hour holding cost ($0.0001/kWh-hour), two trajectories that displace
 // or charge the same kWh across different blocks of the exact same tariff rate (or that over-charge overnight
 // before free midday solar caps the battery at 100% SOC anyway) have identical physical cost, wear, and ending
@@ -1840,8 +2209,17 @@ func calculateTerminalValuation(
 	roundTripEfficiency float64,
 ) float64 {
 	// Derive baseReserveSOC from the lowest reserve floor on the timeline (and targetReserveSOC from the
-	// final timeline interval's minSOC) rather than reading settings.MinBatterySOC directly, because
-	// settings.MinBatterySOC is not updated when a user switches into variable reserve (MinBatterySOCPeriods).
+	// final timeline interval's minSOC when grid charging is enabled) rather than reading settings.MinBatterySOC
+	// directly, because settings.MinBatterySOC is not updated when a user switches into variable reserve
+	// (MinBatterySOCPeriods).
+	//
+	// When GridChargeBatteries is false, MinBatterySOCPeriods acts strictly as a local discharge floor
+	// (mid-timeline reserve step-ups do not enforce grid recharge or pre-hoarding). Keeping
+	// targetReserveSOC = baseReserveSOC when grid charging is disabled prevents an artificial $1.00/kWh
+	// terminal cliff whenever horizonEnd happens to land inside a temporary elevated reserve window
+	// (e.g., 14:00-16:00 = 40% before 16:00-24:00 = 15%), while still penalizing deficits below
+	// baseReserveSOC and valuing all energy above baseReserveSOC smoothly via post-horizon load slices.
+	canGridCharge := settings.GridChargeBatteries && !finalState.chargingDisabled
 	baseReserveSOC := settings.MinBatterySOC
 	targetReserveSOC := baseReserveSOC
 	if len(timeline) > 0 {
@@ -1851,7 +2229,11 @@ func calculateTerminalValuation(
 				baseReserveSOC = it.minSOC
 			}
 		}
-		targetReserveSOC = timeline[len(timeline)-1].minSOC
+		if canGridCharge {
+			targetReserveSOC = timeline[len(timeline)-1].minSOC
+		} else {
+			targetReserveSOC = baseReserveSOC
+		}
 	} else if len(settings.MinBatterySOCPeriods) > 0 {
 		baseReserveSOC = settings.MinBatterySOCPeriods[0].MinBatterySOC
 		for _, p := range settings.MinBatterySOCPeriods[1:] {
@@ -1890,7 +2272,7 @@ func calculateTerminalValuation(
 	minAcceptableTargetKWH := capacityKWH * ((targetReserveSOC - reserveFloorToleranceSOC) / 100.0)
 	if finalState.energyKWH < minAcceptableTargetKWH {
 		deficitKWH := targetEnergyKWH - finalState.energyKWH
-		if settings.GridChargeBatteries && replacementRate > 0 {
+		if canGridCharge && replacementRate > 0 {
 			return (deficitKWH / chargeEff) * replacementRate
 		}
 		deficitPenaltyRate := max(minReserveDeficitPenaltyDollarsPerKWH, replacementRate*reserveDeficitPenaltyMultiplier)
@@ -1917,7 +2299,7 @@ func calculateTerminalValuation(
 	var solarExportFloorRate float64
 	if len(timeline) > 0 && settings.GridExportSolar {
 		if timeline[len(timeline)-1].price.BuyAllSellAll {
-			hasSolar := postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
+			hasSolar := postHorizon.hasPostHorizonSolar || postHorizon.postHorizonSolarSurplusKWH > 0 || hasTimelineSolar(timeline)
 			if hasSolar {
 				// Under Buy-All / Sell-All on a solar site, draining stored DC energy now saves oneWayEff * R,
 				// whereas recharging that DC energy from solar incurs (1 / oneWayEff) * R in on-site solar
@@ -1926,20 +2308,29 @@ func calculateTerminalValuation(
 				// below grid-charge cost ((1 / oneWayEff) * R * discount + wear) so it never induces grid charging.
 				return -(remainingKWH * replacementRate)
 			}
-		} else if minSolarExportRate, ok := solarExportBeatsBatteryCycle(timeline, settings, replacementRate, chargeEff, dischargeEff); ok {
-			// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
-			// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
-			// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
-			// minSolarExportRate / chargeEff in export credits. Cap the floor at
-			// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
-			// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
-			// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
-			var horizonHours float64
-			for i := range timeline {
-				horizonHours += max(0.0, timeline[i].durationHours)
+		} else {
+			// Terminal valuation prices battery energy entering the post-horizon window at horizonEnd:
+			// when post-horizon has real solar surplus, evaluate the export floor against post-horizon's
+			// export rate rather than a 24h-old in-horizon export rate; otherwise fall back to timeline.
+			evalTL := timeline
+			if postHorizon.hasPostHorizonSolarSurplus {
+				evalTL = nil
 			}
-			maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
-			solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
+			if minSolarExportRate, ok := solarExportBeatsBatteryCycle(evalTL, postHorizon, settings, replacementRate, chargeEff, dischargeEff); ok {
+				// When daytime solar-surplus export compensation exceeds replacementRate * chargeEff * dischargeEff
+				// (e.g., NEM 1.0/2.0 or high-export solar buyback tariffs), discharging 1 kWh DC at Off-Peak saves
+				// replacementRate * dischargeEff, whereas refilling that DC energy from daytime solar forgoes
+				// minSolarExportRate / chargeEff in export credits. Cap the floor at
+				// replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff) so retained DC
+				// energy beats Off-Peak discharge while staying strictly below discounted grid-charge cost
+				// ((replacementRate * df(t) + wear) / chargeEff) even for learned ChargeEff > 1.0 or 34h horizons.
+				var horizonHours float64
+				for i := range timeline {
+					horizonHours += max(0.0, timeline[i].durationHours)
+				}
+				maxSafeFloor := replacementRate * min(1.0, horizonDiscountFactor(horizonHours)/chargeEff)
+				solarExportFloorRate = min(minSolarExportRate/chargeEff, maxSafeFloor)
+			}
 		}
 	}
 	for _, slice := range postHorizon.postHorizonSlices {
@@ -1995,10 +2386,12 @@ func minTimelineSolarSurplusExportRate(timeline []planInterval) (minExportRate f
 }
 
 // solarExportBeatsBatteryCycle returns true when a non-Buy-All/Sell-All solar site with solar
-// export enabled has daytime net-solar-surplus export compensation high enough that exporting solar
-// and importing at importRate beats cycling energy through the battery (minSolarExportRate > importRate * modelRTE).
+// export enabled has daytime net-solar-surplus export compensation (in-horizon or in the immediate
+// post-horizon window) high enough that exporting solar and importing at importRate beats cycling
+// energy through the battery (minSolarExportRate > importRate * modelRTE).
 func solarExportBeatsBatteryCycle(
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
 	importRate float64,
 	chargeEff, dischargeEff float64,
@@ -2007,6 +2400,10 @@ func solarExportBeatsBatteryCycle(
 		return 0, false
 	}
 	minExp, hasSurplus := minTimelineSolarSurplusExportRate(timeline)
+	if !hasSurplus && postHorizon.hasPostHorizonSolarSurplus {
+		minExp = postHorizon.postHorizonMinSolarExportRate
+		hasSurplus = true
+	}
 	if !hasSurplus || minExp == math.MaxFloat64 {
 		return 0, false
 	}
@@ -2022,7 +2419,9 @@ func resolvePlanActionReason(
 	winningPath *planPath,
 	stepIdx int,
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	settings types.Settings,
+	effRT float64,
 	maxHorizonImportRate, minHorizonImportRate float64,
 ) (types.ActionReason, string, *types.Price) {
 	if winningPath == nil || stepIdx >= len(winningPath.actions) || stepIdx >= len(timeline) {
@@ -2149,18 +2548,20 @@ func resolvePlanActionReason(
 		// Applies during off-peak/shoulder if no higher peak intervenes between now and that charge.
 		if !isTruePeak {
 			chargeIdx := -1
+			var chargePrice *types.Price
 			for j := stepIdx + 1; j < len(winningPath.actions) && j < len(timeline); j++ {
 				if winningPath.actions[j].batteryMode == types.BatteryModeChargeAny {
 					chargeIdx = j
+					chargePrice = &timeline[j].price
 					break
 				}
 				if winningPath.actions[j].batteryMode != types.BatteryModeStandby {
 					break
 				}
 			}
-			if chargeIdx != -1 {
+			if chargePrice != nil {
 				hasInterveningPeak := false
-				for p := stepIdx + 1; p < chargeIdx; p++ {
+				for p := stepIdx + 1; p < chargeIdx && p < len(timeline); p++ {
 					if timeline[p].importRate > importRate+priceMaterialityThresholdDollars {
 						hasInterveningPeak = true
 						break
@@ -2168,7 +2569,7 @@ func resolvePlanActionReason(
 				}
 				if !hasInterveningPeak {
 					return types.ActionReasonWaitingToCharge,
-						"Waiting to charge at scheduled window.", &timeline[chargeIdx].price
+						"Waiting to charge at scheduled window.", chargePrice
 				}
 			}
 		}
@@ -2195,19 +2596,26 @@ func resolvePlanActionReason(
 			}
 		}
 
-		if peakIdx == -1 || timeline[peakIdx].importRate <= importRate+priceEpsilonForEquality {
+		for j := stepIdx + 1; j < len(timeline); j++ {
+			if timeline[j].minSOC > minSOC+socTargetTolerancePct && state.soc <= timeline[j].minSOC+5.0 {
+				return types.ActionReasonDeficitSaveForPeak,
+					"Preserving battery in standby for upcoming reserve target.", &timeline[j].price
+			}
+		}
+		var chargeEff, dischargeEff float64
+		if stepIdx < len(winningPath.states) {
+			chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(effRT)
+		} else {
+			oneWay := math.Sqrt(sanitizeRoundTripEfficiency(effRT))
+			chargeEff, dischargeEff = oneWay, oneWay
+		}
+		if (peakIdx == -1 || timeline[peakIdx].importRate*chargeEff*dischargeEff <= importRate+priceEpsilonForEquality) &&
+			postHorizon.maxImportRate()*chargeEff*dischargeEff <= importRate+priceEpsilonForEquality {
 			if interval.price.BuyAllSellAll {
 				return types.ActionReasonHoldSimilarPrice,
 					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
 			}
-			var chargeEff, dischargeEff float64
-			if stepIdx < len(winningPath.states) {
-				chargeEff, dischargeEff, _ = winningPath.states[stepIdx].batteryModel.resolveEfficiencies(settings.GetOptimizationParams().RoundTripEfficiency)
-			} else {
-				oneWay := math.Sqrt(sanitizeRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency))
-				chargeEff, dischargeEff = oneWay, oneWay
-			}
-			if _, ok := solarExportBeatsBatteryCycle(timeline, settings, importRate, chargeEff, dischargeEff); ok {
+			if _, ok := solarExportBeatsBatteryCycle(timeline, postHorizon, settings, importRate, chargeEff, dischargeEff); ok {
 				return types.ActionReasonHoldSimilarPrice,
 					"Holding battery in standby: round-trip efficiency loss exceeds price spread.", nil
 			}
@@ -2275,6 +2683,14 @@ func resolvePlanActionReason(
 		}
 
 		// 6. Default Load
+		if interval.solarKWH >= minSolarGenerationKW*interval.durationHours &&
+			metrics.batSuppliedHomeKWH <= minSolarGenerationKW*interval.durationHours &&
+			metrics.gridImportKWH <= minSolarGenerationKW*interval.durationHours {
+			if stepIdx+1 < len(winningPath.states) && winningPath.states[stepIdx+1].soc > state.soc+0.1 {
+				return types.ActionReasonSufficientBattery, "Solar covering household load and charging battery.", nil
+			}
+			return types.ActionReasonSufficientBattery, "Solar covering household load; battery on standby.", nil
+		}
 		return types.ActionReasonSufficientBattery, "Discharging battery to cover household load.", nil
 	}
 
@@ -2286,7 +2702,9 @@ func finalizeDecisionAndPlan(
 	ctx context.Context,
 	winningPath *planPath,
 	timeline []planInterval,
+	postHorizon postHorizonValuation,
 	initialStatus types.SystemStatus,
+	lastAction *types.Action,
 	currentPrice types.Price,
 	now time.Time,
 	settings types.Settings,
@@ -2304,11 +2722,12 @@ func finalizeDecisionAndPlan(
 	// are contextual to the full trajectory (e.g., peak discharge, waiting for scheduled charge,
 	// sufficient battery until charge, holding for daytime solar refill, or preventing solar curtailment).
 	minHorizonImportRate, maxHorizonImportRate := calculateTimelinePriceRange(timeline)
+	effRT := resolveRoundTripEfficiency(settings.GetOptimizationParams().RoundTripEfficiency, initialStatus)
 
 	resolvedActions := make([]actionCandidate, min(len(winningPath.actions), len(timeline)))
 	for i := range resolvedActions {
 		action := winningPath.actions[i]
-		reason, desc, futPrice := resolvePlanActionReason(winningPath, i, timeline, settings, maxHorizonImportRate, minHorizonImportRate)
+		reason, desc, futPrice := resolvePlanActionReason(winningPath, i, timeline, postHorizon, settings, effRT, maxHorizonImportRate, minHorizonImportRate)
 		action.reason = reason
 		action.description = desc
 		action.futurePrice = futPrice
@@ -2354,6 +2773,45 @@ func finalizeDecisionAndPlan(
 		targetSOC = min(100, int(math.Ceil(immediateAction.targetSOC-1e-9)))
 	} else {
 		targetSOC = int(math.Round(immediateInterval.minSOC))
+	}
+
+	if immediateAction.batteryMode == types.BatteryModeChargeAny {
+		if initialStatus.BatteryHeating {
+			immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
+			resolvedActions[0].description = immediateAction.description
+		} else if initialStatus.BatteryUnderTemp {
+			isSustainedLockout := false
+			if lastAction != nil &&
+				!lastAction.DryRun &&
+				!initialStatus.BatteryChargingDisabled &&
+				(initialStatus.MaxGridImportKW <= 0 || (initialStatus.MaxGridImportKW-initialStatus.HomeKW+initialStatus.SolarKW) >= 0.5) &&
+				lastAction.BatteryMode == types.BatteryModeChargeAny &&
+				lastAction.SystemStatus.BatteryUnderTemp &&
+				!lastAction.SystemStatus.BatteryHeating {
+				elapsedOK := now.IsZero() || lastAction.Timestamp.IsZero() || now.Sub(lastAction.Timestamp) >= 10*time.Minute
+				hasHeadroom := lastAction.SystemStatus.BatterySOC < 95.0 &&
+					(lastAction.ChargeToSOC == 0 || lastAction.SystemStatus.BatterySOC < float64(lastAction.ChargeToSOC)-2.0)
+				maxStallChargeKW := max(1.2, 0.05*initialStatus.BatteryCapacityKWH)
+				if elapsedOK && hasHeadroom &&
+					initialStatus.BatterySOC <= lastAction.SystemStatus.BatterySOC+1.0 &&
+					(-initialStatus.BatteryKW) < maxStallChargeKW {
+					isSustainedLockout = true
+				}
+			}
+			if isSustainedLockout {
+				immediateAction.description = "Battery too cold to charge; waiting for battery to warm up. " + immediateAction.description
+				resolvedActions[0].description = immediateAction.description
+				log.Ctx(ctx).WarnContext(ctx, "cold battery charge lockout: under-temperature without active heating",
+					slog.Float64("batterySOC", initialStatus.BatterySOC),
+					slog.Float64("batteryKW", initialStatus.BatteryKW),
+					slog.Int("targetSOC", targetSOC),
+					slog.Time("lastActionTime", lastAction.Timestamp),
+				)
+			} else {
+				immediateAction.description = "Pre-heating cold battery before charging. " + immediateAction.description
+				resolvedActions[0].description = immediateAction.description
+			}
+		}
 	}
 
 	// Deficit and capacity hit times detection from winning path trajectory
@@ -2431,7 +2889,7 @@ func finalizeDecisionAndPlan(
 	var periods []types.PlanPeriod
 	var totalCostDollars, totalExportCredits float64
 
-	for i := 0; i < len(resolvedActions); i++ {
+	for i := 0; i < len(resolvedActions) && i < len(timeline); i++ {
 		action := resolvedActions[i]
 		interval := timeline[i]
 		if !interval.startTime.Before(planDisplayEnd) {
@@ -2546,14 +3004,14 @@ func calculateRecentUsageVsQ3(
 
 	var s1, s2, sCurr types.EnergyStats
 	// History is chronologically ordered, so search backwards from the end
-	for i := len(history) - 1; i >= 0; i-- {
-		th := localHour(history[i].TSHourStart)
+	for _, h := range slices.Backward(history) {
+		th := localHour(h.TSHourStart)
 		if th.Equal(t1) && s1.HomeKWH == 0 {
-			s1 = history[i]
+			s1 = h
 		} else if th.Equal(t2) && s2.HomeKWH == 0 {
-			s2 = history[i]
+			s2 = h
 		} else if th.Equal(currentHour) && sCurr.HomeKWH == 0 {
-			sCurr = history[i]
+			sCurr = h
 		}
 		if s1.HomeKWH != 0 && s2.HomeKWH != 0 && sCurr.HomeKWH != 0 {
 			break

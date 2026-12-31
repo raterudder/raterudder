@@ -147,7 +147,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		}
 		resCh := make(chan result, numGoroutines)
 
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			go func() {
 				price, err := c.GetCurrentPrice(context.Background())
 				resCh <- result{price: price, err: err}
@@ -161,7 +161,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		close(doneCh)
 
 		// Collect results
-		for i := 0; i < numGoroutines; i++ {
+		for range numGoroutines {
 			res := <-resCh
 			require.NoError(t, res.err)
 			assert.Equal(t, "ameren_psp", res.price.Provider)
@@ -415,15 +415,13 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 		var fullDayPrices []types.PriceState
 		start = time.Date(nowEST.Year(), nowEST.Month(), nowEST.Day(), 0, 0, 0, 0, estLocation).In(ctLocation)
 		end = start.Add(24 * time.Hour)
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			fullDayPrices = append(fullDayPrices, types.PriceState{
-				Price: types.Price{
-					TSStart:       start.Add(time.Duration(i) * time.Hour).UTC(),
-					TSEnd:         start.Add(time.Duration(i+1) * time.Hour).UTC(),
-					DollarsPerKWH: 0.01 * amerenLossFactor(start.Add(time.Duration(i)*time.Hour)),
-				},
-				Confirmed: true,
-				TSUpdated: now,
+				TSStart:       start.Add(time.Duration(i) * time.Hour).UTC(),
+				TSEnd:         start.Add(time.Duration(i+1) * time.Hour).UTC(),
+				DollarsPerKWH: 0.01 * amerenLossFactor(start.Add(time.Duration(i)*time.Hour)),
+				Confirmed:     true,
+				TSUpdated:     now,
 			},
 			)
 		}
@@ -511,7 +509,7 @@ AMIL.BGS6,Loadzone,LMP,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,10,
 
 		misoStart := time.Date(2024, time.January, 15, 0, 0, 0, 0, estLocation).In(ctLocation)
 		var cached []types.Price
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			cached = append(cached, types.Price{TSStart: misoStart.Add(time.Duration(i) * time.Hour), TSEnd: misoStart.Add(time.Duration(i+1) * time.Hour), DollarsPerKWH: 0.1})
 		}
 
@@ -748,20 +746,18 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 
 		// 1. Legacy 23-record DB result on 2026-11-01 (missing 06:00Z) logs WARN, fetches API, and upserts 24 EST hours.
 		var legacy23 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := fallStart.Add(time.Duration(i) * time.Hour)
 			if ts.Equal(time.Date(2026, time.November, 1, 6, 0, 0, 0, time.UTC)) {
 				continue
 			}
 			legacy23 = append(legacy23, types.PriceState{
-				Price: types.Price{
-					Provider:      "ameren_psp",
-					TSStart:       ts.UTC(),
-					TSEnd:         ts.Add(time.Hour).UTC(),
-					DollarsPerKWH: 0.99,
-				},
-				Confirmed: true,
-				TSUpdated: nowFall,
+				Provider:      "ameren_psp",
+				TSStart:       ts.UTC(),
+				TSEnd:         ts.Add(time.Hour).UTC(),
+				DollarsPerKWH: 0.99,
+				Confirmed:     true,
+				TSUpdated:     nowFall,
 			})
 		}
 		require.Len(t, legacy23, 23)
@@ -816,17 +812,15 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		springEnd := springStart.Add(24 * time.Hour)
 
 		var springDB24 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := springStart.Add(time.Duration(i) * time.Hour)
 			springDB24 = append(springDB24, types.PriceState{
-				Price: types.Price{
-					Provider:      "ameren_psp",
-					TSStart:       ts.UTC(),
-					TSEnd:         ts.Add(time.Hour).UTC(),
-					DollarsPerKWH: (float64(10+i) / 1000.0) * amerenLossFactor(ts),
-				},
-				Confirmed: true,
-				TSUpdated: nowSpring,
+				Provider:      "ameren_psp",
+				TSStart:       ts.UTC(),
+				TSEnd:         ts.Add(time.Hour).UTC(),
+				DollarsPerKWH: (float64(10+i) / 1000.0) * amerenLossFactor(ts),
+				Confirmed:     true,
+				TSUpdated:     nowSpring,
 			})
 		}
 
@@ -866,7 +860,7 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		summerStart := time.Date(2026, time.July, 15, 0, 0, 0, 0, estLocation).In(ctLocation)
 		summerEnd := summerStart.Add(24 * time.Hour)
 		var shiftedLegacy24 []types.PriceState
-		for i := 0; i < 24; i++ {
+		for i := range 24 {
 			ts := summerStart.Add(time.Duration(i) * time.Hour)
 			shiftedLegacy24 = append(shiftedLegacy24, types.PriceState{
 				Price: types.Price{
@@ -922,16 +916,14 @@ AMIL.BGS6,Loadzone,LMP,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,
 		m := &storagemock.MockDatabase{}
 		makeDay := func(start time.Time, basePrice float64) []types.PriceState {
 			rows := make([]types.PriceState, 24)
-			for i := 0; i < 24; i++ {
+			for i := range 24 {
 				ts := start.In(ctLocation).Add(time.Duration(i) * time.Hour)
 				rows[i] = types.PriceState{
-					Price: types.Price{
-						Provider:      "ameren_psp",
-						TSStart:       ts.UTC(),
-						TSEnd:         ts.Add(time.Hour).UTC(),
-						DollarsPerKWH: basePrice + float64(i)*0.001,
-					},
-					Confirmed: true,
+					Provider:      "ameren_psp",
+					TSStart:       ts.UTC(),
+					TSEnd:         ts.Add(time.Hour).UTC(),
+					DollarsPerKWH: basePrice + float64(i)*0.001,
+					Confirmed:     true,
 				}
 			}
 			return rows
@@ -1051,21 +1043,22 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 
 			pDec, err := u.priceForTime(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04572+nonSummer2026Riders, pDec.GridUseDollarsPerKWH, 1e-6)
 
 			pSpring2027, err := u.priceForTime(time.Date(2027, time.March, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pSpring2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pSpring2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pSpring2027.GridUseDollarsPerKWH, 1e-6)
 
 			pSummer2027, err := u.priceForTime(time.Date(2027, time.July, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.08823+0.02765, pSummer2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.09055+0.02765, pSummer2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.08009+summer2027Riders, pSummer2027.GridUseDollarsPerKWH, 1e-6)
 
 			pFall2027, err := u.priceForTime(time.Date(2027, time.November, 15, 12, 0, 0, 0, ctLocation))
 			require.NoError(t, err)
-			assert.InDelta(t, 0.07938+0.02765, pFall2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.08170+0.02765, pFall2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pFall2027.GridUseDollarsPerKWH, 1e-6)
 		})
 
@@ -1133,7 +1126,7 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			assert.InDelta(t, expectedGridUse, pMay.GridUseDollarsPerKWH, 1e-6)
 		})
 
-		t.Run("Jun-Nov 2026 and 2027 carry-forward Rider RTP and Rider TS", func(t *testing.T) {
+		t.Run("Jun-Dec 2026 and 2027 carry-forward Rider RTP and Rider TS", func(t *testing.T) {
 			raw := 0.04000
 
 			pJun := applyRaw(time.Date(2026, time.June, 15, 12, 0, 0, 0, ctLocation), raw)
@@ -1157,16 +1150,20 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			assert.InDelta(t, raw+0.02765+0.00881, pNov.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04572+nonSummer2026Riders, pNov.GridUseDollarsPerKWH, 1e-6)
 
+			pDec := applyRaw(time.Date(2026, time.December, 15, 12, 0, 0, 0, ctLocation), raw)
+			assert.InDelta(t, raw+0.02765+0.01113, pDec.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, 0.04572+nonSummer2026Riders, pDec.GridUseDollarsPerKWH, 1e-6)
+
 			pSpring2027 := applyRaw(time.Date(2027, time.April, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.00881, pSpring2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.01113, pSpring2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pSpring2027.GridUseDollarsPerKWH, 1e-6)
 
 			pSummer2027 := applyRaw(time.Date(2027, time.July, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.03373, pSummer2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.03605, pSummer2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.08009+summer2027Riders, pSummer2027.GridUseDollarsPerKWH, 1e-6)
 
 			pFall2027 := applyRaw(time.Date(2027, time.November, 15, 12, 0, 0, 0, ctLocation), raw)
-			assert.InDelta(t, raw+0.02765+0.00881, pFall2027.DollarsPerKWH, 1e-6)
+			assert.InDelta(t, raw+0.02765+0.01113, pFall2027.DollarsPerKWH, 1e-6)
 			assert.InDelta(t, 0.04687+nonSummer2027Riders, pFall2027.GridUseDollarsPerKWH, 1e-6)
 		})
 
@@ -1183,5 +1180,63 @@ func TestAmerenBGSAndLossFactor(t *testing.T) {
 			fullNEMSettings.UtilityRateOptions.NetMeteringCredits = true
 			assert.InDelta(t, pNov.ImportRateDollars(), pNov.ExportRateDollars(fullNEMSettings, []types.Price{pNov}), 1e-6)
 		})
+	})
+
+	t.Run("Nov 30 to Dec 1 2026 CT PEA boundary transition on BGS-1 and PSP", func(t *testing.T) {
+		novEnd := time.Date(2026, time.November, 30, 23, 0, 0, 0, ctLocation)
+		decStart := time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation)
+		expectedGridUse := 0.04572 + nonSummer2026Riders
+
+		bgsSettings := types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_bgs",
+		}
+		bgs := &genericTOU{}
+		require.NoError(t, bgs.ApplySettings(context.Background(), bgsSettings))
+
+		bgsNov, err := bgs.priceForTime(novEnd)
+		require.NoError(t, err)
+		bgsDec, err := bgs.priceForTime(decStart)
+		require.NoError(t, err)
+
+		assert.InDelta(t, 0.07938+0.02765, bgsNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.08170+0.02765, bgsDec.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.00232, bgsDec.DollarsPerKWH-bgsNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, bgsNov.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, bgsDec.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.07938+0.02765, bgsNov.ExportRateDollars(bgsSettings, []types.Price{bgsNov}), 1e-6)
+		assert.InDelta(t, 0.08170+0.02765, bgsDec.ExportRateDollars(bgsSettings, []types.Price{bgsDec}), 1e-6)
+
+		pspSettings := types.Settings{
+			UtilityProvider: "ameren",
+			UtilityRate:     "ameren_psp",
+		}
+		pspFees, err := getAmerenAdditionalFees(types.UtilityRateOptions{})
+		require.NoError(t, err)
+
+		raw := 0.03500
+		pspNov, err := types.ApplyUtilityFeesPeriods(types.Price{
+			Provider:      "ameren_psp",
+			TSStart:       novEnd,
+			TSEnd:         novEnd.Add(time.Hour),
+			DollarsPerKWH: raw,
+		}, pspFees)
+		require.NoError(t, err)
+
+		pspDec, err := types.ApplyUtilityFeesPeriods(types.Price{
+			Provider:      "ameren_psp",
+			TSStart:       decStart,
+			TSEnd:         decStart.Add(time.Hour),
+			DollarsPerKWH: raw,
+		}, pspFees)
+		require.NoError(t, err)
+
+		assert.InDelta(t, raw+0.02765+0.00881, pspNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, raw+0.02765+0.01113, pspDec.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, 0.00232, pspDec.DollarsPerKWH-pspNov.DollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, pspNov.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, expectedGridUse, pspDec.GridUseDollarsPerKWH, 1e-6)
+		assert.InDelta(t, raw+0.02765+0.00881, pspNov.ExportRateDollars(pspSettings, []types.Price{pspNov}), 1e-6)
+		assert.InDelta(t, raw+0.02765+0.01113, pspDec.ExportRateDollars(pspSettings, []types.Price{pspDec}), 1e-6)
 	})
 }

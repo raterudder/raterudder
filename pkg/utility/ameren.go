@@ -4,13 +4,14 @@ package utility
 // - Provider(s): ameren (Ameren Illinois)
 // - Official Sources:
 //   - https://www.ameren.com/bill/rates/residential (Ameren Residential Electric Rates Portal)
+//   - https://www.ameren.com/-/media/rates/illinois/residential/electric-rates/historical-retail-2016-to-present/2026/aiifhss1226.ashx (Ameren Illinois 126th Informational Sheet, effective Dec 2026)
 //   - https://plugin.illinois.gov/understanding-the-price-to-compare/price-to-compare-ameren-illinois.html (ICC PlugIn Illinois Price to Compare)
 //   - https://docs.misoenergy.org/marketreports (MISO Day-Ahead Ex-Post LMP AMIL.BGS6)
-//   - Ill. C. C. No. 1 - Electric Service: Rate PBR-R / Rate DS-1 (6th Rev. Sheet 8.011, Docket No. 25-0083) & PBR-R AAF (3.65%); Rider RBA (3.09% 2026, 1.35% 2027); Rider EE ($0.00644/kWh); Rider REA ($0.00470/kWh); Rider TS (Jan 2026 $0.02629/kWh, Jun 2026 $0.02765/kWh); Rider NMOS (Supply + Transmission Net Metering); Rider BGS & Rider RTP 115th-125th Informational Sheets (Jan-Nov 2026, Nov 2026 PEA +0.262c/kWh); Distribution Loss Factors (1.05009 through May 2026, 1.04895 Jun 2026 - May 2027)
-// - Effective Window: 2026-01-01 through 2027-12-31 (monthly BGS-1 & RTP-1 supply schedules verified through 2026-11-30 with Nov 2026 PEA +0.262c/kWh carried forward through 2027-12-31; loss factor 1.04895 & Rider TS $0.02765/kWh effective 2026-06-01 through 2027-05-31 carried forward; Rate DS-1 & Rider RBA filed through 2027-12-31)
+//   - Ill. C. C. No. 1 - Electric Service: Rate PBR-R / Rate DS-1 (6th Rev. Sheet 8.011, Docket No. 25-0083) & PBR-R AAF (3.65%); Rider RBA (3.09% 2026, 1.35% 2027); Rider EE ($0.00644/kWh); Rider REA ($0.00470/kWh); Rider TS (Jan 2026 $0.02629/kWh, Jun 2026 $0.02765/kWh); Rider NMOS (Supply + Transmission Net Metering); Rider BGS & Rider RTP 115th-126th Informational Sheets (Jan-Dec 2026, Dec 2026 PEA +0.494c/kWh); Distribution Loss Factors (1.05009 through May 2026, 1.04895 Jun 2026 - May 2027)
+// - Effective Window: 2026-01-01 through 2027-12-31 (monthly BGS-1 & RTP-1 supply schedules verified through 2026-12-31 with Dec 2026 PEA +0.494c/kWh carried forward through 2027-12-31; loss factor 1.04895 & Rider TS $0.02765/kWh effective 2026-06-01 through 2027-05-31 carried forward; Rate DS-1 & Rider RBA filed through 2027-12-31)
 // - Revision Cadence: Monthly (Rider BGS-1 & Rider RTP-1 Informational Sheets / PEA) & Annual (Jan 1 Rate DS-1, PBR-R AAF, Rider RBA, Rider EE, EDT; Jun 1 BGS-1/RTP-1 procurement, Rider TS, Rider REA, Distribution Loss Factors)
-// - Next Audit Due: 2026-12-05 (Check December 2026 126th Informational Sheet for BGS-1 and RTP-1 PEA update)
-// - Last Verified: 2026-11-21
+// - Next Audit Due: 2027-01-05 (Check January 2027 127th Informational Sheet, Rider TS, PBR-R AAF, and Rider EE)
+// - Last Verified: 2026-12-22
 // - Modeling Notes: Models Rate DS-1 Tier 1 (0-800 kWh/mo non-summer, flat summer) distribution + mandatory volumetric riders (Rider EE, Rider REA, Illinois EDT, and PBR-R AAF + Rider RBA applied to Rate DS-1 + EDT) as GridAdditional: true; sets GridAdditional: false on Rider TS, Rider RTP-1 (Supplier Charge + Rider PER + PEA), and BGS-1 supply per Rider NMOS (supply + transmission export credit by default, or full retail credit when Pre-2025 NetMeteringCredits is enabled); keeps raw MISO LMP * amerenLossFactor in baseAmerenSmart for database cache compatibility; excludes fixed monthly Customer/Meter/Facilities charges and sub-threshold de minimis riders (MAP-R, EDITA, EDR, USS, CSESC, EEA, ASEC+MSC, CEAC, ETAC, and new Rider EUA splits).
 
 import (
@@ -208,7 +209,7 @@ func (c *baseAmerenSmart) getPricesForDate(ctx context.Context, date time.Time, 
 		}
 	}
 
-	res, err, _ := cache.sfGroup.Do(dateStr, func() (interface{}, error) {
+	res, err, _ := cache.sfGroup.Do(dateStr, func() (any, error) {
 		// Recheck the cache and cooldown inside the singleflight block
 		if prices, ok := cache.GetPricesInRange("", dayStartCT, dayEndCT, dayStartCT, dayEndCT, false); ok {
 			return prices, nil
@@ -464,21 +465,17 @@ func getAmerenDeliveryFees() []types.UtilityFeesPeriod {
 	return []types.UtilityFeesPeriod{
 		// ── Rider TS: Transmission Service Charge (GridAdditional: false per Rider NMOS) ──
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILTSJanMay2026DollarsPerKWH,
 			GridAdditional: false,
 			Description:    "Ameren IL Rider TS Transmission Service Charge (Jan-May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILTSJun2026DollarsPerKWH,
 			GridAdditional: false,
 			Description:    "Ameren IL Rider TS Transmission Service Charge (Jun 2026 - Dec 2027)",
@@ -486,31 +483,25 @@ func getAmerenDeliveryFees() []types.UtilityFeesPeriod {
 
 		// ── 2026 Rate DS-1 Distribution Delivery Charge ──────────────────────
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1NonSummer2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Non-summer 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1Summer2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Summer 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1NonSummer2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Non-summer 2026)",
@@ -518,31 +509,25 @@ func getAmerenDeliveryFees() []types.UtilityFeesPeriod {
 
 		// ── 2027 Rate DS-1 Distribution Delivery Charge ──────────────────────
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1NonSummer2027DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Non-summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1Summer2027DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILDS1NonSummer2027DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Rate DS-1 Distribution Delivery Charge (Non-summer 2027-Q4)",
@@ -550,101 +535,81 @@ func getAmerenDeliveryFees() []types.UtilityFeesPeriod {
 
 		// ── Mandatory Delivery Riders (Rider EE, Rider REA, EDT, PBR-R AAF & Rider RBA) ──
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILRiderEEDollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Ameren IL Rider EE Energy Efficiency Programs",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILRiderREADollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Ameren IL Rider REA Renewable Energy Adjustment",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILEDT2026DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Ameren IL Electricity Distribution Tax (2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  amerenILEDT2027DollarsPerKWH,
 			GridAdditional: true,
 			Description:    "Ameren IL Electricity Distribution Tax (2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1NonSummer2026DollarsPerKWH + amerenILEDT2026DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2026Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Non-summer 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1Summer2026DollarsPerKWH + amerenILEDT2026DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2026Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Summer 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1NonSummer2026DollarsPerKWH + amerenILEDT2026DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2026Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Non-summer 2026-Q4)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1NonSummer2027DollarsPerKWH + amerenILEDT2027DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2027Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Non-summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1Summer2027DollarsPerKWH + amerenILEDT2027DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2027Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  (amerenILDS1NonSummer2027DollarsPerKWH + amerenILEDT2027DollarsPerKWH) * (amerenILPBRRAAFFactor + amerenILRiderRBA2027Factor),
 			GridAdditional: true,
 			Description:    "Ameren IL Rate PBR-R AAF & Rider RBA (Non-summer 2027-Q4)",
@@ -655,136 +620,115 @@ func getAmerenDeliveryFees() []types.UtilityFeesPeriod {
 func getAmerenAdditionalFees(types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 	delivery := getAmerenDeliveryFees()
 
-	// Rider RTP (RTP-1 Supplier Charge + Rider PER + monthly PEA) from the 115th-125th
+	// Rider RTP (RTP-1 Supplier Charge + Rider PER + monthly PEA) from the 115th-126th
 	// Informational Sheets Supplemental to Sheet Nos. 23-23.012 and 25-25.014 of Ill. C. C. No. 1.
 	// Modeled with GridAdditional: false (and empty Name so SiteFees.GetPeriods remains nil)
 	// so Rider NMOS credits full supply + Rider RTP + Rider TS on exports.
-	// November 2026 PEA (+0.262¢/kWh) is carried forward through 2028-01-01 until superseded.
+	// December 2026 PEA (+0.494¢/kWh) is carried forward through 2028-01-01 until superseded.
 	rtpSupply := []types.UtilityFeesPeriod{
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00745,
 			Description:   "Ameren IL Rider RTP Supply Charge (Jan 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00682,
 			Description:   "Ameren IL Rider RTP Supply Charge (Feb 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00622,
 			Description:   "Ameren IL Rider RTP Supply Charge (Mar 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00321,
 			Description:   "Ameren IL Rider RTP Supply Charge (Apr 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.01340,
 			Description:   "Ameren IL Rider RTP Supply Charge (May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.03056,
 			Description:   "Ameren IL Rider RTP Supply Charge (Jun 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.03016,
 			Description:   "Ameren IL Rider RTP Supply Charge (Jul 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.02967,
 			Description:   "Ameren IL Rider RTP Supply Charge (Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.02911,
 			Description:   "Ameren IL Rider RTP Supply Charge (Sep 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00591,
 			Description:   "Ameren IL Rider RTP Supply Charge (Oct 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.00881,
 			Description:   "Ameren IL Rider RTP Supply Charge (Nov 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.00881,
-			Description:   "Ameren IL Rider RTP Supply Charge (Dec 2026 - May 2027)",
+			Start:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.01113,
+			Description:   "Ameren IL Rider RTP Supply Charge (Dec 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.03373,
+			Start:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.01113,
+			Description:   "Ameren IL Rider RTP Supply Charge (Jan - May 2027)",
+		},
+		{
+			Start:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.03605,
 			Description:   "Ameren IL Rider RTP Supply Charge (Summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.00881,
+			Start:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.01113,
 			Description:   "Ameren IL Rider RTP Supply Charge (Non-summer 2027-Q4)",
 		},
 	}
@@ -795,135 +739,114 @@ func getAmerenAdditionalFees(types.UtilityRateOptions) ([]types.UtilityFeesPerio
 func getAmerenBGSFees(types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
 	delivery := getAmerenDeliveryFees()
 
-	// Ameren Illinois BGS-1 supply charges (Retail Purchased Electricity + Rider PER +Rider EUA + monthly PEA)
-	// per 115th-125th Informational Sheets and ICC PlugIn Illinois Price to Compare.
+	// Ameren Illinois BGS-1 supply charges (Retail Purchased Electricity + Rider PER + Rider EUA + monthly PEA)
+	// per 115th-126th Informational Sheets and ICC PlugIn Illinois Price to Compare.
 	// Tier 1 non-summer (0-800 kWh/month) and flat summer rates modeled as GridAdditional: false.
-	// November 2026 PEA (+0.262¢/kWh) is carried forward through 2028-01-01 until superseded.
+	// December 2026 PEA (+0.494¢/kWh) is carried forward through 2028-01-01 until superseded.
 	bgsSupply := []types.UtilityFeesPeriod{
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.05684,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Jan 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.05621,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Feb 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.05561,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Mar 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.05260,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Apr 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.06279,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.08506,
 			Description:   "Ameren IL BGS-1 Summer Supply Charge (Jun 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.08466,
 			Description:   "Ameren IL BGS-1 Summer Supply Charge (Jul 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.08417,
 			Description:   "Ameren IL BGS-1 Summer Supply Charge (Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.08361,
 			Description:   "Ameren IL BGS-1 Summer Supply Charge (Sep 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.07648,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Oct 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 0.07938,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Nov 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.07938,
-			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Dec 2026 - May 2027)",
+			Start:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.08170,
+			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Dec 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.08823,
+			Start:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.08170,
+			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Jan - May 2027)",
+		},
+		{
+			Start:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.09055,
 			Description:   "Ameren IL BGS-1 Summer Supply Charge (Summer 2027)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH: 0.07938,
+			Start:         time.Date(2027, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:           time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:   ctLocation,
+			DollarsPerKWH: 0.08170,
 			Description:   "Ameren IL BGS-1 Non-Summer Supply Charge (Non-summer 2027-Q4)",
 		},
 	}

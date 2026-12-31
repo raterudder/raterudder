@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -42,10 +43,14 @@ import (
 var serverTracer = otel.Tracer("github.com/raterudder/raterudder/pkg/server")
 
 const (
-	authTokenCookie    = "auth_token"
-	sessionTokenCookie = "session_token"
-	SiteIDAll          = "ALL"
+	authTokenCookie           = "auth_token"
+	sessionTokenCookie        = "session_token"
+	SiteIDAll                 = "ALL"
+	maxHTTPHeaderBytes        = 64 << 10
+	maxMediaTypeSegmentLength = 127
 )
+
+var errInvalidMediaType = errors.New("invalid media type")
 
 type contextKey string
 
@@ -100,16 +105,18 @@ type Server struct {
 	webImageCacheDuration  time.Duration
 	showHidden             bool
 
-	clientLimiters     sync.Map
-	cimdCache          sync.Map
-	cimdFetchGroup     singleflight.Group
-	cimdHTTPClient     *http.Client
-	pushHTTPClient     *http.Client
-	generalRateLimit   rate.Limit
-	generalBurst       int
-	sensitiveRateLimit rate.Limit
-	sensitiveBurst     int
-	nowFunc            func() time.Time
+	clientLimiters         sync.Map
+	cimdCache              sync.Map
+	cimdFetchGroup         singleflight.Group
+	cimdHTTPClient         *http.Client
+	pushHTTPClient         *http.Client
+	generalRateLimit       rate.Limit
+	generalBurst           int
+	sensitiveRateLimit     rate.Limit
+	sensitiveBurst         int
+	browserReportRateLimit rate.Limit
+	browserReportBurst     int
+	nowFunc                func() time.Time
 
 	vapidKey            *ecdsa.PrivateKey
 	vapidPublicKey      string
@@ -180,6 +187,7 @@ func Configured(u *utility.Map, e *ess.Map, s storage.Database) *Server {
 	webImageCacheDuration := lflag.Duration("web-image-cache-duration", 0, "Duration to cache web image assets (e.g. 30d, 720h). 0 means no cache.")
 	generalRateLimitPerMin := lflag.Int("general-rate-limit", 30, "General rate limit per minute per IP")
 	sensitiveRateLimitPerMin := lflag.Int("sensitive-rate-limit", 5, "Sensitive rate limit per minute per IP")
+	browserReportRateLimitPerMin := lflag.Int("browser-report-rate-limit", 5, "Browser report rate limit per minute per IP")
 	vapidPrivateKey := lflag.String("vapid-private-key", "", "Base64 ECDSA P-256 private key for Web Push")
 	vapidSubject := lflag.String("vapid-subject", "", "VAPID subject (mailto: or https://)")
 
@@ -252,6 +260,8 @@ func Configured(u *utility.Map, e *ess.Map, s storage.Database) *Server {
 		srv.generalBurst = *generalRateLimitPerMin
 		srv.sensitiveRateLimit = rate.Every(time.Minute / time.Duration(*sensitiveRateLimitPerMin))
 		srv.sensitiveBurst = *sensitiveRateLimitPerMin
+		srv.browserReportRateLimit = rate.Every(time.Minute / time.Duration(*browserReportRateLimitPerMin))
+		srv.browserReportBurst = *browserReportRateLimitPerMin
 		srv.startCleanupStaleMapKeys()
 	})
 
@@ -510,6 +520,7 @@ func (s *Server) Run(ctx context.Context) error {
 		ReadHeaderTimeout: 5 * time.Second,   // Prevent slowloris attacks
 		WriteTimeout:      600 * time.Second, // Some requests like handleSitesUpdate take a while
 		IdleTimeout:       15 * time.Second,
+		MaxHeaderBytes:    maxHTTPHeaderBytes,
 	}
 
 	ln, err := net.Listen("tcp", s.listenAddr)
@@ -651,6 +662,10 @@ func (s *Server) webHandler(dir fs.FS, h http.Handler) http.HandlerFunc {
 func (s *Server) crossOriginProtectionMiddleware(next http.Handler) http.Handler {
 	cop := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/report/browser" && isW3CBrowserReportMediaType(r.Header.Get("Content-Type")) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if err := cop.Check(r); err != nil {
 			ctx := r.Context()
 			log.Ctx(ctx).ErrorContext(
@@ -685,12 +700,7 @@ func truncateDay(t time.Time) time.Time {
 
 // isMultiSiteAdmin returns true if the user's email is in the adminEmails list.
 func (s *Server) isMultiSiteAdmin(user types.User) bool {
-	for _, adminEmail := range s.adminEmails {
-		if user.Email == adminEmail {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s.adminEmails, user.Email)
 }
 
 func (s *Server) now() time.Time {
@@ -698,4 +708,41 @@ func (s *Server) now() time.Time {
 		return s.nowFunc()
 	}
 	return time.Now()
+}
+
+// parseBareMediaType extracts and validates the bare type/subtype portion of a
+// Content-Type header before the first ';', without parsing MIME parameters.
+func parseBareMediaType(raw string) (string, error) {
+	base, _, _ := strings.Cut(raw, ";")
+	base = strings.Trim(base, " \t")
+	typ, subtype, ok := strings.Cut(base, "/")
+	if !ok || !isMediaTypeToken(typ) || !isMediaTypeToken(subtype) {
+		return "", errInvalidMediaType
+	}
+	return strings.ToLower(base), nil
+}
+
+func isMediaTypeToken(s string) bool {
+	if len(s) == 0 || len(s) > maxMediaTypeSegmentLength {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isTokenChar(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// isTokenChar reports whether b is an RFC 9110 HTTP token character (tchar).
+func isTokenChar(b byte) bool {
+	if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+		return true
+	}
+	switch b {
+	case '!', '#', '$', '%', '&', '\'', '*', '+', '-', '.', '^', '_', '`', '|', '~':
+		return true
+	default:
+		return false
+	}
 }

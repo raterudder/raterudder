@@ -262,12 +262,10 @@ func appendTexasTDUDeliveryPeriods(
 	if tdu.ID == "tnmp" && yearStart.Before(riderISEnd) && yearEnd.After(riderISStart) {
 		if yearStart.Before(riderISStart) {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         riderISStart,
-					LocationPtr: ctLocation,
-					Hours:       hours,
-				},
+				Start:          yearStart,
+				End:            riderISStart,
+				LocationPtr:    ctLocation,
+				Hours:          hours,
 				DollarsPerKWH:  tdu.DeliveryDollarsPerKWH,
 				GridAdditional: true,
 				Description:    description,
@@ -282,24 +280,20 @@ func appendTexasTDUDeliveryPeriods(
 			isWindowEnd = riderISEnd
 		}
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Start:       isWindowStart,
-				End:         isWindowEnd,
-				LocationPtr: ctLocation,
-				Hours:       hours,
-			},
+			Start:          isWindowStart,
+			End:            isWindowEnd,
+			LocationPtr:    ctLocation,
+			Hours:          hours,
 			DollarsPerKWH:  tdu.DeliveryDollarsPerKWH + tnmpDec2026RiderISDollarsPerKWH,
 			GridAdditional: true,
 			Description:    fmt.Sprintf("%s (incl. Rider IS)", description),
 		})
 		if yearEnd.After(riderISEnd) {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       riderISEnd,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       hours,
-				},
+				Start:          riderISEnd,
+				End:            yearEnd,
+				LocationPtr:    ctLocation,
+				Hours:          hours,
 				DollarsPerKWH:  tdu.DeliveryDollarsPerKWH,
 				GridAdditional: true,
 				Description:    description,
@@ -309,12 +303,10 @@ func appendTexasTDUDeliveryPeriods(
 	}
 
 	return append(periods, types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       yearStart,
-			End:         yearEnd,
-			LocationPtr: ctLocation,
-			Hours:       hours,
-		},
+		Start:          yearStart,
+		End:            yearEnd,
+		LocationPtr:    ctLocation,
+		Hours:          hours,
 		DollarsPerKWH:  tdu.DeliveryDollarsPerKWH,
 		GridAdditional: true,
 		Description:    description,
@@ -350,25 +342,21 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 				}
 				// On-Peak (6:00 PM - 9:00 PM)
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "On-Peak",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-						Hours:       []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
-					},
+					Name:          "On-Peak",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
+					Hours:         []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
 					DollarsPerKWH: onPeakDollarsPerKWH,
 					Description:   "Tesla Dynamic On-Peak Energy Rate",
 				})
 				// Off-Peak (other hours)
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Off-Peak",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-						Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}, {HourStart: 21, HourEnd: 24}},
-					},
+					Name:          "Off-Peak",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
+					Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}, {HourStart: 21, HourEnd: 24}},
 					DollarsPerKWH: offPeakDollarsPerKWH,
 					Description:   "Tesla Dynamic Off-Peak Energy Rate",
 				})
@@ -385,24 +373,20 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 			// Export credit: when live wholesale ERCOT feed is active, scales wholesale SPP by 0.90 (Tesla Dynamic 90% sellback).
 			// When live feed is not active, falls back to static DollarsPerKWH values.
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
-				},
+				Start:                                    yearStart,
+				End:                                      yearEnd,
+				LocationPtr:                              ctLocation,
+				Hours:                                    []types.UtilityHourPeriod{{HourStart: 18, HourEnd: 21}},
 				DollarsPerKWH:                            teslaDynamicPeakExportDollarsPerKWH,
 				SeparateGenerationCredit:                 true,
 				GenerationCreditDollarsPerKWHPreMultiple: teslaDynamicExportPreMultiple,
 				Description:                              "Tesla Dynamic Peak Export Credit",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}, {HourStart: 21, HourEnd: 24}},
-				},
+				Start:                                    yearStart,
+				End:                                      yearEnd,
+				LocationPtr:                              ctLocation,
+				Hours:                                    []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 18}, {HourStart: 21, HourEnd: 24}},
 				DollarsPerKWH:                            teslaDynamicOffPeakExportDollarsPerKWH,
 				SeparateGenerationCredit:                 true,
 				GenerationCreditDollarsPerKWHPreMultiple: teslaDynamicExportPreMultiple,
@@ -413,54 +397,44 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 			for _, w := range splitTexasWindowAtTransition(yearStart, yearEnd, teslaOct2026Eff) {
 				if !w.post {
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Name:        "Standard",
-							Start:       w.start,
-							End:         w.end,
-							LocationPtr: ctLocation,
-						},
+						Name:          "Standard",
+						Start:         w.start,
+						End:           w.end,
+						LocationPtr:   ctLocation,
 						DollarsPerKWH: teslaFixedPreOct2026EnergyDollarsPerKWH,
 						Description:   "Tesla Fixed Energy Rate",
 					})
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:       w.start,
-							End:         w.end,
-							LocationPtr: ctLocation,
-						},
+						Start:                    w.start,
+						End:                      w.end,
+						LocationPtr:              ctLocation,
 						DollarsPerKWH:            teslaFixedPreOct2026ExportDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              "Tesla Fixed Solar Buyback Credit",
 					})
 				} else {
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Name:        "Wind Hours",
-							Start:       w.start,
-							End:         w.end,
-							LocationPtr: ctLocation,
-							Hours:       []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}},
-						},
+						Name:          "Wind Hours",
+						Start:         w.start,
+						End:           w.end,
+						LocationPtr:   ctLocation,
+						Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 4}},
 						DollarsPerKWH: teslaFixedOct2026WindHoursDollarsPerKWH,
 						Description:   "Tesla Fixed Wind Hours Energy Rate",
 					})
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Name:        "Standard",
-							Start:       w.start,
-							End:         w.end,
-							LocationPtr: ctLocation,
-							Hours:       []types.UtilityHourPeriod{{HourStart: 4, HourEnd: 24}},
-						},
+						Name:          "Standard",
+						Start:         w.start,
+						End:           w.end,
+						LocationPtr:   ctLocation,
+						Hours:         []types.UtilityHourPeriod{{HourStart: 4, HourEnd: 24}},
 						DollarsPerKWH: teslaFixedOct2026StandardDollarsPerKWH,
 						Description:   "Tesla Fixed Standard Energy Rate",
 					})
 					periods = append(periods, types.UtilityFeesPeriod{
-						TimePeriod: types.TimePeriod{
-							Start:       w.start,
-							End:         w.end,
-							LocationPtr: ctLocation,
-						},
+						Start:                    w.start,
+						End:                      w.end,
+						LocationPtr:              ctLocation,
 						DollarsPerKWH:            teslaFixedOct2026ExportDollarsPerKWH,
 						SeparateGenerationCredit: true,
 						Description:              "Tesla Fixed Solar Buyback Credit",
@@ -480,13 +454,11 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 		case "green_mountain_free_nights":
 			// Free Nights (9:00 PM - 6:00 AM): $0.0000 import rate
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Free Night",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 6}},
-				},
+				Name:          "Free Night",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   ctLocation,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 6}},
 				DollarsPerKWH: 0.0000,
 				Description:   "Green Mountain Free Night Energy Rate",
 			})
@@ -497,13 +469,11 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 					dayDollarsPerKWH = greenMountainFreeNightsDayDollarsPerKWH[tdu.ID]
 				}
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Day",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-						Hours:       []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 21}},
-					},
+					Name:          "Day",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
+					Hours:         []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 21}},
 					DollarsPerKWH: dayDollarsPerKWH,
 					Description:   "Green Mountain Daytime Energy Rate",
 				})
@@ -519,23 +489,19 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 				fmt.Sprintf("%s TDU Delivery Charge (Daytime)", tdu.Name),
 			)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 6}},
-				},
+				Start:          yearStart,
+				End:            yearEnd,
+				LocationPtr:    ctLocation,
+				Hours:          []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 6}},
 				DollarsPerKWH:  0.0000,
 				GridAdditional: true,
 				Description:    fmt.Sprintf("%s TDU Delivery Charge (Free Night Waived)", tdu.Name),
 			})
 			// Free Nights plans do not provide solar buyback/export credits.
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0000,
 				SeparateGenerationCredit: true,
 				Description:              "Green Mountain Solar Export Credit (No Buyback on Free Nights)",
@@ -551,21 +517,17 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 					exportDollarsPerKWH = rr.ExportDollarsPerKWH
 				}
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Standard",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-					},
+					Name:          "Standard",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
 					DollarsPerKWH: importDollarsPerKWH,
 					Description:   "Green Mountain Renewable Rewards Energy Rate",
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-					},
+					Start:                    w.start,
+					End:                      w.end,
+					LocationPtr:              ctLocation,
 					DollarsPerKWH:            exportDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              "Green Mountain Renewable Rewards Solar Export Credit",
@@ -582,21 +544,17 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 
 		case "green_mountain_eplus_12":
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Standard",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Name:          "Standard",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   ctLocation,
 				DollarsPerKWH: greenMountainEPlus12DollarsPerKWH[tdu.ID],
 				Description:   "Green Mountain Pollution Free e-Plus 12 Energy Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0000,
 				SeparateGenerationCredit: true,
 				Description:              "Green Mountain Pollution Free e-Plus 12 Export Credit (No Buyback)",
@@ -613,13 +571,11 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 		case "direct_energy_twelve_hour":
 			// Free 12-Hour Window (9:00 PM - 9:00 AM): $0.0000 import rate
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Free Window",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 9}},
-				},
+				Name:          "Free Window",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   ctLocation,
+				Hours:         []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 9}},
 				DollarsPerKWH: 0.0000,
 				Description:   "Direct Energy Twelve Hour Free Power",
 			})
@@ -630,13 +586,11 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 					dayDollarsPerKWH = directEnergyTwelveHourDayDollarsPerKWH[tdu.ID]
 				}
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Day",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-						Hours:       []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
-					},
+					Name:          "Day",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
+					Hours:         []types.UtilityHourPeriod{{HourStart: 9, HourEnd: 21}},
 					DollarsPerKWH: dayDollarsPerKWH,
 					Description:   "Direct Energy Daytime Energy Rate",
 				})
@@ -651,23 +605,19 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 				fmt.Sprintf("%s TDU Delivery Charge (Daytime)", tdu.Name),
 			)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-					Hours:       []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 9}},
-				},
+				Start:          yearStart,
+				End:            yearEnd,
+				LocationPtr:    ctLocation,
+				Hours:          []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}, {HourStart: 0, HourEnd: 9}},
 				DollarsPerKWH:  0.0000,
 				GridAdditional: true,
 				Description:    fmt.Sprintf("%s TDU Delivery Charge (Free Hours Waived)", tdu.Name),
 			})
 			// Free Nights plans do not provide solar buyback/export credits.
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0000,
 				SeparateGenerationCredit: true,
 				Description:              "Direct Energy Solar Export Credit (No Buyback on Twelve Hour Power)",
@@ -680,22 +630,18 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 					importDollarsPerKWH = directEnergyLiveBrighterDollarsPerKWH[tdu.ID]
 				}
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Standard",
-						Start:       w.start,
-						End:         w.end,
-						LocationPtr: ctLocation,
-					},
+					Name:          "Standard",
+					Start:         w.start,
+					End:           w.end,
+					LocationPtr:   ctLocation,
 					DollarsPerKWH: importDollarsPerKWH,
 					Description:   "Direct Energy Live Brighter Energy Rate",
 				})
 			}
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            0.0000,
 				SeparateGenerationCredit: true,
 				Description:              "Direct Energy Live Brighter Solar Export Credit (No Buyback)",
@@ -712,21 +658,17 @@ func texasPeriods(rep, plan string, opts types.UtilityRateOptions, years []int) 
 		case "direct_energy_solar_unlimited_12":
 			su := directEnergySolarUnlimited12Rates[tdu.ID]
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Standard",
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Name:          "Standard",
+				Start:         yearStart,
+				End:           yearEnd,
+				LocationPtr:   ctLocation,
 				DollarsPerKWH: su.ImportDollarsPerKWH,
 				Description:   "Direct Energy Direct Solar Unlimited 12 Energy Rate",
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       yearStart,
-					End:         yearEnd,
-					LocationPtr: ctLocation,
-				},
+				Start:                    yearStart,
+				End:                      yearEnd,
+				LocationPtr:              ctLocation,
 				DollarsPerKWH:            su.ExportDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Direct Energy Direct Solar Unlimited 12 Export Credit",

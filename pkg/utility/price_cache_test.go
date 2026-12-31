@@ -22,12 +22,10 @@ func TestPriceStateCache(t *testing.T) {
 		inputSubs := []float64{0.03, 0.04}
 		c.StoreMemory("zoneA", []types.PriceState{
 			{
-				Price: types.Price{
-					Provider:      "test",
-					TSStart:       slotUTC,
-					TSEnd:         slotUTC.Add(time.Hour),
-					DollarsPerKWH: 0.035,
-				},
+				Provider:         "test",
+				TSStart:          slotUTC,
+				TSEnd:            slotUTC.Add(time.Hour),
+				DollarsPerKWH:    0.035,
 				Confirmed:        false,
 				SubDollarsPerKWH: inputSubs,
 			},
@@ -53,7 +51,7 @@ func TestPriceStateCache(t *testing.T) {
 		ts := time.Date(2026, time.July, 15, 10, 0, 0, 0, ctLocation)
 		c.StoreMemory("", []types.PriceState{
 			{
-				Price:     types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.05},
+				TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.05,
 				Confirmed: true,
 			},
 		})
@@ -61,7 +59,7 @@ func TestPriceStateCache(t *testing.T) {
 		// Attempt to downgrade confirmed slot with unconfirmed price
 		c.StoreMemory("", []types.PriceState{
 			{
-				Price:     types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.99},
+				TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.99,
 				Confirmed: false,
 			},
 		})
@@ -81,8 +79,8 @@ func TestPriceStateCache(t *testing.T) {
 		oldStart := now.AddDate(0, 0, -45).Truncate(time.Hour)
 		oldEnd := oldStart.Add(2 * time.Hour)
 		dbRows := []types.PriceState{
-			{Price: types.Price{TSStart: oldStart.UTC(), TSEnd: oldStart.Add(time.Hour).UTC(), DollarsPerKWH: 0.04}, Confirmed: true},
-			{Price: types.Price{TSStart: oldStart.Add(time.Hour).UTC(), TSEnd: oldEnd.UTC(), DollarsPerKWH: 0.06}, Confirmed: true},
+			{TSStart: oldStart.UTC(), TSEnd: oldStart.Add(time.Hour).UTC(), DollarsPerKWH: 0.04, Confirmed: true},
+			{TSStart: oldStart.Add(time.Hour).UTC(), TSEnd: oldEnd.UTC(), DollarsPerKWH: 0.06, Confirmed: true},
 		}
 		mockDB.On("GetUtilityPrices", mock.Anything, "test_p1", oldStart, oldEnd).Return(dbRows, nil).Once()
 
@@ -101,14 +99,14 @@ func TestPriceStateCache(t *testing.T) {
 		// Verify recent slot is retained and later evicted when clock advances > 30 days
 		recent := now.Add(-time.Hour).Truncate(time.Hour)
 		c.StoreMemory("p1", []types.PriceState{
-			{Price: types.Price{TSStart: recent, TSEnd: recent.Add(time.Hour), DollarsPerKWH: 0.07}, Confirmed: true},
+			{TSStart: recent, TSEnd: recent.Add(time.Hour), DollarsPerKWH: 0.07, Confirmed: true},
 		})
 		_, ok := c.GetSlot("p1", recent)
 		assert.True(t, ok)
 
 		now = now.AddDate(0, 0, 31)
 		c.StoreMemory("p1", []types.PriceState{
-			{Price: types.Price{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.08}, Confirmed: true},
+			{TSStart: now, TSEnd: now.Add(time.Hour), DollarsPerKWH: 0.08, Confirmed: true},
 		})
 		_, stillInMem := c.GetSlot("p1", recent)
 		assert.False(t, stillInMem, "expired slot must be pruned once clock advances past retention")
@@ -128,8 +126,8 @@ func TestPriceStateCache(t *testing.T) {
 
 		// 1. Initial persist writes both slots
 		initial := []types.PriceState{
-			{Price: types.Price{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.05}, Confirmed: true, TSUpdated: now},
-			{Price: types.Price{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06}, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
+			{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.05, Confirmed: true, TSUpdated: now},
+			{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
 		}
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "comed", mock.MatchedBy(func(s []types.PriceState) bool {
 			return len(s) == 2
@@ -139,16 +137,16 @@ func TestPriceStateCache(t *testing.T) {
 		// 2. Identical persist 1 minute later (< 2m) performs 0 DB writes
 		now = now.Add(time.Minute)
 		same := []types.PriceState{
-			{Price: types.Price{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.05}, Confirmed: true, TSUpdated: now},
-			{Price: types.Price{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06}, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
+			{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.05, Confirmed: true, TSUpdated: now},
+			{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
 		}
 		require.NoError(t, c.Persist(ctx, "", same))
 
 		// 3. Attempting to downgrade confirmed h1 to unconfirmed is skipped; h2 after >= 2m IS refreshed
 		now = now.Add(2 * time.Minute)
 		update := []types.PriceState{
-			{Price: types.Price{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.99}, Confirmed: false, TSUpdated: now},
-			{Price: types.Price{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06}, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
+			{TSStart: h1, TSEnd: h2, DollarsPerKWH: 0.99, Confirmed: false, TSUpdated: now},
+			{TSStart: h2, TSEnd: h2.Add(time.Hour), DollarsPerKWH: 0.06, Confirmed: false, TSUpdated: now, SubDollarsPerKWH: []float64{0.06, 0.06}},
 		}
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "comed", mock.MatchedBy(func(s []types.PriceState) bool {
 			return len(s) == 1 && s[0].TSStart.Equal(h2)
@@ -177,8 +175,8 @@ func TestPriceStateCache(t *testing.T) {
 		// 1. Nil DB: Persist still populates L1 for recent slots and skips >retention slots
 		nilDBCache := newPriceStateCache(nil, func(string) string { return "test" }, ctLocation, time.Hour, func() time.Time { return now })
 		require.NoError(t, nilDBCache.Persist(ctx, "", []types.PriceState{
-			{Price: types.Price{TSStart: h1, TSEnd: h1.Add(time.Hour), DollarsPerKWH: 0.05}, Confirmed: true},
-			{Price: types.Price{TSStart: oldSlot, TSEnd: oldSlot.Add(time.Hour), DollarsPerKWH: 0.02}, Confirmed: true},
+			{TSStart: h1, TSEnd: h1.Add(time.Hour), DollarsPerKWH: 0.05, Confirmed: true},
+			{TSStart: oldSlot, TSEnd: oldSlot.Add(time.Hour), DollarsPerKWH: 0.02, Confirmed: true},
 		}))
 		got, ok := nilDBCache.GetSlot("", h1)
 		require.True(t, ok)
@@ -190,7 +188,7 @@ func TestPriceStateCache(t *testing.T) {
 		mockDB := &storagemock.MockDatabase{}
 		c := newPriceStateCache(mockDB, func(string) string { return "test" }, ctLocation, time.Hour, func() time.Time { return now })
 		states := []types.PriceState{
-			{Price: types.Price{TSStart: h1, TSEnd: h1.Add(time.Hour), DollarsPerKWH: 0.07}, Confirmed: true},
+			{TSStart: h1, TSEnd: h1.Add(time.Hour), DollarsPerKWH: 0.07, Confirmed: true},
 		}
 		mockDB.On("UpsertUtilityPrices", mock.Anything, "test", mock.Anything, 0).Return(assert.AnError).Once()
 		require.Error(t, c.Persist(ctx, "", states))
@@ -210,10 +208,10 @@ func TestPriceStateCache(t *testing.T) {
 		c := newPriceStateCache(nil, func(string) string { return "test" }, ctLocation, time.Hour, func() time.Time { return springEnd })
 
 		var states []types.PriceState
-		for i := 0; i < 23; i++ {
+		for i := range 23 {
 			ts := springDay.Add(time.Duration(i) * time.Hour)
 			states = append(states, types.PriceState{
-				Price:     types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.01 * float64(i+1)},
+				TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.01 * float64(i+1),
 				Confirmed: i < 22, // last hour unconfirmed
 			})
 		}
@@ -263,15 +261,19 @@ func TestPriceStateCache(t *testing.T) {
 		// L1 has day-ahead-only slot with a newer TSUpdated than the DB record
 		c.StoreMemory("", []types.PriceState{
 			{
-				Price:     types.Price{TSStart: h14, TSEnd: h14.Add(time.Hour), DollarsPerKWH: 0.08},
-				Confirmed: false,
-				TSUpdated: h14.Add(5 * time.Second),
+				TSStart:       h14,
+				TSEnd:         h14.Add(time.Hour),
+				DollarsPerKWH: 0.08,
+				Confirmed:     false,
+				TSUpdated:     h14.Add(5 * time.Second),
 			},
 		})
 
 		// DB has an unconfirmed record with 1 real-time sample and an older TSUpdated
 		dbRecord := types.PriceState{
-			Price:                types.Price{TSStart: h14, TSEnd: h14.Add(time.Hour), DollarsPerKWH: 0.06},
+			TSStart:              h14,
+			TSEnd:                h14.Add(time.Hour),
+			DollarsPerKWH:        0.06,
 			Confirmed:            false,
 			OrigEstDollarsPerKWH: 0.08,
 			SubDollarsPerKWH:     []float64{0.05},
@@ -290,9 +292,11 @@ func TestPriceStateCache(t *testing.T) {
 
 		// Attempting to StoreMemory or Persist a 0-sample unconfirmed state must not wipe SubDollarsPerKWH
 		downgrade := types.PriceState{
-			Price:     types.Price{TSStart: h14, TSEnd: h14.Add(time.Hour), DollarsPerKWH: 0.08},
-			Confirmed: false,
-			TSUpdated: now,
+			TSStart:       h14,
+			TSEnd:         h14.Add(time.Hour),
+			DollarsPerKWH: 0.08,
+			Confirmed:     false,
+			TSUpdated:     now,
 		}
 		c.StoreMemory("", []types.PriceState{downgrade})
 		slot, ok = c.GetSlot("", h14)
@@ -313,7 +317,7 @@ func TestPriceStateCache(t *testing.T) {
 		c := newPriceStateCache(nil, func(p string) string { return "test_" + p }, ctLocation, time.Hour, func() time.Time { return now })
 
 		var wg sync.WaitGroup
-		for i := 0; i < 16; i++ {
+		for i := range 16 {
 			wg.Add(1)
 			go func(id int) {
 				defer wg.Done()
@@ -322,10 +326,10 @@ func TestPriceStateCache(t *testing.T) {
 					part = "zoneB"
 				}
 				ts := now.Add(time.Duration(id%6) * time.Hour).Truncate(time.Hour)
-				for j := 0; j < 25; j++ {
+				for j := range 25 {
 					c.StoreMemory(part, []types.PriceState{
 						{
-							Price:            types.Price{TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.05},
+							TSStart: ts, TSEnd: ts.Add(time.Hour), DollarsPerKWH: 0.05,
 							Confirmed:        j%2 == 0,
 							SubDollarsPerKWH: []float64{0.05},
 						},

@@ -804,6 +804,7 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 	}
 
 	var alarms []types.SystemAlarm
+	var batteryUnderTemp bool
 	for _, alarm := range rd.CurrentAlarmList {
 		t, err := time.ParseInLocation("2006-01-02 15:04:05", alarm.Time, di.location)
 		if err != nil {
@@ -827,6 +828,7 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 			continue
 		}
 		if strings.Contains(alarm.Name, "BMS Charge Under Temperature") || strings.Contains(alarm.Name, "BMS Discharge Under Temperature") {
+			batteryUnderTemp = true
 			log.Ctx(ctx).InfoContext(ctx, "ignoring bms under temperature alarm", slog.String("alarmName", alarm.Name), slog.String("alarmCode", alarm.AlarmCode), slog.Int("level", alarm.Level))
 			continue
 		}
@@ -1017,6 +1019,7 @@ func (f *Franklin) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		BatterySOC:            rd.RuntimeData.SOC,
 		BatteryKW:             rd.RuntimeData.PowerBattery,
 		BatteryHeating:        batteryHeating,
+		BatteryUnderTemp:      batteryUnderTemp,
 		SolarKW:               rd.RuntimeData.PowerSolar,
 		GridKW:                rd.RuntimeData.PowerGrid,
 		HomeKW:                rd.RuntimeData.PowerLoad,

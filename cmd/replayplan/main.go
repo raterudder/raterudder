@@ -273,7 +273,7 @@ func parseDetailAt(spec string) (map[string]bool, bool) {
 	if strings.EqualFold(spec, "all") {
 		return detailSet, true
 	}
-	for _, tok := range strings.Split(spec, ",") {
+	for tok := range strings.SplitSeq(spec, ",") {
 		tok = strings.TrimSpace(tok)
 		if tok != "" {
 			detailSet[tok] = true

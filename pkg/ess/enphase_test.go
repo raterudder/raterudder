@@ -1104,6 +1104,191 @@ func TestEnphase(t *testing.T) {
 		assert.Empty(t, rec.filter("skipping corrupt enphase interval", slog.LevelWarn))
 	})
 
+	t.Run("Allows negative signed grid_import Joules during battery export without dropping interval", func(t *testing.T) {
+		rec := &enphaseLogRecorder{}
+		ctx := log.With(context.Background(), slog.New(rec))
+
+		soc90 := 90.0
+		soc88 := 88.0
+		dayStart := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)
+		hour16Start := dayStart.Add(16 * time.Hour)
+
+		// Enphase reports grid_import in signed Watt-seconds (Joules):
+		// 3600 * (solar_home + solar_battery + grid_home + grid_battery - battery_grid).
+		// Interval 0: minor 2 Wh battery_grid leakage -> grid_import = -2700 J (-0.75 Wh).
+		// Interval 1: deliberate 1000 Wh battery export -> grid_import = -3600000 J (-1000 Wh).
+		stat := enphaseTodayStats{
+			StartTime:      hour16Start.Unix(),
+			IntervalLength: 900,
+			Production:     []float64{0, 0},
+			Consumption:    []float64{299, 300},
+			GridImport:     []float64{-2700, -3600000},
+			SolarHome:      []float64{0, 0},
+			SolarBattery:   []float64{0, 0},
+			SolarGrid:      []float64{0, 0},
+			GridHome:       []float64{0, 0},
+			GridBattery:    []float64{1, 0},
+			BatteryHome:    []float64{299, 300},
+			BatteryGrid:    []float64{2, 1000},
+			SOC:            []*float64{&soc90, &soc88},
+		}
+
+		assert.False(t, checkCorruptEnphaseInterval(ctx, stat, 0, time.UTC))
+		assert.False(t, checkCorruptEnphaseInterval(ctx, stat, 1, time.UTC))
+		assert.Empty(t, rec.filter("skipping corrupt enphase interval", slog.LevelWarn))
+
+		parsed := parseDailyStats(ctx, stat, dayStart, time.UTC)
+		if assert.Len(t, parsed.Hourly, 1) {
+			h := parsed.Hourly[0]
+			assert.InDelta(t, 0.599, h.HomeKWH, 0.0001)
+			assert.InDelta(t, 0.599, h.BatteryToHomeKWH, 0.0001)
+			assert.InDelta(t, 1.002, h.BatteryToGridKWH, 0.0001)
+			assert.InDelta(t, 1.002, h.GridExportKWH, 0.0001)
+			assert.InDelta(t, 0.001, h.GridImportKWH, 0.0001)
+			assert.InDelta(t, 1.601, h.BatteryUsedKWH, 0.0001)
+		}
+		assert.Empty(t, rec.filter("skipping corrupt enphase interval", slog.LevelWarn))
+	})
+
+	t.Run("GetStatus steps back over unpopulated in-progress trailing bucket using today last_report_date", func(t *testing.T) {
+		rec := &enphaseLogRecorder{}
+		ctx := log.With(context.Background(), slog.New(rec))
+
+		dayStart := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+		// Report arrived 4m38s into bucket 1 (00:15-00:30); Enphase already populated SOC=55 for
+		// bucket 1 while all energy arrays remain 0. data.json omits top-level last_report_date
+		// (matching production), while /today returns last_report_date.
+		reportTime := dayStart.Add(19*time.Minute + 38*time.Second)
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/app-api/123/data.json":
+				json.NewEncoder(w).Encode(map[string]any{
+					"app": map[string]any{
+						"timezone": "UTC",
+						"endTime":  reportTime.Unix(),
+					},
+					"state": map[string]any{
+						"siteId":       123,
+						"hasBatteries": true,
+						"batteryConfig": map[string]any{
+							"usage":                     "self-consumption",
+							"battery_backup_percentage": 20,
+						},
+					},
+				})
+			case "/pv/systems/123/today":
+				json.NewEncoder(w).Encode(map[string]any{
+					"start_date":       "2026-12-27",
+					"last_report_date": reportTime.Unix(),
+					"battery_details": map[string]any{
+						"aggregate_soc": 55,
+					},
+					"stats": []map[string]any{
+						{
+							"production":      []float64{0, 0, 0},
+							"consumption":     []float64{1023, 0, 0},
+							"grid_import":     []float64{3699900, 0, 0},
+							"solar_home":      []float64{0, 0, 0},
+							"solar_battery":   []float64{0, 0, 0},
+							"solar_grid":      []float64{0, 0, 0},
+							"grid_home":       []float64{1023, 0, 0},
+							"grid_battery":    []float64{0, 0, 0},
+							"battery_home":    []float64{1, 0, 0},
+							"battery_grid":    []float64{0, 0, 0},
+							"soc":             []any{55, 55, nil},
+							"start_time":      dayStart.Unix(),
+							"interval_length": 900,
+						},
+					},
+				})
+			case "/pv/settings/123/battery_status.json":
+				w.Write([]byte(`{"max_capacity": 10.0, "available_power": 7.08}`))
+			case "/app-api/123/grid_control_check.json":
+				w.Write([]byte(`{"gridOutageCheck": false}`))
+			case "/app-api/123/get_pel_details":
+				w.Write([]byte(`{"pel_type": "Not Configured", "export_limit": null}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer server.Close()
+
+		e := newEnphase()
+		e.baseURL, _ = url.Parse(server.URL)
+		e.systemID = 123
+		e.settings = types.Settings{MinBatterySOC: 20}
+
+		status, err := e.GetStatus(ctx)
+		require.NoError(t, err)
+		assert.Equal(t, 55.0, status.BatterySOC)
+		// Should step back from empty in-progress bucket 1 to completed bucket 0:
+		// homeKW = (1023 + 1) Wh / 0.25h = 4.096 kW, gridKW = 1023 / 250 = 4.092 kW.
+		assert.InDelta(t, 4.096, status.HomeKW, 0.001)
+		assert.InDelta(t, 4.092, status.GridKW, 0.001)
+		assert.InDelta(t, 0.004, status.BatteryKW, 0.001)
+		assert.InDelta(t, 0.0, status.SolarKW, 0.001)
+		assert.Empty(t, rec.filter("enphase: missing soc data for past/present hours", slog.LevelWarn))
+
+		// Verify completed all-zero interval is NOT skipped (reports honest 0 kW during an outage)
+		soc55 := 55.0
+		completedZeroStat := enphaseTodayStats{
+			StartTime:      dayStart.Unix(),
+			IntervalLength: 900,
+			Consumption:    []float64{1023, 0},
+			GridHome:       []float64{1023, 0},
+			SOC:            []*float64{&soc55, &soc55},
+		}
+		sol, grd, hom, bat := estimateLivePowersKW(ctx, []enphaseTodayStats{completedZeroStat}, dayStart.Add(35*time.Minute).Unix(), time.UTC)
+		assert.Equal(t, 0.0, sol)
+		assert.Equal(t, 0.0, grd)
+		assert.Equal(t, 0.0, hom)
+		assert.Equal(t, 0.0, bat)
+	})
+
+	t.Run("filterFutureIntervals uses today last_report_date to avoid false missing-SOC warnings", func(t *testing.T) {
+		rec := &enphaseLogRecorder{}
+		ctx := log.With(context.Background(), slog.New(rec))
+
+		dayStart := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+		// Wall clock might be past 01:00, but Enphase last_report_date is 00:58 (bucket 3 00:45-01:00
+		// is not yet complete and has energy data before its SOC arrives).
+		reportTime := dayStart.Add(58 * time.Minute)
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/pv/systems/123/today" {
+				json.NewEncoder(w).Encode(map[string]any{
+					"start_date":       "2026-12-25",
+					"last_report_date": reportTime.Unix(),
+					"stats": []map[string]any{
+						{
+							"consumption":     []float64{300, 300, 300, 200, 0},
+							"grid_home":       []float64{300, 300, 300, 200, 0},
+							"soc":             []any{50, 50, 50, nil, nil},
+							"start_time":      dayStart.Unix(),
+							"interval_length": 900,
+						},
+					},
+				})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+
+		e := newEnphase()
+		e.baseURL, _ = url.Parse(server.URL)
+		e.systemID = 123
+
+		res, err := e.getToday(ctx, dayStart, false)
+		require.NoError(t, err)
+		assert.Empty(t, rec.filter("enphase: missing soc data for past/present hours", slog.LevelWarn))
+		if assert.Len(t, res.Stats, 1) {
+			// Only completed buckets 0..2 are included when includeNow=false
+			assert.Len(t, res.Stats[0].GridHome, 3)
+		}
+	})
+
 	t.Run("SetModes", func(t *testing.T) {
 		var lastPayload *enphaseBatteryProfilePayload
 		var postCalled bool
@@ -2054,10 +2239,7 @@ func TestEnphase(t *testing.T) {
 	t.Run("SetModes BatteryModeExport DTG Schedule", func(t *testing.T) {
 		now := time.Now().UTC()
 		startH := now.Hour()
-		endH := startH + 2
-		if endH > 24 {
-			endH = 24
-		}
+		endH := min(startH+2, 24)
 		expectedStart := fmt.Sprintf("%02d:00", startH)
 		expectedEnd := fmt.Sprintf("%02d:00", endH)
 		if endH == 24 {
@@ -2299,7 +2481,7 @@ func TestEnphase(t *testing.T) {
 
 		// Build a 24h multi-tier schedule covering super-off-peak, off-peak, partial-peak, and peak (including curH)
 		var periods []types.TOUPeriod
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			imp := 0.12
 			exp := 0.04
 			solMode := types.SolarModeAny

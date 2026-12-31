@@ -277,7 +277,7 @@ func TestTexasUtility(t *testing.T) {
 		nowCT := dayStart.Add(19 * time.Hour) // 19:00 CT On-Peak
 
 		rawDayPrices := make([]types.Price, 24)
-		for h := 0; h < 24; h++ {
+		for h := range 24 {
 			ts := dayStart.Add(time.Duration(h) * time.Hour)
 			wholesale := 0.040
 			switch h {

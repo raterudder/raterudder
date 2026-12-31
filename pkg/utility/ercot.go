@@ -918,7 +918,7 @@ func (c *baseERCOT) fetchERCOTRTM(ctx context.Context, date time.Time) (map[stri
 		}
 		var sum float64
 		var count int
-		for i := 0; i < 4; i++ {
+		for i := range 4 {
 			if acc.intervalMask&(1<<i) != 0 {
 				sum += acc.intervals[i]
 				count++
@@ -997,7 +997,7 @@ func (c *baseERCOT) fetchERCOTRTM(ctx context.Context, date time.Time) (map[stri
 	for zone, hourlyMap := range hourlyByZone {
 		latestPublishedEnd := dayStart
 		var prices []types.Price
-		for h := 0; h < numHours; h++ {
+		for h := range numHours {
 			start := dayStart.Add(time.Duration(h) * time.Hour)
 			end := start.Add(time.Hour)
 
@@ -1353,7 +1353,7 @@ func (c *baseERCOT) fetchERCOTDAM(ctx context.Context, date time.Time) (map[stri
 
 	for zone, hourlyMap := range hourlyByZone {
 		var lastWholesaleDollarsPerKWH float64
-		for h := 0; h < numHours; h++ {
+		for h := range numHours {
 			if val, ok := hourlyMap[h]; ok {
 				lastWholesaleDollarsPerKWH = val / 1000.0
 				break
@@ -1361,7 +1361,7 @@ func (c *baseERCOT) fetchERCOTDAM(ctx context.Context, date time.Time) (map[stri
 		}
 
 		var prices []types.Price
-		for h := 0; h < numHours; h++ {
+		for h := range numHours {
 			start := dayStart.Add(time.Duration(h) * time.Hour)
 			end := start.Add(time.Hour)
 

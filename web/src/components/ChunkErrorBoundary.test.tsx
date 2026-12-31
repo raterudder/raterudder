@@ -123,6 +123,7 @@ describe('ChunkErrorBoundary', () => {
 
     it('catches dynamic import chunk load errors thrown during render and triggers reload once', () => {
         vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reportSpy = vi.spyOn(errorReporting, 'reportJSError').mockReturnValue(true);
         const onReload = vi.fn();
 
         const BrokenLazyRoute: React.FC = () => {
@@ -137,6 +138,55 @@ describe('ChunkErrorBoundary', () => {
 
         expect(onReload).toHaveBeenCalledTimes(1);
         expect(screen.getByTestId('chunk-error-fallback')).toBeInTheDocument();
+        expect(reportSpy).not.toHaveBeenCalled();
+    });
+
+    it('renders reload fallback without calling reportJSError when a repeat chunk-load error occurs within cooldown', () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reportSpy = vi.spyOn(errorReporting, 'reportJSError').mockReturnValue(true);
+        const onReload = vi.fn();
+
+        window.sessionStorage.setItem(
+            'raterudder:chunk-preload-reload',
+            JSON.stringify({ path: '/dashboard', ts: Date.now() })
+        );
+
+        const BrokenLazyRoute: React.FC = () => {
+            throw new TypeError('Failed to fetch dynamically imported module: https://raterudder.com/assets/Dashboard-old.js');
+        };
+
+        render(
+            <ChunkErrorBoundary onReload={onReload}>
+                <BrokenLazyRoute />
+            </ChunkErrorBoundary>
+        );
+
+        expect(onReload).not.toHaveBeenCalled();
+        expect(screen.getByTestId('chunk-error-fallback')).toBeInTheDocument();
+        expect(reportSpy).not.toHaveBeenCalled();
+    });
+
+    it('renders reload fallback without calling reportJSError when sessionStorage throws on chunk-load error', () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reportSpy = vi.spyOn(errorReporting, 'reportJSError').mockReturnValue(true);
+        vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+            throw new DOMException('Storage disabled', 'SecurityError');
+        });
+        const onReload = vi.fn();
+
+        const BrokenLazyRoute: React.FC = () => {
+            throw new TypeError('Importing a module script failed.');
+        };
+
+        render(
+            <ChunkErrorBoundary onReload={onReload}>
+                <BrokenLazyRoute />
+            </ChunkErrorBoundary>
+        );
+
+        expect(onReload).not.toHaveBeenCalled();
+        expect(screen.getByTestId('chunk-error-fallback')).toBeInTheDocument();
+        expect(reportSpy).not.toHaveBeenCalled();
     });
 
     it('reports non-chunk render errors via reportJSError with componentStack', () => {

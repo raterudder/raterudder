@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -546,7 +545,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	contentType := r.Header.Get("Content-Type")
-	if mediaType, _, err := mime.ParseMediaType(contentType); err != nil || mediaType != "application/json" {
+	if mediaType, err := parseBareMediaType(contentType); err != nil || mediaType != "application/json" {
 		log.Ctx(r.Context()).ErrorContext(
 			r.Context(),
 			"login request without application/json Content-Type would be blocked",
@@ -918,13 +917,11 @@ func (s *Server) warmOIDC(ctx context.Context) {
 		}(client)
 	}
 	if needUpdateVerifier {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			if _, _, err := s.getUpdateOIDCVerifier(ctx); err != nil {
 				log.Ctx(ctx).ErrorContext(ctx, "failed to warm OIDC verifier", slog.String("provider", "google_update_specific"), slog.Any("error", err))
 			}
-		}()
+		})
 	}
 	wg.Wait()
 }

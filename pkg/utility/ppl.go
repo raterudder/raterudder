@@ -6,14 +6,18 @@ package utility
 //   - https://www.pplelectric.com/site/-/media/PPLElectric/At-Your-Service/Docs/Current-Electric-Tariff/2026/October/RS-10-1-26.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 3, Rate Schedule RS effective October 1, 2026)
 //   - https://www.pplelectric.com/site/-/media/PPLElectric/At-Your-Service/Docs/Current-Electric-Tariff/2026/November/Tariff-202-Supplement-No-5--GSC101.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 5, Generation Supply Charge-1 (GSC-1) effective December 1, 2026)
 //   - https://www.pplelectric.com/site/-/media/PPLElectric/At-Your-Service/Docs/Current-Electric-Tariff/2026/November/Tariff-202-Supplement-No-6--TSC-v3.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 6, Transmission Service Charge (TSC) effective December 1, 2026)
+//   - https://www.puc.pa.gov/pcdocs/1961871.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 7, Docket M-2026-3066847, Storm Damage Expense Rider (SDER) effective January 1, 2027)
+//   - https://www.puc.pa.gov/pcdocs/1965456.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 8, Docket M-2026-3067243, Universal Service Rider (USR) effective January 1, 2027 through April 30, 2027; tri-annual USR cadence Jan 1 / May 1 / Sep 1)
+//   - https://www.puc.pa.gov/pcdocs/1965581.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 9, Docket M-2026-3067356, Q1 2027 DSIC 0.00% effective January 1, 2027 through March 31, 2027)
+//   - https://www.puc.pa.gov/pcdocs/1965449.pdf (Tariff Electric Pa. P.U.C. No. 202, Supplement No. 10, Docket R-2026-3067316, 2027 STAS +0.071% Part 1 / +0.002% Part 2 effective January 1, 2027)
 //   - https://www.pplelectric.com/site/-/media/PPLElectric/At-Your-Service/Docs/Current-Electric-Tariff/2026/August/Net-Metering-for-Renewable-Customer-Generators.pdf (Tariff Electric Pa. P.U.C. No. 202, Net Metering for Renewable Customer-Generators Rider)
 //   - https://www.pplelectric.com/site/Ways-to-Save/Rates-and-Shopping/Time-of-Use-Plan (PPL Electric Utilities Time-of-Use Plan seasonal peak hours, TOU PTC rates, and 10 excluded holidays)
 //   - https://www.papowerswitch.com/umbraco/api/shopapi/ZipSearch?serviceType=residential&zipcode=18101 (PA PUC PAPowerSwitch Residential Price to Compare for PPL ZIP 18101)
-// - Effective Window: 2026-01-01 through 2027-12-31 (Supplement No. 3 Rate RS distribution effective 2026-10-01 plus Supplement No. 5 GSC-1 and Supplement No. 6 TSC effective 2026-12-01 through 2027-05-31 carried seasonally through 2027-12-31 until superseded)
-// - Revision Cadence: Quarterly (Jan 1, Apr 1, Jul 1, Oct 1 Distribution / DSIC / ACR 5) & Semi-Annual (Jun 1 & Dec 1 GSC-1 & TSC; annual Jan 1 USR & STAS)
-// - Next Audit Due: 2027-01-05 (Check January 1, 2027 Q1 Rate RS distribution, DSIC, USR, and STAS tariff supplements)
-// - Last Verified: 2026-11-28
-// - Modeling Notes: Models Tariff Electric Pa. P.U.C. No. 202 Rate Schedule RS volumetric distribution ($0.06157/kWh Supp. No. 2 pre-Oct 2026 fallback; $0.06175/kWh Supp. No. 3 eff. 2026-10-01) plus Default Service Price to Compare / GSC-1 + TSC ($0.12953/kWh Jan-May 2026, $0.13147/kWh Jun 2026, $0.13079/kWh Jul-Nov 2026, and Dec 1, 2026+ $0.04295/kWh Supp. No. 6 TSC + Supp. No. 5 GSC-1 [$0.10133/kWh fixed RS = $0.14428/kWh PTC; $0.11533/$0.09141/kWh Dec-May TOU; $0.14216/$0.08814/kWh Jun-Nov TOU]). Tariffed distribution, GSC-1, and TSC already embed ACR 5, USR, SDER, 1.80% MFC, and 5.9% PA GRT; omits fixed $15.00/mo Customer Charge, 0.00% DSIC, de minimis <0.01% STAS, long-closed legacy Rate RTS (R), and $10.00/mo EV bill rebates; 1:1 full retail kWh net metering under Net Metering for Renewable Customer-Generators Rider.
+// - Effective Window: 2026-01-01 through 2027-12-31 (Supplement No. 7 SDER and Supplement No. 8 USR Rate RS distribution effective 2027-01-01 [USR through 2027-04-30] plus Supplement No. 5 GSC-1 and Supplement No. 6 TSC effective 2026-12-01 through 2027-05-31 carried seasonally through 2027-12-31 until superseded)
+// - Revision Cadence: Quarterly (Jan 1, Apr 1, Jul 1, Oct 1 Distribution / DSIC / ACR 5), Tri-Annual (Jan 1, May 1, Sep 1 USR), Semi-Annual (Jun 1 & Dec 1 GSC-1 & TSC), & Annual (Jan 1 SDER & STAS)
+// - Next Audit Due: 2027-04-25 (Check May 1, 2027 tri-annual USR filing and Q2 2027 DSIC supplement)
+// - Last Verified: 2026-12-25
+// - Modeling Notes: Models Tariff Electric Pa. P.U.C. No. 202 Rate Schedule RS volumetric distribution ($0.06157/kWh Supp. No. 2 pre-Oct 2026 fallback; $0.06175/kWh Supp. No. 3 eff. 2026-10-01; $0.06953/kWh Supp. No. 7 SDER $0.00216/kWh [+$0.00026/kWh] + Supp. No. 8 USR $0.01776/kWh [+$0.00752/kWh] eff. 2027-01-01) plus Default Service Price to Compare / GSC-1 + TSC ($0.12953/kWh Jan-May 2026, $0.13147/kWh Jun 2026, $0.13079/kWh Jul-Nov 2026, and Dec 1, 2026+ $0.04295/kWh Supp. No. 6 TSC + Supp. No. 5 GSC-1 [$0.10133/kWh fixed RS = $0.14428/kWh PTC through 2027-05-31; $0.11533/$0.09141/kWh Dec-May TOU; $0.14216/$0.08814/kWh Jun-Nov TOU]). Tariffed distribution, GSC-1, and TSC already embed ACR 5, USR, SDER, 1.80% MFC, and 5.9% PA GRT; Q1 2027 DSIC remains 0.00% per Supp. No. 9; omits fixed $15.00/mo Customer Charge, 0.00% DSIC, de minimis Supp. No. 10 STAS (+0.071% Part 1 / +0.002% Part 2, +$0.000052/kWh bundled, below 1% materiality threshold), long-closed legacy Rate RTS (R), and $10.00/mo EV bill rebates; 1:1 full retail kWh net metering under Net Metering for Renewable Customer-Generators Rider.
 
 import (
 	"time"
@@ -25,9 +29,11 @@ const (
 	// Rate Schedule RS volumetric distribution charges (Electric Pa. P.U.C. No. 202),
 	// inclusive of ACR 5, USR, SDER, and PA GRT with 0.00% DSIC (excluding fixed $15.00/mo Customer Charge):
 	// Pre-Oct 2026 fallback / Supplement No. 2 (eff. Jul 1, 2026 - Sep 30, 2026): $0.06157/kWh.
-	// Supplement No. 3 (eff. Oct 1, 2026): $0.06175/kWh.
+	// Supplement No. 3 (eff. Oct 1, 2026 - Dec 31, 2026): $0.06175/kWh.
+	// Supplement No. 7 (SDER +$0.00026/kWh to $0.00216/kWh) + Supplement No. 8 (USR +$0.00752/kWh from $0.01024 to $0.01776/kWh, eff. Jan 1 - Apr 30, 2027, carried forward until superseded): $0.06953/kWh.
 	pplRSDistPreOct2026DollarsPerKWH = 0.06157
 	pplRSDistOct2026DollarsPerKWH    = 0.06175
+	pplRSDistJan2027DollarsPerKWH    = 0.06953
 
 	// Default Service Price to Compare (PTC = GSC-1 + TSC) prior to December 1, 2026:
 	// Jan 1, 2026 - May 31, 2026:
@@ -78,8 +84,12 @@ const (
 	pplRSDec2026DollarsPerKWH               = pplRSDistOct2026DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026RSDollarsPerKWH               // $0.20603/kWh
 	pplTOUPeakWinterDec2026DollarsPerKWH    = pplRSDistOct2026DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026WinterTOUPeakDollarsPerKWH    // $0.22003/kWh
 	pplTOUOffPeakWinterDec2026DollarsPerKWH = pplRSDistOct2026DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026WinterTOUOffPeakDollarsPerKWH // $0.19611/kWh
-	pplTOUPeakSummer2027DollarsPerKWH       = pplRSDistOct2026DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026SummerTOUPeakDollarsPerKWH    // $0.24686/kWh
-	pplTOUOffPeakSummer2027DollarsPerKWH    = pplRSDistOct2026DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026SummerTOUOffPeakDollarsPerKWH // $0.19284/kWh
+
+	pplRS2027DollarsPerKWH               = pplRSDistJan2027DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026RSDollarsPerKWH               // $0.21381/kWh
+	pplTOUPeakWinter2027DollarsPerKWH    = pplRSDistJan2027DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026WinterTOUPeakDollarsPerKWH    // $0.22781/kWh
+	pplTOUOffPeakWinter2027DollarsPerKWH = pplRSDistJan2027DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026WinterTOUOffPeakDollarsPerKWH // $0.20389/kWh
+	pplTOUPeakSummer2027DollarsPerKWH    = pplRSDistJan2027DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026SummerTOUPeakDollarsPerKWH    // $0.25464/kWh
+	pplTOUOffPeakSummer2027DollarsPerKWH = pplRSDistJan2027DollarsPerKWH + pplTSCDec2026DollarsPerKWH + pplGSC1Dec2026SummerTOUOffPeakDollarsPerKWH // $0.20062/kWh
 )
 
 type pplRateWindow struct {
@@ -175,7 +185,7 @@ func pplWindowsForYear(year int) []pplRateWindow {
 		}
 	}
 
-	// 2027+: Carry Supplement No. 3 distribution ($0.06175/kWh), Supplement No. 6 TSC ($0.04295/kWh),
+	// 2027+: Carry Supplement No. 7 + No. 8 distribution ($0.06953/kWh), Supplement No. 6 TSC ($0.04295/kWh),
 	// and seasonal Supplement No. 5 GSC-1 supply forward until superseded.
 	return []pplRateWindow{
 		{
@@ -183,16 +193,16 @@ func pplWindowsForYear(year int) []pplRateWindow {
 			monthEnd:                time.May,
 			peakHourStart:           16,
 			peakHourEnd:             20,
-			rsDollarsPerKWH:         pplRSDec2026DollarsPerKWH,
-			touPeakDollarsPerKWH:    pplTOUPeakWinterDec2026DollarsPerKWH,
-			touOffPeakDollarsPerKWH: pplTOUOffPeakWinterDec2026DollarsPerKWH,
+			rsDollarsPerKWH:         pplRS2027DollarsPerKWH,
+			touPeakDollarsPerKWH:    pplTOUPeakWinter2027DollarsPerKWH,
+			touOffPeakDollarsPerKWH: pplTOUOffPeakWinter2027DollarsPerKWH,
 		},
 		{
 			monthStart:              time.June,
 			monthEnd:                time.November,
 			peakHourStart:           14,
 			peakHourEnd:             18,
-			rsDollarsPerKWH:         pplRSDec2026DollarsPerKWH,
+			rsDollarsPerKWH:         pplRS2027DollarsPerKWH,
 			touPeakDollarsPerKWH:    pplTOUPeakSummer2027DollarsPerKWH,
 			touOffPeakDollarsPerKWH: pplTOUOffPeakSummer2027DollarsPerKWH,
 		},
@@ -201,9 +211,9 @@ func pplWindowsForYear(year int) []pplRateWindow {
 			monthEnd:                time.December,
 			peakHourStart:           16,
 			peakHourEnd:             20,
-			rsDollarsPerKWH:         pplRSDec2026DollarsPerKWH,
-			touPeakDollarsPerKWH:    pplTOUPeakWinterDec2026DollarsPerKWH,
-			touOffPeakDollarsPerKWH: pplTOUOffPeakWinterDec2026DollarsPerKWH,
+			rsDollarsPerKWH:         pplRS2027DollarsPerKWH,
+			touPeakDollarsPerKWH:    pplTOUPeakWinter2027DollarsPerKWH,
+			touOffPeakDollarsPerKWH: pplTOUOffPeakWinter2027DollarsPerKWH,
 		},
 	}
 }

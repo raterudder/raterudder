@@ -479,7 +479,7 @@ func prepareEVOutlierContext(
 	// Compute the initial 30th-percentile cross-day reference load for each hour of the day
 	// and collect overnight statistics (minimum overnight reference, non-EV overnight references,
 	// and whether any overnight hour exhibits high-frequency intermittent EV charging).
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		if len(allHourLoads[hr]) >= 3 {
 			sorted := make([]float64, len(allHourLoads[hr]))
 			copy(sorted, allHourLoads[hr])
@@ -518,7 +518,7 @@ func prepareEVOutlierContext(
 	// Anchor overnight hours where frequent EV charging (5-7 nights/week, or configured EV periods)
 	// pulled the 30th percentile into an elevated EV tier despite the home having a quiet overnight baseline.
 	var anchoredOvernightEV [24]bool
-	for hr := 0; hr < 24; hr++ {
+	for hr := range 24 {
 		if !hasAllRef[hr] {
 			continue
 		}

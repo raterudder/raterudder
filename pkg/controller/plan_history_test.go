@@ -66,35 +66,36 @@ func calculateMinFuturePrice(priceHistory []types.Price, start time.Time) float6
 }
 
 var planBaselines = map[string]float64{
-	"site1_march.json":           -3.910,
-	"site1_may.json":             -15.588,
-	"site1_september.json":       38.093,
-	"site2_april.json":           0.787,
-	"site2_march.json":           9.765,
-	"site2_may.json":             1.623,
-	"site2_september.json":       1.634,
-	"site3_march.json":           -1.714,
-	"site3_may.json":             -6.903,
-	"site4_late-may.json":        1.012,
-	"site4_may.json":             2.362,
-	"site4_october.json":         -0.982,
-	"site4_september.json":       -4.261,
-	"site5_june.json":            20.780,
-	"site5_october.json":         -1.107,
-	"site5_september.json":       15.022,
-	"site7_june.json":            32.014,
-	"site8_june.json":            -10.374,
-	"site9_september.json":       -14.303,
-	"site10_september.json":      5.881,
-	"site11_october.json":        -13.399,
-	"site13_october.json":        12.439,
-	"site14_october.json":        15.854,
-	"site15_october.json":        5.052,
-	"site15_september.json":      3.371,
-	"site16_late-september.json": 3.066,
-	"site5_mid-october.json":     1.789,
-	"site19_nov-cold.json":       2.562,
-	"site20_nov-nem2.json":       13.274,
+	"site1_march.json":             -3.910,
+	"site1_may.json":               -15.595,
+	"site1_september.json":         38.093,
+	"site2_april.json":             0.710,
+	"site2_march.json":             9.833,
+	"site2_may.json":               1.651,
+	"site2_september.json":         1.535,
+	"site3_march.json":             -1.719,
+	"site3_may.json":               -6.903,
+	"site4_late-may.json":          1.036,
+	"site4_may.json":               2.157,
+	"site4_october.json":           -0.909,
+	"site4_september.json":         -4.268,
+	"site5_june.json":              20.707,
+	"site5_october.json":           -1.107,
+	"site5_september.json":         15.017,
+	"site7_june.json":              32.014,
+	"site8_june.json":              -10.374,
+	"site9_september.json":         -14.234,
+	"site10_september.json":        5.635,
+	"site11_october.json":          -13.433,
+	"site13_october.json":          12.406,
+	"site14_october.json":          15.643,
+	"site15_october.json":          5.026,
+	"site15_september.json":        3.369,
+	"site16_late-september.json":   3.066,
+	"site5_mid-october.json":       1.786,
+	"site19_nov-cold.json":         2.596,
+	"site20_nov-nem2.json":         13.280,
+	"site21_dec-cold-preheat.json": 20.754,
 }
 
 // TestPlanHistory evaluates the Plan engine against real-world recorded site history datasets.
@@ -257,19 +258,19 @@ func TestPlanHistory(t *testing.T) {
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
 				settings.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 1}}}, MinBatterySOC: 30},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}}, MinBatterySOC: 50},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}}, MinBatterySOC: 30},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 1}}, MinBatterySOC: 30},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}, MinBatterySOC: 50},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 6, HourEnd: 24}}, MinBatterySOC: 30},
 				}
 			case "site15":
 				settings.MinBatterySOC = 20
 				settings.GridExportBatteries = true
 				settings.ManageTOUSchedules = true
 				settings.MinBatterySOCPeriods = []types.MinBatterySOCPeriod{
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}}}, MinBatterySOC: 20},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 16}}}, MinBatterySOC: 80},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}}}, MinBatterySOC: 20},
-					{TimePeriod: types.TimePeriod{Hours: []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}}}, MinBatterySOC: 80},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}}, MinBatterySOC: 20},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 16}}, MinBatterySOC: 80},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 16, HourEnd: 21}}, MinBatterySOC: 20},
+					{Hours: []types.UtilityHourPeriod{{HourStart: 21, HourEnd: 24}}, MinBatterySOC: 80},
 				}
 				dcCoupled = true
 			case "site16":
@@ -329,6 +330,8 @@ func TestPlanHistory(t *testing.T) {
 			var planModes []types.BatteryMode
 			var planReasons []types.ActionReason
 			sawLearnedHeater := false
+			maxLearnedPreHeatStallHours := 0.0
+			sawPredictedOver30MinPreHeatStall := false
 
 			for i := 0; i < len(activeActions); i++ {
 				action := activeActions[i]
@@ -402,7 +405,7 @@ func TestPlanHistory(t *testing.T) {
 						}
 					}
 				} else {
-					for k := 0; k < 24; k++ {
+					for k := range 24 {
 						tFuture := tCurrent.Truncate(time.Hour).Add(time.Duration(k) * time.Hour)
 						stat, _ := findEnergyStats(dataset.EnergyHistory, tFuture, fileLoc)
 						mockHistory = append(mockHistory, types.EnergyStats{
@@ -417,7 +420,7 @@ func TestPlanHistory(t *testing.T) {
 					var forecastHours []types.HourlyWeather
 					var firstSolarTime time.Time
 					var lastSolarTime time.Time
-					for k := 0; k < 24; k++ {
+					for k := range 24 {
 						tFuture := tCurrent.Truncate(time.Hour).Add(time.Duration(k) * time.Hour)
 						stat, _ := findEnergyStats(dataset.EnergyHistory, tFuture, fileLoc)
 						if stat.SolarKWH > 0.05 {
@@ -473,6 +476,26 @@ func TestPlanHistory(t *testing.T) {
 				if decision.SimulationParams.BatteryHeaterPowerKW > 0 {
 					sawLearnedHeater = true
 				}
+				if decision.SimulationParams.BatteryPreHeatStallHours > maxLearnedPreHeatStallHours {
+					maxLearnedPreHeatStallHours = decision.SimulationParams.BatteryPreHeatStallHours
+				}
+				if dataset.SiteID == "site21" && !sawPredictedOver30MinPreHeatStall {
+					// Verify a generated plan anticipates >30 minutes of pre-heat stall (consecutive
+					// ChargeAny periods with ~0% SOC gain) followed by active charging.
+					var stalledMin float64
+					for _, p := range plan.Periods {
+						if p.BatteryMode == types.BatteryModeChargeAny && p.EndSOC <= p.StartSOC+0.5 && p.StartSOC < 95.0 {
+							stalledMin += p.TSEnd.Sub(p.TSStart).Minutes()
+						} else if p.BatteryMode == types.BatteryModeChargeAny && p.EndSOC > p.StartSOC+1.0 {
+							if stalledMin > 30.0 {
+								sawPredictedOver30MinPreHeatStall = true
+							}
+							break
+						} else {
+							stalledMin = 0
+						}
+					}
+				}
 				violations := findDominatedPlanPeriods(plan)
 				if len(violations) > 0 {
 					for idx, p := range plan.Periods {
@@ -491,7 +514,7 @@ func TestPlanHistory(t *testing.T) {
 
 				// Run minute-by-minute simulation for the interval [tCurrent, tNext]
 				stepMinutes := int(math.Ceil(duration.Minutes()))
-				for m := 0; m < stepMinutes; m++ {
+				for m := range stepMinutes {
 					tMin := tCurrent.Add(time.Duration(m) * time.Minute)
 					dt := 1.0 / 60.0
 
@@ -683,6 +706,13 @@ func TestPlanHistory(t *testing.T) {
 			if dataset.SiteID == "site19" {
 				assert.True(t, sawLearnedHeater, "cold-weather heater dataset must trigger LearnHeaterModel")
 			}
+			if dataset.SiteID == "site21" {
+				assert.True(t, sawLearnedHeater, "cold pre-heat dataset must trigger LearnBatteryHeaterModel")
+				assert.Greater(t, maxLearnedPreHeatStallHours, 0.50,
+					"cold pre-heat dataset must learn >30 minutes of pre-heat stall")
+				assert.True(t, sawPredictedOver30MinPreHeatStall,
+					"cold pre-heat dataset must anticipate >30 minutes of pre-heat stall in a planned ChargeAny window")
+			}
 			if dataset.SiteID == "site20" {
 				assert.GreaterOrEqual(t, modeCounts[types.BatteryModeStandby], 80,
 					"NEM 2.0 EV2-A dataset must hold in Standby during Off-Peak instead of cycling battery")
@@ -707,7 +737,7 @@ func TestPlanHistory(t *testing.T) {
 func findDominatedPlanPeriods(plan types.Plan) []string {
 	var violations []string
 	periods := plan.Periods
-	for i := 0; i < len(periods); i++ {
+	for i := range periods {
 		p := periods[i]
 		// 1. HoldThenCheaperExport
 		if p.BatteryMode == types.BatteryModeStandby &&

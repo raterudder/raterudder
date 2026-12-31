@@ -3,6 +3,7 @@ package ess
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"sort"
 	"sync"
@@ -428,9 +429,7 @@ func (m *MockESS) GetEnergyHistory(ctx context.Context, start, end time.Time) ([
 		m.advanceState(&state, target)
 
 		// Collect everything currently in DailyHistory
-		for k, v := range state.DailyHistory {
-			rawHourlyStatsMap[k] = v
-		}
+		maps.Copy(rawHourlyStatsMap, state.DailyHistory)
 
 		if target.Equal(now) {
 			break

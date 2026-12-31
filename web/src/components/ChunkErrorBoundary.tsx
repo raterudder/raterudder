@@ -1,23 +1,9 @@
 import React from 'react';
 import { hasOnlyBackgroundPreloadInFlight } from '../utils/routePreload';
-import { reportJSError } from '../utils/errorReporting';
+import { isChunkLoadError, reportJSError } from '../utils/errorReporting';
 
 const RELOAD_STORAGE_KEY = 'raterudder:chunk-preload-reload';
 const RELOAD_COOLDOWN_MS = 15_000;
-
-function isChunkLoadError(error: unknown): boolean {
-    if (!error) return false;
-    const message = error instanceof Error ? error.message : String(error);
-    const name = error instanceof Error ? error.name : '';
-    return (
-        name === 'ChunkLoadError' ||
-        /Failed to fetch dynamically imported module/i.test(message) ||
-        /Importing a module script failed/i.test(message) ||
-        /error loading dynamically imported module/i.test(message) ||
-        /Unable to preload CSS/i.test(message) ||
-        /Loading chunk [\w-]+ failed/i.test(message)
-    );
-}
 
 function shouldAttemptAutoReload(pathname: string, now = Date.now()): boolean {
     try {
@@ -98,12 +84,14 @@ export class ChunkErrorBoundary extends React.Component<
     }
 
     componentDidCatch(error: Error, errorInfo: React.ErrorInfo): void {
-        if (typeof window !== 'undefined' && isChunkLoadError(error)) {
-            const pathname = window.location.pathname || '/';
-            if (shouldAttemptAutoReload(pathname)) {
-                this.triggerReload();
-                return;
+        if (isChunkLoadError(error)) {
+            if (typeof window !== 'undefined') {
+                const pathname = window.location.pathname || '/';
+                if (shouldAttemptAutoReload(pathname)) {
+                    this.triggerReload();
+                }
             }
+            return;
         }
         reportJSError({
             source: 'react-error-boundary',

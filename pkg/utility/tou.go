@@ -577,35 +577,29 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 					GetFees: getStaticGetFees(
 						[]types.UtilityFeesPeriod{
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Night",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 0, HourEnd: 6},
-									},
-									LocationPtr: etLocation,
+								Name: "Night",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 0, HourEnd: 6},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.01,
 								Description:   "Night",
 							},
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Morning",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 6, HourEnd: 12},
-									},
-									LocationPtr: etLocation,
+								Name: "Morning",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 6, HourEnd: 12},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.02,
 								Description:   "Morning",
 							},
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Afternoon/Evening",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 12, HourEnd: 24},
-									},
-									LocationPtr: etLocation,
+								Name: "Afternoon/Evening",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 12, HourEnd: 24},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.10,
 								Description:   "Afternoon/Evening",
 							},
@@ -618,35 +612,29 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 					GetFees: getStaticGetFees(
 						[]types.UtilityFeesPeriod{
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Night",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 0, HourEnd: 6, MinuteEnd: 30},
-									},
-									LocationPtr: etLocation,
+								Name: "Night",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 0, HourEnd: 6, MinuteEnd: 30},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.01,
 								Description:   "Night",
 							},
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Peak Morning",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 6, MinuteStart: 30, HourEnd: 12},
-									},
-									LocationPtr: etLocation,
+								Name: "Peak Morning",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 6, MinuteStart: 30, HourEnd: 12},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.15,
 								Description:   "Peak Morning",
 							},
 							{
-								TimePeriod: types.TimePeriod{
-									Name: "Afternoon/Evening",
-									Hours: []types.UtilityHourPeriod{
-										{HourStart: 12, HourEnd: 24},
-									},
-									LocationPtr: etLocation,
+								Name: "Afternoon/Evening",
+								Hours: []types.UtilityHourPeriod{
+									{HourStart: 12, HourEnd: 24},
 								},
+								LocationPtr:   etLocation,
 								DollarsPerKWH: 0.05,
 								Description:   "Afternoon/Evening",
 							},
@@ -1351,11 +1339,9 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 						if scheme == "edg" {
 							for _, year := range []int{2026, 2027} {
 								periods = append(periods, types.UtilityFeesPeriod{
-									TimePeriod: types.TimePeriod{
-										Start:       time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
-										End:         time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
-										LocationPtr: ctLocation,
-									},
+									Start:                    time.Date(year, time.January, 1, 0, 0, 0, 0, ctLocation),
+									End:                      time.Date(year+1, time.January, 1, 0, 0, 0, 0, ctLocation),
+									LocationPtr:              ctLocation,
 									DollarsPerKWH:            0.05561,
 									SeparateGenerationCredit: true,
 									Description:              "Excess Distributed Generation Credit",
@@ -1383,6 +1369,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		weUtilityInfo(),
 		bwpUtilityInfo(),
 		eversourceUtilityInfo(),
+		nationalGridMAUtilityInfo(),
 		pecoUtilityInfo(),
 		metedUtilityInfo(),
 		pplUtilityInfo(),
@@ -1397,6 +1384,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		originUtilityInfo(),
 		globirdUtilityInfo(),
 		aglUtilityInfo(),
+		flowpowerUtilityInfo(),
 		octopusUtilityInfo(),
 		epbUtilityInfo(),
 		pepcoDCUtilityInfo(),
@@ -1407,12 +1395,14 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		greenMountainUtilityInfo(),
 		directEnergyUtilityInfo(),
 		austinEnergyUtilityInfo(),
+		pecUtilityInfo(),
 		smudUtilityInfo(),
 		dteUtilityInfo(),
 		consumersEnergyUtilityInfo(),
 		nvEnergyUtilityInfo(),
 		conedUtilityInfo(),
 		psegUtilityInfo(),
+		jcplUtilityInfo(),
 	},
 		append(hawaiiUtilityInfo(), dukeUtilityInfo()...)...,
 	)

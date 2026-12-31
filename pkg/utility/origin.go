@@ -681,49 +681,41 @@ func buildOriginStandardPeriods(plan string, cfg originRateConfig, years []int) 
 		if len(cfg.WeekdayPeakHours) > 0 {
 			// 3-Period Weekday/Weekend TOU (pre-Oct 2026 Energex Go and Go Solar Variable)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "On-Peak",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-					Hours:         cfg.WeekdayPeakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+				Hours:         cfg.WeekdayPeakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Weekday Peak Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Shoulder",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-					Hours:         cfg.WeekdayShoulderHours,
-				},
+				Name:          "Shoulder",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+				Hours:         cfg.WeekdayShoulderHours,
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Weekday Shoulder Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Shoulder",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   cfg.Timezone,
-					DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-					Hours:         cfg.WeekendShoulderHours,
-				},
+				Name:          "Shoulder",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+				Hours:         cfg.WeekendShoulderHours,
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Weekend Shoulder Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.AllWeekOffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.AllWeekOffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 			})
@@ -731,35 +723,29 @@ func buildOriginStandardPeriods(plan string, cfg originRateConfig, years []int) 
 		} else if len(cfg.DaytimeHours) > 0 {
 			// 3-Period Everyday Peak / Daytime / Off-Peak TOU (Victorian Oct 2026+ Go Variable & Solar Boost)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.PeakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.PeakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Peak Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Daytime",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.DaytimeHours,
-				},
+				Name:          "Daytime",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.DaytimeHours,
 				DollarsPerKWH: cfg.ImportDaytimeDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Daytime Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.OffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.OffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 			})
@@ -767,35 +753,29 @@ func buildOriginStandardPeriods(plan string, cfg originRateConfig, years []int) 
 		} else if len(cfg.ShoulderHours) > 0 {
 			// 3-Period Everyday Peak / Off-Peak / Shoulder TOU (Energex Solar Boost & Oct 2026+ Energex Go Variable)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.PeakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.PeakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Peak Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.OffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.OffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Shoulder",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.ShoulderHours,
-				},
+				Name:          "Shoulder",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.ShoulderHours,
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Shoulder Rate", planToName(plan)),
 			})
@@ -803,24 +783,20 @@ func buildOriginStandardPeriods(plan string, cfg originRateConfig, years []int) 
 		} else {
 			// 2-Period Everyday TOU (Battery Earner / Starter / Maximiser & pre-Oct 2026 VIC residential plans)
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.PeakHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.PeakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Peak Rate", planToName(plan)),
 			})
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       cfg.OffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         cfg.OffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 			})
@@ -829,23 +805,19 @@ func buildOriginStandardPeriods(plan string, cfg originRateConfig, years []int) 
 				periods = append(periods, buildOriginFlatExportPeriod(plan, allYearStart, allYearEnd, cfg.Timezone, cfg.ExportFlatDollarsPerKWH))
 			} else {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       allYearStart,
-						End:         allYearEnd,
-						LocationPtr: cfg.Timezone,
-						Hours:       cfg.PeakHours,
-					},
+					Start:                    allYearStart,
+					End:                      allYearEnd,
+					LocationPtr:              cfg.Timezone,
+					Hours:                    cfg.PeakHours,
 					DollarsPerKWH:            cfg.ExportPeakDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              fmt.Sprintf("%s Solar Export Peak Tariff", planToName(plan)),
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Start:       allYearStart,
-						End:         allYearEnd,
-						LocationPtr: cfg.Timezone,
-						Hours:       cfg.OffPeakHours,
-					},
+					Start:                    allYearStart,
+					End:                      allYearEnd,
+					LocationPtr:              cfg.Timezone,
+					Hours:                    cfg.OffPeakHours,
 					DollarsPerKWH:            cfg.ExportOffPeakDollarsPerKWH,
 					SeparateGenerationCredit: true,
 					Description:              fmt.Sprintf("%s Solar Export Off-Peak Tariff", planToName(plan)),
@@ -861,11 +833,9 @@ func buildOriginFlatExportPeriod(plan string, start, end time.Time, tz *time.Loc
 	// For plans with daily cumulative kWh feed-in tiers (e.g. Origin Solar Boost and legacy Origin Go Solar Variable),
 	// UtilityFeesPeriod evaluates hourly intervals independently and models the uncapped standard feed-in rate.
 	return types.UtilityFeesPeriod{
-		TimePeriod: types.TimePeriod{
-			Start:       start,
-			End:         end,
-			LocationPtr: tz,
-		},
+		Start:                    start,
+		End:                      end,
+		LocationPtr:              tz,
 		DollarsPerKWH:            exportFlatDollarsPerKWH,
 		SeparateGenerationCredit: true,
 		Description:              fmt.Sprintf("%s Solar Export Tariff", planToName(plan)),
@@ -889,67 +859,55 @@ func buildOriginBatteryChargePeriods(cfg originRateConfig, years []int) []types.
 
 		periods = append(periods,
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "On-Peak",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakImportHours,
-				},
+				Name:          "On-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         peakImportHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   "Origin Battery Charge Peak Rate",
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Shoulder",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       shoulderImportHours,
-				},
+				Name:          "Shoulder",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         shoulderImportHours,
 				DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 				Description:   "Origin Battery Charge Shoulder Rate",
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Free",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       freeImportHours,
-				},
+				Name:          "Free",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         freeImportHours,
 				DollarsPerKWH: 0.0000,
 				Description:   "Origin Battery Charge Free Usage Window",
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Overnight",
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       overnightImportHours,
-				},
+				Name:          "Overnight",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   cfg.Timezone,
+				Hours:         overnightImportHours,
 				DollarsPerKWH: cfg.ImportOvernightDollarsPerKWH,
 				Description:   "Origin Battery Charge Overnight Rate",
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       peakExportHours,
-				},
+				Start:                    allYearStart,
+				End:                      allYearEnd,
+				LocationPtr:              cfg.Timezone,
+				Hours:                    peakExportHours,
 				DollarsPerKWH:            cfg.ExportPeakDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Origin Battery Charge Peak Export Tariff",
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Start:       allYearStart,
-					End:         allYearEnd,
-					LocationPtr: cfg.Timezone,
-					Hours:       offPeakExportHours,
-				},
+				Start:                    allYearStart,
+				End:                      allYearEnd,
+				LocationPtr:              cfg.Timezone,
+				Hours:                    offPeakExportHours,
 				DollarsPerKWH:            cfg.ExportOffPeakDollarsPerKWH,
 				SeparateGenerationCredit: true,
 				Description:              "Origin Battery Charge Off-Peak Export Tariff",
@@ -1069,24 +1027,20 @@ func ausgridOct2026SeasonalPeriods(plan string, cfg originRateConfig, years []in
 		for _, s := range peakSeasons {
 			periods = append(periods,
 				types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "On-Peak",
-						Start:       s.start,
-						End:         s.end,
-						LocationPtr: sydLocation,
-						Hours:       peakHours,
-					},
+					Name:          "On-Peak",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					Hours:         peakHours,
 					DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Peak Rate", planToName(plan)),
 				},
 				types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Off-Peak",
-						Start:       s.start,
-						End:         s.end,
-						LocationPtr: sydLocation,
-						Hours:       offPeakHours,
-					},
+					Name:          "Off-Peak",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					Hours:         offPeakHours,
 					DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 				},
@@ -1102,12 +1056,10 @@ func ausgridOct2026SeasonalPeriods(plan string, cfg originRateConfig, years []in
 		}
 		for _, s := range nonPeakSeasons {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       s.start,
-					End:         s.end,
-					LocationPtr: sydLocation,
-				},
+				Name:          "Off-Peak",
+				Start:         s.start,
+				End:           s.end,
+				LocationPtr:   sydLocation,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Non-Peak Months Off-Peak Rate", planToName(plan)),
 			})
@@ -1141,14 +1093,12 @@ func endeavourOct2026Periods(plan string, cfg originRateConfig, years []int) []t
 			{novStart, allYearEnd},
 		} {
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "On-Peak",
-					Start:         s.start,
-					End:           s.end,
-					LocationPtr:   sydLocation,
-					DaysOfTheWeek: weekdays,
-					Hours:         weekdayPeakHours,
-				},
+				Name:          "On-Peak",
+				Start:         s.start,
+				End:           s.end,
+				LocationPtr:   sydLocation,
+				DaysOfTheWeek: weekdays,
+				Hours:         weekdayPeakHours,
 				DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Summer Weekday Peak Rate", planToName(plan)),
 			})
@@ -1156,27 +1106,23 @@ func endeavourOct2026Periods(plan string, cfg originRateConfig, years []int) []t
 
 		// Apr - Oct Non-Summer Weekday Peak
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "On-Peak",
-				Start:         aprStart,
-				End:           novStart,
-				LocationPtr:   sydLocation,
-				DaysOfTheWeek: weekdays,
-				Hours:         weekdayPeakHours,
-			},
+			Name:          "On-Peak",
+			Start:         aprStart,
+			End:           novStart,
+			LocationPtr:   sydLocation,
+			DaysOfTheWeek: weekdays,
+			Hours:         weekdayPeakHours,
 			DollarsPerKWH: cfg.ImportWinterPeakDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Non-Summer Weekday Peak Rate", planToName(plan)),
 		})
 
 		// Daily Solar Soak (10:00 - 14:00)
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:        "Solar Soak",
-				Start:       allYearStart,
-				End:         allYearEnd,
-				LocationPtr: sydLocation,
-				Hours:       solarSoakHours,
-			},
+			Name:          "Solar Soak",
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   sydLocation,
+			Hours:         solarSoakHours,
 			DollarsPerKWH: cfg.ImportDaytimeDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Solar Soak Rate", planToName(plan)),
 		})
@@ -1184,26 +1130,22 @@ func endeavourOct2026Periods(plan string, cfg originRateConfig, years []int) []t
 		// Weekday & Weekend Off-Peak
 		periods = append(periods,
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   sydLocation,
-					DaysOfTheWeek: weekdays,
-					Hours:         weekdayOffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   sydLocation,
+				DaysOfTheWeek: weekdays,
+				Hours:         weekdayOffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Weekday Off-Peak Rate", planToName(plan)),
 			},
 			types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:          "Off-Peak",
-					Start:         allYearStart,
-					End:           allYearEnd,
-					LocationPtr:   sydLocation,
-					DaysOfTheWeek: weekends,
-					Hours:         weekendOffPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         allYearStart,
+				End:           allYearEnd,
+				LocationPtr:   sydLocation,
+				DaysOfTheWeek: weekends,
+				Hours:         weekendOffPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Weekend Off-Peak Rate", planToName(plan)),
 			},
@@ -1248,100 +1190,84 @@ func ausgridLegacySeasonalPeriods(plan string, cfg originRateConfig, years []int
 		for _, s := range seasons {
 			if s.isSummer {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "On-Peak",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         summerPeakHours,
-					},
+					Name:          "On-Peak",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         summerPeakHours,
 					DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Summer Weekday Peak Rate", planToName(plan)),
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Shoulder",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         summerShoulderHoursWeekday,
-					},
+					Name:          "Shoulder",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         summerShoulderHoursWeekday,
 					DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Summer Weekday Shoulder Rate", planToName(plan)),
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Shoulder",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-						Hours:         summerShoulderHoursWeekend,
-					},
+					Name:          "Shoulder",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+					Hours:         summerShoulderHoursWeekend,
 					DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Summer Weekend Shoulder Rate", planToName(plan)),
 				})
 			} else if s.isWinter {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "On-Peak",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         winterPeakHours,
-					},
+					Name:          "On-Peak",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         winterPeakHours,
 					DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Winter Weekday Peak Rate", planToName(plan)),
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Shoulder",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-						Hours:         winterShoulderHoursWeekday,
-					},
+					Name:          "Shoulder",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+					Hours:         winterShoulderHoursWeekday,
 					DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Winter Weekday Shoulder Rate", planToName(plan)),
 				})
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:          "Shoulder",
-						Start:         s.start,
-						End:           s.end,
-						LocationPtr:   sydLocation,
-						DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-						Hours:         winterShoulderHoursWeekend,
-					},
+					Name:          "Shoulder",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+					Hours:         winterShoulderHoursWeekend,
 					DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Winter Weekend Shoulder Rate", planToName(plan)),
 				})
 			} else if s.isShoulder {
 				periods = append(periods, types.UtilityFeesPeriod{
-					TimePeriod: types.TimePeriod{
-						Name:        "Shoulder",
-						Start:       s.start,
-						End:         s.end,
-						LocationPtr: sydLocation,
-						Hours:       shoulderHoursAllWeek,
-					},
+					Name:          "Shoulder",
+					Start:         s.start,
+					End:           s.end,
+					LocationPtr:   sydLocation,
+					Hours:         shoulderHoursAllWeek,
 					DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 					Description:   fmt.Sprintf("%s Shoulder Months Rate", planToName(plan)),
 				})
 			}
 
 			periods = append(periods, types.UtilityFeesPeriod{
-				TimePeriod: types.TimePeriod{
-					Name:        "Off-Peak",
-					Start:       s.start,
-					End:         s.end,
-					LocationPtr: sydLocation,
-					Hours:       offPeakHours,
-				},
+				Name:          "Off-Peak",
+				Start:         s.start,
+				End:           s.end,
+				LocationPtr:   sydLocation,
+				Hours:         offPeakHours,
 				DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 				Description:   fmt.Sprintf("%s Off-Peak Rate", planToName(plan)),
 			})
@@ -1367,50 +1293,42 @@ func endeavourLegacyWeekdayWeekendPeriods(plan string, cfg originRateConfig, yea
 		allYearEnd := time.Date(year+1, time.January, 1, 0, 0, 0, 0, cfg.Timezone)
 
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "On-Peak",
-				Start:         allYearStart,
-				End:           allYearEnd,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-				Hours:         []types.UtilityHourPeriod{{HourStart: 13, HourEnd: 20}},
-			},
+			Name:          "On-Peak",
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+			Hours:         []types.UtilityHourPeriod{{HourStart: 13, HourEnd: 20}},
 			DollarsPerKWH: cfg.ImportPeakDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Weekday Peak Rate", planToName(plan)),
 		})
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Shoulder",
-				Start:         allYearStart,
-				End:           allYearEnd,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-				Hours:         []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 13}, {HourStart: 20, HourEnd: 22}},
-			},
+			Name:          "Shoulder",
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+			Hours:         []types.UtilityHourPeriod{{HourStart: 7, HourEnd: 13}, {HourStart: 20, HourEnd: 22}},
 			DollarsPerKWH: cfg.ImportShoulderDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Weekday Shoulder Rate", planToName(plan)),
 		})
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         allYearStart,
-				End:           allYearEnd,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}, {HourStart: 22, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: []time.Weekday{time.Monday, time.Tuesday, time.Wednesday, time.Thursday, time.Friday},
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 7}, {HourStart: 22, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Weekday Off-Peak Rate", planToName(plan)),
 		})
 		periods = append(periods, types.UtilityFeesPeriod{
-			TimePeriod: types.TimePeriod{
-				Name:          "Off-Peak",
-				Start:         allYearStart,
-				End:           allYearEnd,
-				LocationPtr:   cfg.Timezone,
-				DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
-				Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
-			},
+			Name:          "Off-Peak",
+			Start:         allYearStart,
+			End:           allYearEnd,
+			LocationPtr:   cfg.Timezone,
+			DaysOfTheWeek: []time.Weekday{time.Saturday, time.Sunday},
+			Hours:         []types.UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 			DollarsPerKWH: cfg.ImportOffPeakDollarsPerKWH,
 			Description:   fmt.Sprintf("%s Weekend Off-Peak Rate", planToName(plan)),
 		})

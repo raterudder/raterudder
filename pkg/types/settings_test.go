@@ -420,11 +420,11 @@ func TestGetMinBatterySOC(t *testing.T) {
 			MinBatterySOC: 20.0,
 			MinBatterySOCPeriods: []MinBatterySOCPeriod{
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 0, HourEnd: 12}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 0, HourEnd: 12}},
 					MinBatterySOC: 10.0,
 				},
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 12, HourEnd: 24}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 12, HourEnd: 24}},
 					MinBatterySOC: 40.0,
 				},
 			},
@@ -444,11 +444,11 @@ func TestGetMinBatterySOC(t *testing.T) {
 			MinBatterySOC: 30.0,
 			MinBatterySOCPeriods: []MinBatterySOCPeriod{
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 1, HourEnd: 6}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 1, HourEnd: 6}},
 					MinBatterySOC: 50.0,
 				},
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 6, HourEnd: 1}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 6, HourEnd: 1}},
 					MinBatterySOC: 30.0,
 				},
 			},
@@ -469,7 +469,7 @@ func TestGetMinBatterySOC(t *testing.T) {
 			MinBatterySOC: 20.0,
 			MinBatterySOCPeriods: []MinBatterySOCPeriod{
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 22, HourEnd: 6}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 22, HourEnd: 6}},
 					MinBatterySOC: 30.0,
 				},
 			},
@@ -488,7 +488,7 @@ func TestGetMinBatterySOC(t *testing.T) {
 			MinBatterySOC: 20.0,
 			MinBatterySOCPeriods: []MinBatterySOCPeriod{
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 0, HourEnd: 6}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 0, HourEnd: 6}},
 					MinBatterySOC: 30.0,
 				},
 			},
@@ -503,7 +503,7 @@ func TestGetMinBatterySOC(t *testing.T) {
 			MinBatterySOC: 20.0,
 			MinBatterySOCPeriods: []MinBatterySOCPeriod{
 				{
-					TimePeriod:    TimePeriod{Hours: []UtilityHourPeriod{{HourStart: 0, HourEnd: 24}}},
+					Hours:         []UtilityHourPeriod{{HourStart: 0, HourEnd: 24}},
 					MinBatterySOC: 15.0,
 				},
 				{

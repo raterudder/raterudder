@@ -1453,14 +1453,28 @@ export function getPlanStatusSubvalue(
 
     // Discharging / Self-Powered:
     if (state === 'discharging') {
-        // Direct export
+        // Direct export (battery export or direct solar export)
         if (effectiveMode === BatteryMode.Export || action.reason === ActionReason.DirectExport) {
+            const isBatteryExport = effectiveMode === BatteryMode.Export;
             let endExportTime = currentPeriod.tsEnd;
             for (let i = 1; i < periods.length; i++) {
-                if (periods[i].batteryMode === BatteryMode.Export) {
-                    endExportTime = periods[i].tsEnd;
+                const p = periods[i];
+                if (isBatteryExport) {
+                    if (p.batteryMode === BatteryMode.Export) {
+                        endExportTime = p.tsEnd;
+                    } else {
+                        break;
+                    }
                 } else {
-                    break;
+                    if (
+                        p.batteryMode === BatteryMode.Load &&
+                        p.solarMode === SolarMode.Export &&
+                        (p.solarKWH === undefined || p.solarKWH > 0.01)
+                    ) {
+                        endExportTime = p.tsEnd;
+                    } else {
+                        break;
+                    }
                 }
             }
             return `Exporting to grid until ${formatTime(endExportTime, refTs, timeZone)}`;
@@ -1485,23 +1499,45 @@ export function getPlanStatusSubvalue(
             return `Holding at ${holdSoc}% on solar until ${formatTime(endSolarFullTime, refTs, timeZone)}`;
         }
 
-        // Peak discharge
+        // Peak discharge / self-consumption: scan contiguous discharging Load intervals within
+        // the same price tier so we never bleed across morning solar charging or into tomorrow's peak.
         let endDischargeTime = currentPeriod.tsEnd;
+        let upcomingExportStart: string | null = null;
         for (let i = 1; i < periods.length; i++) {
-            if (
-                periods[i].batteryMode === BatteryMode.Load &&
-                periods[i].endSoc <= periods[i].startSoc + 0.1
-            ) {
-                endDischargeTime = periods[i].tsEnd;
+            const p = periods[i];
+            if (p.batteryMode === BatteryMode.Load) {
+                if (p.endSoc > p.startSoc + 0.1) {
+                    break;
+                }
+                if (p.importDollars < currentPeriod.importDollars - 0.03) {
+                    break;
+                }
+                endDischargeTime = p.tsEnd;
             } else {
+                if (
+                    p.batteryMode === BatteryMode.Export &&
+                    p.importDollars >= currentPeriod.importDollars - 0.03
+                ) {
+                    upcomingExportStart = p.tsStart;
+                }
                 break;
             }
         }
+        // Avoid duplicating the scheduled export time when the PlanNote right below already states it.
+        const hasDeferredExportNote =
+            action.plan.note?.kind === 'skippedSolarExport' &&
+            action.plan.note?.cause === 'deferredExport';
         const isPeak = action.reason === ActionReason.DischargeAtPeak || (action.description && action.description.toLowerCase().includes('peak'));
         if (isPeak) {
             const price = action.currentPrice ? (action.currentPrice.dollarsPerKWH + (action.currentPrice.gridUseDollarsPerKWH || 0)) : null;
             const priceStr = price !== null ? ` (${symbol}${price.toFixed(3)}/kWh)` : '';
+            if (upcomingExportStart && !hasDeferredExportNote) {
+                return `Peak rate defense${priceStr} • Exporting at ${formatTime(upcomingExportStart, refTs, timeZone)}`;
+            }
             return `Peak rate defense${priceStr} until ${formatTime(endDischargeTime, refTs, timeZone)}`;
+        }
+        if (upcomingExportStart && !hasDeferredExportNote) {
+            return `Covering home load • Exporting surplus at ${formatTime(upcomingExportStart, refTs, timeZone)}`;
         }
         return `Powering home on solar & battery`;
     }

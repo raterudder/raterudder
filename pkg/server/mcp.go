@@ -222,7 +222,7 @@ func parseAcceptWeight(params []string) float64 {
 
 func inspectMCPAccept(acceptHeaders []string) (acceptsHTML, rejectsHTML, hasEventStream bool) {
 	for _, headerVal := range acceptHeaders {
-		for _, rawPart := range strings.Split(headerVal, ",") {
+		for rawPart := range strings.SplitSeq(headerVal, ",") {
 			part := strings.TrimSpace(rawPart)
 			if part == "" {
 				continue

@@ -3,26 +3,28 @@ package utility
 // Tariff Audit Metadata
 // - Provider(s): comed (ComEd)
 // - Official Sources:
-//   - https://www.comed.com/cdn/assets/v3/assets/blt3ebb3fed6084be2a/blt86ebee5fe6ed02f8/6b046bd082596906cdb8bfa3/2026_Ratebook.pdf?branch=prod_alias
-//   - https://www.comed.com/cdn/assets/v3/assets/blt3ebb3fed6084be2a/blt51c693930a51fa85/6b046c0de6c22b828bad5685/2026_Index_of_Filings.pdf?branch=prod_alias
+//   - https://www.comed.com/cdn/assets/v3/assets/blt3ebb3fed6084be2a/blt86ebee5fe6ed02f8/6b29702fef92f324cb7a8079/2026_Ratebook.pdf?branch=prod_alias
+//   - https://www.comed.com/cdn/assets/v3/assets/blt3ebb3fed6084be2a/blt51c693930a51fa85/6b297070ab3dec11523869f8/2026_Index_of_Filings.pdf?branch=prod_alias
 //   - https://icc.illinois.gov/emdb/ucdb/entity/U295/filing-list
 //   - https://www.comed.com/current-rates-tariffs
-//   - Ill. C. C. No. 10: Rate BES (216th Rev. Info Sheet No. 3), Rate BESH (216th Rev. Info Sheet No. 7), Rate BEST (7th Rev. Info Sheet No. 71), Rider PEA/HPEA (Dec 2026), Rider POGNM
-// - Effective Window: 2026-01-01 through 2026-12-31 (Dec 2026 PEA/HPEA/TPEA factors effective 2026-12-01 with trailing fallback through 2027-06-01)
-// - Revision Cadence: Monthly (PEA, HPEA, TPEA filed ~20th of prior month); Semi-Annual/Annual (PEC, PSC, MPCC, DFC on June 1 / Oct 1 / Jan 1)
-// - Next Audit Due: 2026-12-22 (January 2027 Rider PEA, HPEA, and TPEA Electric Rate Memo filing on ICC Entity U295)
-// - Last Verified: 2026-11-24
-// - Modeling Notes: Volumetric delivery (DFC & ADJ) and supply charges modeled by residential rate class; fixed monthly Customer Charge and Standard Metering Service Charge excluded; BES/BEST/BESH supply components follow Rider POGNM net metering credit rules.
+//   - Ill. C. C. No. 10: Rate BES (87th Rev. Info Sheet No. 1, 78th Rev. Info Sheet No. 2, 217th Rev. Info Sheet No. 3), Rate BESH (1st Rev. Info Sheet No. 69, 217th Rev. Info Sheet No. 7), Rate BEST (3rd Rev. Info Sheet No. 70, 8th Rev. Info Sheet No. 71, 4th Rev. Info Sheet No. 72), Dec 2026 & 2027 MYRP Delivery (Info Sheets 18, 20, 56, 64.1, 65, 67/67.1), Riders CFRA (51st/52nd Rev. Sheet 36.1), REA (12th Rev. Sheet 36), EEPP (10th/11th Rev. Sheet 38), and Rider POGNM
+// - Effective Window: 2026-01-01 through 2027-12-31 (Dec 2026 MYRP delivery & riders preserved; Jan 2027 MYRP delivery, supply, and PEA/HPEA/TPEA/CFRA/REA/EEPP effective 2027-01-01 carried forward through 2027-12-31)
+// - Revision Cadence: Monthly (PEA, HPEA, TPEA, CFRA filed ~20th of prior month); Semi-Annual/Annual (PEC, PSC, PMC, PJM/MPCC, BESTEC, DFC on Jan 1 / June 1 / Oct 1)
+// - Next Audit Due: 2027-01-22 (February 2027 Rider PEA, HPEA, TPEA, and CFRA filings on ICC Entity U295)
+// - Last Verified: 2026-12-22
+// - Modeling Notes: Volumetric delivery (DFC & ADJ) and mandatory delivery riders (CFRA, REA, EEPP as GridAdditional: true) plus supply charges modeled by residential rate class; 2027 BESH uses PMC kWh Charge (excluding $4.16274/kW demand fee); fixed monthly Customer Charge, Standard Metering Service Charge, and de minimis <1% riders (IEDT, ETAC, ZEA, CTS, ECR) excluded; BES/BEST/BESH supply components follow Rider POGNM net metering credit rules.
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -559,7 +561,7 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 	}
 
 	key := fmt.Sprintf("confirmed-%s-%s", curr.UTC().Format(time.RFC3339), end.UTC().Format(time.RFC3339))
-	res, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+	res, err, _ := c.sfGroup.Do(key, func() (any, error) {
 		nowInner := c.now().In(ctLocation)
 		// Recheck the cache inside the singleflight block
 		cachedInner, currInner := c.cachedConfirmedPrefix(curr, end)
@@ -584,9 +586,7 @@ func (c *baseComEdHourly) GetConfirmedPrices(ctx context.Context, start, end tim
 				log.Ctx(ctx).ErrorContext(ctx, "failed to get confirmed prices from database", slog.Any("error", err))
 			} else if len(dbPrices) > 0 {
 				c.markRecentCooldown(dbPrices)
-				for ts, est := range extractOrigEstPrices(dbPrices) {
-					origEstByHour[ts] = est
-				}
+				maps.Copy(origEstByHour, extractOrigEstPrices(dbPrices))
 
 				dbByHour = statesByUnix(dbPrices)
 
@@ -929,9 +929,9 @@ func (c *baseComEdHourly) latestCachedRealtimePrice(now time.Time) (types.Price,
 	start := now.Add(-6 * time.Hour).Truncate(time.Hour)
 	end := now.Truncate(time.Hour).Add(time.Hour)
 	states := c.cache.GetRange("", start, end)
-	for i := len(states) - 1; i >= 0; i-- {
-		if states[i].Confirmed || len(states[i].SubDollarsPerKWH) > 0 {
-			return states[i].Price, true
+	for _, state := range slices.Backward(states) {
+		if state.Confirmed || len(state.SubDollarsPerKWH) > 0 {
+			return state.Price, true
 		}
 	}
 	return types.Price{}, false
@@ -949,7 +949,7 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 	}
 
 	key := fmt.Sprintf("current-%s", now.Truncate(5*time.Minute).Format(time.RFC3339))
-	res, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+	res, err, _ := c.sfGroup.Do(key, func() (any, error) {
 		nowInner := c.now().In(ctLocation)
 		// Recheck the cache inside the singleflight block
 		if lastFetch := c.cache.LastCooldown("current"); !lastFetch.IsZero() && !nowInner.Truncate(5*time.Minute).After(lastFetch) {
@@ -980,9 +980,7 @@ func (c *baseComEdHourly) GetCurrentPrice(ctx context.Context) (types.Price, err
 				cache.MarkCooldownAt("recent", nowInner)
 				if len(dbPrices) > 0 {
 					dbByHour = statesByUnix(dbPrices)
-					for ts, est := range extractOrigEstPrices(dbPrices) {
-						origEstByHour[ts] = est
-					}
+					maps.Copy(origEstByHour, extractOrigEstPrices(dbPrices))
 					sort.Slice(dbPrices, func(i, j int) bool {
 						return dbPrices[i].TSStart.Before(dbPrices[j].TSStart)
 					})
@@ -1178,7 +1176,7 @@ func (c *baseComEdHourly) GetFuturePrices(ctx context.Context) ([]types.Price, e
 	}
 
 	key := fmt.Sprintf("future-%s", nowHour.Format(time.RFC3339))
-	res, err, _ := c.sfGroup.Do(key, func() (interface{}, error) {
+	res, err, _ := c.sfGroup.Do(key, func() (any, error) {
 		// Recheck the cache inside singleflight
 		futurePricesInner, latestFutureHourInner, lastFutureFetchInner := checkCache()
 
@@ -1475,168 +1473,245 @@ func comEdUtilityInfo() types.UtilityProviderInfo {
 }
 
 func getComEdDeliveryFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
-	// The incremental distribution uncollectible cost factor applicable for residential
-	// retail customers (IDUFR) equals the applicable IDUFR listed in Informational
-	// Sheet No. 20.
-	iduf := 1.0090 // for 2026
+	// Delivery Reconciliation Adjustment Factor (Informational Sheet No. 9)
+	draf := 0.0
+	// Excess Deferred Income Tax Factor (Informational Sheet No. 62)
+	edaf := 0.0
 
-	// The applicable Delivery Reconciliation Adjustment Factor listed in Informational
-	// Sheet No. 9.
-	draf := 0.0 // for 2026
+	type comedDeliveryWindow struct {
+		start                time.Time
+		end                  time.Time
+		iduf                 float64
+		tpaf                 float64
+		rbafd                float64
+		dgradDollarsPerKWH   float64
+		fixedDFCDollarsPerKW float64
+		morningDFCDollars    float64
+		midDayDFCDollars     float64
+		eveningDFCDollars    float64
+		nightDFCDollars      float64
+	}
 
-	// The applicable Excess Deferred Income Tax Factor listed in Informational Sheet No. 62.
-	edaf := 0.0 // for 2026
-
-	// The applicable Total Plan Adjustment Factor listed in Informational Sheet No. 65.
-	tpaf := 0.06551 // for 2026
-
-	// The applicable Revenue Balancing Adjustment Factor for a Delivery Class D listed in
-	// Informational Sheet No. 18.
-	var rbafd float64
+	// Rate-class-specific RBAFD (12th Rev. Info Sheet No. 18) and base DFCs
+	// (2026 base DFCs, 2027 fixed DFCs per 4th Rev. Info Sheet No. 64.1, and
+	// 2027 DTOD DFCs per Orig. Info Sheets No. 67 and 67.1).
+	var (
+		rbafdJanNov2026, rbafdDec2026, rbafd2027                                         float64
+		fixedDFC2026DollarsPerKWH, fixedDFC2027DollarsPerKWH                             float64
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 float64
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 float64
+	)
 	switch ro.RateClass {
 	case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-		rbafd = 0.007668
+		// Default to single-family non-electric space heat.
+		rbafdJanNov2026 = 0.007668
+		rbafdDec2026 = 0.003745
+		rbafd2027 = -0.014386
+		fixedDFC2026DollarsPerKWH = 0.05698
+		fixedDFC2027DollarsPerKWH = 0.05906
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.04009, 0.10712, 0.03747, 0.02984
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.04250, 0.11183, 0.03747, 0.02984
 	case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-		rbafd = 0.011682
+		rbafdJanNov2026 = 0.011682
+		rbafdDec2026 = 0.007750
+		rbafd2027 = -0.004787
+		fixedDFC2026DollarsPerKWH = 0.04354
+		fixedDFC2027DollarsPerKWH = 0.04510
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.03073, 0.08689, 0.02856, 0.02251
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.03258, 0.09063, 0.02856, 0.02251
 	case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-		rbafd = 0.069810
+		rbafdJanNov2026 = 0.069810
+		rbafdDec2026 = 0.061625
+		rbafd2027 = 0.019333
+		fixedDFC2026DollarsPerKWH = 0.02712
+		fixedDFC2027DollarsPerKWH = 0.02811
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.01999, 0.05329, 0.01890, 0.01550
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.02121, 0.05567, 0.01890, 0.01550
 	case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-		rbafd = 0.064486
+		rbafdJanNov2026 = 0.064486
+		rbafdDec2026 = 0.052267
+		rbafd2027 = 0.009489
+		fixedDFC2026DollarsPerKWH = 0.02576
+		fixedDFC2027DollarsPerKWH = 0.02668
+		morningDFC2026Dollars, midDayDFC2026Dollars, eveningDFC2026Dollars, nightDFC2026 = 0.01925, 0.04975, 0.01823, 0.01512
+		morningDFC2027Dollars, midDayDFC2027Dollars, eveningDFC2027Dollars, nightDFC2027 = 0.02041, 0.05194, 0.01823, 0.01512
 	default:
 		return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
 	}
 
-	// DGRAD = The applicable Distributed Generation (DG) Rebate Adjustment listed in Informational
-	// Sheet No. 56.
-	// provided in cents per kWh
-	dgrad := 0.062 / 100 // for 2026
+	windows := []comedDeliveryWindow{
+		// Jan–Nov 2026: preserve pre-December 2026 historical delivery factors unchanged.
+		{
+			start:                time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0090,
+			tpaf:                 0.06551,
+			rbafd:                rbafdJanNov2026,
+			dgradDollarsPerKWH:   0.062 / 100,
+			fixedDFCDollarsPerKW: fixedDFC2026DollarsPerKWH,
+			morningDFCDollars:    morningDFC2026Dollars,
+			midDayDFCDollars:     midDayDFC2026Dollars,
+			eveningDFCDollars:    eveningDFC2026Dollars,
+			nightDFCDollars:      nightDFC2026,
+		},
+		// Dec 2026: IDUFR 1.0217 (58th Rev. Info Sheet No. 20), TPAF 2.9432% (3rd Rev. Info Sheet No. 65, ICC Docket 26-0215),
+		// Nov–Dec 2026 RBAFD (12th Rev. Info Sheet No. 18), DGRAD $0.00062/kWh (7th Rev. Info Sheet No. 56), and 2026 base DFCs.
+		{
+			start:                time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0217,
+			tpaf:                 0.029432,
+			rbafd:                rbafdDec2026,
+			dgradDollarsPerKWH:   0.062 / 100,
+			fixedDFCDollarsPerKW: fixedDFC2026DollarsPerKWH,
+			morningDFCDollars:    morningDFC2026Dollars,
+			midDayDFCDollars:     midDayDFC2026Dollars,
+			eveningDFCDollars:    eveningDFC2026Dollars,
+			nightDFCDollars:      nightDFC2026,
+		},
+		// 2027 MYRP (Dec 21, 2026 Ratebook): IDUFR 1.0200 (Info Sheet No. 20), TPAF 5.3600% (Info Sheet No. 65),
+		// 2027 RBAFD (Info Sheet No. 18), DGRAD $0.00093/kWh (Info Sheet No. 56), and 2027 base DFCs (Info Sheets 64.1 & 67/67.1).
+		{
+			start:                time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			end:                  time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			iduf:                 1.0200,
+			tpaf:                 0.053600,
+			rbafd:                rbafd2027,
+			dgradDollarsPerKWH:   0.093 / 100,
+			fixedDFCDollarsPerKW: fixedDFC2027DollarsPerKWH,
+			morningDFCDollars:    morningDFC2027Dollars,
+			midDayDFCDollars:     midDayDFC2027Dollars,
+			eveningDFCDollars:    eveningDFC2027Dollars,
+			nightDFCDollars:      nightDFC2027,
+		},
+	}
 
-	if !ro.VariableDeliveryRate {
-		var dfc float64
-		switch ro.RateClass {
-		case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-			dfc = 0.05698
-		case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-			dfc = 0.04354
-		case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-			dfc = 0.02712
-		case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-			dfc = 0.02576
-		default:
-			return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
-		}
-		// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
-		dfcAdj := dfc*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-
-		return []types.UtilityFeesPeriod{
-			{
-				TimePeriod: types.TimePeriod{
-					Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-					LocationPtr: ctLocation,
-				},
+	var periods []types.UtilityFeesPeriod
+	for _, w := range windows {
+		multiplier := w.iduf + draf + edaf + w.tpaf + w.rbafd
+		if !ro.VariableDeliveryRate {
+			// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
+			dfcAdjDollarsPerKWH := w.fixedDFCDollarsPerKW*multiplier + w.dgradDollarsPerKWH
+			periods = append(periods, types.UtilityFeesPeriod{
+				Start:          w.start,
+				End:            w.end,
+				LocationPtr:    ctLocation,
 				GridAdditional: true,
-				DollarsPerKWH:  dfcAdj,
+				DollarsPerKWH:  dfcAdjDollarsPerKWH,
 				Description:    "Distribution Facilities Charge - DFC & ADJ",
-			},
-		}, nil
-	} else {
-		// time of use distribution facilities charges
-		var morningDFC float64
-		var midDayDFC float64
-		var eveningDFC float64
-		var nightDFC float64
-		switch ro.RateClass {
-		case ComEdRateClassSingleFamilyResidenceWithoutElectricSpaceHeat, "":
-			// we default to single family non-electric heating
-			morningDFC = 0.04009
-			midDayDFC = 0.10712
-			eveningDFC = 0.03747
-			nightDFC = 0.02984
-		case ComEdRateClassMultiFamilyResidenceWithoutElectricSpaceHeat:
-			morningDFC = 0.03073
-			midDayDFC = 0.08689
-			eveningDFC = 0.02856
-			nightDFC = 0.02251
-		case ComEdRateClassSingleFamilyResidenceWithElectricSpaceHeat:
-			morningDFC = 0.01999
-			midDayDFC = 0.05329
-			eveningDFC = 0.01890
-			nightDFC = 0.01550
-		case ComEdRateClassMultiFamilyResidenceWithElectricSpaceHeat:
-			morningDFC = 0.01925
-			midDayDFC = 0.04975
-			eveningDFC = 0.01823
-			nightDFC = 0.01512
-		default:
-			return nil, fmt.Errorf("unknown ComEd rate class: %s", ro.RateClass)
-		}
-		// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
-		morningDFCAdj := morningDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		midDayDFCAdj := midDayDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		eveningDFCAdj := eveningDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		nightDFCAdj := nightDFC*(iduf+draf+edaf+tpaf+rbafd) + dgrad
-		return []types.UtilityFeesPeriod{
-			// night (midnight - 6am)
-			// night (9pm - midnight)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+			})
+		} else {
+			// Time-of-use distribution facilities charges (DTOD)
+			// DFC & ADJ = DFC x (IDUF + DRAF + EDAF + TPAF + RBAFD) + DGRAD
+			morningDFCAdjDollarsPerKWH := w.morningDFCDollars*multiplier + w.dgradDollarsPerKWH
+			midDayDFCAdjDollarsPerKWH := w.midDayDFCDollars*multiplier + w.dgradDollarsPerKWH
+			eveningDFCAdjDollarsPerKWH := w.eveningDFCDollars*multiplier + w.dgradDollarsPerKWH
+			nightDFCAdjDollarsPerKWH := w.nightDFCDollars*multiplier + w.dgradDollarsPerKWH
+
+			periods = append(periods,
+				// night (midnight - 6am)
+				// night (9pm - midnight)
+				types.UtilityFeesPeriod{
+					Start: w.start,
+					End:   w.end,
 					Hours: []types.UtilityHourPeriod{
 						{HourStart: 0, HourEnd: 6},
 						{HourStart: 21, HourEnd: 24},
 					},
-					LocationPtr: ctLocation,
+					LocationPtr:    ctLocation,
+					GridAdditional: true,
+					DollarsPerKWH:  nightDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Night) - DFC & ADJ",
 				},
-				GridAdditional: true,
-				DollarsPerKWH:  nightDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Night) - DFC & ADJ",
-			},
-			// morning (6am - 1pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				// morning (6am - 1pm)
+				types.UtilityFeesPeriod{
+					Start: w.start,
+					End:   w.end,
 					Hours: []types.UtilityHourPeriod{
 						{HourStart: 6, HourEnd: 13},
 					},
-					LocationPtr: ctLocation,
+					LocationPtr:    ctLocation,
+					GridAdditional: true,
+					DollarsPerKWH:  morningDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Morning) - DFC & ADJ",
 				},
-				GridAdditional: true,
-				DollarsPerKWH:  morningDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Morning) - DFC & ADJ",
-			},
-			// mid day (1pm - 7pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				// mid day (1pm - 7pm)
+				types.UtilityFeesPeriod{
+					Start: w.start,
+					End:   w.end,
 					Hours: []types.UtilityHourPeriod{
 						{HourStart: 13, HourEnd: 19},
 					},
-					LocationPtr: ctLocation,
+					LocationPtr:    ctLocation,
+					GridAdditional: true,
+					DollarsPerKWH:  midDayDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ",
 				},
-				GridAdditional: true,
-				DollarsPerKWH:  midDayDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Mid Day) - DFC & ADJ",
-			},
-			// evening (7pm - 9pm)
-			{
-				TimePeriod: types.TimePeriod{
-					Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-					End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
+				// evening (7pm - 9pm)
+				types.UtilityFeesPeriod{
+					Start: w.start,
+					End:   w.end,
 					Hours: []types.UtilityHourPeriod{
 						{HourStart: 19, HourEnd: 21},
 					},
-					LocationPtr: ctLocation,
+					LocationPtr:    ctLocation,
+					GridAdditional: true,
+					DollarsPerKWH:  eveningDFCAdjDollarsPerKWH,
+					Description:    "TOU Distribution Facilities Charge (Evening) - DFC & ADJ",
 				},
-				GridAdditional: true,
-				DollarsPerKWH:  eveningDFCAdj,
-				Description:    "TOU Distribution Facilities Charge (Evening) - DFC & ADJ",
-			},
-		}, nil
+			)
+		}
 	}
+
+	// Material mandatory volumetric delivery riders (>= $0.0025/kWh) starting 2026-12-01 CT.
+	// De minimis riders below 1% (IEDT, ETAC, ZEA, CTS, ECR) are omitted.
+	deliveryRiders := []types.UtilityFeesPeriod{
+		// Rider CFRA (Carbon-Free Resource Adjustment, 51st Rev. Info Sheet No. 36.1 Dec 2026; 52nd Rev. Sheet 36.1 Jan 2027)
+		{
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			GridAdditional: true,
+			DollarsPerKWH:  -0.457 / 100,
+			Description:    "Carbon-Free Resource Adjustment (Rider CFRA) (Dec 2026)",
+		},
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			GridAdditional: true,
+			DollarsPerKWH:  -1.272 / 100,
+			Description:    "Carbon-Free Resource Adjustment (Rider CFRA) (2027)",
+		},
+		// Rider REA (Renewable Energy Adjustment, 12th Rev. Info Sheet No. 36)
+		{
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			GridAdditional: true,
+			DollarsPerKWH:  0.516 / 100,
+			Description:    "Renewable Energy Adjustment (Rider REA)",
+		},
+		// Rider EEPP (Energy Efficiency Pricing and Performance, 10th Rev. Sheet 38 Dec 2026; 11th Rev. Sheet 38 Jan 2027)
+		{
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			GridAdditional: true,
+			DollarsPerKWH:  0.369 / 100,
+			Description:    "Energy Efficiency Pricing and Performance (Rider EEPP) (Dec 2026)",
+		},
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			GridAdditional: true,
+			DollarsPerKWH:  0.333 / 100,
+			Description:    "Energy Efficiency Pricing and Performance (Rider EEPP) (2027)",
+		},
+	}
+
+	return append(periods, deliveryRiders...), nil
 }
 
 func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, error) {
@@ -1660,195 +1735,168 @@ func getComEdAdditionalFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPer
 		// PSC (Transmission, GridAdditional: false)
 		// AKA PJM Services Charge
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.083 / 100,
 			GridAdditional: false,
 			Description:    "Transmission Services Charge (PSC) (Jan-May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.074 / 100,
 			GridAdditional: false,
 			Description:    "Transmission Services Charge (PSC) (June-Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.073 / 100,
 			GridAdditional: false,
-			Description:    "Transmission Services Charge (PSC) (Sept 2026 - May 2027)",
+			Description:    "Transmission Services Charge (PSC) (Sept-Dec 2026)",
 		},
 
-		// MPCC (Supply, GridAdditional: true)
+		// MPCC (Supply, GridAdditional: false)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.062 / 100,
 			GridAdditional: false,
 			Description:    "Miscellaneous Procurement Components Charge (MPCC) (Jan-May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.134 / 100,
 			GridAdditional: false,
-			Description:    "Miscellaneous Procurement Components Charge (MPCC) (June 2026 - May 2027)",
+			Description:    "Miscellaneous Procurement Components Charge (MPCC) (June-Dec 2026)",
+		},
+		// 2027 PMC kWh Charge (1st Rev. Info Sheet No. 69, excluding $4.16274/kW demand fee)
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  0.297 / 100,
+			GridAdditional: false,
+			Description:    "PJM Services & Miscellaneous Procurement Components Charge (PMC) (2027)",
 		},
 
 		// HPEA (Supply, GridAdditional: true)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.743 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Jan 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.189 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Feb 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -1.528 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Mar 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.773 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Apr 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  8.032 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.191 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (June 2026)",
 		},
 		// July 2026: 0.690 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.690 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (July 2026)",
 		},
 		// August 2026: -0.376 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.376 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Aug 2026)",
 		},
 		// September 2026: 0.385 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.385 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Sept 2026)",
 		},
 		// October 2026: -2.296 ¢/kWh (ICC ERM #26-164 filed under Rider HPEA)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -2.296 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Oct 2026)",
 		},
 		// November 2026: 1.193 ¢/kWh (Rate BESH 215th Rev. Info Sheet No. 7, filed Oct 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.193 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Nov 2026)",
 		},
 		// December 2026: -2.346 ¢/kWh (Rate BESH 216th Rev. Info Sheet No. 7, filed Nov 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -2.346 / 100,
 			GridAdditional: false,
 			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly HPEA memos are filed
+		// January 2027: 0.131 ¢/kWh (Rate BESH 217th Rev. Info Sheet No. 7, carried forward through Dec 2027)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH:  -2.346 / 100,
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  0.131 / 100,
 			GridAdditional: false,
-			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Dec 2026)",
+			Description:    "Hourly Purchased Electricity Adjustment (HPEA) (Jan 2027)",
 		},
 	}
 
@@ -1866,225 +1914,203 @@ func getComEdBESFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, er
 	besFees := []types.UtilityFeesPeriod{
 		// PSC (Transmission, GridAdditional: true)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, 1, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.819 / 100,
 			GridAdditional: false,
 			Description:    "Transmission Services Charge (PSC) (Jan-May 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.722 / 100,
 			GridAdditional: false,
 			Description:    "Transmission Services Charge (PSC) (June-Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.723 / 100,
 			GridAdditional: false,
-			Description:    "Transmission Services Charge (PSC) (Sept 2026 - May 2027)",
+			Description:    "Transmission Services Charge (PSC) (Sept-Dec 2026)",
+		},
+		// 2027 BES PSC: 1.687 ¢/kWh (78th Rev. Info Sheet No. 2, carried forward through Dec 2027)
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  1.687 / 100,
+			GridAdditional: false,
+			Description:    "Transmission Services Charge (PSC) (2027)",
 		},
 
 		// Electricity Supply Charge (PEC) (Supply, GridAdditional: false)
 		// Nonsummer PEC (Jan 2026 - May 2026): 7.841 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  7.841 / 100,
 			GridAdditional: false,
 			Description:    "Electricity Supply Charge (PEC) (Nonsummer Jan-May 2026)",
 		},
 		// Summer PEC (June 2026 - Aug 2026): 8.677 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  8.677 / 100,
 			GridAdditional: false,
 			Description:    "Electricity Supply Charge (PEC) (Summer June-Aug 2026)",
 		},
 		// Summer PEC (Sept 2026): 8.678 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  8.678 / 100,
 			GridAdditional: false,
 			Description:    "Electricity Supply Charge (PEC) (Summer Sept 2026)",
 		},
-		// Nonsummer PEC (Oct 2026 - May 2027): 8.241 ¢/kWh
+		// Nonsummer PEC (Oct-Dec 2026): 8.241 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  8.241 / 100,
 			GridAdditional: false,
-			Description:    "Electricity Supply Charge (PEC) (Nonsummer Oct 2026 - May 2027)",
+			Description:    "Electricity Supply Charge (PEC) (Nonsummer Oct-Dec 2026)",
+		},
+		// 2027 BES PEC: 8.471 ¢/kWh (87th Rev. Info Sheet No. 1, carried forward through Dec 2027)
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  8.471 / 100,
+			GridAdditional: false,
+			Description:    "Electricity Supply Charge (PEC) (2027)",
 		},
 
 		// Purchased Electricity Adjustment (PEA) (Supply, GridAdditional: false)
 		// January 2026: 0.357 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.357 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Jan 2026)",
 		},
 		// February 2026: 0.889 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.February, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.889 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Feb 2026)",
 		},
 		// March 2026: -0.151 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.March, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.151 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Mar 2026)",
 		},
 		// April 2026: 1.159 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.April, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.159 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Apr 2026)",
 		},
 		// May 2026: 8.166 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.May, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  8.166 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (May 2026)",
 		},
 		// June 2026: 0.230 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.230 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (June 2026)",
 		},
 		// July 2026: 0.247 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.July, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.247 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (July 2026)",
 		},
 		// August 2026: -0.142 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.August, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.142 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Aug 2026)",
 		},
 		// September 2026: -0.087 ¢/kWh
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.087 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Sept 2026)",
 		},
 		// October 2026: -1.551 ¢/kWh (ICC ERM #26-164 filed under Rider PEA)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -1.551 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Oct 2026)",
 		},
 		// November 2026: 3.758 ¢/kWh (Rate BES 215th Rev. Info Sheet No. 3, filed Oct 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  3.758 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Nov 2026)",
 		},
 		// December 2026: -0.542 ¢/kWh (Rate BES 216th Rev. Info Sheet No. 3, filed Nov 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  -0.542 / 100,
 			GridAdditional: false,
 			Description:    "Purchased Electricity Adjustment (PEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly PEA memos are filed
+		// January 2027: 1.233 ¢/kWh (Rate BES 217th Rev. Info Sheet No. 3, carried forward through Dec 2027)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH:  -0.542 / 100,
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  1.233 / 100,
 			GridAdditional: false,
-			Description:    "Purchased Electricity Adjustment (PEA) (Dec 2026)",
+			Description:    "Purchased Electricity Adjustment (PEA) (Jan 2027)",
 		},
 	}
 
@@ -2111,122 +2137,111 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 	bestFees := []types.UtilityFeesPeriod{
 		// PJM Component (Supply, GridAdditional: false)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.875 / 100,
 			GridAdditional: false,
 			Description:    "PJM Capacity & Transmission Component",
 		},
+		// 2027 PJM/MPCC: 2.054 ¢/kWh (4th Rev. Info Sheet No. 72, carried forward through Dec 2027)
+		{
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  2.054 / 100,
+			GridAdditional: false,
+			Description:    "PJM Capacity & Transmission Component (2027)",
+		},
 
 		// Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Supply, GridAdditional: false)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.0,
 			GridAdditional: false,
 			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA)",
 		},
 		// October 2026: 0.110 ¢/kWh (ICC ERM #26-164 filed under Rider PEA/HPEA)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.110 / 100,
 			GridAdditional: false,
 			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Oct 2026)",
 		},
 		// November 2026: 0.460 ¢/kWh (Rate BEST 6th Rev. Info Sheet No. 71, filed Oct 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.November, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  0.460 / 100,
 			GridAdditional: false,
 			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Nov 2026)",
 		},
 		// December 2026: 1.441 ¢/kWh (Rate BEST 7th Rev. Info Sheet No. 71, filed Nov 19, 2026)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
+			Start:          time.Date(2026, time.December, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  1.441 / 100,
 			GridAdditional: false,
 			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Dec 2026)",
 		},
-		// fallback through May 2027 supply year boundary until Jan 2027+ monthly TPEA memos are filed
+		// January 2027: 0.047 ¢/kWh (Rate BEST 8th Rev. Info Sheet No. 71, carried forward through Dec 2027)
 		{
-			TimePeriod: types.TimePeriod{
-				Start:       time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:         time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				LocationPtr: ctLocation,
-			},
-			DollarsPerKWH:  1.441 / 100,
+			Start:          time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:            time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  0.047 / 100,
 			GridAdditional: false,
-			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Dec 2026)",
+			Description:    "Rate BEST Purchased Electricity Adjustment Factor (TPEA) (Jan 2027)",
 		},
 
 		// --- BESTECs Components (Supply, GridAdditional: false) ---
 		// Prior to June 1, 2026 (Nonsummer)
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 6, HourEnd: 13},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 6, HourEnd: 13},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  4.768 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Morning Period Electricity Charge (MPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 13, HourEnd: 19},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 13, HourEnd: 19},
 			},
+			LocationPtr:   ctLocation,
 			DollarsPerKWH: 14.699 / 100,
 			Description:   "BEST Nonsummer Mid-Day Peak Period Electricity Charge (MDPPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 19, HourEnd: 21},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 19, HourEnd: 21},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  6.009 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Evening Period Electricity Charge (EPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 6},
-					{HourStart: 21, HourEnd: 24},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 6},
+				{HourStart: 21, HourEnd: 24},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  3.394 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Overnight Period Electricity Charge (OPEC)",
@@ -2234,54 +2249,46 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 
 		// Summer: June 1, 2026 to Sept 1, 2026
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 6, HourEnd: 13},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 6, HourEnd: 13},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  3.778 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Morning Period Electricity Charge (MPEC) (June-Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 13, HourEnd: 19},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 13, HourEnd: 19},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  16.594 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Mid-Day Peak Period Electricity Charge (MDPPEC) (June-Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 19, HourEnd: 21},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 19, HourEnd: 21},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  5.793 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Evening Period Electricity Charge (EPEC) (June-Aug 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 6},
-					{HourStart: 21, HourEnd: 24},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.June, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 6},
+				{HourStart: 21, HourEnd: 24},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  2.829 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Overnight Period Electricity Charge (OPEC) (June-Aug 2026)",
@@ -2289,112 +2296,143 @@ func getComEdBESTFees(ro types.UtilityRateOptions) ([]types.UtilityFeesPeriod, e
 
 		// Summer: Sept 1, 2026 to Oct 1, 2026
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 6, HourEnd: 13},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 6, HourEnd: 13},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  3.778 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Morning Period Electricity Charge (MPEC) (Sept 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 13, HourEnd: 19},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 13, HourEnd: 19},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  16.596 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Mid-Day Peak Period Electricity Charge (MDPPEC) (Sept 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 19, HourEnd: 21},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 19, HourEnd: 21},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  5.793 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Evening Period Electricity Charge (EPEC) (Sept 2026)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 6},
-					{HourStart: 21, HourEnd: 24},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.September, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 6},
+				{HourStart: 21, HourEnd: 24},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  2.830 / 100,
 			GridAdditional: false,
 			Description:    "BEST Summer Overnight Period Electricity Charge (OPEC) (Sept 2026)",
 		},
 
-		// Nonsummer: Oct 1, 2026 to June 1, 2027
+		// Nonsummer: Oct 1, 2026 to Jan 1, 2027
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 6, HourEnd: 13},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 6, HourEnd: 13},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  4.656 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Morning Period Electricity Charge (MPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 13, HourEnd: 19},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 13, HourEnd: 19},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  14.700 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Mid-Day Peak Period Electricity Charge (MDPPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 19, HourEnd: 21},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 19, HourEnd: 21},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  6.009 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Evening Period Electricity Charge (EPEC)",
 		},
 		{
-			TimePeriod: types.TimePeriod{
-				Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
-				End:   time.Date(2027, time.June, 1, 0, 0, 0, 0, ctLocation),
-				Hours: []types.UtilityHourPeriod{
-					{HourStart: 0, HourEnd: 6},
-					{HourStart: 21, HourEnd: 24},
-				},
-				LocationPtr: ctLocation,
+			Start: time.Date(2026, time.October, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 6},
+				{HourStart: 21, HourEnd: 24},
 			},
+			LocationPtr:    ctLocation,
 			DollarsPerKWH:  3.394 / 100,
 			GridAdditional: false,
 			Description:    "BEST Nonsummer Overnight Period Electricity Charge (OPEC)",
+		},
+
+		// Nonsummer 2027: Jan 1, 2027 to Jan 1, 2028 (3rd Rev. Info Sheet No. 70, carried forward through Dec 2027)
+		{
+			Start: time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 6, HourEnd: 13},
+			},
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  4.963 / 100,
+			GridAdditional: false,
+			Description:    "BEST Nonsummer Morning Period Electricity Charge (MPEC) (2027)",
+		},
+		{
+			Start: time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 13, HourEnd: 19},
+			},
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  18.210 / 100,
+			GridAdditional: false,
+			Description:    "BEST Nonsummer Mid-Day Peak Period Electricity Charge (MDPPEC) (2027)",
+		},
+		{
+			Start: time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 19, HourEnd: 21},
+			},
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  6.120 / 100,
+			GridAdditional: false,
+			Description:    "BEST Nonsummer Evening Period Electricity Charge (EPEC) (2027)",
+		},
+		{
+			Start: time.Date(2027, time.January, 1, 0, 0, 0, 0, ctLocation),
+			End:   time.Date(2028, time.January, 1, 0, 0, 0, 0, ctLocation),
+			Hours: []types.UtilityHourPeriod{
+				{HourStart: 0, HourEnd: 6},
+				{HourStart: 21, HourEnd: 24},
+			},
+			LocationPtr:    ctLocation,
+			DollarsPerKWH:  3.804 / 100,
+			GridAdditional: false,
+			Description:    "BEST Nonsummer Overnight Period Electricity Charge (OPEC) (2027)",
 		},
 	}
 

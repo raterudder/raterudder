@@ -66,8 +66,8 @@ func hasAtMostTwoDecimals(num json.Number) error {
 	if strings.ContainsAny(raw, "eE") {
 		return fmt.Errorf("coordinate %q uses scientific notation", raw)
 	}
-	if dotIdx := strings.IndexByte(raw, '.'); dotIdx >= 0 {
-		frac := raw[dotIdx+1:]
+	if _, after, ok := strings.Cut(raw, "."); ok {
+		frac := after
 		if len(frac) > 2 {
 			return fmt.Errorf("coordinate %q has %d decimal places (max 2)", raw, len(frac))
 		}

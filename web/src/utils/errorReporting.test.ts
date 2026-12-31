@@ -107,7 +107,126 @@ describe('errorReporting', () => {
                 { enabled: true }
             )
         ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'Error',
+                    message: 'Wallet injection failed',
+                    stack: 'Error: Wallet injection failed\n    at inpage (chrome-extension://nkbihfbeogaeaoehlefnkodbefgpgknn/inpage.js:1:234)',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'Error',
+                    message: 'Masked Safari extension error',
+                    stack: 'global code@webkit-masked-url://hidden/:1:1',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'Third-party widget crash',
+                    stack: 'TypeError: Third-party widget crash\n    at init (https://cdn.other.example/widget.js:10:5)',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'AbortError',
+                    message: 'The user aborted a request.',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'Failed to fetch',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'Load failed',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'NetworkError when attempting to fetch resource.',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'Failed to fetch dynamically imported module: https://raterudder.com/assets/Dashboard-old.js',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
+        expect(
+            reportJSError(
+                {
+                    source: 'onerror',
+                    name: 'ChunkLoadError',
+                    message: 'Loading chunk 123 failed',
+                },
+                { enabled: true }
+            )
+        ).toBe(false);
         expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it('still reports same-origin TypeError crashes and apiCore HTTP errors like Failed to fetch settings', () => {
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'Error',
+                    message: 'Failed to fetch settings',
+                    stack: `Error: Failed to fetch settings\n    at fetchSettings (${window.location.origin}/assets/index.js:46:15)`,
+                },
+                { enabled: true }
+            )
+        ).toBe(true);
+        expect(
+            reportJSError(
+                {
+                    source: 'unhandledrejection',
+                    name: 'TypeError',
+                    message: 'Cannot read properties of undefined (reading soc)',
+                    stack: `TypeError: Cannot read properties of undefined\n    at render (${window.location.origin}/assets/Dashboard.js:12:4)\n    at external (https://cdn.other.example/helper.js:1:2)`,
+                },
+                { enabled: true }
+            )
+        ).toBe(true);
+        expect(fetch).toHaveBeenCalledTimes(2);
     });
 
     it('captures global window error and unhandledrejection events', () => {

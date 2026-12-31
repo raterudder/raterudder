@@ -523,7 +523,7 @@ func TestNVEnergyPeriods(t *testing.T) {
 				time.Date(2026, time.December, 31, 0, 0, 0, 0, ptLocation),
 				time.Date(2027, time.January, 1, 0, 0, 0, 0, ptLocation),
 			} {
-				for h := 0; h < 24; h++ {
+				for h := range 24 {
 					ts := day.Add(time.Duration(h) * time.Hour)
 					baseCount := 0
 					solarCount := 0
