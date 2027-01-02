@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -4004,19 +4005,19 @@ func TestTesla(t *testing.T) {
 		teslaSys.retryDelay2 = 1 * time.Millisecond
 
 		// 1. Initial fetch
-		ls1, err := teslaSys.getLiveStatusWithCache(ctx, false)
+		ls1, err := teslaSys.getLiveStatusWithCache(ctx, false, true)
 		require.NoError(t, err)
 		assert.Equal(t, 75.0, ls1.PercentageCharged)
 		assert.Equal(t, 1, liveStatusCalls)
 
 		// 2. Cached fetch (refresh = false)
-		ls2, err := teslaSys.getLiveStatusWithCache(ctx, false)
+		ls2, err := teslaSys.getLiveStatusWithCache(ctx, false, true)
 		require.NoError(t, err)
 		assert.Equal(t, 75.0, ls2.PercentageCharged)
 		assert.Equal(t, 1, liveStatusCalls, "should use cached liveStatus without HTTP request")
 
 		// 3. Forced refresh (refresh = true)
-		ls3, err := teslaSys.getLiveStatusWithCache(ctx, true)
+		ls3, err := teslaSys.getLiveStatusWithCache(ctx, true, true)
 		require.NoError(t, err)
 		assert.Equal(t, 75.0, ls3.PercentageCharged)
 		assert.Equal(t, 2, liveStatusCalls, "should force HTTP fetch when refresh is true")
@@ -5991,6 +5992,412 @@ func TestTesla(t *testing.T) {
 			assert.Less(t, time.Since(start), 500*time.Millisecond)
 			assert.Equal(t, int32(1), siteInfoCalls.Load(), "verification fetch should not run after outer context is canceled")
 			assert.Equal(t, int32(1), backupPosts.Load())
+		})
+	})
+
+	t.Run("GetStatus Invalid Zero SOC While Discharging", func(t *testing.T) {
+		t.Run("Retries And Succeeds When Telemetry Recovers Without Stale Field Leak", func(t *testing.T) {
+			var liveStatusCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 10.0,
+							"installation_time_zone": "America/New_York",
+							"nameplate_energy":       27000.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					call := liveStatusCalls.Add(1)
+					if call == 1 {
+						json.NewEncoder(w).Encode(map[string]any{
+							"response": map[string]any{
+								"percentage_charged": 0.0,
+								"battery_power":      660.0,
+								"load_power":         660.0,
+								"grid_power":         0.0,
+								"storm_mode_active":  true,
+								"grid_status":        "Active",
+								"island_status":      "on_grid",
+							},
+						})
+						return
+					}
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 28.5,
+							"battery_power":      650.0,
+							"load_power":         650.0,
+							"grid_power":         0.0,
+							"grid_status":        "Active",
+							"island_status":      "on_grid",
+						},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+
+			status, err := teslaSys.GetStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 28.5, status.BatterySOC)
+			assert.False(t, status.EmergencyMode, "storm_mode_active from invalid attempt 1 must not leak into attempt 2")
+			assert.Equal(t, int32(2), liveStatusCalls.Load())
+		})
+
+		t.Run("Fails After Retries On Persistent Zero SOC Discharge", func(t *testing.T) {
+			var liveStatusCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 10.0,
+							"installation_time_zone": "America/New_York",
+							"nameplate_energy":       27000.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					liveStatusCalls.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 0.0,
+							"battery_power":      660.0,
+							"load_power":         660.0,
+							"grid_power":         0.0,
+							"grid_status":        "Active",
+							"island_status":      "on_grid",
+						},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+
+			_, err = teslaSys.GetStatus(ctx)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+			assert.Equal(t, int32(3), liveStatusCalls.Load())
+		})
+
+		t.Run("Allows Legitimate Zero SOC When Idle Charging Or At Threshold", func(t *testing.T) {
+			var batteryPowerW atomic.Int64
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 0.0,
+							"installation_time_zone": "America/Los_Angeles",
+							"nameplate_energy":       13500.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 0.0,
+							"battery_power":      float64(batteryPowerW.Load()),
+							"load_power":         1000.0,
+							"grid_power":         1000.0,
+							"grid_status":        "Active",
+							"island_status":      "on_grid",
+						},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+
+			// Idle at 0% SOC
+			status, err := teslaSys.GetStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 0.0, status.BatterySOC)
+
+			// Charging from solar at 0% SOC
+			batteryPowerW.Store(-500)
+			teslaSys.liveStatusExpiry = time.Time{}
+			status, err = teslaSys.GetStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 0.0, status.BatterySOC)
+			assert.Equal(t, -0.5, status.BatteryKW)
+
+			// At exact 100W threshold (allowed)
+			batteryPowerW.Store(100)
+			teslaSys.liveStatusExpiry = time.Time{}
+			status, err = teslaSys.GetStatus(ctx)
+			require.NoError(t, err)
+			assert.Equal(t, 0.0, status.BatterySOC)
+
+			// Above 100W threshold (rejected)
+			batteryPowerW.Store(101)
+			teslaSys.liveStatusExpiry = time.Time{}
+			_, err = teslaSys.GetStatus(ctx)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+		})
+
+		t.Run("Rejects Negative And OutOfRange SOC", func(t *testing.T) {
+			var payloadMu sync.Mutex
+			livePayload := `{"response":{"percentage_charged":-1.0,"battery_power":0,"grid_status":"Active"}}`
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 10.0,
+							"installation_time_zone": "America/New_York",
+							"nameplate_energy":       27000.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					payloadMu.Lock()
+					p := livePayload
+					payloadMu.Unlock()
+					w.Write([]byte(p))
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+
+			// Negative percentage_charged
+			_, err = teslaSys.GetStatus(ctx)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+
+			// Out-of-range > 100.5%
+			payloadMu.Lock()
+			livePayload = `{"response":{"percentage_charged":150.0,"battery_power":0,"grid_status":"Active"}}`
+			payloadMu.Unlock()
+			_, err = teslaSys.GetStatus(ctx)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+
+			// Direct NaN/Inf checks
+			assert.True(t, isInvalidTeslaLiveStatus(teslaLiveStatusResponse{PercentageCharged: math.NaN()}))
+			assert.True(t, isInvalidTeslaLiveStatus(teslaLiveStatusResponse{PercentageCharged: math.Inf(1)}))
+			assert.True(t, isInvalidTeslaLiveStatus(teslaLiveStatusResponse{PercentageCharged: math.Inf(-1)}))
+			assert.False(t, isInvalidTeslaLiveStatus(teslaLiveStatusResponse{PercentageCharged: 100.0}))
+		})
+
+		t.Run("Authenticate Succeeds Without Retrying And Clears Cache On Invalid Live Status", func(t *testing.T) {
+			var liveStatusCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 10.0,
+							"installation_time_zone": "America/New_York",
+							"nameplate_energy":       27000.0,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					liveStatusCalls.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 0.0,
+							"battery_power":      660.0,
+							"load_power":         660.0,
+							"grid_power":         0.0,
+							"grid_status":        "Active",
+							"island_status":      "on_grid",
+						},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+			// Pre-populate a warm cache to verify refresh invalidates it even on error.
+			teslaSys.liveStatusCache = teslaLiveStatusResponse{PercentageCharged: 50.0}
+			teslaSys.liveStatusExpiry = time.Now().Add(time.Minute)
+
+			creds := types.Credentials{
+				Tesla: &types.TeslaCredentials{
+					AccessToken:  "mock-token",
+					EnergySiteID: 1234,
+					Region:       "NA",
+					Expiry:       time.Now().Add(time.Hour),
+				},
+			}
+			_, _, err = teslaSys.Authenticate(ctx, creds)
+			require.NoError(t, err)
+			assert.True(t, teslaSys.liveStatusExpiry.IsZero(), "failed refresh must clear cached live_status")
+			assert.Equal(t, int32(1), liveStatusCalls.Load(), "Authenticate must not spend retry delays on invalid live_status")
+
+			// Subsequent GetStatus must not serve stale 50% cache and must retry 3x before failing.
+			_, err = teslaSys.GetStatus(ctx)
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+			assert.Equal(t, int32(4), liveStatusCalls.Load())
+		})
+
+		t.Run("SetModes Fails Cleanly Without Issuing Posts On Invalid Live Status", func(t *testing.T) {
+			var postCalls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodPost {
+					postCalls.Add(1)
+				}
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "self_consumption",
+							"backup_reserve_percent": 10.0,
+							"battery_count":          2,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 0.0,
+							"battery_power":      660.0,
+							"grid_status":        "Active",
+						},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+
+			changed, err := teslaSys.SetModes(ctx, types.BatteryModeChargeAny, types.SolarModeAny, types.ModesOptions{MinimumSOC: 10, ChargeToSOC: 10})
+			require.Error(t, err)
+			assert.ErrorIs(t, err, errTeslaInvalidLiveStatus)
+			assert.False(t, changed)
+			assert.Equal(t, int32(0), postCalls.Load())
+		})
+
+		t.Run("VerifyBackupReserve Bails Out Without Retrying Backup On Invalid Live Status", func(t *testing.T) {
+			var siteInfoCalls atomic.Int32
+			var liveStatusCalls atomic.Int32
+			var backupPosts atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/api/1/energy_sites/1234/site_info":
+					siteInfoCalls.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"default_real_mode":      "backup",
+							"backup_reserve_percent": 100.0,
+							"battery_count":          2,
+						},
+					})
+				case "/api/1/energy_sites/1234/live_status":
+					liveStatusCalls.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{
+							"percentage_charged": 0.0,
+							"battery_power":      660.0,
+							"load_power":         660.0,
+							"grid_power":         0.0,
+							"grid_status":        "Active",
+							"island_status":      "on_grid",
+						},
+					})
+				case "/api/1/energy_sites/1234/backup":
+					backupPosts.Add(1)
+					json.NewEncoder(w).Encode(map[string]any{
+						"response": map[string]any{"code": 200},
+					})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer ts.Close()
+
+			m := teslaMap(ts)
+			sys, err := m.Site(ctx, "test-site", types.Settings{ESS: "tesla"})
+			require.NoError(t, err)
+			teslaSys := sys.(*Tesla)
+			teslaSys.token = "mock-token"
+			teslaSys.energySiteID = 1234
+			teslaSys.baseURL = ts.URL
+			teslaSys.retryDelay1 = time.Millisecond
+			teslaSys.retryDelay2 = time.Millisecond
+			teslaSys.verifyDelay = time.Millisecond
+
+			teslaSys.verifyBackupReserve(ctx, types.BatteryModeChargeAny, 100.0, teslaLiveStatusResponse{
+				PercentageCharged: 28.0,
+				BatteryPowerW:     660.0,
+			})
+			assert.Equal(t, int32(1), siteInfoCalls.Load())
+			assert.Equal(t, int32(3), liveStatusCalls.Load())
+			assert.Equal(t, int32(0), backupPosts.Load())
 		})
 	})
 }

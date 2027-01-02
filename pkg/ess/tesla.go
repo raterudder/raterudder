@@ -276,6 +276,24 @@ func (b *baseTesla) newPOSTRequest(ctx context.Context, method, path, token, bas
 // empty-string, or null "response" field (e.g. {"response":""}).
 var errTeslaEmptyResponse = errors.New("tesla API returned empty response")
 
+// errTeslaInvalidLiveStatus is returned when Tesla's live_status endpoint returns
+// physically impossible telemetry (such as 0% SOC while actively discharging).
+var errTeslaInvalidLiveStatus = errors.New("tesla API returned invalid live status")
+
+// teslaZeroSOCDischargeThresholdW is the discharge power (W) above which a 0% SOC
+// reading from Tesla's live_status endpoint is treated as a telemetry glitch.
+const teslaZeroSOCDischargeThresholdW = 100.0
+
+// teslaMaxValidSOCPct allows minor floating-point overshoot above 100% while
+// rejecting clearly corrupt percentage_charged telemetry (e.g., 150 or 255).
+const teslaMaxValidSOCPct = 100.5
+
+func isInvalidTeslaLiveStatus(ls teslaLiveStatusResponse) bool {
+	return math.IsNaN(ls.PercentageCharged) || math.IsInf(ls.PercentageCharged, 0) ||
+		ls.PercentageCharged < 0 || ls.PercentageCharged > teslaMaxValidSOCPct ||
+		(ls.PercentageCharged == 0 && ls.BatteryPowerW > teslaZeroSOCDischargeThresholdW)
+}
+
 // teslaHTTPError wraps an error from the Tesla API with its HTTP status code.
 type teslaHTTPError struct {
 	StatusCode int
@@ -639,7 +657,14 @@ func (b *Tesla) Authenticate(ctx context.Context, creds types.Credentials) (type
 			return fmt.Errorf("credential validation failed: %w", err)
 		}
 
-		if _, err := b.getLiveStatusWithCache(ctx, true); err != nil {
+		if _, err := b.getLiveStatusWithCache(ctx, true, false); err != nil {
+			if errors.Is(err, errTeslaInvalidLiveStatus) {
+				// HTTP 200 JSON from live_status already proves token and scope validity;
+				// do not fail auth (which would trigger ESS auth backoff or block settings saves)
+				// and do not spend retry delays here since GetStatus will retry if needed.
+				log.Ctx(ctx).WarnContext(ctx, "tesla live_status returned invalid telemetry during credential validation, continuing", slog.Any("error", err))
+				return nil
+			}
 			return fmt.Errorf("credential validation failed: %w", err)
 		}
 		return nil
@@ -818,17 +843,24 @@ func (b *Tesla) getSiteInfoWithCache(ctx context.Context, refresh bool) (teslaSi
 	return si, nil
 }
 
-func (b *Tesla) getLiveStatus(ctx context.Context) (teslaLiveStatusResponse, error) {
+func (b *Tesla) getLiveStatus(ctx context.Context, retryInvalid bool) (teslaLiveStatusResponse, error) {
 	liveStatusPath := fmt.Sprintf("api/1/energy_sites/%d/live_status", b.energySiteID)
 	var liveStatus teslaLiveStatusResponse
 	for attempt := 1; attempt <= 3; attempt++ {
+		liveStatus = teslaLiveStatusResponse{}
 		err := b.doGETRequest(ctx, liveStatusPath, nil, &liveStatus)
+		if err == nil && isInvalidTeslaLiveStatus(liveStatus) {
+			err = fmt.Errorf("%w: percentage_charged=%.2f, battery_power=%.0fW", errTeslaInvalidLiveStatus, liveStatus.PercentageCharged, liveStatus.BatteryPowerW)
+		}
 		if err == nil {
 			break
 		}
 
 		var httpErr *teslaHTTPError
-		if (errors.As(err, &httpErr) && httpErr.StatusCode == 424) || errors.Is(err, errTeslaEmptyResponse) {
+		shouldRetry := (errors.As(err, &httpErr) && httpErr.StatusCode == 424) ||
+			errors.Is(err, errTeslaEmptyResponse) ||
+			(retryInvalid && errors.Is(err, errTeslaInvalidLiveStatus))
+		if shouldRetry {
 			delay := b.retryDelay1
 			if attempt == 2 {
 				delay = b.retryDelay2
@@ -848,11 +880,14 @@ func (b *Tesla) getLiveStatus(ctx context.Context) (teslaLiveStatusResponse, err
 	return liveStatus, nil
 }
 
-func (b *Tesla) getLiveStatusWithCache(ctx context.Context, refresh bool) (teslaLiveStatusResponse, error) {
+func (b *Tesla) getLiveStatusWithCache(ctx context.Context, refresh, retryInvalid bool) (teslaLiveStatusResponse, error) {
 	if !refresh && time.Now().Before(b.liveStatusExpiry) {
 		return b.liveStatusCache, nil
 	}
-	ls, err := b.getLiveStatus(ctx)
+	if refresh {
+		b.liveStatusExpiry = time.Time{}
+	}
+	ls, err := b.getLiveStatus(ctx, retryInvalid)
 	if err != nil {
 		return teslaLiveStatusResponse{}, err
 	}
@@ -872,7 +907,7 @@ func (b *Tesla) GetStatus(ctx context.Context) (types.SystemStatus, error) {
 		return types.SystemStatus{}, err
 	}
 
-	liveStatus, err := b.getLiveStatusWithCache(ctx, false)
+	liveStatus, err := b.getLiveStatusWithCache(ctx, false, true)
 	if err != nil {
 		return types.SystemStatus{}, err
 	}
@@ -1552,7 +1587,7 @@ func (b *Tesla) SetModes(ctx context.Context, bat types.BatteryMode, sol types.S
 		return false, err
 	}
 
-	liveStatus, err := b.getLiveStatusWithCache(ctx, false)
+	liveStatus, err := b.getLiveStatusWithCache(ctx, false, true)
 	if err != nil {
 		return false, err
 	}
@@ -2143,7 +2178,7 @@ func (b *Tesla) verifyBackupReserve(
 			return
 		}
 
-		liveStatus, err := b.getLiveStatusWithCache(ctx, true)
+		liveStatus, err := b.getLiveStatusWithCache(ctx, true, true)
 		b.mu.Unlock()
 		if err != nil {
 			log.Ctx(ctx).WarnContext(ctx, "tesla backup reserve verification: failed to fetch live_status", slog.Any("error", err))
