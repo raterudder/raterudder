@@ -1357,6 +1357,7 @@ func touUtilityInfo() []types.UtilityProviderInfo {
 		gpUtilityInfo(),
 		xcelUtilityInfo(),
 		rockyUtilityInfo(),
+		pacificPowerUtilityInfo(),
 		srpUtilityInfo(),
 		fplUtilityInfo(),
 		dlcUtilityInfo(),
